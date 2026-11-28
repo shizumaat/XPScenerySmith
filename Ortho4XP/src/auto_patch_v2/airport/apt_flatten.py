@@ -225,7 +225,7 @@ def read_path(apt_path: str) -> str:
 
 def witness_digest(path: str) -> str | None:
     """The content a stage-cache witness keeps for ``path``
-    (``file_witness``, #2312) when it is a pack ``apt.dat`` or its edits
+    (``file_witness``, owner 2026-11-28) when it is a pack ``apt.dat`` or its edits
     record: the sha256 of the READ FRAME (:func:`read_path`) — what every
     reader consumes — so the app's own strip or region cut, and its
     record, leave a stage that read the shipped file a hit; a user's

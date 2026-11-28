@@ -14,7 +14,7 @@ has both; a file gone, resized or touched REFUSES the record — unless the
 record also keeps the file's CONTENT digest (``record(content=True)``, the
 stage cache's records) and the file still reads the same: a file a build
 rewrote with the same bytes (a tile cfg, ``world_home.json``) is no
-reason to re-run a stage (#2312).  The digest of a pack ``apt.dat`` the
+reason to re-run a stage (owner 2026-11-28).  The digest of a pack ``apt.dat`` the
 app modifies, and of its edits record, is that of its READ FRAME
 (``apt_flatten.witness_digest``): every reader opens the shipped backup,
 so the app's own region cut on the first tile's build leaves the second
@@ -29,7 +29,7 @@ is its ``stage_code`` digest), the stage cache's own files (``o4_stage*``),
 the per-file readings store (``o4_v2_file_*``, ``airport/file_readings``:
 a memo keyed by each source file's content, law and code — the source
 file it stands for is witnessed itself, and the store a build flushes
-after a stage recorded it is no input change, #2312),
+after a stage recorded it is no input change, owner 2026-11-28),
 the machine memory ledger (``O4_Machine_Memory``: machine state another
 build rewrites at any moment, read by this process's admission thread and
 no stage's input, #2205) and files opened for writing.  What a file

@@ -1,4 +1,4 @@
-"""#2312 — A FILE OUR OWN BUILD REWROTE IS NO REASON TO RE-RUN A STAGE.
+"""OWNER 2026-11-28 — A FILE OUR OWN BUILD REWROTE IS NO REASON TO RE-RUN A STAGE.
 
 The stage cache's file witness (``airport/file_witness``) refused a record
 on any size/mtime change.  A multi-tile airport's second tile (and any
