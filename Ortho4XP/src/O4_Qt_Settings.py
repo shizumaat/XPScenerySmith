@@ -67,6 +67,7 @@ DETAIL_HELP = ("More detail means sharper imagery and much larger downloads: "
 DOT_STYLE = "color: #C7861B; font-weight: bold;"
 CONFLICT_STYLE = "color: #C7861B; font-size: 11px; font-weight: bold;"
 INVALID_STYLE = "border: 1px solid #C03030;"
+WARNING_STYLE = "color: #C7861B; font-size: 11px;"
 PATH_SUFFIXES = ("_dir", "_src", "_path", "_src_alternate")
 TILE_SIDEBAR_TITLE = "★ This tile"
 
@@ -225,6 +226,14 @@ class _SettingRow(QWidget):
             desc.setStyleSheet("color: gray; font-size: 11px;")
             desc.setContentsMargins(16, 0, 0, 0)
             lay.addWidget(desc)
+        # The engine's words for a costly value (Setting.warning_for; the
+        # Mac row shows the same field), shown while that value is chosen.
+        self.warning_label = QLabel("")
+        wrap_and_never_widen(self.warning_label)
+        self.warning_label.setStyleSheet(WARNING_STYLE)
+        self.warning_label.setContentsMargins(16, 0, 0, 0)
+        self.warning_label.setVisible(False)
+        lay.addWidget(self.warning_label)
 
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._context_menu)
@@ -323,6 +332,10 @@ class _SettingRow(QWidget):
         modified = self.is_modified()
         self.dot.setVisible(modified)
         self.revert_button.setEnabled(modified)
+        warning = "" if self._mixed else self.setting.warning_for(
+            str(self.value()))
+        self.warning_label.setText(warning)
+        self.warning_label.setVisible(bool(warning))
 
     def mark_invalid(self, message):
         self.control.setStyleSheet(INVALID_STYLE)

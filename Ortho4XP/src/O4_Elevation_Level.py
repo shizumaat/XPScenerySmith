@@ -30,6 +30,7 @@ try:
 except Exception:
     has_gdal = False
 
+import O4_Coastline_Band_Detail as BAND_DETAIL
 import O4_Elevation_Ladder as LADDER
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
@@ -293,15 +294,16 @@ def _surround_rungs(definition):
         )
 
 
-# --- The coastline band's own detail level (coastline_elevation_level) --
+# --- The coastline band's detail per tier (O4_Coastline_Band_Detail) ----
 #: "auto" grades the band by the approach-visibility ladder above.
 COASTLINE_LEVEL_AUTO = "auto"
-#: The tier label of every cell under a pinned level: one rung, any reach.
+#: The label of a one-rung ladder reaching every cell (the tile overlay's).
 COASTLINE_FIXED_TIER = "fixed"
 
 
 def _coastline_band_level_m(tile):
-    """The band's pinned level in metres, or ``None`` for "auto".
+    """The older single setting's pinned level in metres, or ``None`` for
+    "auto" (it pins every tier left at "auto": :func:`_coastline_band_levels`).
 
     Same values and parsing as ``airport_elevation_level`` (one parser).
     """
@@ -313,12 +315,20 @@ def _coastline_band_level_m(tile):
     )
 
 
-def _coastline_band_ladder(level_m):
-    """The ladder grading the band: the graded table for "auto", else one
-    rung of the pinned level reaching every cell."""
-    if level_m is None:
-        return coastline_rung_ladder()
-    return (ApproachRung(float("inf"), float(level_m), COASTLINE_FIXED_TIER),)
+def _coastline_band_levels(tile):
+    """``{tier: pinned level m, or None for the tier's graded class}``:
+    the per-tier settings, the older single setting under them."""
+    return BAND_DETAIL.tier_levels(tile, _coastline_band_level_m(tile))
+
+
+def _coastline_band_ladder(levels):
+    """The ladder grading the band: the graded table, its reaches fixed,
+    each tier at its pinned level (a tier at "auto" keeps its class)."""
+    return tuple(
+        rung if levels.get(rung.label) is None
+        else rung._replace(resolution_m=float(levels[rung.label]))
+        for rung in coastline_rung_ladder()
+    )
 
 
 def _coastline_cell_source(definition, rung, level_m):
@@ -344,21 +354,27 @@ def _coastline_cell_source(definition, rung, level_m):
     return source, max(float(level_m), source.native_resolution_m)
 
 
-def _coastline_band_grid_factor(cells, level_m):
-    """Working-grid factor the band stamp records.
+def _coastline_band_grid_factor(cells, levels):
+    """Working-grid factor the band stamp records: the larger of the
+    "auto" tiers' and the pinned tiers'.
 
     "auto": 3 when any near-tier cell exists, else 1 (unchanged).  A pinned
-    level densifies like the tile-wide level of the same detail, capped by
-    the finest cell actually fetched (:func:`grid_factor_for_level`).
+    tier densifies like the tile-wide level of the same detail, capped by
+    the finest pinned cell actually fetched (:func:`grid_factor_for_level`).
     """
-    if level_m is None:
-        return 3 if any(cell["tier"] == "near" for cell in cells) else 1
-    finest_m = min(cell["resolution_m"] for cell in cells)
+    auto_factor = 3 if any(
+        cell["tier"] == "near" and levels.get("near") is None
+        for cell in cells) else 1
+    pinned = [cell["resolution_m"] for cell in cells
+              if levels.get(cell["tier"]) is not None]
+    if not pinned:
+        return auto_factor
+    finest_m = min(pinned)
     level_key = min(
         (key for key in LEVEL_GRID_FACTORS if key >= finest_m),
         default=max(LEVEL_GRID_FACTORS),
     )
-    return grid_factor_for_level(level_key, finest_m)
+    return max(auto_factor, grid_factor_for_level(level_key, finest_m))
 
 
 def approach_class(distance_m, ladder):
@@ -795,9 +811,10 @@ def ensure_coastline_band(tile, dico_airports):
     # THE shared grading function (spec section 6 row 5): the band's own
     # ladder table, graded by :func:`approach_class` -- the same function
     # the approach rings use, values unchanged (section 9 Q2).
-    # A pinned coastline_elevation_level replaces the table with one rung.
-    band_level_m = _coastline_band_level_m(tile)
-    band_ladder = _coastline_band_ladder(band_level_m)
+    # Each tier's pinned detail (coastline_detail_*_m, the older single
+    # coastline_elevation_level under them) replaces that tier's class.
+    band_levels = _coastline_band_levels(tile)
+    band_ladder = _coastline_band_ladder(band_levels)
 
     def _nearest_airport_distance_m(cell_centre_lon, cell_centre_lat):
         """Metre distance to the nearest airport box (0 inside), inf if none.
@@ -858,7 +875,7 @@ def ensure_coastline_band(tile, dico_airports):
             # one derivation site, shared (the band took the ring's defect
             # through the very same no-ladder ``fetch_inset`` call).
             sources = _band_cell_sources(
-                lat, lon, cell_column, cell_row, rung, band_level_m,
+                lat, lon, cell_column, cell_row, rung, band_levels[tier],
                 providers_config,
             )
             if not sources:
@@ -893,22 +910,27 @@ def ensure_coastline_band(tile, dico_airports):
         return None
 
     code = _band_provider_code(cells)
-    if band_level_m is not None:
+    pinned = any(level is not None for level in band_levels.values())
+    if pinned:
         UI.vprint(
             1,
             "   Coastline elevation band from",
             code,
             "-",
             len(cells),
-            "cell(s) at coastline_elevation_level",
-            band_level_m,
-            "m.",
+            "cell(s), detail near / mid / far (m):",
+            " / ".join("auto" if band_levels[tier] is None
+                       else "%g" % band_levels[tier]
+                       for tier, _name in BAND_DETAIL.TIER_SETTINGS),
         )
+    fine_warning = BAND_DETAIL.fine_cell_warning(cells)
+    if fine_warning:
+        UI.vprint(1, fine_warning)
     near_tier_cells = sum(1 for cell in cells if cell["tier"] == "near")
     mid_tier_cells = sum(1 for cell in cells if cell["tier"] == "mid")
     far_tier_cells = sum(1 for cell in cells if cell["tier"] == "far")
     UI.vprint(
-        1 if band_level_m is None else 2,
+        2 if pinned else 1,
         "   Coastline elevation band from",
         code,
         "-",
@@ -1001,7 +1023,7 @@ def ensure_coastline_band(tile, dico_airports):
     # Release the handle so the virtual mosaic is flushed to disk.
     mosaic = None
 
-    band_factor = _coastline_band_grid_factor(existing_cells, band_level_m)
+    band_factor = _coastline_band_grid_factor(existing_cells, band_levels)
     stamp = {
         "provider": code,
         "factor": band_factor,

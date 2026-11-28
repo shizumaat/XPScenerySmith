@@ -51,6 +51,9 @@ class Setting:
         are display-only.
     :param summary: the one-line plain hint under a row outside Expert
         (issue #823); ``""`` for an Expert row.
+    :param value_warnings: ``((value, warning), ...)`` pairs: the words a
+        row shows beside its control while that value is chosen (the
+        registry's ``value_warnings``; the Mac reads the same field).
     """
 
     name: str
@@ -64,6 +67,7 @@ class Setting:
     hint: str
     value_labels: tuple = ()
     summary: str = ""
+    value_warnings: tuple = ()
 
     def label_for(self, value: str) -> str:
         """Menu title for *value* (the raw value when unlabeled)."""
@@ -71,6 +75,13 @@ class Setting:
             if raw == value:
                 return label
         return value
+
+    def warning_for(self, value: str) -> str:
+        """The warning shown while *value* is chosen (``""`` for none)."""
+        for raw, warning in self.value_warnings:
+            if raw == value:
+                return warning
+        return ""
 
     def recommended(self) -> str:
         """The recommended value as the row's control shows it.
@@ -251,9 +262,18 @@ _LAYOUT: list = [
         ("approach_rings", "Add finer elevation on the approaches?", "tile", False,
          "10 m out to 10 km around each airport with high-resolution "
          "elevation, then 30 m to 20 km."),
-        ("coastline_elevation_level", "How detailed should the coastline band be?", "tile", False,
-         "For Auto + coastline band. Auto grades 10 m near airports to 30 m far."),
+        ("coastline_detail_near_m",
+         "How detailed should the coastline be near airports?", "tile", False,
+         "For Auto + coastline band, within 20 km of an airport."),
+        ("coastline_detail_mid_m",
+         "How detailed should the coastline be at mid range?", "tile", False,
+         "For Auto + coastline band, 20 to 50 km from an airport."),
+        ("coastline_detail_far_m",
+         "How detailed should the coastline be far from airports?", "tile", False,
+         "For Auto + coastline band, beyond 50 km from an airport."),
         ("elevation_coastline_band_km", "Coastline band width (km)", "tile", True, ""),
+        ("coastline_elevation_level",
+         "Coastline band detail, every tier (older setting)", "tile", True, ""),
         ("airport_elevation_inset_margin_m", "Lidar extent beyond airport (m)", "tile", True, ""),
         ("airport_elevation_inset_feather_m", "Lidar edge blend width (m)", "tile", True, ""),
         ("airport_elevation_providers", "Inset providers", "tile", True, ""),
@@ -381,6 +401,11 @@ def _build_registry() -> tuple:
                     in spec.get("value_labels", {}).items()
                 ),
                 summary=summary,
+                value_warnings=tuple(
+                    (str(value), text)
+                    for value, text
+                    in spec.get("value_warnings", {}).items()
+                ),
             ))
     return ordered, categories
 
@@ -854,7 +879,9 @@ CURATED_TILE_SETTINGS = (
     "texture_mode",
     "elevation_level",
     "airport_elevation_level",
-    "coastline_elevation_level",
+    "coastline_detail_near_m",
+    "coastline_detail_mid_m",
+    "coastline_detail_far_m",
     "elevation_coastline_band_km",
     "road_level",
     "masks_width",

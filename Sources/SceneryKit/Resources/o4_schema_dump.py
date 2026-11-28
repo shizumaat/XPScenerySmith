@@ -3,7 +3,8 @@
 
 Run with cwd == the engine root:  python3 o4_schema_dump.py
 
-Only O4_Cfg_Vars is imported. That module pulls in O4_OSM_Utils (which needs
+Only O4_Cfg_Vars is imported (and the stdlib-only O4_Coastline_Band_Detail
+it builds rows from). That module pulls in O4_OSM_Utils (which needs
 the engine's third-party packages) solely for the overpass server list, so
 when that import fails — bare python3, engine venv not set up yet — a stub
 module carrying the server list parsed straight from overpass_servers.txt is
@@ -67,6 +68,10 @@ def encode(name, spec):
         out["valueLabels"] = {
             (k if isinstance(k, str) else repr(k)): str(v)
             for k, v in spec["value_labels"].items()
+        }
+    if "value_warnings" in spec:
+        out["valueWarnings"] = {
+            str(k): str(v) for k, v in spec["value_warnings"].items()
         }
     if "module" in spec:
         out["module"] = spec["module"]

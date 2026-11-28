@@ -36,9 +36,13 @@ AIRPORT_BOX = (COAST.TILE_LON + 0.14, COAST.TILE_LAT + 0.14,
                COAST.TILE_LON + 0.16, COAST.TILE_LAT + 0.16)
 
 
-def _run_band(monkeypatch, tmp_path, provider, level=None, airports=True):
-    """One synthetic band build; returns (fetch records, stamp, cell files)."""
-    root = tmp_path / ("level-%s-%s" % (level, airports))
+def _run_band(monkeypatch, tmp_path, provider, level=None, airports=True,
+              **settings):
+    """One synthetic band build; returns (fetch records, stamp, cell files).
+    ``settings`` sets more tile attributes (the per-tier detail, #2318)."""
+    root = tmp_path / ("level-%s-%s-%s" % (
+        level, airports, "-".join("%s=%s" % kv for kv in sorted(
+            settings.items()))))
     monkeypatch.setattr(FNAMES, "Elevation_dir", str(root))
     provider(monkeypatch)
     COAST._install_coastline(monkeypatch, COAST.FULL_HEIGHT_COASTLINE)
@@ -50,6 +54,8 @@ def _run_band(monkeypatch, tmp_path, provider, level=None, airports=True):
     tile = COAST._coastline_tile()
     if level is not None:
         tile.coastline_elevation_level = level
+    for name, value in settings.items():
+        setattr(tile, name, value)
     ELEVATION_LEVEL.ensure_coastline_band(
         tile, {"KTEST": object()} if airports else None)
     stamp_path = FNAMES.coastline_band_index(COAST.TILE_LAT, COAST.TILE_LON)
@@ -71,7 +77,9 @@ def test_the_setting_mirrors_airport_elevation_level():
     assert "coastline_elevation_level" in O4_Cfg_Vars.list_vector_vars
     setting = SM.get_setting("coastline_elevation_level")
     assert setting.scope == "tile" and setting.category == "elevation"
-    assert "coastline_elevation_level" in SM.CURATED_TILE_SETTINGS
+    # Superseded by the per-tier rows (#2318): still read, now Expert.
+    assert setting.advanced
+    assert "coastline_detail_near_m" in SM.CURATED_TILE_SETTINGS
 
 
 def test_the_setting_round_trips_through_the_tile_cfg(tmp_path, monkeypatch):
@@ -97,11 +105,15 @@ def test_level_parsing(value, expected):
     assert ELEVATION_LEVEL._coastline_band_level_m(tile) == expected
 
 
-def test_auto_ladder_is_the_graded_table_and_a_level_is_one_rung():
-    assert ELEVATION_LEVEL._coastline_band_ladder(None) == \
+def test_auto_ladder_is_the_graded_table_and_a_level_pins_every_tier():
+    auto = {"near": None, "mid": None, "far": None}
+    assert ELEVATION_LEVEL._coastline_band_ladder(auto) == \
         ELEVATION_LEVEL.coastline_rung_ladder()
-    (rung,) = ELEVATION_LEVEL._coastline_band_ladder(5.0)
-    assert rung.resolution_m == 5.0 and rung.reach_m == float("inf")
+    pinned = ELEVATION_LEVEL._coastline_band_ladder(
+        {"near": 5.0, "mid": 5.0, "far": 5.0})
+    assert {rung.resolution_m for rung in pinned} == {5.0}
+    assert [rung.reach_m for rung in pinned] == [
+        rung.reach_m for rung in ELEVATION_LEVEL.coastline_rung_ladder()]
 
 
 # --- the band ----------------------------------------------------------
@@ -161,7 +173,8 @@ def test_a_level_ignores_airport_distance(monkeypatch, tmp_path):
 def test_a_level_finer_than_a_coarse_only_provider_takes_its_native():
     definition = {"code": "FIVE", "native_resolution_m": 5.0,
                   "ladder_label": "5 m"}
-    (rung,) = ELEVATION_LEVEL._coastline_band_ladder(1.0)
+    (rung, _mid, _far) = ELEVATION_LEVEL._coastline_band_ladder(
+        {"near": 1.0, "mid": 1.0, "far": 1.0})
     source, resolution_m = ELEVATION_LEVEL._coastline_cell_source(
         definition, rung, 1.0)
     assert source.label == "5 m" and resolution_m == 5.0

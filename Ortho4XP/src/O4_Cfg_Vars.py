@@ -2,6 +2,7 @@
 
 import os
 
+import O4_Coastline_Band_Detail as BAND_DETAIL
 import O4_OSM_Utils as OSM
 
 # THE ROAD GRADE CAP IS ONE CONSTANT, NOT TWO (linear-transport census
@@ -656,9 +657,16 @@ cfg_tile_vars = {
             'tile\'s working elevation grid like the tile-wide level of the same '
             'detail (working raster about 2 GB at 5 m and 4 GB at 1 m, with peak '
             'memory several times that). Only used when elevation_level is '
-            '"coastline".'
+            '"coastline". Superseded by the per-tier settings '
+            'coastline_detail_near_m / _mid_m / _far_m: a numeric value here '
+            'pins every tier left at auto.'
         ),
+        "value_warnings": BAND_DETAIL.value_warnings(
+            "mid", ("auto", "0.5", "1", "5", "10", "30")),
     },
+    "coastline_detail_near_m": BAND_DETAIL.cfg_var_spec("near"),
+    "coastline_detail_mid_m": BAND_DETAIL.cfg_var_spec("mid"),
+    "coastline_detail_far_m": BAND_DETAIL.cfg_var_spec("far"),
     "airport_elevation_inset_margin_m": {
         "type": float,
         "default": 2000.0,
@@ -1257,6 +1265,9 @@ list_vector_vars = [
     "approach_rings",
     "elevation_coastline_band_km",
     "coastline_elevation_level",
+    "coastline_detail_near_m",
+    "coastline_detail_mid_m",
+    "coastline_detail_far_m",
     "apt_smoothing_pix",
     "apt_smoothing_auto",
     "airport_elevation_insets",

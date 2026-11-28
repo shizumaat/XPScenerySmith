@@ -116,6 +116,9 @@
    "approach_rings",
    "elevation_coastline_band_km",
    "coastline_elevation_level",
+   "coastline_detail_near_m",
+   "coastline_detail_mid_m",
+   "coastline_detail_far_m",
    "apt_smoothing_pix",
    "apt_smoothing_auto",
    "airport_elevation_insets",
@@ -393,9 +396,96 @@
    "name": "coastal_foam_edge",
    "type": "bool"
   },
+  "coastline_detail_far_m": {
+   "default": "auto",
+   "hint": "Coastline band detail beyond 50 km from an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 30 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "coastline_detail_far_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "2": "2 m",
+    "20": "20 m",
+    "5": "5 m",
+    "auto": "30 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "10",
+    "20"
+   ]
+  },
+  "coastline_detail_mid_m": {
+   "default": "auto",
+   "hint": "Coastline band detail 20 to 50 km from an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 20 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "coastline_detail_mid_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "2": "2 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "20 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "10",
+    "30"
+   ]
+  },
+  "coastline_detail_near_m": {
+   "default": "auto",
+   "hint": "Coastline band detail within 20 km of an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 10 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "coastline_detail_near_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "2": "2 m",
+    "20": "20 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "10 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "20",
+    "30"
+   ]
+  },
   "coastline_elevation_level": {
    "default": "auto",
-   "hint": "Coastline band elevation detail level — the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched; the band's counterpart of airport_elevation_level, with the same levels. \"auto\" (default) grades the band by approach visibility: about 10 m within 20 km of an airport, 20 m out to 50 km, and 30 m beyond. A numeric level fetches every band cell at that resolution from the same provider list the airport insets use (regional and national lidar by priority, then the global fallbacks; a provider that does not cover a cell hands it to the next), each cell from a source that can serve a 10 km area; a level FINER than what the provider publishes is raised to its native resolution (1 m where a national 1 m product such as the USGS 3DEP covers the shore, 5 m where only a 5 m model does), so a fine level only takes effect where a source genuinely offers it. A per-tile setting: 1 m is meant for very rugged coasts and small islands, set on those tiles only — it is a large download. Fine levels are large: a 5 km band along 100 km of coast is about 1,000 km2 — roughly 4 GB of elevation (uncompressed) at 1 m and 16 GB at 0.5 m, against about 40 MB at 10 m — and 5 m or finer densifies the whole tile's working elevation grid like the tile-wide level of the same detail (working raster about 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that). Only used when elevation_level is \"coastline\".",
+   "hint": "Coastline band elevation detail level — the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched; the band's counterpart of airport_elevation_level, with the same levels. \"auto\" (default) grades the band by approach visibility: about 10 m within 20 km of an airport, 20 m out to 50 km, and 30 m beyond. A numeric level fetches every band cell at that resolution from the same provider list the airport insets use (regional and national lidar by priority, then the global fallbacks; a provider that does not cover a cell hands it to the next), each cell from a source that can serve a 10 km area; a level FINER than what the provider publishes is raised to its native resolution (1 m where a national 1 m product such as the USGS 3DEP covers the shore, 5 m where only a 5 m model does), so a fine level only takes effect where a source genuinely offers it. A per-tile setting: 1 m is meant for very rugged coasts and small islands, set on those tiles only — it is a large download. Fine levels are large: a 5 km band along 100 km of coast is about 1,000 km2 — roughly 4 GB of elevation (uncompressed) at 1 m and 16 GB at 0.5 m, against about 40 MB at 10 m — and 5 m or finer densifies the whole tile's working elevation grid like the tile-wide level of the same detail (working raster about 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that). Only used when elevation_level is \"coastline\". Superseded by the per-tier settings coastline_detail_near_m / _mid_m / _far_m: a numeric value here pins every tier left at auto.",
    "name": "coastline_elevation_level",
    "type": "str",
    "valueLabels": {
@@ -405,6 +495,10 @@
     "30": "30 m",
     "5": "5 m",
     "auto": "Auto — 10 m near airports, 20 m mid, 30 m far"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
    },
    "values": [
     "auto",
@@ -824,9 +918,96 @@
    "name": "global_coastal_foam_edge",
    "type": "bool"
   },
+  "global_coastline_detail_far_m": {
+   "default": "auto",
+   "hint": "Coastline band detail beyond 50 km from an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 30 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "global_coastline_detail_far_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "2": "2 m",
+    "20": "20 m",
+    "5": "5 m",
+    "auto": "30 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "10",
+    "20"
+   ]
+  },
+  "global_coastline_detail_mid_m": {
+   "default": "auto",
+   "hint": "Coastline band detail 20 to 50 km from an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 20 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "global_coastline_detail_mid_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "2": "2 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "20 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "10",
+    "30"
+   ]
+  },
+  "global_coastline_detail_near_m": {
+   "default": "auto",
+   "hint": "Coastline band detail within 20 km of an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 10 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "global_coastline_detail_near_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "2": "2 m",
+    "20": "20 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "10 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "20",
+    "30"
+   ]
+  },
   "global_coastline_elevation_level": {
    "default": "auto",
-   "hint": "Coastline band elevation detail level — the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched; the band's counterpart of airport_elevation_level, with the same levels. \"auto\" (default) grades the band by approach visibility: about 10 m within 20 km of an airport, 20 m out to 50 km, and 30 m beyond. A numeric level fetches every band cell at that resolution from the same provider list the airport insets use (regional and national lidar by priority, then the global fallbacks; a provider that does not cover a cell hands it to the next), each cell from a source that can serve a 10 km area; a level FINER than what the provider publishes is raised to its native resolution (1 m where a national 1 m product such as the USGS 3DEP covers the shore, 5 m where only a 5 m model does), so a fine level only takes effect where a source genuinely offers it. A per-tile setting: 1 m is meant for very rugged coasts and small islands, set on those tiles only — it is a large download. Fine levels are large: a 5 km band along 100 km of coast is about 1,000 km2 — roughly 4 GB of elevation (uncompressed) at 1 m and 16 GB at 0.5 m, against about 40 MB at 10 m — and 5 m or finer densifies the whole tile's working elevation grid like the tile-wide level of the same detail (working raster about 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that). Only used when elevation_level is \"coastline\".",
+   "hint": "Coastline band elevation detail level — the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched; the band's counterpart of airport_elevation_level, with the same levels. \"auto\" (default) grades the band by approach visibility: about 10 m within 20 km of an airport, 20 m out to 50 km, and 30 m beyond. A numeric level fetches every band cell at that resolution from the same provider list the airport insets use (regional and national lidar by priority, then the global fallbacks; a provider that does not cover a cell hands it to the next), each cell from a source that can serve a 10 km area; a level FINER than what the provider publishes is raised to its native resolution (1 m where a national 1 m product such as the USGS 3DEP covers the shore, 5 m where only a 5 m model does), so a fine level only takes effect where a source genuinely offers it. A per-tile setting: 1 m is meant for very rugged coasts and small islands, set on those tiles only — it is a large download. Fine levels are large: a 5 km band along 100 km of coast is about 1,000 km2 — roughly 4 GB of elevation (uncompressed) at 1 m and 16 GB at 0.5 m, against about 40 MB at 10 m — and 5 m or finer densifies the whole tile's working elevation grid like the tile-wide level of the same detail (working raster about 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that). Only used when elevation_level is \"coastline\". Superseded by the per-tier settings coastline_detail_near_m / _mid_m / _far_m: a numeric value here pins every tier left at auto.",
    "name": "global_coastline_elevation_level",
    "type": "str",
    "valueLabels": {
@@ -836,6 +1017,10 @@
     "30": "30 m",
     "5": "5 m",
     "auto": "Auto — 10 m near airports, 20 m mid, 30 m far"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
    },
    "values": [
     "auto",

@@ -214,6 +214,9 @@ public struct OrthoConfigSchema: Sendable, Codable, Equatable {
         public let values: [String]?
         /// Human titles for `values` entries (dev engines ship these).
         public let valueLabels: [String: String]?
+        /// Words a row shows beside its control while that value is
+        /// chosen (`O4_Cfg_Vars` `value_warnings`; Qt: `Setting.warning_for`).
+        public let valueWarnings: [String: String]?
         public let module: String?
         public let shortName: String?
 
@@ -224,6 +227,10 @@ public struct OrthoConfigSchema: Sendable, Codable, Equatable {
             valueLabels?[value] ?? value
         }
 
+        public func warning(forValue value: String) -> String? {
+            valueWarnings?[value]
+        }
+
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             name = try c.decode(String.self, forKey: .name)
@@ -231,6 +238,7 @@ public struct OrthoConfigSchema: Sendable, Codable, Equatable {
             hint = try c.decodeIfPresent(String.self, forKey: .hint) ?? ""
             values = try c.decodeIfPresent([String].self, forKey: .values)
             valueLabels = try c.decodeIfPresent([String: String].self, forKey: .valueLabels)
+            valueWarnings = try c.decodeIfPresent([String: String].self, forKey: .valueWarnings)
             module = try c.decodeIfPresent(String.self, forKey: .module)
             shortName = try c.decodeIfPresent(String.self, forKey: .shortName)
             let raw = try c.decodeIfPresent(O4Value.self, forKey: .default) ?? .string("")

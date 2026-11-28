@@ -749,7 +749,8 @@ def imagery_identity(paths) -> str:
 DEM_TILE_SETTINGS = (
     "custom_dem", "fill_nodata", "elevation_level",
     "elevation_coastline_band_km", "coastline_elevation_level",
-    "apt_smoothing_pix",
+    "coastline_detail_near_m", "coastline_detail_mid_m",
+    "coastline_detail_far_m", "apt_smoothing_pix",
     "apt_smoothing_auto", "airport_elevation_insets",
     "airport_elevation_providers", "airport_elevation_level",
     "airport_elevation_inset_margin_m",
@@ -757,7 +758,10 @@ DEM_TILE_SETTINGS = (
     "working_grid_arc_seconds",
 )
 #: DEM knobs added after stamps existed: recorded only off this default.
-_STAMPED_WHEN_SET = {"coastline_elevation_level": "auto"}
+_STAMPED_WHEN_SET = {"coastline_elevation_level": "auto",
+                     "coastline_detail_near_m": "auto",
+                     "coastline_detail_mid_m": "auto",
+                     "coastline_detail_far_m": "auto"}
 #: Solve knobs handed to the v2 build (``Inputs.road_grade_limit`` /
 #: ``Inputs.lane_width_m``, RULINGS 04t-4) — folded into ``o4_solve_cfg``.
 SOLVE_TILE_SETTINGS = ("road_grade_limit", "lane_width")
