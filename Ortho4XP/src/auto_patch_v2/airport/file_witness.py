@@ -10,8 +10,15 @@ window is open, every file opened for READING is recorded by an audit hook
 (``sys.addaudithook``: Python's own ``open`` event — ``open()``,
 ``os.open``, ``io.open_code``), and the record keeps each file's size and
 modification time.  A later read :func:`holds` only when every one still
-has both; a file gone, resized or touched REFUSES the record (no content
-hash: a touched file is a miss, never a wrong hit).
+has both; a file gone, resized or touched REFUSES the record — unless the
+record also keeps the file's CONTENT digest (``record(content=True)``, the
+stage cache's records) and the file still reads the same: a file a build
+rewrote with the same bytes (a tile cfg, ``world_home.json``) is no
+reason to re-run a stage (#2312).  The digest of a pack ``apt.dat`` the
+app modifies, and of its edits record, is that of its READ FRAME
+(``apt_flatten.witness_digest``): every reader opens the shipped backup,
+so the app's own region cut on the first tile's build leaves the second
+tile's read unchanged.
 
 A recorder made with ``writes=True`` also keeps the files written in the
 window (opened for writing, or renamed onto): the object stage's outputs,
@@ -19,6 +26,10 @@ which its reuse re-hashes before it serves a record (#879).
 
 NOT RECORDED: code (``.py``, ``.pyc``, extension modules — a stage's code
 is its ``stage_code`` digest), the stage cache's own files (``o4_stage*``),
+the per-file readings store (``o4_v2_file_*``, ``airport/file_readings``:
+a memo keyed by each source file's content, law and code — the source
+file it stands for is witnessed itself, and the store a build flushes
+after a stage recorded it is no input change, #2312),
 the machine memory ledger (``O4_Machine_Memory``: machine state another
 build rewrites at any moment, read by this process's admission thread and
 no stage's input, #2205) and files opened for writing.  What a file
@@ -46,8 +57,9 @@ import weakref
 __all__ = ["FileRecorder", "confine_to_thread", "holds", "note"]
 
 _CODE = (".py", ".pyc", ".pyd", ".so", ".dylib", ".dll")
-#: the stage cache's own records and index (``airport/stage_cache``)
-_OWN = "o4_stage"
+#: the stage cache's own records and index (``airport/stage_cache``) and
+#: the per-file readings store (``airport/file_readings``, module doc)
+_OWN = ("o4_stage", "o4_v2_file_")
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
 
 _LOCK = threading.Lock()
@@ -118,6 +130,26 @@ def _stamp(path: str) -> tuple[int, int] | None:
     return int(st.st_size), int(st.st_mtime_ns)
 
 
+#: (path, stamp) -> content digest: a file is hashed once per stamp
+_DIGESTS: dict[tuple, "str | None"] = {}
+
+
+def _digest(path: str) -> str | None:
+    """The content digest a record keeps (module doc): the read frame's
+    for a pack apt.dat, else the file's sha256 (``None``: unreadable)."""
+    from . import apt_flatten as _af
+    framed = _af.witness_digest(path)
+    if framed is not None:
+        return framed
+    key = (path, _stamp(path))
+    if key[1] is None:
+        return None
+    if key not in _DIGESTS:
+        from .file_hash import sha256_file_or_none
+        _DIGESTS[key] = sha256_file_or_none(path)
+    return _DIGESTS[key]
+
+
 class FileRecorder:
     """Records the files opened for reading while it is
     :meth:`recording` (module doc)."""
@@ -141,15 +173,18 @@ class FileRecorder:
             else:
                 _ACTIVE.discard(self)
 
-    def record(self) -> dict[str, tuple[int, int] | None]:
+    def record(self, *, content: bool = False) -> dict[str, tuple | None]:
         """``{absolute path: (size, mtime_ns)}`` of every regular file
-        opened so far (``None`` for one already gone)."""
-        out: dict[str, tuple[int, int] | None] = {}
+        opened so far (``None`` for one already gone); with ``content``
+        ``(size, mtime_ns, digest)`` (``None`` sizes for one gone: a
+        framed file's digest stands for it absent too)."""
+        out: dict[str, tuple | None] = {}
         for p in sorted(self._paths):
             ap = os.path.abspath(p)
             if os.path.isdir(ap):
                 continue
-            out[ap] = _stamp(ap)
+            st = _stamp(ap)
+            out[ap] = (*(st or (None, None)), _digest(ap)) if content else st
         return out
 
     def written(self) -> list[str]:
@@ -184,10 +219,17 @@ def note(reads: _t.Iterable[str], written: _t.Iterable[str] = ()) -> None:
 
 
 def holds(record: _t.Mapping[str, _t.Any] | None) -> str | None:
-    """``None`` when every recorded file still has its size and mtime;
-    else the first that does not."""
+    """``None`` when every recorded file still has its size and mtime, or
+    (a record with digests) still reads the same; else the first that
+    does not."""
     for path, stamp in (record or {}).items():
         now = _stamp(path)
-        if now != (tuple(stamp) if stamp is not None else None):
-            return f"file:{path}"
+        st = tuple(stamp) if stamp is not None else None
+        if st is not None and len(st) == 3:
+            if (now or (None, None)) == st[:2] or (
+                    st[2] is not None and _digest(path) == st[2]):
+                continue
+        elif now == st:
+            continue
+        return f"file:{path}"
     return None

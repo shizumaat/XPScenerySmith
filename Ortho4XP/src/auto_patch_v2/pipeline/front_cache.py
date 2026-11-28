@@ -438,7 +438,7 @@ class FrontCache:
         self.digests[stage] = digest
         t = time.perf_counter()
         witness = {"law": self.law_rec.record(), "dem": self.dem_rec.record(),
-                   "files": self.file_rec.record()}
+                   "files": self.file_rec.record(content=True)}
         rep["witness_s"] = round(time.perf_counter() - t, 4)
         opaque = self.dem_rec.opaque()
         if opaque:

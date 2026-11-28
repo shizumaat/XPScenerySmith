@@ -50,13 +50,15 @@ from ..model.placement import BACKUP_SUFFIX
 from . import backup_state as _bs
 
 __all__ = ["classify", "read_path", "read_mtime", "apt_dat_of", "pack_flatten",
-           "write_regions", "EDITS_SUFFIX"]
+           "write_regions", "witness_digest", "EDITS_SUFFIX"]
 
 #: the transform record beside a region-cut apt.dat
 EDITS_SUFFIX = ".o4_edits.json"
 
 #: (path, live stat, backup stat) -> Verdict
 _MEMO: dict[tuple, _bs.Verdict] = {}
+#: (path, live, backup and edits stats) -> :func:`witness_digest`
+_FRAMES: dict[tuple, "str | None"] = {}
 
 
 def is_flatten_row(line: str | bytes) -> bool:
@@ -219,6 +221,26 @@ def read_path(apt_path: str) -> str:
     if not apt_path or not os.path.isfile(apt_path + BACKUP_SUFFIX):
         return apt_path
     return classify(apt_path).read_path
+
+
+def witness_digest(path: str) -> str | None:
+    """The content a stage-cache witness keeps for ``path``
+    (``file_witness``, #2312) when it is a pack ``apt.dat`` or its edits
+    record: the sha256 of the READ FRAME (:func:`read_path`) — what every
+    reader consumes — so the app's own strip or region cut, and its
+    record, leave a stage that read the shipped file a hit; a user's
+    newer file (``REPLACED``: read live) changes it.  ``None`` for any
+    other path (the file's own bytes are its content)."""
+    live = path[:-len(EDITS_SUFFIX)] if path.endswith(EDITS_SUFFIX) else path
+    if os.path.basename(live).lower() != "apt.dat" or not os.path.isfile(live):
+        return None
+    key = (os.path.abspath(live), _bs._stat(live), _bs._stat(live + BACKUP_SUFFIX),
+           _bs._stat(live + EDITS_SUFFIX))
+    if key not in _FRAMES:
+        from .file_hash import sha256_file_or_none
+        got = sha256_file_or_none(read_path(live))
+        _FRAMES[key] = None if got is None else f"apt-frame:{got}"
+    return _FRAMES[key]
 
 
 def read_mtime(apt_path: str) -> float:

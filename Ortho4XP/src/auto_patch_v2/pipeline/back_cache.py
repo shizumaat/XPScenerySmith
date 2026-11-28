@@ -161,7 +161,7 @@ def _run(fc: _t.Any, stage: str, key: str, path: str, recipe: dict,
         out = fn()
     finally:
         fc.window(False)
-    witness = {"dem": fc.dem_rec.record(), "files": fc.file_rec.record()}
+    witness = {"dem": fc.dem_rec.record(), "files": fc.file_rec.record(content=True)}
     opaque = fc.dem_rec.opaque()
     dem_d = _store.digest_of(witness["dem"])
     t = time.perf_counter()

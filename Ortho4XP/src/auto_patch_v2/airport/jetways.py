@@ -43,11 +43,13 @@ class DeclaredJetway:
 
 def _apt_rows(path: str, icao: str) -> list[tuple[float, float, float, float]]:
     """``(lat, lon, tunnel heading deg, tunnel length m)`` per 1500 row of
-    ``icao``'s block in the apt.dat at ``path``."""
+    ``icao``'s block in the apt.dat at ``path``, read in its read frame
+    (``apt_flatten.read_path``: the shipped file, as every block read)."""
+    from .apt_flatten import read_path
     out: list[tuple[float, float, float, float]] = []
     inblk = False
     try:
-        with open(path, "r", encoding="latin-1", errors="replace") as fh:
+        with open(read_path(path), "r", encoding="latin-1", errors="replace") as fh:
             for ln in fh:
                 t = ln.split()
                 if not t:
