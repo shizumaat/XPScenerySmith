@@ -29,10 +29,9 @@ def shore_strip(coastline, lat, lon, reach_m, margin_m, sea_wkt=None):
     ``reach_m``, less the sea (``sea_wkt``, EPSG:4326) beyond ``margin_m``
     of the shoreline; with no sea known, the whole buffer.
     """
+    import O4_Geo_Utils as GEO
     from shapely import wkt as shapely_wkt
     from shapely.affinity import scale, translate
-
-    import O4_Geo_Utils as GEO
 
     if coastline is None or coastline.is_empty:
         return None
