@@ -138,7 +138,22 @@ def test_polygons_are_the_true_cells_simplified():
     polygons = LS._polygons(grid, (0.0, step, 0.0, 0.0, 0.0, -step),
                             LS.GEO.lat_to_m ** 2, P)
     areas = sorted(p.area * LS.GEO.lat_to_m ** 2 for p in polygons.geoms)
-    assert len(areas) == 1 and abs(areas[0] - 1600.0) < 40.0
+    # corners rounded off by the stair smoothing: a few % of a small strip
+    assert len(areas) == 1 and abs(areas[0] - 1600.0) < 100.0
+
+
+def test_a_diagonal_shore_is_a_line_not_stairs():
+    """Owner 2026-11-29 (LESO, 5 m band): the cells' staircase is
+    smoothed into a straight edge."""
+    pytest.importorskip("osgeo")
+    n = 60
+    grid = numpy.tri(n, n, dtype=bool)          # a 45-degree staircase
+    step = P / LS.GEO.lat_to_m
+    polygons = LS._polygons(grid, (0.0, step, 0.0, 0.0, 0.0, -step),
+                            LS.GEO.lat_to_m ** 2, P)
+    (polygon,) = polygons.geoms
+    # the raw staircase has ~2n vertices; smoothed, a handful remain
+    assert len(polygon.exterior.coords) < 20
 
 
 def _product_tile(tmp_path, monkeypatch, to_sea, key="k"):
