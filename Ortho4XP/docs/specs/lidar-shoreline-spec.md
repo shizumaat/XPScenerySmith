@@ -74,9 +74,7 @@ Each cell raster is read decimated (nearest) to a posting P = 2 m.
    reach, so the patch, its seawall and its §39 witness see one
    coastline whatever the lidar says there.
 5. **Polygonise, simplify.** `to_sea` / `to_land` are polygonised (GDAL),
-   simplified to 1.0 m and parts below 4 P² dropped; the derived line
-   is then simplified once more at 1.0 m so its nodes keep the §39
-   spacing.
+   simplified to 2.0 m (the posting) and parts below 4 P² dropped.
 6. **Seam.** Ground outside the answered <= 2 m cells and beyond the
    reach keeps OSM; the union jogs along the reach edge by the local
    offset (p50 4 m).
@@ -98,3 +96,28 @@ cliff it coincides.  Recorded, not corrected.
   read up to S x S of land as sea at its lateral end (no survey-extent
   layer exists to tell the two nodata apart).
 - Approach rings' shore (lcoastmesh section 6) unchanged.
+
+## 5. Measured (offline, real data: +22-160's 14 cached 1 m USGS3DEP band cells, the cached OSM coastline; no tile build)
+
+Instrument (scratch, not promoted): `ensure_lidar_shoreline` on a tile
+stub (no `dico_airports`, so no airport box was kept), then both lines
+sampled every 2 m within 1.5 km of the Kilauea Point lighthouse
+(22.23173, -159.40188), at points within 30 m of valid lidar, against the
+distance to the 1 m lidar's land edge (+ = on lidar land).
+
+| Quantity | OSM | Derived, simplify 1 m | Derived, simplify 2 m (shipped) |
+|---|---|---|---|
+| offset to the lidar edge, abs p50 / p95 / max | 5.8 / 15.7 / 29.7 m | 1.0 / 12.0 / 28.3 m | 1.4 / 13.5 / 29.7 m |
+| signed p5 / p50 / p95 | -14.8 / -1.4 / +11.4 m | -10.8 / -1.0 / +9.2 m | -13.1 / 0.0 / +10.0 m |
+| share beyond 10 m | 25.0 % | 10.2 % | 14.8 % |
+| coastline nodes (whole tile) | 3,386 | 51,324 | 13,864 |
+| to_sea / to_land (whole tile) | — | 322,021 / 543,203 m² | 321,963 / 542,219 m² |
+| derive time, peak memory | — | 14.4 s, 2.7 GB | 14.4 s |
+
+The residual p95 is the seam (the line runs along the reach edge where
+lidar and OSM meet) and the five band cells east of lon -159.4 that the
+11-29 USGS outage left without data (OSM stands there).
+
+NOT measured (no tile build in this lane, usage): mesh rms near the
+shore, triangle count, DSF size, the §39 pre-flight on the new nodes,
+the sea-leak guard on the new sea.
