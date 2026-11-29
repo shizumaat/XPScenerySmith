@@ -946,6 +946,7 @@ final class BuildModel: ObservableObject {
     private func sessionExited(_ status: Int32) {
         guard client != nil else { return }
         client = nil
+        imageryFollow.sessionEnded()
         if expectedEngineStop {
             expectedEngineStop = false
             console.append("=== Build stopped. ===")
