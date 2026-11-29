@@ -31,6 +31,7 @@ from elevation_access.discovery import (
 )
 from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal, osr
+from elevation_access.needed_area import box_needed
 from elevation_access.registry import register_access_strategy
 from elevation_access.stac_assets import (
     _select_stac_dtm_assets,
@@ -282,9 +283,10 @@ class StaticStacCatalogStrategy:
             for entry in self._ensure_items(
                 definition, index, session, collection_url
             ):
+                # #2335: an item outside the needed area is not fetched
                 if _bounding_boxes_intersect(
                     entry["bbox"], bounding_box_wgs84
-                ):
+                ) and box_needed(entry["bbox"]):
                     sources.append(entry)
         self._save_index(definition, index)
         return sources or None

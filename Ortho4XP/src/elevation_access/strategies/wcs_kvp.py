@@ -24,6 +24,7 @@ from elevation_access.definitions import (
 )
 from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal
+from elevation_access.needed_area import box_needed
 from elevation_access.registry import register_access_strategy
 from elevation_access.vertical_units import _raster_vertical_unit
 from elevation_access.warp import (
@@ -142,7 +143,9 @@ class WcsKvpStrategy:
         declares the server's ``max_request_pixels`` -- as a grid of
         requests each within that size at the requested pixel (#1217:
         a WMS GetMap above MaxWidth is refused, and capping one request
-        would silently coarsen a large airport's inset).  No request
+        would silently coarsen a large airport's inset), keeping only the
+        windows that meet the caller's needed area
+        (:mod:`elevation_access.needed_area`).  No request
         (``[]``) when a ``{layer}`` template has no layer for the box."""
         layer = _wms_layer(definition, bounding_box_wgs84)
         if layer is None:
@@ -156,6 +159,8 @@ class WcsKvpStrategy:
         digits = 7 if source_epsg == 4326 else 2
         declared = _parse_float(definition.get("max_request_pixels"), 0.0)
         if not declared:
+            if not box_needed((x_min, y_min, x_max, y_max), source_epsg):
+                return []
             # Legacy single request: ArcGIS exportImage caps at 8000 px.
             return [self._fill(definition, (x_min, y_min, x_max, y_max),
                                min(width, 8000), min(height, 8000), digits,
@@ -172,11 +177,14 @@ class WcsKvpStrategy:
                 step_y = pixel_m / metres_y
                 left = x_min + column * limit * step_x
                 bottom = y_min + row * limit * step_y
+                window = (left, bottom, left + pixels_x * step_x,
+                          bottom + pixels_y * step_y)
+                # #2335: a window outside the caller's needed area (a
+                # band cell's open sea) is not asked; it warps as nodata.
+                if not box_needed(window, source_epsg):
+                    continue
                 urls.append(self._fill(
-                    definition,
-                    (left, bottom, left + pixels_x * step_x,
-                     bottom + pixels_y * step_y),
-                    pixels_x, pixels_y, digits, layer))
+                    definition, window, pixels_x, pixels_y, digits, layer))
         return urls
 
     @staticmethod

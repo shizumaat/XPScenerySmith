@@ -31,6 +31,7 @@ except Exception:
     has_gdal = False
 
 import O4_Coastline_Band_Detail as BAND_DETAIL
+import O4_Coastline_Band_Strip as STRIP
 import O4_Elevation_Ladder as LADDER
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
@@ -851,6 +852,8 @@ def ensure_coastline_band(tile, dico_airports):
     # coastline_elevation_level under them) replaces that tier's class.
     band_levels = _coastline_band_levels(tile)
     band_ladder = _coastline_band_ladder(band_levels)
+    # #2335: each cell is fetched only over the band's shore strip.
+    shore_strip = _coastline_band_strip(tile)
 
     def _nearest_airport_distance_m(cell_centre_lon, cell_centre_lat):
         """Metre distance to the nearest airport box (0 inside), inf if none.
@@ -881,6 +884,8 @@ def ensure_coastline_band(tile, dico_airports):
     #: Cells whose class the provider has no surround-capable rung for
     #: (RULINGS 2026-10-02f): the base elevation source stands there.
     cells_without_a_rung = 0
+    #: Cells the shore strip misses entirely (#2335): nothing is fetched.
+    cells_off_the_strip = 0
     cell_count = 10  # a 1 degree tile is a 10 x 10 grid of 0.1 degree cells
     for cell_column in range(cell_count):
         for cell_row in range(cell_count):
@@ -917,6 +922,11 @@ def ensure_coastline_band(tile, dico_airports):
             if not sources:
                 cells_without_a_rung += 1
                 continue
+            needed_area = STRIP.cell_strip(shore_strip, approach_ring_cell_box(
+                lat, lon, cell_column, cell_row))
+            if needed_area is not None and needed_area.is_empty:
+                cells_off_the_strip += 1
+                continue
             cells.append(
                 dict(
                     sources[0],
@@ -924,6 +934,7 @@ def ensure_coastline_band(tile, dico_airports):
                     row=cell_row,
                     tier=tier,
                     sources=sources,
+                    needed_area=needed_area,
                 )
             )
 
@@ -937,6 +948,10 @@ def ensure_coastline_band(tile, dico_airports):
             " 2026-10-02f, 2026-11-27e); the base elevation source stands"
             " there.",
         )
+    if cells_off_the_strip:
+        UI.vprint(
+            2, "   INFO:", cells_off_the_strip, "coastline band cell(s) hold"
+            " none of the shore strip; nothing is fetched there (#2335).")
     if not cells:
         UI.vprint(
             1,
@@ -1160,6 +1175,7 @@ def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
         approach_ring_cell_box(lat, lon, cell["column"], cell["row"]),
         source["resolution_m"],
         path,
+        needed_area=cell.get("needed_area"),
     )
     if outcome == _CELL_RAISED:
         UI.vprint(2, "   " + label + " fetch error at", stem, ":",
@@ -1181,7 +1197,7 @@ _CELL_CONSTANT = "constant"
 _CELL_RAISED = "raised"
 
 
-def _fetch_cell(definition, box, resolution_m, path):
+def _fetch_cell(definition, box, resolution_m, path, needed_area=None):
     """Ask one provider for one 0.1 degree cell -- THE one fetch every
     graded-cell walk shares (coastline band, approach rings, the cellular
     tile overlay).  Returns ``(outcome, detail)``:
@@ -1195,11 +1211,17 @@ def _fetch_cell(definition, box, resolution_m, path):
       be a transient outage).
 
     Every one but ``_CELL_OK`` hands the cell to the next ladder provider.
+    ``needed_area`` (EPSG:4326 geometry, the band's shore strip in the
+    cell, #2335) limits the fetch to the sub-requests and index tiles that
+    meet it (:mod:`elevation_access.needed_area`); the rest is nodata.
     """
     import O4_Airport_Elevation_Insets as INSETS
+    from elevation_access.needed_area import needing
 
     try:
-        provenance = INSETS.fetch_inset(definition, box, resolution_m, path)
+        with needing(needed_area):
+            provenance = INSETS.fetch_inset(definition, box, resolution_m,
+                                            path)
     except Exception as error:
         return _CELL_RAISED, error
     if provenance is None:
@@ -1437,6 +1459,36 @@ def _tile_sea_wkt(tile):
     except Exception:                                      # pragma: no cover
         pass
     return wkt
+
+
+def _coastline_band_strip(tile):
+    """The band's shore strip (:func:`O4_Coastline_Band_Strip.shore_strip`)
+    from the coastline on disk, or ``None`` (no coastline: every cell box
+    is needed whole).  Read once per tile; the cell fetch and the ring
+    trim read the same strip."""
+    memo = getattr(tile, "_band_shore_strip", "unset")
+    if memo != "unset":
+        return memo
+    strip = None
+    try:
+        import O4_Vector_Map as VMAP
+
+        coastline, _custom = VMAP.cached_coastline_multilinestring(tile)
+        strip = STRIP.shore_strip(
+            coastline, tile.lat, tile.lon,
+            float(getattr(tile, "elevation_coastline_band_km", 5.0)) * 1000.0,
+            3.0 * float(getattr(tile, "airport_elevation_inset_feather_m",
+                                60.0)),
+            _tile_sea_wkt(tile))
+    except Exception as error:
+        UI.vprint(1, "   WARNING: the coastline band's shore strip is"
+                  " unreadable (", type(error).__name__, "); band cells are"
+                  " fetched whole.")
+    try:
+        tile._band_shore_strip = strip
+    except Exception:                                      # pragma: no cover
+        pass
+    return strip
 
 
 def bake_overlay_layer_into_alt_dem(
@@ -3057,7 +3109,12 @@ def _coastline_band_finer_footprint(tile, class_m):
                 approach_ring_cell_box(tile.lat, tile.lon, column, row)
             )
         )
-    return unary_union(boxes) if boxes else None
+    if not boxes:
+        return None
+    footprint = unary_union(boxes)
+    # #2335: the band carries data only over its shore strip.
+    strip = _coastline_band_strip(tile)
+    return footprint if strip is None else footprint.intersection(strip)
 
 
 def bake_approach_rings_into_alt_dem(tile, dico_airports):

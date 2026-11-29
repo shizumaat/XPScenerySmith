@@ -24,6 +24,7 @@ from elevation_access.layered_warp import (
     hidden_sources_record,
     warp_sources_skipping_hidden,
 )
+from elevation_access.needed_area import box_needed
 from elevation_access.registry import register_access_strategy
 from elevation_access.vertical_units import _raster_vertical_unit
 from elevation_access.warp import _geotiff_has_valid_data
@@ -114,6 +115,8 @@ class GeojsonTileIndexStrategy:
             entry
             for entry in entries
             if _bounding_boxes_intersect(entry["bbox"], bounding_box_wgs84)
+            # #2335: an index tile outside the needed area is not fetched
+            and box_needed(entry["bbox"])
         ]
         return hits or None
 

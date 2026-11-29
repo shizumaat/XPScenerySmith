@@ -42,6 +42,7 @@ from elevation_access.las_tiles import (
     LAS_PROGRESS_INTERVAL_S,
     _las_progress_line,
 )
+from elevation_access.needed_area import box_needed
 from elevation_access.registry import register_access_strategy
 from elevation_access.vertical_units import _raster_vertical_unit
 from elevation_access.warp import (
@@ -236,6 +237,21 @@ class ArcgisExportImageStrategy:
             _parse_float(definition.get("max_request_width_px"), None),
             _parse_float(definition.get("max_request_height_px"), None))
 
+    def needed_chunks(self, definition, grid):
+        """The chunks that meet the caller's needed area (#2335,
+        :mod:`elevation_access.needed_area`); a skipped one reads as
+        nodata in the chunk mosaic."""
+        (x_min, y_max, pixel, _width, _height, epsg) = grid
+        kept = []
+        for chunk in self.chunks(definition, grid):
+            (column0, row0, chunk_w, chunk_h) = chunk
+            left = x_min + column0 * pixel
+            top = y_max - row0 * pixel
+            if box_needed((left, top - chunk_h * pixel,
+                           left + chunk_w * pixel, top), epsg):
+                kept.append(chunk)
+        return kept
+
     def chunk_url(self, definition, grid, chunk):
         """The exportImage URL of one chunk."""
         from urllib.parse import quote
@@ -413,7 +429,9 @@ class ArcgisExportImageStrategy:
         grid = self.request_grid(definition, bounding_box_wgs84,
                                  target_resolution_m)
         (x_min, y_max, pixel, width, height, epsg) = grid
-        chunks = self.chunks(definition, grid)
+        chunks = self.needed_chunks(definition, grid)
+        if not chunks:
+            return None
         estimated = width * height * EXPORT_IMAGE_ESTIMATED_BYTES_PER_PX
         maximum_bytes = int(float(definition.get(
             "max_bytes_per_airport",
