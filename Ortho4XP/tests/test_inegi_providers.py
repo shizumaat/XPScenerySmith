@@ -81,7 +81,7 @@ def test_sheet_box_from_the_recorded_centroid():
     """E14A39C3's centroid sits at (2k+1)/36 deg lon, (2k+1)/32 deg lat:
     the 1:10 000 sheet is 1/18 x 1/16 degree around it."""
     entry = RECORDED_LISTING[0]
-    box = inegi_sheets.sheet_box_from_centroid(
+    box = inegi_sheets._sheet_box_from_centroid(
         entry["x"], entry["y"], 1.0 / 18.0, 1.0 / 16.0, 0.0)
     assert box[0] == pytest.approx(-99.1111111, abs=1e-6)
     assert box[2] == pytest.approx(-99.0555556, abs=1e-6)

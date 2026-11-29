@@ -10,12 +10,12 @@ import datetime
 import json
 import os
 
-import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import (
     _coverage_bbox_intersects,
+    provider_cache_path,
     transform_bounding_box_to_epsg,
 )
 from elevation_access.discovery import (
@@ -71,10 +71,7 @@ class TileGridHttpStrategy:
     MAXIMUM_TILES_PER_FETCH = 120
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_tile_grid_index.json",
-        )
+        return provider_cache_path(definition, "_tile_grid_index.json")
 
     def _tile_names_from_index(self, definition):
         """The cached tile-name list of the provider's index.

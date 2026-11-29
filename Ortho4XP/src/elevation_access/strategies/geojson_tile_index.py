@@ -10,13 +10,13 @@ import datetime
 import json
 import os
 
-import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
 from elevation_access.definitions import (
     _bounding_boxes_intersect,
     _coverage_bbox_intersects,
     _geojson_geometry_bounding_box,
+    provider_cache_path,
 )
 from elevation_access.footprints import read_cached_json
 from elevation_access.gdal_support import has_gdal
@@ -56,10 +56,7 @@ class GeojsonTileIndexStrategy:
     supports_wide_area = True
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_geojson_tile_index.json",
-        )
+        return provider_cache_path(definition, "_geojson_tile_index.json")
 
     def _tile_entries(self, definition):
         import requests

@@ -593,5 +593,10 @@
   "path": "Ortho4XP/src/auto_patch_v2/geom/plate_cells.py",
   "name": "Cells",
   "reason": "walled-multibridge-frames spec W6 (lane lwfB): the cell records plate_cells' own builders return and airport/deck_plates reads through the Plates protocol (len, band_of) without naming the type; public for the twin tests/auto_patch_v2/test_walled_frame_cells.py"
+ },
+ {
+  "path": "Ortho4XP/src/elevation_access/strategies/inegi_sheets.py",
+  "name": "InegiSheetsStrategy",
+  "reason": "access strategy: registered by @register_access_strategy and reached by key through elevation_access.registry (named in EXPECTED_STRATEGIES), never imported by name"
  }
 ]

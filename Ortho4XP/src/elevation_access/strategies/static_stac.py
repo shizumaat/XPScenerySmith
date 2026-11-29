@@ -8,10 +8,9 @@ shares with other strategies is imported from ``elevation_access``.
 
 import datetime
 import json
-import numpy
 import os
 
-import O4_File_Names as FNAMES
+import numpy
 import O4_UI_Utils as UI
 
 from elevation_access.base import ProviderQueryError, ProviderUnavailable
@@ -24,6 +23,7 @@ from elevation_access.definitions import (
     _coverage_bbox_intersects,
     _parse_bounding_box,
     _parse_float,
+    provider_cache_path,
 )
 from elevation_access.discovery import (
     discovery_json_payload,
@@ -67,10 +67,7 @@ class StaticStacCatalogStrategy:
     """
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_static_stac_index.json",
-        )
+        return provider_cache_path(definition, "_static_stac_index.json")
 
     def _load_index(self, definition):
         try:
@@ -305,9 +302,8 @@ class StaticStacCatalogStrategy:
         """
         import subprocess
 
-        import requests
-
         import O4_Console_Encoding
+        import requests
 
         if not lerc_decode_available():
             # THE 1.0.324 CONDITION, honestly named (owner RULINGS

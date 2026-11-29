@@ -13,13 +13,13 @@ import datetime
 import json
 import os
 
-import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import (
     _coverage_bbox_intersects,
     _parse_float,
+    provider_cache_path,
 )
 from elevation_access.discovery import (
     discovery_json_payload,
@@ -113,18 +113,12 @@ class ArcgisFeatureTileStrategy:
     RESOURCE_MAXIMUM_PAGES = 50
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_feature_layers.json",
-        )
+        return provider_cache_path(definition, "_feature_layers.json")
 
     def resources_path(self, definition):
         """The memoised per-collection archive listing of an
         ``archive_resolver`` provider (``texas1m_resources.json``)."""
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_resources.json",
-        )
+        return provider_cache_path(definition, "_resources.json")
 
     def _query_endpoints(self, definition):
         import requests

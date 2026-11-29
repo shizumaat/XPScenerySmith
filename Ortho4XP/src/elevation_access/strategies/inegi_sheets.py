@@ -11,7 +11,6 @@ import json
 import math
 import os
 
-import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
 from elevation_access import fetch_scratch
@@ -20,6 +19,7 @@ from elevation_access.definitions import (
     _bounding_boxes_intersect,
     _coverage_bbox_intersects,
     _parse_float,
+    provider_cache_path,
 )
 from elevation_access.discovery import (
     discovery_json_payload,
@@ -41,13 +41,12 @@ from elevation_access.warp import (
 
 __all__ = [
     "InegiSheetsStrategy",
-    "sheet_box_from_centroid",
 ]
 
 _EARTH_RADIUS_M = 6378137.0
 
 
-def sheet_box_from_centroid(x_3857, y_3857, width_deg, height_deg, pad_deg):
+def _sheet_box_from_centroid(x_3857, y_3857, width_deg, height_deg, pad_deg):
     """``[west, south, east, north]`` (EPSG:4326) of the sheet whose Web
     Mercator centroid the listing gives: the centroid +- half the sheet's
     fixed size in degrees (the 1:10 000 grid is 1/18 x 1/16 degree), padded
@@ -98,10 +97,7 @@ class InegiSheetsStrategy:
     MAXIMUM_SHEETS_PER_FETCH = 24
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_sheet_index.json",
-        )
+        return provider_cache_path(definition, "_sheet_index.json")
 
     def _load_index(self, definition):
         try:
@@ -145,7 +141,7 @@ class InegiSheetsStrategy:
         sheets = {}
         for entry in payload:
             try:
-                box = sheet_box_from_centroid(
+                box = _sheet_box_from_centroid(
                     float(entry["x"]), float(entry["y"]), width, height, pad)
             except (KeyError, TypeError, ValueError):
                 continue
