@@ -372,19 +372,19 @@
    "evidence": "licence-named",
    "summary": "US federal work (NOAA): public domain, no use restriction."
   },
-  "NPOLARS0": {
-   "licence": "Creative Commons Attribution 4.0 (CC BY 4.0)",
-   "attribution": "Norwegian Polar Institute, S0 Terrain model Svalbard (doi:10.21334/npolar.2014.dce53a47)",
-   "terms": "https://creativecommons.org/licenses/by/4.0/",
-   "evidence": "read",
-   "summary": "CC BY 4.0 (the _Lisens_License.txt in every S0 zip, read 2026-11-10): any use, the Norwegian Polar Institute must be credited."
-  },
   "NORWAY1M": {
    "licence": "Creative Commons Attribution 4.0 (CC BY 4.0)",
    "attribution": "Kartverket, Nasjonal hoydemodell",
    "terms": "https://creativecommons.org/licenses/by/4.0/",
    "evidence": "licence-named",
    "summary": "CC BY 4.0: any use including commercial, with attribution."
+  },
+  "NPOLARS0": {
+   "licence": "Creative Commons Attribution 4.0 (CC BY 4.0)",
+   "attribution": "Norwegian Polar Institute, S0 Terrain model Svalbard (doi:10.21334/npolar.2014.dce53a47)",
+   "terms": "https://creativecommons.org/licenses/by/4.0/",
+   "evidence": "read",
+   "summary": "CC BY 4.0 (the _Lisens_License.txt in every S0 zip, read 2026-11-10): any use, the Norwegian Polar Institute must be credited."
   },
   "NRW1M": {
    "licence": "Datenlizenz Deutschland Zero 2.0 (no restrictions)",
@@ -434,6 +434,20 @@
    "terms": "https://creativecommons.org/licenses/by/4.0/",
    "evidence": "licence-named",
    "summary": "CC BY 4.0: any use including commercial, with attribution."
+  },
+  "SANTACATARINA1M": {
+   "licence": "Free access (SDE Santa Catarina; no licence stated)",
+   "attribution": "SDE/SC, Levantamento Aerofotogrametrico de Santa Catarina 2010-2012 (SIGSC)",
+   "terms": "https://sigsc.sc.gov.br/1_Metadados_Matriciais_v1.pdf",
+   "evidence": "none-found",
+   "summary": "SIGSC names no licence: its raster metadata says 'O acesso ao dado e livre' (free access) and the WCS declares Fees/AccessConstraints NONE (read 2026-11-29). Allowed: owner allowed 2026-11-29T16:00Z."
+  },
+  "SAOPAULO1M": {
+   "licence": "GNU General Public License v3.0 (GPL-3.0)",
+   "attribution": "Prefeitura de Sao Paulo (PMSP) -- Mapeamento 3D 2017 lidar, via GeoSampa and AWS Open Data",
+   "terms": "https://www.gnu.org/licenses/gpl-3.0.html",
+   "evidence": "licence-named",
+   "summary": "GPL-3.0 (AWS Open Data registry pmsp-lidar.yaml): a copyleft software licence on data; held until the owner rules how library entries derived from it may publish. Allowed: owner allowed 2026-11-29T16:03Z."
   },
   "SAXONY1M": {
    "licence": "Datenlizenz Deutschland Namensnennung 2.0 (attribution required)",
@@ -718,13 +732,6 @@
    "terms": "https://gdk.gdi-de.org/",
    "evidence": "snippet",
    "summary": "DGM1 appears under dl-de/by-2.0 in catalogues, but the licence of the INSPIRE WCS used was not confirmed; provider disabled."
-  },
-  "SANTACATARINA1M": {
-   "licence": "Free access (SDE Santa Catarina; no licence stated)",
-   "attribution": "SDE/SC, Levantamento Aerofotogrametrico de Santa Catarina 2010-2012 (SIGSC)",
-   "terms": "https://sigsc.sc.gov.br/1_Metadados_Matriciais_v1.pdf",
-   "evidence": "none-found",
-   "summary": "SIGSC names no licence: its raster metadata says 'O acesso ao dado e livre' (free access) and the WCS declares Fees/AccessConstraints NONE (read 2026-11-29)."
   },
   "SARDINIA1M": {
    "licence": "Creative Commons Attribution (Regione Sardegna open data)",

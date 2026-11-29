@@ -156,6 +156,8 @@ def test_shipped_definitions_parse(shipped_registry):
         "WADNR",
         # US holder point clouds (#154, lane lasidx154).
         "NOAAVALDEZLAZ",
+        # Sao Paulo city lidar 2017 (SBSP, SBMT).
+        "SAOPAULO1M",
         "CWCB7V2LAS",
         "DENMARK40CM",
         "SWEDEN1M",
