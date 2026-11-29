@@ -46,7 +46,7 @@ def test_speckle_holes_fill_to_the_surface_they_interrupt():
     rng = numpy.random.default_rng(7)
     valid = rng.random(surface.shape) > 0.43     # Saba: 57 % valid
     values = numpy.where(valid, surface, NODATA)
-    out, filled = SHORE_FILL.normalized_fill(values, valid, reach_cells=4)
+    out, filled = SHORE_FILL._normalized_fill(values, valid, reach_cells=4)
     inner = (slice(5, -5), slice(5, -5))
     assert filled[inner][~valid[inner]].all()
     assert not filled[valid].any()
@@ -62,7 +62,7 @@ def test_speckle_holes_fill_to_the_surface_they_interrupt():
 def test_a_hole_wider_than_the_reach_stays_open_in_its_middle():
     valid = numpy.ones((80, 80), dtype=bool)
     valid[20:60, 20:60] = False
-    out, filled = SHORE_FILL.normalized_fill(
+    out, filled = SHORE_FILL._normalized_fill(
         numpy.where(valid, 10.0, NODATA), valid, reach_cells=4)
     assert filled[20:24, 30].all()             # its rim is filled
     assert not filled[40, 40]                   # its middle is not
@@ -225,7 +225,7 @@ def _posting_tile():
 def test_a_grid_raised_past_its_history_reads_base_ground_at_its_history():
     tile = _posting_tile()
     band_box = (-159.5, 22.2, -159.4, 22.3)
-    mult = DATA_POSTING.posting_multiplier(tile, 9, 3, [(band_box, 1.0)])
+    mult = DATA_POSTING._posting_multiplier(tile, 9, 3, [(band_box, 1.0)])
     assert mult.shape == (1001, 1001)
     assert mult[500, 100] == pytest.approx(1.0 / 3.0, rel=1e-5)
     rows, cols = DATA_POSTING.box_cell_slices(tile, band_box)
@@ -234,7 +234,7 @@ def test_a_grid_raised_past_its_history_reads_base_ground_at_its_history():
 
 def test_data_at_an_intermediate_posting_gets_its_own_ratio():
     tile = _posting_tile()
-    mult = DATA_POSTING.posting_multiplier(
+    mult = DATA_POSTING._posting_multiplier(
         tile, 9, 1, [((-160.0, 22.0, -159.9, 22.1), 10.29)])
     assert mult[950, 50] == pytest.approx(1.0 / 3.0, rel=5e-3)
     assert mult[100, 900] == pytest.approx(1.0 / 9.0, rel=1e-3)
@@ -242,7 +242,7 @@ def test_data_at_an_intermediate_posting_gets_its_own_ratio():
 
 def test_a_grid_at_its_history_is_untouched():
     tile = _posting_tile()
-    assert DATA_POSTING.posting_multiplier(tile, 3, 3, []) is None
+    assert DATA_POSTING._posting_multiplier(tile, 3, 3, []) is None
     weights = numpy.full((1001, 1001), 2.0, numpy.float32)
     tile.working_grid_factor = 3
     tile.historic_working_grid_factor = 3

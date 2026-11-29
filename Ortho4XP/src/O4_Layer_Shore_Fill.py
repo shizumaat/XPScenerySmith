@@ -45,7 +45,7 @@ RELAX_SWEEPS = 20
 
 
 
-def normalized_fill(values, valid, reach_cells):
+def _normalized_fill(values, valid, reach_cells):
     """``(values, filled)``: every invalid cell within ``reach_cells`` of a
     valid one takes the mean of the valid cells in the smallest box
     (radius 1, 2, 4, ... up to ``reach_cells``) that holds any.
@@ -83,7 +83,7 @@ def reconcile(values, valid, inside, sea, reach_cells):
     ``inside``: the layer's own footprint (its source rasters' boxes);
     ``sea``: the OSM sea (``None`` = unknown: every hole counts as land).
     Land holes inside the footprint within ``reach_cells`` of valid data
-    are filled (:func:`normalized_fill`); sea cells inside the footprint
+    are filled (:func:`_normalized_fill`); sea cells inside the footprint
     within twice the reach of valid-or-filled data take
     :data:`SEA_LEVEL_M`.  ``covered`` = valid | filled | sea-levelled.
     """
@@ -93,7 +93,7 @@ def reconcile(values, valid, inside, sea, reach_cells):
     if sea is not None:
         sea = numpy.asarray(sea, dtype=bool)
         land_hole &= ~sea
-    out, filled = normalized_fill(values, valid, reach_cells)
+    out, filled = _normalized_fill(values, valid, reach_cells)
     filled &= land_hole
     covered = valid | filled
     out = numpy.where(covered, out, values).astype(numpy.float32)

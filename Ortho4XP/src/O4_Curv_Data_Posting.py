@@ -69,7 +69,7 @@ def finer_data_boxes(tile):
     return boxes
 
 
-def posting_multiplier(tile, grid_factor, historic_factor, boxes):
+def _posting_multiplier(tile, grid_factor, historic_factor, boxes):
     """The ``WEIGHT_CELLS``-square multiplier of the module rule, or
     ``None`` when the grid is not finer than the historic grid."""
     import O4_Elevation_Level as ELEVATION_LEVEL
@@ -93,7 +93,7 @@ def posting_multiplier(tile, grid_factor, historic_factor, boxes):
 
 
 def apply_data_posting_weights(tile, weight_array):
-    """Multiply ``weight_array`` by :func:`posting_multiplier` for the
+    """Multiply ``weight_array`` by :func:`_posting_multiplier` for the
     tile's working grid (``tile.working_grid_factor`` /
     ``tile.historic_working_grid_factor``, set by the densification).
     Returns the number of cells lowered; never raises."""
@@ -102,7 +102,7 @@ def apply_data_posting_weights(tile, weight_array):
     if historic_factor is None or grid_factor <= int(historic_factor):
         return 0
     try:
-        multiplier = posting_multiplier(
+        multiplier = _posting_multiplier(
             tile, grid_factor, int(historic_factor), finer_data_boxes(tile))
     except Exception as error:
         UI.vprint(1, "   WARNING: data posting weights skipped:", str(error))
