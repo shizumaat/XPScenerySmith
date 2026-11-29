@@ -97,6 +97,7 @@ from .below_grade_witness import xp as _xp
 from .below_grade_witness import zero_of as _zero
 from .hanging_objects import _co_placed, _has_floor
 from .object_cut import _base, _face_normals_y, _plan_segments, placement_order, valid_polygon
+from .walled_pit import _in_pit
 from .walled_pit import share_lift as _share_lift
 
 __all__ = ["ObjectFloor", "FloorDeck", "read_object_floors", "floor_z_at", "seat_records",
@@ -614,7 +615,11 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
                 + (f"; sunk {sunk}" if sunk else ""))
         notes.append(note)
         # B1: the frame's every placement at the zero the floor was read at
-        frame = (o, *covers, *(p for p in mates if p not in covers))
+        # -- the floor, its covers and the mates whose solids TOUCH it (#2319:
+        # a shared datum co-places a whole airport, LEMD 205 placements
+        # over 4 km written at one pit floor's zero; owner 2026-11-28 "seat
+        # separate buildings individually"): the rest keep their own seats
+        frame = (o, *covers, *_frame_mates(mates, covers, foot, cache, ob, scale))
         seats = tuple((p.id, p.path, _zero(p, msl)) for p in frame)
         band = 0.5 * float(ob.wall_face_max_thickness_m)
         tops = _floor_rim.rim_tops(foot.buffer(band, join_style="mitre"),
@@ -630,6 +635,36 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
     out = [_dc.replace(f, hidden=True) if f.object_id in gone and not f.hidden else f
            for f in out]
     return out, notes
+
+
+def _frame_mates(mates, covers, foot, cache: _obj8.ResourceCache, ob,
+                 scale=(1.0, 1.0)) -> list:
+    """The co-placed ``mates`` (not ``covers``) of a floor object whose
+    SOLIDS touch its ``foot`` widened by one wall's thickness (#2319, owner
+    2026-11-28 "keep touching objects as groups"): a piece of the trench's
+    chain or its pit's contents, never a building elsewhere that merely
+    shares the pack's datum -- read on the placed faces, not the authored
+    box (a shared-datum object's box spans kilometres).  A mate with no
+    solid is read by its box (``walled_pit._in_pit`` at share 0)."""
+    tk = float(ob.wall_face_max_thickness_m)
+    near = foot.buffer(tk)
+    shapely.prepare(near)
+    out = []
+    for p in mates:
+        if p in covers:
+            continue
+        g = cache.geometry(p.resolved)
+        if g is None or not len(g.solid):
+            touch = _in_pit(p, foot, cache, tk, 0.0)
+        else:
+            F = _placed_all(p, g, 0.0, scale)
+            pl = shapely.polygons(F[:, :, :2])
+            pl = pl[shapely.area(pl) > 1e-6]
+            touch = bool(shapely.intersects(near, pl).any() or shapely.intersects(
+                near, shapely.points(F.reshape(-1, 3)[:, :2])).any())
+        if touch:
+            out.append(p)
+    return out
 
 
 class _CoPlaced:

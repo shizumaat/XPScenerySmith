@@ -595,11 +595,12 @@ def hard_deck_share(foot, frame, cache, law, zero_of, floor_abs: float,
     return _covered(foot, frame, cache, zero_of, scale, _decks_over(law, over))
 
 
-def _in_pit(p, foot, cache, tk: float) -> bool:
-    """Does ``p``'s authored plan box stand mostly (half its area) in the
-    pit's footprint (widened by a wall's thickness)?  The frame's
-    placements elsewhere (a shared datum hangs a whole airport off one
-    origin) keep their own seats."""
+def _in_pit(p, foot, cache, tk: float, share: float = 0.5) -> bool:
+    """Does ``p``'s authored plan box stand mostly (``share`` of its area)
+    in the pit's footprint (widened by a wall's thickness)?  ``share`` 0:
+    does it TOUCH it at all (#2319, owner 2026-11-28 "keep touching objects
+    as groups")?  The frame's placements elsewhere (a shared datum hangs a
+    whole airport off one origin) keep their own seats."""
     y0, _y1, x0, x1, z0, z1 = cache.y_range(p.resolved)
     if not y0 < math.inf:
         # no vertices: a lights-only object is where its lights stand
@@ -609,7 +610,11 @@ def _in_pit(p, foot, cache, tk: float) -> bool:
     a, b, d, e, xo, yo = _obj8.placement_affine(p.xy, p.heading_deg)
     box = shapely.Polygon([(a * x + b * z + xo, d * x + e * z + yo)
                            for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))])
-    return box.area > 0.0 and box.intersection(foot.buffer(tk)).area >= 0.5 * box.area
+    if not box.area > 0.0:
+        return False
+    if share <= 0.0:
+        return bool(box.intersects(foot.buffer(tk)))
+    return box.intersection(foot.buffer(tk)).area >= share * box.area
 
 
 def _light_box(path: str) -> tuple[float, float, float, float]:
