@@ -877,7 +877,7 @@ def read_apt(icao: str, xplane_root: str, law: Law,
     block = _apt.read_airport_block(sel.apt_dat_path, icao)
     if not block:
         raise ValueError(f"{icao}: not in {sel.apt_dat_path}")
-    apt = _apt.parse_airport_block(block)
+    apt = _apt.parse_airport_block(block, icao)
     # THE FRAME IS THE CUSTOM BLOCK'S — taken BEFORE the borrow composes,
     # because §44 (2) is explicit that borrowing pavement does not move
     # the airport's reference point.

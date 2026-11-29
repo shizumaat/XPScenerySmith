@@ -220,3 +220,94 @@ def test_the_prefilter_indexes_what_the_line_loop_indexed(tmp_path, body):
     path = tmp_path / "apt.dat"
     path.write_bytes(body)
     assert A._build_block_index(str(path)) == _line_loop_index(str(path))
+
+
+# ---------------------------------------------------------------------
+# 6. #2332: a block answers its ``1302 icao_code`` alias (Global Airports
+#    heads a local ident and carries the ICAO CIFP names it by)
+# ---------------------------------------------------------------------
+ALIAS_ROWS = [
+    HEADER_I, HEADER_V,
+    "1 22 0 0 QAK Alias field",
+    "100 30.0 1 0 0.25 0 2 1 09 21.89 -159.61 0 0 3 0 0 1 27 "
+    "21.90 -159.59 0 0 3 0 0 1",
+    "110 1 0.25 0 apron",
+    "111 21.89 -159.61",
+    "1302 icao_code PQAK",
+    "1302 city Somewhere",
+    "1 10 0 0 PQBB Real header",
+    "110 1 0.25 0 apron",
+    "1 11 0 0 QBB Shadowed",
+    "1302 icao_code PQBB",
+    "99",
+]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_a_block_is_found_by_its_icao_code_and_by_its_ident(
+        tmp_path, clean_index, newline):
+    path = _write(tmp_path / "apt.dat", ALIAS_ROWS, newline=newline)
+
+    for name in ("PQAK", "QAK", "pqak"):
+        assert A.file_has_airport(path, name)
+        block = A.read_airport_block(path, name)
+        assert block[0] == "1 22 0 0 QAK Alias field"
+        assert block == A._scan_airport_block(path, name.upper())
+    assert A.parse_airport_block(A.read_airport_block(path, "PQAK"),
+                                 "PQAK").icao == "PQAK"
+    assert A.parse_airport_block(A.read_airport_block(path, "QAK")).icao == "QAK"
+    # aliases are not listed as airports of the pack twice
+    assert A.airports_in(path) == ("PQBB", "QAK", "QBB")
+
+
+def test_a_real_header_ident_wins_over_another_blocks_alias(tmp_path,
+                                                            clean_index):
+    path = _write(tmp_path / "apt.dat", ALIAS_ROWS)
+
+    assert A.read_airport_block(path, "PQBB")[0] == "1 10 0 0 PQBB Real header"
+    assert A._scan_airport_block(path, "PQBB")[0] == "1 10 0 0 PQBB Real header"
+    assert A.read_airport_block(path, "QBB")[0] == "1 11 0 0 QBB Shadowed"
+
+
+def test_the_safety_valve_accepts_an_alias_and_falls_back_for_it(
+        tmp_path, clean_index, monkeypatch):
+    path = _write(tmp_path / "apt.dat", ALIAS_ROWS)
+    monkeypatch.setattr(A, "_with_aliases",
+                        lambda p, index: dict(index, PQAK=(0, 12)))
+
+    assert A.read_airport_block(path, "PQAK") == A._scan_airport_block(path, "PQAK")
+    assert A.read_airport_block(path, "PQAK")[0] == "1 22 0 0 QAK Alias field"
+
+
+def test_selection_finds_an_airport_cifp_names_by_its_icao_code(
+        tmp_path, clean_index, monkeypatch):
+    """The disposition is no longer ``no_apt_dat``: the Global Airports
+    block heads the local ident, CIFP names the ICAO."""
+    import types
+
+    import auto_patch.selection as SEL
+    root = tmp_path / "X-Plane 12"
+    ga = root / "Global Scenery" / "Global Airports" / "Earth nav data"
+    ga.mkdir(parents=True)
+    path = _write(ga / "apt.dat", ALIAS_ROWS)
+    (root / "Custom Scenery").mkdir()
+    A._SELECTION.clear()
+    assert A.select_apt_dat(str(root), "PQAK") == path
+
+    rw = {"09": (21.89, -159.61), "27": (21.90, -159.59)}
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.discover_cifp_airports",
+                        lambda p: {"PQAK": str(tmp_path / "PQAK.dat")})
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.read_threshold_dicts",
+                        lambda p: dict(rw))
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.airport_in_tile",
+                        lambda r, lat, lon: True)
+    monkeypatch.setattr("auto_patch.build_support.pair_runways",
+                        lambda r: [("09", r["09"], "27", r["27"])])
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.xplane_root_from_cifp_path",
+                        lambda p: str(root))
+    tile = types.SimpleNamespace(lat=21, lon=-160)
+    got = {c.icao: c for c in SEL.select_patch_airports(
+        tile, str(tmp_path), "ICAO", manual_icaos=())}
+    assert got["PQAK"].disposition == "patch"
+    assert got["PQAK"].apt_dat == path
+    A._SELECTION.clear()

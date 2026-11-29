@@ -27,6 +27,7 @@ corner-softening curve deviating < 1.5 m is a straight chord — user
 """
 from __future__ import annotations
 
+import bisect
 import dataclasses as _dc
 import hashlib
 import io
@@ -275,6 +276,22 @@ def _is_header_for(toks: list[str], icao: str) -> bool:
             and toks[4].upper() == icao)
 
 
+def _block_answers(block: list[str], icao: str) -> bool:
+    """Whether ``block`` is ``icao``'s: its header ident, or a ``1302
+    icao_code`` row naming it (#2332: Global Airports heads Port Allen
+    ``PAK`` and carries ``1302 icao_code PHPA``, the name CIFP uses)."""
+    if not block:
+        return False
+    if _is_header_for(block[0].split(), icao):
+        return True
+    for line in block[1:]:
+        toks = line.split()
+        if (len(toks) >= 3 and toks[0] == "1302" and toks[1] == "icao_code"
+                and toks[2].upper() == icao):
+            return True
+    return False
+
+
 # ── ONE PASS PER FILE, NOT THREE PER AIRPORT (issue #45) ────────────────
 # ``find_apt_dat`` costs THREE sequential line-by-line scans of the whole
 # apt.dat per airport — ``file_has_airport``, then ``_has_pavement`` and
@@ -305,7 +322,14 @@ def _is_header_for(toks: list[str], icao: str) -> bool:
 # with the SAME universal-newline translation, and VERIFIES that the
 # first line it lands on is the header it asked for — anything else
 # falls back to the linear scan.  ``block_sha256`` therefore cannot move.
-_BLOCK_INDEX: dict[str, tuple[tuple[int, int], dict[str, tuple[int, int]]]] = {}
+#
+# ALIASES (#2332): a block also answers the ICAO its ``1302 icao_code``
+# row names — 1,430 Global Airports blocks head a local ident (``PAK``)
+# and carry the ICAO CIFP names them by (``PHPA``).  The lookup holds
+# both; a real header ident always wins over another block's alias, and
+# :func:`airports_in` lists header idents only.
+_BLOCK_INDEX: dict[str, tuple[tuple[int, int], dict[str, tuple[int, int]],
+                              dict[str, tuple[int, int]]]] = {}
 _BOUNDARY_ROWS = frozenset(("1", "16", "17", "99"))
 
 
@@ -325,6 +349,7 @@ def _file_identity(path: str) -> tuple[int, int] | None:
 #: lines, 2.2 s per process, measured 2026-11-24; now 0.4 s).
 _BOUNDARY_HEAD = re.compile(rb"(?:1[67]?|99)(?![0-9])")
 _BOUNDARY_NEXT = re.compile(rb"\n(?:1[67]?|99)(?![0-9])")
+_ICAO_CODE_ROW = re.compile(rb"\n1302[ \t]+icao_code[ \t]+([^\s]+)")
 
 
 def _boundary_candidates(buf) -> _t.Iterator[int]:
@@ -375,18 +400,43 @@ def _build_block_index(path: str) -> dict[str, tuple[int, int]]:
     return index
 
 
-def _block_index(path: str) -> dict[str, tuple[int, int]] | None:
-    """The cached index for ``path``, rebuilt when the file moved.
-    ``None`` when the file cannot be read at all (the callers' existing
-    "no such airport" answer)."""
+def _with_aliases(path: str, index: dict[str, tuple[int, int]]
+                  ) -> dict[str, tuple[int, int]]:
+    """``index`` plus every ``1302 icao_code`` alias mapped to its
+    block's span; a header ident is never displaced, and of two blocks
+    naming one alias the first keeps it."""
+    spans = sorted(index.values())
+    starts = [s for s, _e in spans]
+    lookup = dict(index)
+    with open(path, "rb") as fh:
+        if not os.fstat(fh.fileno()).st_size:
+            return lookup
+        buf = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            for match in _ICAO_CODE_ROW.finditer(buf):
+                k = bisect.bisect_right(starts, match.start()) - 1
+                if k < 0 or match.start() >= spans[k][1]:
+                    continue        # outside every indexed block
+                alias = match.group(1).decode("utf-8", "replace").upper()
+                lookup.setdefault(alias, spans[k])
+        finally:
+            buf.close()
+    return lookup
+
+
+def _indexes(path: str) -> tuple[dict[str, tuple[int, int]],
+                                 dict[str, tuple[int, int]]] | None:
+    """``(header idents, lookup with aliases)`` for ``path``, cached and
+    rebuilt when the file moved; ``None`` when it cannot be read."""
     identity = _file_identity(path)
     if identity is None:
         return None
     cached = _BLOCK_INDEX.get(path)
     if cached is not None and cached[0] == identity:
-        return cached[1]
+        return cached[1], cached[2]
     try:
         index = _build_block_index(path)
+        lookup = _with_aliases(path, index)
     except OSError:
         return None
     # Re-stat: a file rewritten DURING the pass indexed a mix of both
@@ -394,8 +444,16 @@ def _block_index(path: str) -> dict[str, tuple[int, int]] | None:
     # identity.  (Two threads racing the same file simply index it
     # twice; the dict assignment itself is atomic.)
     if _file_identity(path) == identity:
-        _BLOCK_INDEX[path] = (identity, index)
-    return index
+        _BLOCK_INDEX[path] = (identity, index, lookup)
+    return index, lookup
+
+
+def _block_index(path: str) -> dict[str, tuple[int, int]] | None:
+    """The cached lookup for ``path`` (header idents and ``icao_code``
+    aliases); ``None`` when the file cannot be read at all (the callers'
+    existing "no such airport" answer)."""
+    both = _indexes(path)
+    return None if both is None else both[1]
 
 
 def _decode_block(raw: bytes) -> list[str]:
@@ -409,7 +467,26 @@ def _decode_block(raw: bytes) -> list[str]:
 
 def _scan_airport_block(path: str, icao: str) -> list[str] | None:
     """The pre-index linear scan — the fallback, and the twins' oracle
-    (``path`` is already the read frame)."""
+    (``path`` is already the read frame): the header ident first, else
+    the first block whose ``1302 icao_code`` names ``icao``."""
+    return _scan_header_block(path, icao) or _scan_alias_block(path, icao)
+
+
+def _scan_alias_block(path: str, icao: str) -> list[str] | None:
+    block: list[str] = []
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            toks = line.split()
+            if toks and toks[0] in _BOUNDARY_ROWS:
+                if _block_answers(block, icao):
+                    return block
+                block = [] if toks[0] == "99" or len(toks) < 5 else [line.rstrip("\n")]
+            elif block:
+                block.append(line.rstrip("\n"))
+    return block if _block_answers(block, icao) else None
+
+
+def _scan_header_block(path: str, icao: str) -> list[str] | None:
     out: list[str] = []
     inside = False
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -425,13 +502,16 @@ def _scan_airport_block(path: str, icao: str) -> list[str] | None:
 
 
 def airports_in(path: str) -> tuple[str, ...]:
-    """Every ICAO with a block in ``path``, sorted (#1653: the airports of
-    one pack); ``()`` when the file cannot be read."""
-    return tuple(sorted(_block_index(path) or {}))
+    """Every header ident with a block in ``path``, sorted (#1653: the
+    airports of one pack; ``icao_code`` aliases are not listed twice);
+    ``()`` when the file cannot be read."""
+    both = _indexes(path)
+    return tuple(sorted(both[0])) if both else ()
 
 
 def file_has_airport(path: str, icao: str) -> bool:
-    """Whether ``path`` starts an airport block for ``icao``."""
+    """Whether ``path`` starts an airport block for ``icao`` (its header
+    ident or its ``1302 icao_code``)."""
     icao = icao.upper()
     index = _block_index(path)
     if index is None:
@@ -441,7 +521,8 @@ def file_has_airport(path: str, icao: str) -> bool:
 
 def read_airport_block(path: str, icao: str) -> list[str] | None:
     """The lines of ``icao``'s block (header included, up to the next
-    header or the ``99`` terminator), or ``None``."""
+    header or the ``99`` terminator), or ``None``.  ``icao`` may be the
+    block's header ident or its ``1302 icao_code`` (#2332)."""
     icao = icao.upper()
     # #1916: a pack apt.dat the app stripped of its flatten flag is read
     # as shipped (``apt_flatten.read_path``, the one apt.dat read frame)
@@ -464,7 +545,7 @@ def read_airport_block(path: str, icao: str) -> list[str] | None:
     # header.  Any disagreement between the binary index and the text
     # reader (a lone-CR file, a torn read) falls back to the scan rather
     # than returning a block from the wrong airport.
-    if block and _is_header_for(block[0].split(), icao):
+    if _block_answers(block, icao):
         return block
     return _scan_airport_block(path, icao)
 
@@ -617,13 +698,16 @@ def select_apt_dat(xplane_root: str, icao: str) -> str | None:
 # ── block parser ─────────────────────────────────────────────────────────
 
 
-def parse_airport_block(block: list[str]) -> AptAirport:
-    """Parse one airport block (``read_airport_block`` output)."""
+def parse_airport_block(block: list[str], icao: str | None = None
+                        ) -> AptAirport:
+    """Parse one airport block (``read_airport_block`` output).  The
+    airport carries ``icao`` — the name it was read by, which may be the
+    block's ``1302 icao_code`` alias (#2332) — else the header ident."""
     head = block[0].split()
     if len(head) < 5:
         raise ValueError("apt.dat block: malformed header")
     elevation_ft = float(head[1])
-    icao = head[4].upper()
+    icao = (icao or head[4]).upper()
     name = " ".join(head[5:])
     metadata: dict[str, str] = {}
     runways: list[AptRunway] = []
