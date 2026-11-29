@@ -13,9 +13,8 @@ import http.server
 import os
 import threading
 
-import pytest
-
 import O4_Airport_Elevation_Insets as INSETS
+import pytest
 from elevation_access import base as ea_base
 from elevation_access import capabilities as ea_capabilities
 from elevation_access import definitions as ea_definitions
