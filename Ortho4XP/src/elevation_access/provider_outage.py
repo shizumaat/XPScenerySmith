@@ -42,6 +42,7 @@ __all__ = [
     "ProviderOutage",
     "asking_provider",
     "is_outage",
+    "outage_recorded",
 ]
 
 #: How long no build asks a provider that is down: 20 minutes (a TNM
@@ -76,6 +77,12 @@ def is_outage(error) -> bool:
     except (TypeError, ValueError):
         status = 0
     return 500 <= status <= 599 or bool(getattr(error, "timed_out", False))
+
+
+def outage_recorded(code, now=None) -> bool:
+    """Is provider ``code`` resting from an outage some build recorded?"""
+    return bool(code) and _STORE.live(
+        code, time.time() if now is None else now) is not None
 
 
 def _remember_outage(code, error, now=None):

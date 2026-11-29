@@ -36,7 +36,8 @@ _SRC = os.path.dirname(os.path.abspath(INSETS.__file__))
 
 
 class _FakeTnm:
-    """A TNM products endpoint answering ``status`` and counting asks."""
+    """A TNM products endpoint answering ``status`` (or each of a list
+    in turn) and counting asks."""
 
     def __init__(self, status):
         self.status = status
@@ -46,9 +47,12 @@ class _FakeTnm:
         class _Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.asked.append(self.path)
+                status = (owner.status.pop(0)
+                          if isinstance(owner.status, list)
+                          else owner.status)
                 body = (json.dumps({"total": 0, "items": []}).encode()
-                        if owner.status == 200 else b"<html>Gateway</html>")
-                self.send_response(owner.status)
+                        if status == 200 else b"<html>Gateway</html>")
+                self.send_response(status)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -82,6 +86,7 @@ def tnm(tmp_path, monkeypatch):
     monkeypatch.setattr(OUTAGE, "_STORE",
                         RestFile(OUTAGE._FILE_NAME, OUTAGE.OUTAGE_S))
     monkeypatch.setattr(OUTAGE, "_NOTED", {})
+    monkeypatch.setattr(FETCH_RETRY, "OUTAGE_RETRY_DELAYS_S", (0.0, 0.0))
     server = _FakeTnm(504)
     yield server
     server.close()
@@ -105,13 +110,14 @@ def test_a_second_builder_skips_a_provider_the_first_heard_down(
     builder_b = OUTAGE._STORE
     # B read before A asked
     assert OUTAGE._STORE.live("FAKETNM", time.time()) is None
-    # Builder A: a cell fetch hears 504 -- one request, one record.
+    # Builder A: a cell fetch hears 504 three times (two retries,
+    # #2306) -- then one record.
     monkeypatch.setattr(OUTAGE, "_STORE", builder_a)
     with pytest.raises(ea_base.TransientFetchError) as raised:
         INSETS.fetch_inset(tnm.definition(), _BOX, 1.0,
                            os.path.join(FNAMES.Elevation_dir, "a.tif"))
     assert not isinstance(raised.value, OUTAGE.ProviderOutage)
-    assert len(tnm.asked) == 1
+    assert len(tnm.asked) == 3
     # Builder B (running all along): every path skips without a request.
     monkeypatch.setattr(OUTAGE, "_STORE", builder_b)
     for _cell in range(3):
@@ -120,7 +126,7 @@ def test_a_second_builder_skips_a_provider_the_first_heard_down(
                                os.path.join(FNAMES.Elevation_dir, "b.tif"))
     with pytest.raises(OUTAGE.ProviderOutage):
         INSETS.discover_inset(tnm.definition(), _BOX)
-    assert len(tnm.asked) == 1
+    assert len(tnm.asked) == 3
     assert sum("FAKETNM is down" in line for line in lines) == 1, lines
 
 
@@ -147,7 +153,7 @@ def test_a_lapsed_record_asks_again(tnm):
                            now=record["at"] - OUTAGE.OUTAGE_S - 1)
     tnm.status = 200
     assert INSETS.discover_inset(tnm.definition(), _BOX) is None
-    assert len(tnm.asked) == 2
+    assert len(tnm.asked) == 3 + 1
 
 
 def test_an_outage_is_never_a_coverage_answer_nor_a_refusal(tnm):
@@ -165,7 +171,7 @@ def test_another_provider_is_still_asked(tnm):
     with pytest.raises(ea_base.TransientFetchError) as raised:
         INSETS.discover_inset(tnm.definition("OTHERTNM"), _BOX)
     assert not isinstance(raised.value, OUTAGE.ProviderOutage)
-    assert len(tnm.asked) == 2
+    assert len(tnm.asked) == 3 + 3
 
 
 @pytest.mark.parametrize("status", [429, 400, 403])
@@ -203,3 +209,77 @@ def test_an_outage_is_not_retried_after_a_wait(monkeypatch):
     with pytest.raises(ea_base.TransientFetchError):
         FETCH_RETRY.retry_transient(_down, "FAKETNM", "KXXX")
     assert asked == [1] and waits == []
+
+
+def test_a_504_answered_once_in_three_is_an_answer(tnm):
+    """#2306 (2026-11-29, PHNL): TNM answered 1 of 3 identical queries;
+    the retries reach the answer and no outage is recorded."""
+    tnm.status = [504, 504, 200]
+    assert INSETS.discover_inset(tnm.definition(), _BOX) is None
+    assert len(tnm.asked) == 3
+    assert OUTAGE._STORE.live("FAKETNM", time.time()) is None
+
+
+def test_no_retry_once_another_build_declared_the_outage(tnm):
+    """While the shared record is live, a retry sends nothing more."""
+    asked = []
+
+    def _down():
+        asked.append(1)
+        if len(asked) == 1:   # another build declares it down meanwhile
+            OUTAGE._remember_outage("FAKETNM", "status 504")
+        error = ea_base.TransientFetchError("TNM failed: status 504")
+        error.http_status = 504
+        raise error
+
+    with pytest.raises(ea_base.TransientFetchError):
+        FETCH_RETRY.retry_outage(_down, "FAKETNM", "TNM discovery")
+    assert asked == [1]
+
+
+@pytest.mark.parametrize("status,refusal", [
+    (504, False), (500, False), (503, False), (429, False),
+    (400, True), (403, True), (None, True)])
+def test_a_5xx_or_429_answer_never_starts_the_refusal_rest(status, refusal):
+    """#2306: a 504 put USGSOPR / USGSLPC in the 24 h refusal rest.  A
+    5xx is an outage, a 429 a rate limit; a 4xx answer (and a 200 error
+    envelope, ``None``) stays a refusal."""
+    from elevation_access import discovery as ea_discovery
+
+    with pytest.raises((ea_base.TransientFetchError,
+                        ea_base.ProviderQueryError)) as raised:
+        if status is None:
+            ea_discovery.discovery_listing_items({"message": "x"}, "TNM")
+        else:
+            response = type("R", (), {"status_code": status,
+                                      "url": "http://x/"})()
+            ea_discovery.discovery_json_payload(response, "TNM")
+    assert REST.is_refusal(raised.value) is refusal
+
+
+def test_a_timeout_is_never_a_refusal():
+    import requests
+    from elevation_access import discovery as ea_discovery
+
+    with pytest.raises(ea_base.TransientFetchError) as raised:
+        ea_discovery.raise_transient_discovery_failure(
+            "TNM", requests.ReadTimeout("read timed out"), answered=True)
+    assert not REST.is_refusal(raised.value)
+
+
+def test_a_504_discovery_records_an_outage_never_a_refusal(tnm, monkeypatch):
+    """The 11-29 PHNL path end to end: discovery under the first-answer
+    gate hears 504 on every asking -> the outage record, no 24 h rest."""
+    monkeypatch.setattr(REST, "_STORE", RestFile(REST._FILE_NAME,
+                                                 REST.REST_S))
+    monkeypatch.setattr(REST, "_ANSWERED", set())
+    monkeypatch.setattr(REST, "_GATES", {})
+    with pytest.raises(ea_base.TransientFetchError):
+        with REST.first_answer_gate("FAKETNM", "PHNL") as resting:
+            assert resting is None
+            INSETS.discover_inset(tnm.definition(), _BOX)
+    assert len(tnm.asked) == 3
+    assert OUTAGE._STORE.live("FAKETNM", time.time()) is not None
+    assert REST.resting_refusal("FAKETNM") is None
+    assert not os.path.exists(os.path.join(FNAMES.Elevation_dir,
+                                           REST._FILE_NAME))

@@ -358,7 +358,26 @@ def discovery_listing_items(payload, description, items_key="items",
 TNM_LISTING_MAX_PAGES = 40
 
 
-def tnm_listing_items(url, description, timeout=30):
+def _tnm_page_payload(page_url, description, code, timeout):
+    """One TNM listing page's JSON payload, asked again on an outage."""
+    import requests
+
+    # Lazy: fetch_retry -> provider_outage -> rest_file -> downloads
+    # imports this module.
+    from elevation_access.fetch_retry import retry_outage
+
+    def _ask():
+        try:
+            response = requests.get(page_url, timeout=timeout)
+        except Exception as error:
+            raise_transient_discovery_failure(description + " request",
+                                              error)
+        return discovery_json_payload(response, description)
+
+    return retry_outage(_ask, code, description)
+
+
+def tnm_listing_items(url, description, code=None, timeout=45):
     """Every item of a TNM Access API product listing, PAGED (#153).
 
     The API answers ``max`` items per page (50 by default) beside the
@@ -373,19 +392,19 @@ def tnm_listing_items(url, description, timeout=30):
     truncated listing is never a coverage answer -- the SQ3 law).
     Returns ``None`` for a durable 404 / 410 answer
     (``discovery_json_payload``).
-    """
-    import requests
 
+    Each page that meets an outage (a 5xx, a timeout) is asked again
+    after 5 s and 15 s before the outage stands (#2306: TNM answers
+    intermittently), unless provider ``code``'s shared outage record is
+    already live (``fetch_retry.retry_outage``).  ``timeout`` is the read
+    timeout: past TNM's ~29 s gateway limit, so a slow 200 (20.8 s
+    measured) is never cut off by this side.
+    """
     items = []
     offset = 0
     for page in range(TNM_LISTING_MAX_PAGES):
         page_url = url if page == 0 else "%s&offset=%d" % (url, offset)
-        try:
-            response = requests.get(page_url, timeout=timeout)
-        except Exception as error:
-            raise_transient_discovery_failure(description + " request",
-                                              error)
-        payload = discovery_json_payload(response, description)
+        payload = _tnm_page_payload(page_url, description, code, timeout)
         if payload is None:
             if page == 0:
                 return None

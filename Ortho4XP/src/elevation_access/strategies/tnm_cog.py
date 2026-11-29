@@ -375,7 +375,8 @@ class TnmCloudOptimizedGeoTiffStrategy:
         # transient through the one classifier; only a real answer (a 4xx
         # about this request, or a catalog with no usable items) returns
         # None and is recorded durably.
-        items = tnm_listing_items(url, "TNM discovery")
+        items = tnm_listing_items(url, "TNM discovery",
+                                  code=definition.get("code"))
         if items is None:
             return None
         sources = []
