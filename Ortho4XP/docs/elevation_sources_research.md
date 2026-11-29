@@ -310,3 +310,31 @@ cookie or login (all tested with curl):
 * Caveats: the 5 m sheets are titled "derived from satellite and airborne
   sensors" (edition 2015 at MMSL) -- mixed-source, not all lidar; check the
   licence (INEGI free-use terms, attribution) before shipping.
+
+## Brazil and Argentina (probe 2026-11-29, curl/GDAL/laspy verified)
+
+Already shipped for Brazil: CURITIBA50CM, PERNAMBUCO1M, ESPIRITOSANTO2M,
+RIODEJANEIRO5M (covers SBGL/SBRJ).  Ranked new candidates:
+
+1. Santa Catarina SIGSC MDT-2012, 1 m bare-earth, whole state (SBFL):
+   anonymous GeoServer WCS 2.0.1
+   `https://sigsc.sc.gov.br/sigserver/SIGSC/wcs?...coverageId=SIGSC__MDT-2012&subset=E(..)&subset=N(..)&format=image/tiff`,
+   EPSG:31982; 2x2 km = 16.8 MB in 9.2 s; SBFL 7.32 m (field 5 m).  No
+   nodata tag (sea/voids read 0.0).  `wcs_kvp`.  ~0.5 day.
+2. ANADEM v1 (ANA/UFRGS), 30 m bare-earth, all Brazil: static COGs
+   `https://metadados.snirh.gov.br/files/anadem_v1_tiles/anadem_v1_{MGRS}.tif`
+   (~55 tiles, EPSG:4326, nodata -9999); 403 without a User-Agent.  A
+   licence-clean FABDEM substitute (free access), not a resolution gain.
+   `direct_cog`.  ~0.5 day.
+3. Sao Paulo city lidar 2017 (SBSP only, not SBGR): LAZ on
+   `laz-m3dc-pmsp.s3.sa-east-1.amazonaws.com/MDS_color_{cd_quadricula}.laz`,
+   index = GeoSampa WFS `geoportal:quadricula_folha_mds`.  GPL-3.0 (needs a
+   licence ruling).  `las_tile_index` + URL-template fallback in
+   `_discover_ogr`.  ~1-1.5 days.
+4. Cordoba IDECOR `idecor:dem_5m_cba_ext` (SACO), 5 m surface, whole
+   metres; WCS 1.0.0 only (2.0.1 envelope broken), EPSG:22174.  Low value.
+5. Not now: Distrito Federal 1 m (only via ArcGIS Profile GP, NoData over
+   SE SBBR); Argentina IGN MDE-Ar 5 m covers SAEZ/SABE/SACO/SAME/SAZS but
+   downloads are email-request only (302 to FAQ #30; WCS disabled); 30 m
+   still anonymous.  Nothing open below 30 m for SBGR, SBCF, SAEZ, SABE,
+   SAME, SAZS.
