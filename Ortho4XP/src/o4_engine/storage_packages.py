@@ -186,9 +186,11 @@ def _drop_sharp(lat: int, lon: int, sweep, now: float) -> int:
     if conn is None or sweep.dry_run:
         return 0
     try:
-        result = DOWNGRADE.downgrade_all(
-            conn, tile=FNAMES.short_latlon(lat, lon), abort=sweep.abort,
-            reason="tile packaged (disk budget)")
+        tile = FNAMES.short_latlon(lat, lon)
+        with sweep.changing(tiles=[tile]):
+            result = DOWNGRADE.downgrade_all(
+                conn, tile=tile, abort=sweep.abort,
+                reason="tile packaged (disk budget)")
     finally:
         conn.close()
     sweep.downgraded(STORAGE._BY_KIND[STORAGE.ONDEMAND], result)

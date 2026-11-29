@@ -493,9 +493,10 @@ def test_no_fetch_starts_while_a_build_runs(xplane, tmp_path):
     assert job.state == "paused" and "build" in job.reason
     assert any(e.state == "paused" for e in events)
     building["on"] = False
-    with FOLLOW.paused("library_delete"):
+    with FOLLOW.paused("Deleting tiles"):
         _fly(job, xplane, clock, positions[200:220])
         assert len(lander.calls) == before
+        assert job.reason == "Deleting tiles; imagery waits for it"
     assert FOLLOW.pause_count() == 0
     _fly(job, xplane, clock, positions[220:])
     assert len(lander.calls) > before

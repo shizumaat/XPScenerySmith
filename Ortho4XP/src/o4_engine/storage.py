@@ -45,6 +45,7 @@ Over the JSON-lines transport these are Library commands: they reply
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import stat
 import time
@@ -388,6 +389,18 @@ class _Sweep:
         self.spare: tuple = _corpus_roots()
         self._log = None
         self._first = None
+        #: the imagery follow job's paused reason while this pass deletes
+        #: or downgrades (a Library command's pass); "" holds nothing
+        self.follow_hold = ""
+
+    def changing(self, tiles=None):
+        """Hold the follow job's pause (``imagery_follow.paused``) while
+        one change runs: never in a dry run nor for a pass not set to
+        (:attr:`follow_hold`); with ``tiles``, those tiles only."""
+        if self.dry_run or not self.follow_hold:
+            return contextlib.nullcontext()
+        from .imagery_follow import paused
+        return paused(self.follow_hold, tiles=tiles)
 
     def trigger(self, why: str, detail: str = "", now: bool = False) -> None:
         """Name the step the pass runs next and WHY (#2207: a budget pass
@@ -432,6 +445,12 @@ class _Sweep:
         if untouchable(store, path, st):
             return 0
         size = DISK.freeable_bytes(path, st, unshared=True)
+        with self.changing():
+            return self._change(store, path, st, size, tier)
+
+    def _change(self, store: Store, path: str, st: os.stat_result,
+                size: int, tier: bool) -> int:
+        """:meth:`delete`'s move, package and deletion of one file."""
         if self.tier_only:
             return self._offload(store, path, st, size)
         self.announce()             # the trigger before a package line
@@ -535,9 +554,10 @@ def _clear_ondemand(store: Store, cutoff: float | None,
     if conn is None:
         return
     try:
-        sweep.downgraded(store, DOWNGRADE.downgrade_all(
-            conn, not_near_since=cutoff, dry_run=sweep.dry_run,
-            reason=sweep.reason, abort=sweep.abort))
+        with sweep.changing():
+            sweep.downgraded(store, DOWNGRADE.downgrade_all(
+                conn, not_near_since=cutoff, dry_run=sweep.dry_run,
+                reason=sweep.reason, abort=sweep.abort))
     finally:
         conn.close()
 
@@ -755,6 +775,7 @@ def storage_clear(kinds=None, older_than_days=None, confirm: bool = False,
     reason = ("cleared by hand" if cutoff is None else
               "cleared by hand, not used for %g days" % float(older_than_days))
     sweep = _Sweep(bool(dry_run), reason, abort)
+    sweep.follow_hold = "Deleting cache files"
     for store in stores:
         _clear_store(store, cutoff, sweep, now)
         if sweep.stopped:
@@ -785,6 +806,7 @@ def storage_auto_clean(days=None, caps=None, dry_run: bool = False,
     days = set_days if days is None else float(days)
     caps = set_caps if caps is None else caps
     sweep = _Sweep(bool(dry_run), "automatic cleanup", abort)
+    sweep.follow_hold = "Cleaning up storage"
     now = time.time()
     if days > 0:
         cutoff = now - days * 86400.0

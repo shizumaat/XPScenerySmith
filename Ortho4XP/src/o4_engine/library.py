@@ -555,6 +555,37 @@ _REFUSED_WHILE_BUILDING.update(_world_remove.REFUSED_WHILE_BUILDING)
 COMMANDS = tuple(_COMMANDS)
 
 
+#: What the follow job's paused reason says while a command holds it,
+#: where the refusal's words would not read as a sentence.
+_FOLLOW_HOLDERS = {"free_cache": "Deleting cache files",
+                   "library_delete": "Deleting tiles"}
+#: Commands that hold the follow job's pause themselves, only while they
+#: delete or downgrade something (``storage._Sweep.changing``).
+_SWEEP_HELD = frozenset({"storage_clear", "storage_auto_clean"})
+
+
+def _reads(command: str, kwargs: dict) -> bool:
+    """``package_developer``'s read: refused never, held never."""
+    return (command == "package_developer"
+            and kwargs.get("action", "read") == "read")
+
+
+def _follow_hold(command: str, kw: dict):
+    """The imagery follow job's pause (#1992 P3b) a command holds while it
+    runs: a command that changes tiles holds every tile, named; an
+    export its own tile; a read, a scan or a storage sweep (which holds
+    it per change) none."""
+    from .imagery_follow import paused
+    if (command not in _REFUSED_WHILE_BUILDING or command in _SWEEP_HELD
+            or _reads(command, kw)):
+        return contextlib.nullcontext()
+    if command == "library_export_bundle":
+        return paused("Exporting a tile", tiles=[
+            FNAMES.short_latlon(int(kw["lat"]), int(kw["lon"]))])
+    what = _REFUSED_WHILE_BUILDING[command]
+    return paused(_FOLLOW_HOLDERS.get(command) or what[:1].upper() + what[1:])
+
+
 def start(emit: _t.Callable[[_t.Any], None], command: str,
           request: _t.Any = None, busy: _t.Callable[[], bool] = lambda: False,
           **kwargs) -> dict:
@@ -567,7 +598,7 @@ def start(emit: _t.Callable[[_t.Any], None], command: str,
     (``library_runs``, #2268)."""
     from .events import LibraryReady
     function, check = _COMMANDS[command]
-    reading = command == "package_developer" and kwargs.get("action", "read") == "read"
+    reading = _reads(command, kwargs)
     if command in _REFUSED_WHILE_BUILDING and not reading and busy():
         raise ValueError("A build is running; stop it or let it finish "
                          "before %s." % _REFUSED_WHILE_BUILDING[command])
@@ -575,13 +606,8 @@ def start(emit: _t.Callable[[_t.Any], None], command: str,
         check(kwargs)
 
     def work(requests: list, kw: dict) -> None:
-        # A command that changes tiles holds the imagery follow job's
-        # fetches off them (#1992 P3b), as a build does.
-        from .imagery_follow import paused
-        hold = (paused(command) if command in _REFUSED_WHILE_BUILDING
-                else contextlib.nullcontext())
         try:
-            with hold:
+            with _follow_hold(command, kw):
                 answer = {"result": function(**kw)}
         except Exception as error:      # the event carries it; the session lives on
             answer = {"error": str(error)}

@@ -251,9 +251,11 @@ def _downgrade(tile: _Tile, sweep) -> int:
     if conn is None or sweep.dry_run:
         return 0
     try:
-        result = DOWNGRADE.downgrade_all(
-            conn, tile=FNAMES.short_latlon(*tile.pair), favorites=True,
-            abort=sweep.abort, reason="disk budget, tile priority")
+        name = FNAMES.short_latlon(*tile.pair)
+        with sweep.changing(tiles=[name]):
+            result = DOWNGRADE.downgrade_all(
+                conn, tile=name, favorites=True,
+                abort=sweep.abort, reason="disk budget, tile priority")
     finally:
         conn.close()
     sweep.downgraded(STORAGE._BY_KIND[STORAGE.ONDEMAND], result)
