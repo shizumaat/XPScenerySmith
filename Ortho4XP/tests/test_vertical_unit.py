@@ -314,7 +314,7 @@ def test_lerc_tile_cap_is_unavailable_not_no_coverage(tmp_path, monkeypatch):
             definition, big_box, 1.0, destination)
     text = str(caught.value)
     assert text.startswith("HILLSTEST: KTPA needs ")
-    assert "cap 1024 tiles (max_tiles_per_airport in HILLSTEST.elv)" in text
+    assert "cap 2048 tiles (max_tiles_per_airport in HILLSTEST.elv)" in text
     assert "recorded unavailable, not no-coverage" in text
 
 
@@ -354,7 +354,7 @@ def test_tile_grid_cap_is_unavailable(tmp_path):
                   "tile_url_template": "https://example.invalid/{e}_{n}.tif"}
     wide_box = (9.0, 50.0, 9.3, 50.2)               # ~21 x 22 km of 1 km tiles
     with pytest.raises(ea_base.ProviderUnavailable,
-                       match="cap 120 tiles \\(max_tiles_per_airport"):
+                       match="cap 160 tiles \\(max_tiles_per_airport"):
         ea_registry.ACCESS_STRATEGIES["tile_grid_http"]().discover(
             definition, wide_box)
 

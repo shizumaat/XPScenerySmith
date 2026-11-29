@@ -146,6 +146,7 @@ def test_a_truncated_wfs_listing_is_declined(registry, tmp_path,
     _assert_declined(definition, _whole_tile(definition), tmp_path)
 
 
+@needs_gdal
 def test_a_band_cell_fits_the_tile_grid_cap(registry):
     """A 0.1 degree cell of 1 km grid tiles (the worst case over 47-55 N
     in EPSG:25832) stays under the tile cap: the band is served, not
