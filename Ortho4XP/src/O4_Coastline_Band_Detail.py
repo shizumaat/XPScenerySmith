@@ -36,9 +36,9 @@ LEVEL_VALUES = ("0.5", "1", "2", "5", "10", "20", "30")
 
 #: Where each tier reaches, for the registry hint.
 TIER_REACH_WORDS = {
-    "near": "within 20 km of an airport",
-    "mid": "20 to 50 km from an airport",
-    "far": "beyond 50 km from an airport",
+    "near": "within 10 km of an airport",
+    "mid": "10 to 30 km from an airport",
+    "far": "beyond 30 km from an airport",
 }
 
 #: A level at or under this warns near airports; mid and far warn on any

@@ -322,8 +322,10 @@ def test_ladder_near_mid_far_by_airport_distance(monkeypatch, tmp_path):
     }
     # Column 1 straddles the airport; the ladder grades purely by row.
     assert resolution_by_cell[(1, 1)] == NEAR_RESOLUTION_M  # ~0 km
-    assert resolution_by_cell[(1, 2)] == NEAR_RESOLUTION_M  # ~11 km
-    assert resolution_by_cell[(1, 4)] == MID_RESOLUTION_M   # ~33 km
+    # owner 2026-11-29T23:12Z: near < 10 km, mid 10-30 km, far > 30 km
+    assert resolution_by_cell[(1, 2)] == MID_RESOLUTION_M   # ~11 km
+    assert resolution_by_cell[(1, 3)] == MID_RESOLUTION_M   # ~22 km
+    assert resolution_by_cell[(1, 4)] == FAR_RESOLUTION_M   # ~33 km
     assert resolution_by_cell[(1, 9)] == FAR_RESOLUTION_M   # ~89 km
 
 

@@ -1,6 +1,6 @@
 """The coastline band's detail per tier (owner 2026-11-28, #2318).
 
-Near (< 20 km of an airport), mid (< 50 km) and far each pick their own
+Near (< 10 km of an airport), mid (< 30 km) and far each pick their own
 detail (``coastline_detail_near_m`` / ``_mid_m`` / ``_far_m``, default
 "auto" = 10 / 20 / 30 m, the graded ladder unchanged); the reaches stay
 fixed.  The older single ``coastline_elevation_level`` pins every tier left

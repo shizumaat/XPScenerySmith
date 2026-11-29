@@ -76,8 +76,8 @@ COASTLINE_CELL_DEGREES = 0.1
 # and beyond that sits the 15,000-feet-and-above regime where 1
 # arc-second posting suffices -- far cells still buy lidar's vertical
 # accuracy on the shoreline, where global bases are at their worst.
-COASTLINE_NEAR_AIRPORT_KM = 20.0
-COASTLINE_MID_AIRPORT_KM = 50.0
+COASTLINE_NEAR_AIRPORT_KM = 10.0  # owner 2026-11-29T23:12Z (was 20)
+COASTLINE_MID_AIRPORT_KM = 30.0   # owner 2026-11-29T23:12Z (was 50)
 COASTLINE_MID_RESOLUTION_M = 20.0
 
 
