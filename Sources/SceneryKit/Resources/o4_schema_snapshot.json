@@ -362,20 +362,16 @@
   },
   "cliff_textures": {
    "default": "xpface",
-   "hint": "Draw near-vertical mesh faces (cliffs, gorge walls) with a rock texture instead of the photo stretched down the face, fading into the photo at the top and bottom. xpface (the default): X-Plane's own cliff texture for the landclass there, laid along the face; it needs the X-Plane install (the Global Scenery folder), and a tile without it is built as with this off. False: off. synth (prototype): a face-aligned texture made from the tile's own photos. xplane (prototype): X-Plane's default terrain projected from above, which stretches on faces steeper than ~60 degrees. True is synth.",
+   "hint": "Draw near-vertical mesh faces (cliffs, gorge walls) with X-Plane's own cliff texture for the landclass there, laid along the face and fading into the photo at the top and bottom (the default; it needs the X-Plane install, the Global Scenery folder, and a tile without it is built with Ortho Imagery). Ortho Imagery: the photo stretched down the face.",
    "name": "cliff_textures",
    "type": "str",
    "valueLabels": {
-    "False": "Off (the photo stretched down the face)",
-    "synth": "Made from the tile's photos (prototype)",
-    "xpface": "X-Plane rock on steep faces",
-    "xplane": "X-Plane terrain from above (prototype)"
+    "False": "Ortho Imagery",
+    "xpface": "X-Plane rock on steep faces"
    },
    "values": [
     "xpface",
-    "False",
-    "synth",
-    "xplane"
+    "False"
    ]
   },
   "coast_curv_ext": {
@@ -884,20 +880,16 @@
   },
   "global_cliff_textures": {
    "default": "xpface",
-   "hint": "Draw near-vertical mesh faces (cliffs, gorge walls) with a rock texture instead of the photo stretched down the face, fading into the photo at the top and bottom. xpface (the default): X-Plane's own cliff texture for the landclass there, laid along the face; it needs the X-Plane install (the Global Scenery folder), and a tile without it is built as with this off. False: off. synth (prototype): a face-aligned texture made from the tile's own photos. xplane (prototype): X-Plane's default terrain projected from above, which stretches on faces steeper than ~60 degrees. True is synth.",
+   "hint": "Draw near-vertical mesh faces (cliffs, gorge walls) with X-Plane's own cliff texture for the landclass there, laid along the face and fading into the photo at the top and bottom (the default; it needs the X-Plane install, the Global Scenery folder, and a tile without it is built with Ortho Imagery). Ortho Imagery: the photo stretched down the face.",
    "name": "global_cliff_textures",
    "type": "str",
    "valueLabels": {
-    "False": "Off (the photo stretched down the face)",
-    "synth": "Made from the tile's photos (prototype)",
-    "xpface": "X-Plane rock on steep faces",
-    "xplane": "X-Plane terrain from above (prototype)"
+    "False": "Ortho Imagery",
+    "xpface": "X-Plane rock on steep faces"
    },
    "values": [
     "xpface",
-    "False",
-    "synth",
-    "xplane"
+    "False"
    ]
   },
   "global_coast_curv_ext": {

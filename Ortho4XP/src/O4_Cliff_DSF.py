@@ -71,12 +71,14 @@ EXEMPLAR_REACH_M = 1500.0
 
 
 def _cliff_arm(value):
-    """The arm a ``cliff_textures`` value selects, or None (off).  ``True``
-    (the option's first, boolean form) is ``synth``."""
+    """The arm a ``cliff_textures`` value selects, or None (off).  Only
+    ``xpface`` and ``False`` are offered (owner 2026-11-29); a cfg still
+    holding a retired prototype (``synth``, ``xplane``, or ``True``) is
+    drawn as ``xpface``."""
     value = str(value).strip().lower()
-    if value == "true":
-        return "synth"
-    return value if value in ARMS else None
+    if value in ("true", "synth", "xplane", "xpface"):
+        return "xpface"
+    return None
 
 
 def tile_arm(tile, texture_mode):

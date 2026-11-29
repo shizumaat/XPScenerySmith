@@ -1152,25 +1152,22 @@ cfg_tile_vars = {
         # cfg holding the old default "False" is raised once
         # (CHANGED_DEFAULTS).  "False" still turns it off.
         "default": "xpface",
-        "values": ["xpface", "False", "synth", "xplane"],
+        # Owner 2026-11-29: the two prototypes (synth, xplane) are no longer
+        # offered; a cfg still holding one (or True) builds as xpface
+        # (O4_Cliff_DSF._cliff_arm).
+        "values": ["xpface", "False"],
         "value_labels": {
             "xpface": "X-Plane rock on steep faces",
-            "False": "Off (the photo stretched down the face)",
-            "synth": "Made from the tile's photos (prototype)",
-            "xplane": "X-Plane terrain from above (prototype)",
+            "False": "Ortho Imagery",
         },
         "hint": (
-            "Draw near-vertical mesh faces (cliffs, gorge walls) with a "
-            "rock texture instead of the photo stretched down the face, "
-            "fading into the photo at the top and bottom. xpface (the "
-            "default): X-Plane's own cliff texture for the landclass "
-            "there, laid along the face; it needs the X-Plane install "
-            "(the Global Scenery folder), and a tile without it is built "
-            "as with this off. False: off. synth (prototype): a "
-            "face-aligned texture made from the tile's own photos. "
-            "xplane (prototype): X-Plane's default terrain projected from "
-            "above, which stretches on faces steeper than ~60 degrees. "
-            "True is synth."),
+            "Draw near-vertical mesh faces (cliffs, gorge walls) with "
+            "X-Plane's own cliff texture for the landclass there, laid "
+            "along the face and fading into the photo at the top and "
+            "bottom (the default; it needs the X-Plane install, the "
+            "Global Scenery folder, and a tile without it is built with "
+            "Ortho Imagery). Ortho Imagery: the photo stretched down the "
+            "face."),
     },
     # Other
     "custom_dem": {

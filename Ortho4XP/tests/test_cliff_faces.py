@@ -179,8 +179,15 @@ def test_dsf_band_points_terrain_and_plan(tmp_path, monkeypatch):
 
 
 def test_cliff_arm_values():
-    assert CLIFF._cliff_arm(True) == CLIFF._cliff_arm("synth") == "synth"
-    assert CLIFF._cliff_arm("xplane") == "xplane"
+    import O4_Cfg_Vars as CFGVARS
+    # The prototypes are retired from the option (owner 2026-11-29): a cfg
+    # still holding one builds as xpface.
+    for retired in (True, "True", "synth", "xplane", "xpface"):
+        assert CLIFF._cliff_arm(retired) == "xpface"
+    assert CFGVARS.cfg_vars["cliff_textures"]["values"] == ["xpface",
+                                                           "False"]
+    assert CFGVARS.cfg_vars["cliff_textures"]["value_labels"]["False"] == (
+        "Ortho Imagery")
     assert CLIFF._cliff_arm(False) is CLIFF._cliff_arm("False") is None
 
 
