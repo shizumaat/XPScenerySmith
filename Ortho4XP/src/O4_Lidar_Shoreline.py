@@ -35,7 +35,7 @@ from shapely.affinity import translate
 from shapely.geometry.polygon import orient
 
 POSTING_M = 2.0          # the decimated read of each band cell
-FINE_M = 2.0             # band cells at or below this resolution answer
+FINE_M = 5.0             # band cells at or below this resolution answer (owner 2026-11-29T19:04Z: 5 m)
 REACH_M = 60.0           # OSM-vs-lidar p5..p95 is -20..+27 m (spec §3.2)
 MIN_LAND_M2 = 400.0      # a lidar "island" inside OSM sea below this: noise
 SIMPLIFY_M = 2.0         # the posting (+22-160: 13,864 nodes; 51,324 at 1 m)
