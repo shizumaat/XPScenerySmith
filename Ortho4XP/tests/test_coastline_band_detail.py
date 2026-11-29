@@ -99,7 +99,7 @@ def test_a_default_tile_stamps_nothing_new():
 def test_the_mac_app_reads_the_same_warning():
     snapshot = json.loads((REPO / "Sources" / "SceneryKit" / "Resources"
                            / "o4_schema_snapshot.json").read_text("utf-8"))
-    for tier, name in DETAIL.TIER_SETTINGS:
+    for _tier, name in DETAIL.TIER_SETTINGS:
         assert snapshot["vars"][name]["valueWarnings"] == \
             O4_Cfg_Vars.cfg_vars[name]["value_warnings"]
     view = (REPO / "Sources" / "XPTerrainBuilder" / "SettingsView.swift"
