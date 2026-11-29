@@ -23,6 +23,16 @@ discovery_url_template=https://stac.pgc.umn.edu/api/v1/search
 collections=arcticdem-strips-s2s041-2m
 strip_asset_key=dem
 strip_mask_asset_key=mask
+# THE QUALITY MASK BEFORE THE WARP (#2338).  PGC's bitmask bits: 1 edge,
+# 2 water, 4 cloud (live BGGH window, 2026-11-29: values 0/2/4/6; water and
+# cloud pixels carried DEM heights of 9..313 m).  Each strip's DEM pixels
+# carrying any of these bits are set to nodata on the strip's own 2 m grid
+# BEFORE the bilinear warp, so a blunder over the sea never bleeds into the
+# shore cells beside it.
+quality_mask_drop_bits=1|2|4
+# The rung label is part of every graded cell's cache name (coastline band,
+# approach ring, tile overlay): cells fetched before the mask read cold.
+ladder_label=2 m quality-masked
 search_limit=100
 # Strips read per airport box at most, newest first; the composite stops
 # earlier once every cell is filled.

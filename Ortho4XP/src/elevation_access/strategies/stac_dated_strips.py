@@ -17,6 +17,15 @@ strategy builds its own:
 4. fill only the cells no newer strip filled, until every cell is filled
    or the strips run out (``max_strips`` bounds the reads).
 
+THE QUALITY MASK BEFORE THE WARP (#2338).  With ``quality_mask_drop_bits``
+(PGC's bitmask: 1 edge, 2 water, 4 cloud) each strip's DEM window is read
+on its NATIVE grid and the pixels carrying any of those bits are set to
+nodata before the bilinear warp, so a stereo blunder over the sea (tens
+to hundreds of metres, unflagged in the DEM itself) can no longer bleed
+into the valid shore cells beside it; the post-warp test then reads the
+same bits.  Without the key a cell is valid where the bitmask is 0, the
+warp reading the raw DEM (the behaviour before the key).
+
 Which strip filled each cell is recorded in the provenance
 (``strip_provenance``: the strips with their dates and cell counts, plus
 the per-cell index grid, zlib-compressed).  Heights stay in the source
@@ -33,7 +42,7 @@ import numpy
 import O4_Geo_Utils as GEO
 
 from elevation_access.failures import cap_exceeded_unavailable
-from elevation_access.gdal_support import gdal, has_gdal
+from elevation_access.gdal_support import gdal, has_gdal, osr
 from elevation_access.registry import register_access_strategy
 from elevation_access.stac_assets import _stac_asset_href_to_vsicurl
 from elevation_access.strategies.stac import (
@@ -85,15 +94,19 @@ def _acquired(item):
     return parsed.isoformat()
 
 
-def fill_from_strip(composite, strip_index, values, bitmask, number):
+def fill_from_strip(composite, strip_index, values, bitmask, number,
+                    drop_bits=None):
     """Fill the composite's empty cells from one strip, in place.
 
-    A strip cell is used when its value is valid and its bitmask is 0;
-    cells a newer strip already filled are never overwritten.  Returns
-    the number of cells this strip filled."""
+    A strip cell is used when its value is valid and its bitmask is 0
+    (with ``drop_bits``: carries none of those bits); cells a newer strip
+    already filled are never overwritten.  Returns the number of cells
+    this strip filled."""
+    flagged = (bitmask != 0) if drop_bits is None else (
+        (bitmask & drop_bits) != 0)
     usable = (
         (strip_index == NO_STRIP)
-        & (bitmask == 0)
+        & ~flagged
         & numpy.isfinite(values)
         & (values != _NODATA)
     )
@@ -140,6 +153,102 @@ def _warp_bitmask(href, like_dataset):
     if warped is None:
         return numpy.full((rows, columns), _MASK_OUTSIDE, dtype=numpy.uint8)
     return warped.GetRasterBand(1).ReadAsArray()
+
+
+def quality_mask_drop_bits(definition):
+    """The ``.elv`` key ``quality_mask_drop_bits`` as an int (``7`` or
+    ``1|2|4``), or ``None`` when the definition does not declare it."""
+    raw = str(definition.get("quality_mask_drop_bits") or "").strip()
+    if not raw:
+        return None
+    return sum(int(token, 0) for token in raw.split("|") if token.strip())
+
+
+def drop_flagged_pixels(values, bitmask, drop_bits, nodata):
+    """``values`` with every pixel whose bitmask carries a ``drop_bits``
+    bit set to ``nodata``, in place; returns the count set."""
+    flagged = (bitmask & drop_bits) != 0
+    values[flagged] = nodata
+    return int(flagged.sum())
+
+
+def _native_window(dataset, bounding_box_wgs84, margin_px=2):
+    """``(x_offset, y_offset, columns, rows)`` of the box (plus a
+    bilinear margin) on ``dataset``'s own grid, or ``None`` outside."""
+    wgs84 = osr.SpatialReference()
+    wgs84.ImportFromEPSG(4326)
+    wgs84.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    native = osr.SpatialReference(wkt=dataset.GetProjection())
+    native.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    transform = osr.CoordinateTransformation(wgs84, native)
+    (west, south, east, north) = bounding_box_wgs84
+    corners = [transform.TransformPoint(x, y)[:2] for (x, y) in (
+        (west, south), (west, north), (east, south), (east, north),
+        ((west + east) / 2.0, south), ((west + east) / 2.0, north))]
+    (left, step_x, _rx, top, _ry, step_y) = dataset.GetGeoTransform()
+    columns = [(x - left) / step_x for (x, _y) in corners]
+    rows = [(y - top) / step_y for (_x, y) in corners]
+    x0 = max(int(numpy.floor(min(columns))) - margin_px, 0)
+    y0 = max(int(numpy.floor(min(rows))) - margin_px, 0)
+    x1 = min(int(numpy.ceil(max(columns))) + margin_px, dataset.RasterXSize)
+    y1 = min(int(numpy.ceil(max(rows))) + margin_px, dataset.RasterYSize)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def masked_strip_source(dem_path, mask_path, bounding_box_wgs84, drop_bits,
+                        destination):
+    """Write the strip DEM's window over the box, on its native grid,
+    with the ``drop_bits`` pixels of its bitmask set to nodata, to
+    ``destination`` (a ``/vsimem`` GeoTIFF).  Returns ``destination``, or
+    ``None`` when the strip does not reach the box."""
+    dem = gdal.Open(dem_path)
+    window = None if dem is None else _native_window(dem, bounding_box_wgs84)
+    if window is None:
+        return None
+    (x0, y0, columns, rows) = window
+    band = dem.GetRasterBand(1)
+    nodata = band.GetNoDataValue()
+    nodata = _NODATA if nodata is None else nodata
+    values = band.ReadAsArray(x0, y0, columns, rows).astype(numpy.float32)
+    (left, step_x, rx, top, ry, step_y) = dem.GetGeoTransform()
+    geotransform = (left + x0 * step_x, step_x, rx,
+                    top + y0 * step_y, ry, step_y)
+    bitmask = gdal.Warp(
+        "", mask_path, options=gdal.WarpOptions(
+            format="MEM", dstSRS=dem.GetProjection(),
+            outputType=gdal.GDT_Byte, resampleAlg="near",
+            outputBounds=(geotransform[0], geotransform[3] + rows * step_y,
+                          geotransform[0] + columns * step_x, geotransform[3]),
+            width=columns, height=rows, dstNodata=_MASK_OUTSIDE))
+    bitmask = (numpy.full((rows, columns), _MASK_OUTSIDE, numpy.uint8)
+               if bitmask is None else bitmask.GetRasterBand(1).ReadAsArray())
+    drop_flagged_pixels(values, bitmask, drop_bits, nodata)
+    out = gdal.GetDriverByName("GTiff").Create(
+        destination, columns, rows, 1, gdal.GDT_Float32)
+    out.SetGeoTransform(geotransform)
+    out.SetProjection(dem.GetProjection())
+    out_band = out.GetRasterBand(1)
+    out_band.SetNoDataValue(nodata)
+    out_band.WriteArray(values)
+    out = None
+    return destination
+
+
+def _strip_warp_source(definition, assets, bounding_box_wgs84, drop_bits,
+                       scratch):
+    """The path the warp reads for one strip: the raw DEM, or (with
+    ``drop_bits``) its quality-masked native window; ``None`` when the
+    masked window misses the box."""
+    dem = _stac_asset_href_to_vsicurl(
+        assets[definition.get("strip_asset_key", "dem")]["href"])
+    if drop_bits is None:
+        return dem
+    return masked_strip_source(
+        dem, _stac_asset_href_to_vsicurl(
+            assets[definition.get("strip_mask_asset_key", "mask")]["href"]),
+        bounding_box_wgs84, drop_bits, scratch)
 
 
 def _holes_bbox(strip_index, geotransform):
@@ -229,6 +338,8 @@ class StacDatedStripsStrategy(StacCloudOptimizedGeoTiffStrategy):
         """Read strips newest first into ``destination_path``; the
         composite state, or ``None`` when no strip gave a cell."""
         scratch = destination_path + ".strip.tif"
+        masked = "/vsimem/%s.masked.tif" % os.path.basename(destination_path)
+        drop_bits = quality_mask_drop_bits(definition)
         composite = strip_index = dataset = None
         used = []
         try:
@@ -241,10 +352,11 @@ class StacDatedStripsStrategy(StacCloudOptimizedGeoTiffStrategy):
                     if not _item_reaches(strip, holes):
                         continue
                 assets = strip["assets"]
-                if not warp_vsicurl_sources_to_geotiff(
-                        [_stac_asset_href_to_vsicurl(assets[
-                            definition.get("strip_asset_key", "dem")]["href"])],
-                        bounding_box_wgs84, target_resolution_m, scratch,
+                source = _strip_warp_source(definition, assets,
+                                            bounding_box_wgs84, drop_bits,
+                                            masked)
+                if source is None or not warp_vsicurl_sources_to_geotiff(
+                        [source], bounding_box_wgs84, target_resolution_m, scratch,
                         value_floor_m=float(definition.get(
                             "value_floor_m", -600.0)),
                         provider_code=definition.get("code")):
@@ -262,11 +374,13 @@ class StacDatedStripsStrategy(StacCloudOptimizedGeoTiffStrategy):
                     "strip_mask_asset_key", "mask")]["href"], strip_dataset)
                 strip_dataset = None
                 filled = fill_from_strip(composite, strip_index, values,
-                                         bitmask, len(used))
+                                         bitmask, len(used), drop_bits)
                 used.append((strip, filled))
         finally:
             if os.path.exists(scratch):
                 os.remove(scratch)
+            if gdal.VSIStatL(masked) is not None:
+                gdal.Unlink(masked)
         if composite is None or not (strip_index != NO_STRIP).any():
             return None
         band = dataset.GetRasterBand(1)
