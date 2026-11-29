@@ -92,6 +92,11 @@ class WfsTileIndexStrategy:
     campaign progresses; an empty feature set is an honest no-coverage.
     """
 
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): a WFS
+    # listing past MAXIMUM_TILES_PER_FETCH answers unavailable.
+    supports_wide_area = True
+
     MAXIMUM_TILES_PER_FETCH = 120
 
     def _feature_query_url(self, definition, bounding_box_wgs84):

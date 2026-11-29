@@ -68,7 +68,13 @@ class TileGridHttpStrategy:
     inside a per-tile zip) and warps through the shared core.
     """
 
-    MAXIMUM_TILES_PER_FETCH = 120
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): a 0.1 degree
+    # cell is <= 130 one-km grid tiles (measured over 47-55 N, EPSG
+    # 25832/25833); a box past the tile cap answers unavailable.
+    supports_wide_area = True
+
+    MAXIMUM_TILES_PER_FETCH = 160
 
     def index_path(self, definition):
         return provider_cache_path(definition, "_tile_grid_index.json")

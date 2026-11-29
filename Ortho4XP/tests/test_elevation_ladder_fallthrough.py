@@ -242,3 +242,34 @@ def test_a_whole_tile_no_coverage_falls_through_per_cell(
         ELEVATION_LEVEL.resolve_tile_overlay_plan(
             _overlay_tile())["target_resolution_m"])
     assert OVERLAY_CELLS.recorded_cell_providers(path) == {"NATIONAL": 30}
+
+
+@needs_gdal
+def test_a_whole_tile_declined_by_a_cap_falls_through_per_cell(
+        monkeypatch, tmp_path):
+    """A capped tile-download reader declines the whole-tile request
+    (unavailable, owner 2026-11-29T19:36Z): the overlay is asked per cell
+    at once, never left on the base DEM, and the index marks the decline
+    (not a no-coverage)."""
+    from elevation_access.failures import cap_exceeded_unavailable
+
+    _whole_tile_registry(monkeypatch, tmp_path)
+    records = []
+    writing = COAST._writing_fetch(records)
+
+    def fetch(definition, box, resolution_m, destination):
+        if box == (COAST.TILE_LON, COAST.TILE_LAT,
+                   COAST.TILE_LON + 1, COAST.TILE_LAT + 1):
+            raise cap_exceeded_unavailable(
+                definition, "9999 tiles", "160 tiles",
+                "max_tiles_per_airport")
+        return writing(definition, box, resolution_m, destination)
+
+    monkeypatch.setattr(INSETS, "fetch_inset", fetch)
+    path = ELEVATION_LEVEL.ensure_tile_overlay(_overlay_tile())
+    assert path and path.endswith(".vrt")
+    assert OVERLAY_CELLS.recorded_cell_providers(path) == {"NATIONAL": 100}
+    index = json.load(open(FNAMES.tile_overlay_index(
+        COAST.TILE_LAT, COAST.TILE_LON), encoding="utf-8"))
+    assert OVERLAY_CELLS.DECLINED_BY_CAP in index.values()
+    assert INSETS.NO_COVERAGE not in index.values()

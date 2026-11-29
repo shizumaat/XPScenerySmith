@@ -19,13 +19,16 @@ target resolution, and asks only what its fetch can be asked for:
   provider whose reader is windowed (:func:`reads_windows`: what it
   fetches follows the asked resolution), or one that opted into a ring
   class (``approach_ring_class``, RULINGS 2026-10-02c: the global
-  fallbacks) for cells of that class or coarser.  A tile-download reader
-  (a national campaign's native tiles, a point cloud, an AOI POST) is
+  fallbacks) for cells of that class or coarser.  A tiled reader whose
+  fetch is bounded by a size cap (a national campaign's native tiles,
+  owner 2026-11-29T19:36Z, ``docs/specs/coastline-band-providers.md``)
+  counts as windowed: a box past its cap answers unavailable and the
+  ladder moves on.  A point cloud, an AOI POST, a token-gated search is
   asked only for an airport box, never for a cell;
 * the WHOLE TILE takes only providers whose access strategy reads windows
-  (``supports_wide_area``) and that do not opt out of it -- fetching a
-  whole tile through a tile-download strategy would pull an entire
-  national campaign at native resolution.
+  (``supports_wide_area``) and that do not opt out of it; a whole-tile
+  request a capped reader declines is asked per cell
+  (:data:`O4_Elevation_Overlay_Cells.DECLINED_BY_CAP`).
 
 Which rung of a chosen provider serves a class stays
 :func:`O4_Elevation_Level.surround_rung_for_class` (RULINGS 2026-10-02f).

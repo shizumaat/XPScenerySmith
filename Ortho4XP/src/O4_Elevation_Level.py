@@ -673,6 +673,14 @@ def ensure_tile_overlay(tile, dico_airports=None):
         provenance = None
         fetch_raised = True
         UI.vprint(2, "   Tile elevation overlay fetch error:", str(error))
+        if getattr(error, "declined_by_cap", False):
+            # Too big to ask whole (a cell-sized cap): the tile is asked
+            # per cell instead, through the same ladder walk.
+            index[index_key] = OVERLAY_CELLS.DECLINED_BY_CAP
+            _write_overlay_index(index_path, index)
+            cellular = resolve_tile_overlay_plan(tile)
+            if cellular is not None and cellular.get("cellular"):
+                return OVERLAY_CELLS.ensure_cellular_overlay(tile, cellular)
 
     if provenance is None:
         if not fetch_raised:
