@@ -879,7 +879,8 @@ def release_governed(rows: list[Row], counts: dict[str, int] | None = None,
     #2141: taxiway 0.08 m) -- so a capped vertex is always open ground,
     whose own datum is the ground's (:func:`_open_ground`)."""
     gov = {r.terms[0][0] for r in rows
-           if isinstance(r, Linear) and r.source.generator == gen and r.terms[0][1] > 0.0
+           if isinstance(r, Linear) and r.source.generator == gen and r.terms
+           and r.terms[0][1] > 0.0
            and r.source.ruling != RIGID}
     if not gov:
         return rows
