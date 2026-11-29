@@ -310,3 +310,21 @@ cookie or login (all tested with curl):
 * Caveats: the 5 m sheets are titled "derived from satellite and airborne
   sensors" (edition 2015 at MMSL) -- mixed-source, not all lidar; check the
   licence (INEGI free-use terms, attribution) before shipping.
+
+**SHIPPED 2026-11-29 (lane lmexico).**  `INEGIMDT1M5` (priority 90) ->
+`INEGIMDT5M` (88) -> `INEGICEM15M` (ladder only), strategy `inegi_sheets`
+for the sheets, `wcs_kvp` (width/height) for CEM.  The sheet grid is 1/18 x
+1/16 degree around the listed centroid; the archives' backslash member
+paths read through `/vsizip/`, but EHdr needs `GDAL_DISABLE_READDIR_ON_OPEN`
+lifted from the engine-wide `EMPTY_DIR` to see its `.hdr`.  The 1.5 m
+sheets are PHOTOGRAMMETRIC (stereo satellite point clouds classified to
+ground, edition 2020 at MMMX), not lidar.  Licence: INEGI "Terminos de
+Libre Uso de la Informacion del INEGI" (inegi.org.mx/inegi/terminos.html):
+commercial use, redistribution and derived products allowed; credit
+"Fuente: INEGI, <producto>"; state transformations; no implied endorsement.
+Witness fetches (lane-local, vs FABDEM over the aerodrome footprint):
+MM15 (Cabo San Lucas, ICAO MMSL; no 1.5 m) 5 m delivered, airport valid
+98.0 %, median +1.9 m, p95 |d| 4.2 m; CEM median +2.2 m, p95 5.9 m.  MMUN
+1.5 m delivered (4 sheets, 94 MB, 53 s), airport valid 99.9 %, runway ends
+5.9-7.0 m (apt.dat 6.1 m), median -0.8 m, p95 4.5 m; CEM there reads
+3.2-14.0 m at the runway ends (median +3.8 m, p95 8.5 m) -- hence ladder only.

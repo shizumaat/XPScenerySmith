@@ -1304,6 +1304,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "elevation_access.strategies.direct_cog",
     "elevation_access.strategies.geojson_tile_index",
     "elevation_access.strategies.hgt_archive_drop",
+    "elevation_access.strategies.inegi_sheets",
     "elevation_access.strategies.las_tile_index",
     "elevation_access.strategies.manual_download",
     "elevation_access.strategies.os_grid_bucket",
