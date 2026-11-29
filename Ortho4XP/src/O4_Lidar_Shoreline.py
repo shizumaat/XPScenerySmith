@@ -41,7 +41,7 @@ MIN_LAND_M2 = 400.0      # a lidar "island" inside OSM sea below this: noise
 SIMPLIFY_M = 2.0         # the posting (+22-160: 13,864 nodes; 51,324 at 1 m)
 LAND_ABOVE_M = 0.0       # the band's own vertical datum: 0 m is the sea
 PRODUCT_NAME = "lidar_shoreline.json"
-PRODUCT_VERSION = 1
+PRODUCT_VERSION = 2      # 2: stair-smoothed polygons (2026-11-29)
 _MEMOS = ("_lidar_shoreline", "_water_datum_layers", "_shore_sea_wkt",
           "_constrained_shore")
 
@@ -331,9 +331,16 @@ def _polygons(grid, transform, m2_per_deg2, posting_m):
     parts = [wkb.loads(bytes(feature.GetGeometryRef().ExportToWkb()))
              for feature in layer]
     source = raster = None
-    tolerance = SIMPLIFY_M / GEO.lat_to_m
+    # The polygons are the cells' own edges: a staircase of posting-sized
+    # steps (owner 2026-11-29, LESO at 5 m: "blocky water line").  Round
+    # the steps off (open then close at half a posting) and simplify at a
+    # full posting, so a diagonal shore is a line, not stairs.
+    step = max(SIMPLIFY_M, posting_m) / GEO.lat_to_m
+    half = 0.5 * step
     floor = 4.0 * posting_m * posting_m / m2_per_deg2
-    union = ops.unary_union(parts).simplify(tolerance)
+    union = (ops.unary_union(parts)
+             .buffer(-half, quad_segs=2).buffer(2 * half, quad_segs=2)
+             .buffer(-half, quad_segs=2).simplify(step))
     kept = [p for p in getattr(union, "geoms", [union])
             if p.geom_type == "Polygon" and p.area >= floor]
     return geometry.MultiPolygon(kept)
