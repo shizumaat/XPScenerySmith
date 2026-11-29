@@ -36,14 +36,14 @@ def _lidar(last_land_col, height=5.0):
 
 def test_cliff_lidar_land_seaward_of_osm_turns_land():
     values, valid = _lidar(57)          # the cliff foot 16 m past OSM
-    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, NONE, P)
+    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert not to_sea.any()
     assert to_land.sum() == N * 8 and to_land[:, 50:58].all()
 
 
 def test_beach_lidar_sea_landward_of_osm_turns_sea():
     values, valid = _lidar(44)          # nodata starts 10 m inland of OSM
-    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, NONE, P)
+    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert not to_land.any()
     assert to_sea[:, 45:50].all() and to_sea.sum() == N * 5
 
@@ -51,21 +51,30 @@ def test_beach_lidar_sea_landward_of_osm_turns_sea():
 def test_zero_metre_valid_cells_are_sea():
     values, valid = _lidar(60)
     values[:, 45:61] = -0.3             # topobathy returns below 0 m
-    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, NONE, P)
+    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert to_sea[:, 45:50].all() and not to_land.any()
 
 
-def test_seam_beyond_reach_and_airport_keep_osm():
+def test_seam_beyond_reach_keeps_osm():
     values, valid = _lidar(10)          # lidar ends 80 m inland: beyond S
-    to_sea, _ = LS._classify(values, valid, OSM_SEA, NEAR, NONE, P)
+    to_sea, _ = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert not to_sea.any()             # a survey edge, not a shore
     values, valid = _lidar(30)          # lidar sea 40 m inland: inside S
-    to_sea, _ = LS._classify(values, valid, OSM_SEA, NEAR, NONE, P)
+    to_sea, _ = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert to_sea[:, 31:50].all() and to_sea.sum() == N * 19
-    airport = numpy.zeros((N, N), dtype=bool)
-    airport[:50, :] = True
-    to_sea, _ = LS._classify(values, valid, OSM_SEA, NEAR, airport, P)
-    assert not to_sea[:50].any() and to_sea[50:, 31:50].all()
+
+
+def test_an_airport_on_a_lidar_coast_takes_the_lidar_line():
+    """Owner 2026-11-29: no aerodrome box keeps OSM any more -- the
+    classifier has no airport input, and a seawall shore 16 m seaward of
+    OSM (a reclaimed apron edge) is land wherever it lies."""
+    import inspect
+
+    assert "airport" not in inspect.getsource(LS).lower().replace(
+        "airport patch", "")
+    values, valid = _lidar(57)
+    _, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
+    assert to_land[:, 50:58].all()
 
 
 def test_land_hole_and_pier_noise_do_not_move_the_shore():
@@ -74,7 +83,7 @@ def test_land_hole_and_pier_noise_do_not_move_the_shore():
     values[~valid] = -32768.0
     valid[10:15, 70:75] = True          # a 100 m2 pier deck return
     values[10:15, 70:75] = 2.0
-    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, NONE, P)
+    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert not to_sea.any() and not to_land.any()
 
 
@@ -127,3 +136,59 @@ def test_polygons_are_the_true_cells_simplified():
                             LS.GEO.lat_to_m ** 2, P)
     areas = sorted(p.area * LS.GEO.lat_to_m ** 2 for p in polygons.geoms)
     assert len(areas) == 1 and abs(areas[0] - 1600.0) < 40.0
+
+
+def _product_tile(tmp_path, monkeypatch, to_sea, key="k"):
+    from shapely import geometry
+
+    product = {"key": key, "to_sea": to_sea.wkb_hex,
+               "to_land": geometry.MultiPolygon().wkb_hex}
+    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product))
+    monkeypatch.setattr(LS, "_band_key", lambda tile: ("vrt", "k"))
+    return types.SimpleNamespace(lat=22, lon=-160, build_dir=str(tmp_path))
+
+
+def test_the_product_keys_the_patch_dem_fingerprint(tmp_path, monkeypatch):
+    """A moved shore rebuilds the patch; the same shore re-derived (new
+    key, same geometry) keeps it; no product adds no row."""
+    from auto_patch import provenance as PROV
+    from shapely import geometry
+
+    bare = types.SimpleNamespace(lat=22, lon=-160, build_dir=None)
+    assert LS.product_identity(bare) == ""
+    one = _product_tile(tmp_path, monkeypatch, geometry.box(0.49, 0.2, 0.5, 0.3))
+    first = PROV.dem_fingerprint(one)
+    assert first != PROV.dem_fingerprint(bare)
+    again = _product_tile(tmp_path, monkeypatch,
+                          geometry.box(0.49, 0.2, 0.5, 0.3), key="k")
+    assert PROV.dem_fingerprint(again) == first
+    moved = _product_tile(tmp_path, monkeypatch,
+                          geometry.box(0.48, 0.2, 0.5, 0.3))
+    assert PROV.dem_fingerprint(moved) != first
+
+
+def test_the_product_exists_before_any_coastline_consumer():
+    """First build: DEM prep derives the product before it returns, the
+    patches run only after DEM prep, and the patch selection (the one
+    step before it) reads no coastline."""
+    import inspect
+
+    import O4_Vector_Map as VMAP
+    from auto_patch import selection
+
+    prep = inspect.getsource(VMAP.load_airports_and_prepare_dem)
+    assert prep.index("ensure_lidar_shoreline(") < prep.index(
+        "compose_tile_dem_from_disk(")
+    assert prep.index("derive_auto_patch_selection(") < prep.index(
+        "ensure_lidar_shoreline(")
+    for reader in ("coastline_multilinestring", "include_sea",
+                   "cached_tile_water", "constrained_shore"):
+        assert reader not in inspect.getsource(selection)
+        assert reader not in inspect.getsource(
+            VMAP.derive_auto_patch_selection)
+    assert "generate_auto_patches(" in inspect.getsource(
+        VMAP.run_auto_patch_generation)
+    build = inspect.getsource(VMAP.include_airports)
+    assert build.index("= load_airports_and_prepare_dem(tile)") < \
+        build.index("run_auto_patch_generation(")
+    assert "_constrained_shore" in LS._MEMOS

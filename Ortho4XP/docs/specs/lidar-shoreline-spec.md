@@ -21,10 +21,10 @@ partition, and both apply the #1354 vetting
 | R2 | `cached_coastline_multilinestring` (O4_Vector_Map) | coastline cache, never downloads | the cache reader behind rows 4-10 | reads the derived line |
 | 1 | `sea_area_from_coastline` (O4_Vector_Map) | a line from R1/R2 | the tree's ONE SEA polygonisation | unchanged (its input changed) |
 | 2 | `sea_seed_areas`, `withhold_highland_seeds`, `sea_seed_points` | sea area from R1 | **sea seeds** (Triangle4XP SEA attribute) | follow R1 |
-| 3 | `insert_seawalls`, `coastline_wall_admission` | sea area from R1, patch pavement | seawall at pavement/sea | follow R1; airport boxes keep OSM (3.4) |
+| 3 | `insert_seawalls`, `coastline_wall_admission` | sea area from R1, patch pavement | seawall at pavement/sea | follow R1 (airports included, 3.4) |
 | 4 | `cached_tile_water`, `cached_masked_water`, `cached_tile_land_area` | R2 | v2 water witness, imagery plan, R21 land continuity | follow R2 (memo cleared) |
 | 5 | `cached_constrained_shore` | R2 | **§39 shore witness** (hairline pre-flight, v2 frame) | follows R2 = the segments R1 constrains |
-| 6 | `dem_production` water witness / shore lines (auto_patch_v2) | rows 4, 5 | airport frame | follow R2; airport boxes keep OSM |
+| 6 | `dem_production` water witness / shore lines (auto_patch_v2) | rows 4, 5 | airport frame | follow R2 (airports included, 3.4); the product keys the patch's `o4_dem` fingerprint |
 | 7 | `flat_site_mode`, `terrain_cut_stage` (auto_patch) | row 4 | flat-site water cut, land continuity | follow R2 |
 | 8 | `_tile_sea_wkt` -> `O4_Layer_Shore_Fill` (O4_Elevation_Level) | R2 | **coastline band bake**: OSM-sea cells at 0 m, land holes filled | follows R2 (memo cleared) |
 | 9 | `O4_World_Drape_Water` | R2 | world drape water | follows R2 |
@@ -69,10 +69,18 @@ Each cell raster is read decimated (nearest) to a posting P = 2 m.
    199,474) is never sea; a harbour/pier gap whose 0 m is noisy turns
    only where open to the sea.  A lidar-land component inside OSM sea
    smaller than 400 m² (rock, pier deck, boat return) is not land.
-4. **Airport boxes keep OSM**: the aerodrome boxes
-   (`INSETS._airport_bounding_boxes`, margin 300 m) are removed from the
-   reach, so the patch, its seawall and its §39 witness see one
-   coastline whatever the lidar says there.
+4. **Airports included** (owner 2026-11-29T18:46Z: "anywhere we are
+   using 1m lidar at a shoreline"; the first cut kept OSM inside the
+   aerodrome boxes + 300 m, removed by lane llidarcoast2).  The patch,
+   its seawall and its §39 witness still see ONE coastline, because they
+   read it after the product exists: `ensure_lidar_shoreline` runs in
+   `load_airports_and_prepare_dem` before it returns, every patch runs
+   after (`include_airports` -> `run_auto_patch_generation`), and the one
+   step before it, `derive_auto_patch_selection`, reads no coast -- on a
+   first build too.  `product_identity` (sha256 of the product geometry,
+   no row without a product) is a row of `provenance.dem_fingerprint`, so
+   a moved shore rebuilds the tile's patches and a re-derivation with the
+   same geometry keeps them.
 5. **Polygonise, simplify.** `to_sea` / `to_land` are polygonised (GDAL),
    simplified to 2.0 m (the posting) and parts below 4 P² dropped.
 6. **Seam.** Ground outside the answered <= 2 m cells and beyond the
@@ -86,9 +94,6 @@ cliff it coincides.  Recorded, not corrected.
 
 ## 4. Not done here (recorded)
 
-- Readers that run BEFORE DEM prep on a first build
-  (`derive_auto_patch_selection`) read OSM; the airport boxes keep OSM,
-  so the airport side sees one line either way.
 - The bathymetry band's own 0 m contour (DSF sea-floor rasters) is not
   reconciled to the new line.
 - Band cells at 5 / 10 m are not used (the owner's "1 m data").

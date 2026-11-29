@@ -1689,8 +1689,11 @@ def load_airports_and_prepare_dem(tile):
     # on the default "auto".
     ELEVATION_LEVEL.ensure_tile_overlay(tile, dico_airports)
     # #2328: the band's own shoreline, derived once, read by both
-    # coastline readers (docs/specs/lidar-shoreline-spec.md).
-    LIDAR_SHORE.ensure_lidar_shoreline(tile, dico_airports)
+    # coastline readers (docs/specs/lidar-shoreline-spec.md) -- airports
+    # included.  Every coastline consumer runs after this line (the
+    # patch selection above reads no coast; the patches, mesh and masks
+    # follow DEM prep), on a first build too.
+    LIDAR_SHORE.ensure_lidar_shoreline(tile)
     # Approach-graded elevation rings (docs/specs/approach-graded-
     # elevation-rings-spec.md §6 row 1): the ring cells around every
     # inset-holding aerodrome of this tile (and of a cached neighbour).

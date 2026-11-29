@@ -13,13 +13,16 @@ and the sea-leak guard read ONE water edge.
 The product is two tile-relative polygons: ``to_sea`` (OSM land the lidar
 sees as sea) and ``to_land`` (OSM sea the lidar sees as land).  Only
 ground within :data:`REACH_M` of the OSM coastline and of valid lidar
-changes, never inside an aerodrome box, and a lidar sea candidate turns
-to sea only when it is open to OSM's sea (a nodata hole on land stays
-land).
+changes -- at aerodromes too (owner 2026-11-29: the more accurate shore
+wherever 1 m lidar meets it) -- and a lidar sea candidate turns to sea
+only when it is open to OSM's sea (a nodata hole on land stays land).
+The product exists before the airport patch reads the coast, and its
+geometry keys every patch's DEM fingerprint (:func:`product_identity`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 
@@ -35,15 +38,15 @@ POSTING_M = 2.0          # the decimated read of each band cell
 FINE_M = 2.0             # band cells at or below this resolution answer
 REACH_M = 60.0           # OSM-vs-lidar p5..p95 is -20..+27 m (spec §3.2)
 MIN_LAND_M2 = 400.0      # a lidar "island" inside OSM sea below this: noise
-AIRPORT_MARGIN_M = 300.0
 SIMPLIFY_M = 2.0         # the posting (+22-160: 13,864 nodes; 51,324 at 1 m)
 LAND_ABOVE_M = 0.0       # the band's own vertical datum: 0 m is the sea
 PRODUCT_NAME = "lidar_shoreline.json"
 PRODUCT_VERSION = 1
-_MEMOS = ("_lidar_shoreline", "_water_datum_layers", "_shore_sea_wkt")
+_MEMOS = ("_lidar_shoreline", "_water_datum_layers", "_shore_sea_wkt",
+          "_constrained_shore")
 
 
-def _classify(values, valid, osm_sea, near_coast, keep_osm, posting_m):
+def _classify(values, valid, osm_sea, near_coast, posting_m):
     """``(to_sea, to_land)`` boolean grids for one band cell (spec §3)."""
     land = valid & (values > LAND_ABOVE_M)
     if valid.any():
@@ -51,7 +54,7 @@ def _classify(values, valid, osm_sea, near_coast, keep_osm, posting_m):
         near_valid = near_valid <= REACH_M
     else:
         near_valid = numpy.zeros_like(valid)
-    reach = near_coast & near_valid & ~keep_osm
+    reach = near_coast & near_valid
     candidate = reach & ~land
     labels, count = ndimage.label(candidate)
     open_to_sea = numpy.zeros(count + 1, dtype=bool)
@@ -170,8 +173,8 @@ def _load_product(tile):
         return memo
     product = None
     path = _product_path(tile)
-    band = _band_key(tile)
-    if path and band and os.path.isfile(path):
+    band = _band_key(tile) if path and os.path.isfile(path) else None
+    if band:
         try:
             with open(path) as f:
                 stored = json.load(f)
@@ -190,6 +193,19 @@ def _load_product(tile):
     return product
 
 
+def product_identity(tile):
+    """16 hex of this build's product GEOMETRY, ``""`` without one: the
+    patch's DEM fingerprint row (a re-derivation giving the same shore
+    keeps every patch; a moved shore rebuilds them)."""
+    product = _load_product(tile)
+    if product is None:
+        return ""
+    digest = hashlib.sha256()
+    for name in ("to_sea", "to_land"):
+        digest.update(product[name].wkb)
+    return digest.hexdigest()[:16]
+
+
 def _clear_memos(tile):
     """Forget the product and every partition memo read from it."""
     for name in _MEMOS:
@@ -199,7 +215,7 @@ def _clear_memos(tile):
             pass
 
 
-def ensure_lidar_shoreline(tile, dico_airports):
+def ensure_lidar_shoreline(tile):
     """Derive and write this build's product (spec §2); never raises."""
     path = _product_path(tile)
     if not path:
@@ -211,7 +227,7 @@ def ensure_lidar_shoreline(tile, dico_airports):
     if band is None or getattr(tile, "custom_dem", ""):
         return None
     try:
-        product = _derive(tile, band[0], dico_airports)
+        product = _derive(tile, band[0])
     except Exception as error:                             # pragma: no cover
         UI.vprint(1, "   WARNING: lidar shoreline not derived (",
                   type(error).__name__, error, "); the OSM coastline stands.")
@@ -230,7 +246,7 @@ def ensure_lidar_shoreline(tile, dico_airports):
     return path
 
 
-def _derive(tile, vrt, dico_airports):
+def _derive(tile, vrt):
     """``(to_sea, to_land)`` tile-relative, or None without fine cells or a
     coastline."""
     import O4_Vector_Map as VMAP
@@ -247,12 +263,11 @@ def _derive(tile, vrt, dico_airports):
     sea_wkt = absolute(osm_sea).wkt
     deg = REACH_M / GEO.lat_to_m
     coast_wkt = absolute(coastline.buffer(deg)).wkt
-    airport_wkt = _airport_wkt(tile, dico_airports)
     cells = [p for p in (gdal.Open(vrt).GetFileList() or [])
              if p.lower().endswith(".tif")]
     sea_parts, land_parts = [], []
     for cell in sorted(cells):
-        answer = _cell(tile, cell, sea_wkt, coast_wkt, airport_wkt)
+        answer = _cell(cell, sea_wkt, coast_wkt)
         if answer is not None:
             sea_parts.append(answer[0])
             land_parts.append(answer[1])
@@ -263,18 +278,7 @@ def _derive(tile, vrt, dico_airports):
             back(ops.unary_union(land_parts)))
 
 
-def _airport_wkt(tile, dico_airports):
-    if not dico_airports:
-        return None
-    import O4_Airport_Elevation_Insets as INSETS
-
-    boxes = INSETS._airport_bounding_boxes(
-        tile, dico_airports, margin_m=AIRPORT_MARGIN_M).values()
-    union = ops.unary_union([geometry.box(*b) for b in boxes])
-    return None if union.is_empty else union.wkt
-
-
-def _cell(tile, path, sea_wkt, coast_wkt, airport_wkt):
+def _cell(path, sea_wkt, coast_wkt):
     """One band cell's ``(to_sea, to_land)`` in absolute degrees, or None
     when it is coarser than :data:`FINE_M`."""
     import O4_Elevation_Level as ELEV
@@ -298,12 +302,10 @@ def _cell(tile, path, sea_wkt, coast_wkt, airport_wkt):
     grid_y = y0 - sy * (numpy.arange(rows) + 0.5)
 
     def mask(wkt):
-        if wkt is None:
-            return numpy.zeros((rows, cols), dtype=bool)
         return ELEV._region_strip_mask(wkt, grid_x, grid_y, 0, rows, sx, sy)
 
     to_sea, to_land = _classify(values, valid, mask(sea_wkt), mask(coast_wkt),
-                               mask(airport_wkt), res_m * k)
+                               res_m * k)
     transform = (x0, sx, 0.0, y0, 0.0, -sy)
     m2_per_deg2 = GEO.lat_to_m * GEO.lon_to_m(y0)
     return tuple(_polygons(grid, transform, m2_per_deg2, k * res_m)

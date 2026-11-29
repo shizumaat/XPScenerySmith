@@ -1211,6 +1211,14 @@ def dem_fingerprint(tile, icao: str | None = None, *,
         spec_parts.append("base_voids:%s=%s|%s" % (
             record.get("cell"), record.get("code"),
             ident(record.get("path"))))
+    # #2328: the lidar shoreline (airports included) moves the coast the
+    # patch's water witness, seawall and flat-site cut read.  By GEOMETRY,
+    # and no row without one, so every other stamp is unchanged.
+    import O4_Lidar_Shoreline as _SHORE
+
+    shore = _SHORE.product_identity(tile)
+    if shore:
+        spec_parts.append("lidar_shoreline:" + shore)
     try:
         # The app-level base source is a per-tile setting only in effect when
         # ``custom_dem`` is empty; the config registry assigns it onto
