@@ -43,10 +43,6 @@ def is_helicopter_record(rec: _t.Any) -> bool:
     return is_helipad_ref(getattr(rec, "ref", None))
 
 
-def _page(ref: str) -> str:
-    return str(ref).split("#", 1)[0]
-
-
 def _rim(pm: PlanarMap, f) -> _t.Iterator[int]:
     for cyc in (f.ring, *f.holes):
         yield from pm.ring_vertices(cyc)
@@ -70,12 +66,12 @@ def helicopter_apron_caps(pm: PlanarMap, law: Law) -> dict[int, TaxiYield]:
         if f.role == APRON and fid not in pads:
             hit = next((pad_at[v] for v in _rim(pm, f) if v in pad_at), None)
             if hit is not None:
-                fronted.setdefault(_page(f.ref), hit)
+                fronted.setdefault(helipad_ref(f.ref), hit)
     out: dict[int, TaxiYield] = {}
     for fid, f in pm.faces.items():
         if f.role != APRON:
             continue
-        pad = helipad_ref(f.ref) if fid in pads else fronted.get(_page(f.ref))
+        pad = helipad_ref(f.ref) if fid in pads else fronted.get(helipad_ref(f.ref))
         if pad is not None:
             out[fid] = TaxiYield(fid, pad, heli, rc.longitudinal, heli)
     return out
