@@ -275,9 +275,11 @@ def test_bake_no_coverage_region_hands_back_softly(tmp_path, monkeypatch):
     assert numpy.all(baked[:, : GRID_CELLS // 4] == 0.0)
     # Deep inside the covered half the overlay wins.
     assert baked[centre, GRID_CELLS - 8] == pytest.approx(100.0)
-    # Just east of the coverage boundary the hand-back is a ramp: some
-    # cell there carries a strictly intermediate value.
-    boundary_band = baked[centre, centre : centre + 4]
+    # Around the coverage boundary the hand-back is a ramp: some cell
+    # there carries a strictly intermediate value.  (The shore rule,
+    # O4_Layer_Shore_Fill, carries the layer one feather into a hole of
+    # its own footprint first, so the ramp sits west of the boundary.)
+    boundary_band = baked[centre, centre - 8 : centre + 4]
     assert numpy.any((boundary_band > 0.0) & (boundary_band < 100.0))
 
 

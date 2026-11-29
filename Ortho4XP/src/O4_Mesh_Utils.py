@@ -10,6 +10,7 @@ import O4_Console_Encoding as CONSOLE
 import O4_DEM_Utils as DEM
 import O4_Airport_Elevation_Insets as INSETS
 import O4_Elevation_Level as ELEVATION_LEVEL
+import O4_Curv_Data_Posting as DATA_POSTING
 import O4_Object_Stage_Beside as OBJECT_STAGE_BESIDE
 import O4_UI_Utils as UI
 import O4_File_Names as FNAMES
@@ -537,15 +538,11 @@ def _raise_box_curv_weight(tile, weight_array, box, weight):
     (``(west, south, east, north)``, EPSG:4326) to ``weight`` where that
     is tighter than what the cell already holds (the airport rectangle's
     cell arithmetic).  Returns the number of cells raised."""
-    (west, south, east, north) = box
-    colmin = max(round((west - tile.lon) * 1000), 0)
-    colmax = min(round((east - tile.lon) * 1000), 1000)
-    rowmin = max(round((tile.lat + 1 - north) * 1000), 0)
-    rowmax = min(round((tile.lat + 1 - south) * 1000), 1000)
-    if colmin > colmax or rowmin > rowmax:
+    slices = DATA_POSTING.box_cell_slices(tile, box)
+    if slices is None:
         return 0
     weight = numpy.float32(weight)
-    cells = weight_array[rowmin : rowmax + 1, colmin : colmax + 1]
+    cells = weight_array[slices]
     raised = int((cells < weight).sum())
     numpy.maximum(cells, weight, out=cells)
     return raised
@@ -2875,6 +2872,7 @@ def build_mesh(tile):
 
     weight_array = numpy.ones((1001, 1001), dtype=numpy.float32)
     build_curv_tol_weight_map(tile, weight_array)
+    DATA_POSTING.apply_data_posting_weights(tile, weight_array)
     weight_array.tofile(weight_file)
     del weight_array
 

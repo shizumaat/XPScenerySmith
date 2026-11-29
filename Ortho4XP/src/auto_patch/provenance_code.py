@@ -323,6 +323,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "O4_Imagery_Ter_Alias",
     "O4_Inset_Terrain_Objects",
     "O4_Land_Witness",
+    "O4_Layer_Shore_Fill",
     "O4_Machine_Memory",
     "O4_Machine_Slots",
     "O4_OSM_Extract_Filter",
