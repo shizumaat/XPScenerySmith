@@ -12,6 +12,7 @@ import sys
 import types
 
 import numpy
+import pytest
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "src")
@@ -115,7 +116,7 @@ def test_apply_reads_the_product_and_rewrites_the_line(tmp_path, monkeypatch):
     to_land = geometry.box(0.5, 0.6, 0.51, 0.7)
     product = {"key": "k", "to_sea": to_sea.wkb_hex,
                "to_land": to_land.wkb_hex}
-    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product))
+    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product), encoding="utf-8", newline="\n")
     monkeypatch.setattr(LS, "_band_key", lambda tile: ("vrt", "k"))
     tile = types.SimpleNamespace(lat=22, lon=-160, build_dir=str(tmp_path))
     line = LS.apply_lidar_shoreline(osm_line, tile)
@@ -128,6 +129,7 @@ def test_apply_reads_the_product_and_rewrites_the_line(tmp_path, monkeypatch):
 
 
 def test_polygons_are_the_true_cells_simplified():
+    pytest.importorskip("osgeo")
     grid = numpy.zeros((50, 50), dtype=bool)
     grid[10:20, 5:45] = True            # a 20 x 80 m strip
     grid[30, 30] = True                 # one 4 m2 speck: below 4 P^2, dropped
@@ -143,7 +145,7 @@ def _product_tile(tmp_path, monkeypatch, to_sea, key="k"):
 
     product = {"key": key, "to_sea": to_sea.wkb_hex,
                "to_land": geometry.MultiPolygon().wkb_hex}
-    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product))
+    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product), encoding="utf-8", newline="\n")
     monkeypatch.setattr(LS, "_band_key", lambda tile: ("vrt", "k"))
     return types.SimpleNamespace(lat=22, lon=-160, build_dir=str(tmp_path))
 
