@@ -22,6 +22,7 @@ from elevation_access.definitions import (
     export_image_definition_refusal,
     transform_bounding_box_to_epsg,
 )
+from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal
 from elevation_access.registry import register_access_strategy
 from elevation_access.vertical_units import _raster_vertical_unit
@@ -90,7 +91,16 @@ class WcsKvpStrategy:
     through the shared core.
     """
 
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): the server
+    # renders the asked window; a box over MAXIMUM_PIXELS_PER_FETCH (a
+    # whole tile at 1 m) answers unavailable.
+    supports_wide_area = True
+
     PAD_M = 60.0
+    #: A 0.1 degree cell at 0.5 m on the equator is ~22,300 x 22,300 px
+    #: (with the pad); a whole tile at 1 m (~111,000 x 80,000) is past it.
+    MAXIMUM_PIXELS_PER_FETCH = 600 * 1000 * 1000
 
     def _request_url(self, definition, bounding_box_wgs84,
                      target_resolution_m=None):
@@ -98,17 +108,10 @@ class WcsKvpStrategy:
         return self._request_urls(definition, bounding_box_wgs84,
                                   target_resolution_m)[0]
 
-    def _request_urls(self, definition, bounding_box_wgs84,
+    def _request_grid(self, definition, bounding_box_wgs84,
                       target_resolution_m=None):
-        """The padded box as one request, or -- when the definition
-        declares the server's ``max_request_pixels`` -- as a grid of
-        requests each within that size at the requested pixel (#1217:
-        a WMS GetMap above MaxWidth is refused, and capping one request
-        would silently coarsen a large airport's inset).  No request
-        (``[]``) when a ``{layer}`` template has no layer for the box."""
-        layer = _wms_layer(definition, bounding_box_wgs84)
-        if layer is None:
-            return []
+        """The padded box in ``source_epsg`` units, the request pixel
+        (metres) and the whole request's width and height in pixels."""
         source_epsg = int(float(definition.get("source_epsg", 25832)))
         (x_min, y_min, x_max, y_max) = transform_bounding_box_to_epsg(
             bounding_box_wgs84, source_epsg
@@ -131,6 +134,25 @@ class WcsKvpStrategy:
             pixel_m = target
         width = max(1, int(round((x_max - x_min) * metres_x / pixel_m)))
         height = max(1, int(round((y_max - y_min) * metres_y / pixel_m)))
+        return (x_min, y_min, x_max, y_max, pixel_m, width, height)
+
+    def _request_urls(self, definition, bounding_box_wgs84,
+                      target_resolution_m=None):
+        """The padded box as one request, or -- when the definition
+        declares the server's ``max_request_pixels`` -- as a grid of
+        requests each within that size at the requested pixel (#1217:
+        a WMS GetMap above MaxWidth is refused, and capping one request
+        would silently coarsen a large airport's inset).  No request
+        (``[]``) when a ``{layer}`` template has no layer for the box."""
+        layer = _wms_layer(definition, bounding_box_wgs84)
+        if layer is None:
+            return []
+        (x_min, y_min, x_max, y_max, pixel_m, width, height) = \
+            self._request_grid(definition, bounding_box_wgs84,
+                               target_resolution_m)
+        source_epsg = int(float(definition.get("source_epsg", 25832)))
+        (metres_x, metres_y) = _metres_per_unit(source_epsg,
+                                                bounding_box_wgs84)
         digits = 7 if source_epsg == 4326 else 2
         declared = _parse_float(definition.get("max_request_pixels"), 0.0)
         if not declared:
@@ -195,6 +217,8 @@ class WcsKvpStrategy:
         refusal = export_image_definition_refusal(definition)
         if refusal:
             raise ProviderUnavailable(refusal)
+        self._refuse_oversize(definition, bounding_box_wgs84,
+                              target_resolution_m, destination_path)
         urls = self._request_urls(definition, bounding_box_wgs84,
                                   target_resolution_m=target_resolution_m)
         if not urls:
@@ -217,6 +241,20 @@ class WcsKvpStrategy:
                     os.remove(scratch_path)
                 except OSError:
                     pass
+
+    def _refuse_oversize(self, definition, bounding_box_wgs84,
+                         target_resolution_m, destination_path=None):
+        """THE CAP CLASS: a box whose request grid passes
+        ``max_pixels_per_fetch`` (a whole tile at 1 m) answers unavailable
+        before any request -- never a no-coverage."""
+        (_x0, _y0, _x1, _y1, _pixel, width, height) = self._request_grid(
+            definition, bounding_box_wgs84, target_resolution_m)
+        maximum = int(float(definition.get(
+            "max_pixels_per_fetch", self.MAXIMUM_PIXELS_PER_FETCH)))
+        if width * height > maximum:
+            raise cap_exceeded_unavailable(
+                definition, "%d x %d px" % (width, height),
+                "%d px" % maximum, "max_pixels_per_fetch", destination_path)
 
     @staticmethod
     def _download(definition, url, scratch_path):

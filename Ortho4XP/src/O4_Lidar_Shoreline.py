@@ -153,7 +153,8 @@ def _band_key(tile):
     if not ELEV.is_coastline_mode(getattr(tile, "elevation_level", "auto")):
         return None
     try:
-        with open(FNAMES.coastline_band_index(tile.lat, tile.lon)) as f:
+        with open(FNAMES.coastline_band_index(tile.lat, tile.lon),
+                  encoding="utf-8") as f:
             vrt_name = json.load(f).get("vrt")
     except (OSError, ValueError):
         return None
@@ -176,7 +177,7 @@ def _load_product(tile):
     band = _band_key(tile) if path and os.path.isfile(path) else None
     if band:
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 stored = json.load(f)
             if stored.get("key") == band[1]:
                 product = {name: wkb.loads(bytes.fromhex(stored[name]))
@@ -235,7 +236,7 @@ def ensure_lidar_shoreline(tile):
     if product is None:
         return None
     to_sea, to_land = product
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump({"key": band[1], "to_sea": to_sea.wkb_hex,
                    "to_land": to_land.wkb_hex}, f)
     _clear_memos(tile)

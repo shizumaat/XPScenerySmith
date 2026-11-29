@@ -33,6 +33,10 @@ import O4_UI_Utils as UI
 #: A 1 degree tile is a 10 x 10 grid of 0.1 degree cells.
 _CELL_COUNT = 10
 
+#: The overlay index's mark for a whole-tile request a provider's size
+#: cap declined (unavailable, not no-coverage): the tile goes per cell.
+DECLINED_BY_CAP = "declined_by_cap"
+
 
 def cellular_overlay_path(lat, lon, definition, candidates,
                           target_resolution_m, single_path):
@@ -40,7 +44,8 @@ def cellular_overlay_path(lat, lon, definition, candidates,
 
     Cellular when some cell's first windowed ladder provider is not the
     tile's (``definition``), or when the whole-tile request is a recorded
-    no-coverage negative in the overlay index.  Offline: the registry,
+    no-coverage negative or was declined by the provider's size cap
+    (:data:`DECLINED_BY_CAP`) in the overlay index.  Offline: the registry,
     the known footprints and the index -- the fetch and the bake agree.
     """
     import O4_Airport_Elevation_Insets as INSETS
@@ -48,7 +53,8 @@ def cellular_overlay_path(lat, lon, definition, candidates,
     index = ELEVATION_LEVEL._read_overlay_index(
         FNAMES.tile_overlay_index(lat, lon))
     single_key = os.path.splitext(os.path.basename(single_path))[0]
-    if index.get(single_key) != INSETS.NO_COVERAGE and not _is_border_tile(
+    if index.get(single_key) not in (
+            INSETS.NO_COVERAGE, DECLINED_BY_CAP) and not _is_border_tile(
             lat, lon, definition, candidates):
         return None
     return FNAMES.tile_overlay_cells_vrt(lat, lon, target_resolution_m)

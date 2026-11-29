@@ -92,6 +92,11 @@ class ArcgisFeatureTileStrategy:
     never delivered as the whole (spec §7).
     """
 
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): past
+    # max_archives_per_airport a box answers unavailable.
+    supports_wide_area = True
+
     MAXIMUM_ARCHIVES_PER_FETCH = 8
 
     #: Raster members a terrain archive may hold (Erdas IMAGINE included:

@@ -115,7 +115,8 @@ def test_apply_reads_the_product_and_rewrites_the_line(tmp_path, monkeypatch):
     to_land = geometry.box(0.5, 0.6, 0.51, 0.7)
     product = {"key": "k", "to_sea": to_sea.wkb_hex,
                "to_land": to_land.wkb_hex}
-    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product))
+    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product), encoding="utf-8",
+                                         newline="\n")
     monkeypatch.setattr(LS, "_band_key", lambda tile: ("vrt", "k"))
     tile = types.SimpleNamespace(lat=22, lon=-160, build_dir=str(tmp_path))
     line = LS.apply_lidar_shoreline(osm_line, tile)
@@ -143,7 +144,8 @@ def _product_tile(tmp_path, monkeypatch, to_sea, key="k"):
 
     product = {"key": key, "to_sea": to_sea.wkb_hex,
                "to_land": geometry.MultiPolygon().wkb_hex}
-    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product))
+    (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product), encoding="utf-8",
+                                         newline="\n")
     monkeypatch.setattr(LS, "_band_key", lambda tile: ("vrt", "k"))
     return types.SimpleNamespace(lat=22, lon=-160, build_dir=str(tmp_path))
 

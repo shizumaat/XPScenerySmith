@@ -17,6 +17,7 @@ from elevation_access.definitions import (
     _WEB_MERCATOR_HALF_CIRCUMFERENCE,
     _coverage_bbox_intersects,
 )
+from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal, osr
 from elevation_access.registry import register_access_strategy
 from elevation_access.vertical_units import _raster_vertical_unit
@@ -76,6 +77,12 @@ class XyzTextTileStrategy:
     as every other strategy (mosaic order makes the primary win where
     it has data).
     """
+
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): a 0.1
+    # degree cell is ~100 zoom-15 tiles; past the mosaic cap a box answers
+    # unavailable.
+    supports_wide_area = True
 
     MAXIMUM_TILES_PER_MOSAIC = 4096
 
@@ -202,9 +209,19 @@ class XyzTextTileStrategy:
             return None
         if not _coverage_bbox_intersects(definition, bounding_box_wgs84):
             return None
+        primary_zoom = int(float(definition.get("tile_zoom", 15)))
+        (x_min, y_min, x_max, y_max) = self._tile_range(
+            bounding_box_wgs84, primary_zoom)
+        tiles = (x_max - x_min + 1) * (y_max - y_min + 1)
+        if tiles > self.MAXIMUM_TILES_PER_MOSAIC:
+            # THE CAP CLASS: past the mosaic cap the box is declined
+            # (unavailable), never a no-coverage (a whole tile at zoom 15).
+            raise cap_exceeded_unavailable(
+                definition, "%d tiles at zoom %d" % (tiles, primary_zoom),
+                "%d tiles" % self.MAXIMUM_TILES_PER_MOSAIC,
+                "MAXIMUM_TILES_PER_MOSAIC", destination_path)
         session = requests.Session()
         os.makedirs(os.path.dirname(destination_path), exist_ok=True)
-        primary_zoom = int(float(definition.get("tile_zoom", 15)))
         (primary_path, missing, nodata_cells) = self._mosaic_to_geotiff(
             session,
             definition["tile_url_template"],

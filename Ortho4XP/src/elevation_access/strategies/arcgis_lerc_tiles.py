@@ -58,7 +58,13 @@ class ArcgisLercTileStrategy:
     absent from the mosaic.
     """
 
-    MAXIMUM_TILES_PER_MOSAIC = 1024
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): a 0.1
+    # degree cell at level 17 near 46 N is ~1,950 tiles; past the tile cap
+    # a box answers unavailable.
+    supports_wide_area = True
+
+    MAXIMUM_TILES_PER_MOSAIC = 2048
 
     # The blob decode is the SAME worker the New Zealand provider uses
     # (:func:`lerc_worker_argv`): every ``*.lerc`` in the blob directory

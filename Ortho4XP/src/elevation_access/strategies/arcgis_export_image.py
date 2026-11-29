@@ -196,6 +196,11 @@ class ArcgisExportImageStrategy:
     nodata -> ``None`` (the one durable no-coverage).
     """
 
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): chunks at the
+    # asked pixel under max_bytes_per_airport; past it, unavailable.
+    supports_wide_area = True
+
     PAD_M = 60.0
 
     def request_grid(self, definition, bounding_box_wgs84,

@@ -29,6 +29,7 @@ from elevation_access.discovery import (
     discovery_json_payload,
     raise_transient_discovery_failure,
 )
+from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal, osr
 from elevation_access.registry import register_access_strategy
 from elevation_access.stac_assets import (
@@ -65,6 +66,16 @@ class StaticStacCatalogStrategy:
     under ``Elevation_data/``: the first airport in a region pays the
     walk, every later airport (and every rebuild) reads the index.
     """
+
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): COG windows
+    # (or per-item LERC downloads); a box over MAXIMUM_ITEMS_PER_FETCH
+    # items answers unavailable.
+    supports_wide_area = True
+
+    #: Items one fetch may read (overlapping surveys count each): a 0.1
+    #: degree cell of 1:1,000 sheets is ~250; a whole tile is thousands.
+    MAXIMUM_ITEMS_PER_FETCH = 400
 
     def index_path(self, definition):
         return provider_cache_path(definition, "_static_stac_index.json")
@@ -417,6 +428,13 @@ class StaticStacCatalogStrategy:
         sources = self.discover(definition, bounding_box_wgs84)
         if not sources:
             return None
+        maximum_items = int(float(definition.get(
+            "max_items_per_airport", self.MAXIMUM_ITEMS_PER_FETCH)))
+        if len(sources) > maximum_items:
+            raise cap_exceeded_unavailable(
+                definition, "%d STAC items" % len(sources),
+                "%d items" % maximum_items, "max_items_per_airport",
+                destination_path)
         temporary_paths = []
         if str(definition.get("asset_compression", "")).lower() == "lerc":
             os.makedirs(os.path.dirname(destination_path), exist_ok=True)
