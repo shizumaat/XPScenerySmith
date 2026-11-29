@@ -95,6 +95,11 @@ class InegiSheetsStrategy:
     """
 
     MAXIMUM_SHEETS_PER_FETCH = 24
+    # Coastline band and tile overlay cells too (owner 2026-11-29T19:24Z:
+    # MMPR's 40 band cells had no source finer than 30 m).  A band cell
+    # (1/9 degree) touches a handful of sheets; a box over the sheet cap
+    # (a whole-tile overlay) answers unavailable and the ladder moves on.
+    supports_wide_area = True
 
     def index_path(self, definition):
         return provider_cache_path(definition, "_sheet_index.json")

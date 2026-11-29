@@ -248,3 +248,13 @@ def test_cem_request_is_a_wcs_1_0_0_getcoverage_in_degrees():
     # ~3.3 km padded box at 15 m: a few hundred pixels, never degrees.
     assert 200 < int(query["width"]) < 400
     assert 200 < int(query["height"]) < 400
+
+
+def test_the_sheets_serve_coastline_band_cells():
+    """Owner 2026-11-29T19:24Z: INEGI serves the coastline band (and the
+    tile overlay) as well as airport insets."""
+    import O4_Elevation_Ladder as LADDER
+    registry = INSETS.initialize_elevation_providers_dict(
+        SHIPPED_PROVIDERS_DIRECTORY)
+    assert LADDER.reads_windows(registry["INEGIMDT5M"])
+    assert LADDER.reads_windows(registry["INEGIMDT1M5"])
