@@ -253,6 +253,10 @@ class CommonLaw:
     #: road per 1 % (``vertical_curve_k_grade_unit``) of change: K
     road_joint_k_m_per_pct: float
     apron_fan_ramp_max: float
+    #: OWNER RULINGS 2026-11-29a (#2324): a HELICOPTER APRON (a page a helipad
+    #: fronts) grades at up to this instead of the apron cap
+    #: (``constraints/helipad_apron``)
+    helicopter_apron_max_grade: float
     road_transverse_axis_min_deg: float
     runway_crown_transverse: float
     vertical_curve_k_grade_unit: float     # vertical_curve_k_m is metres per THIS much grade

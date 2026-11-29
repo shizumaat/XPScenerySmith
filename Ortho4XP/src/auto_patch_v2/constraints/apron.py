@@ -94,6 +94,7 @@ from ..model.planar import PlanarMap, is_osm_ribbon_ref
 from .pad_relief import pad_slope_pair_caps
 from .geometry import (chord_midpoints_hit, chords_covered, face_cover,
                        chains_within, principal_axis)
+from .helipad_apron import is_helicopter_record
 from .precedence import View, view
 from .taxi_route_yield import route_pair_caps
 
@@ -252,7 +253,11 @@ def apron_within_shape(planar: PlanarMap, law: Law, airport: Airport
         # and its preference is the yielded head; every other face reads
         # the table, as before
         own = vw.caps[f.id][0] if vw.caps[f.id] is not None else cap.longitudinal
-        tier = (_Tier(f.id, f.ref, own, pref_l, ruling=YIELDED_PREFERENCE_RULING, lift=lift)
+        # RULINGS 2026-11-29a: a HELICOPTER APRON's preference is its cap
+        # (no 1 % row): within 2 % the ground governs
+        heli = is_helicopter_record((getattr(planar, "taxi_caps", None) or {}).get(f.id))
+        tier = (_Tier(f.id, f.ref, own, None if heli else pref_l,
+                      ruling=YIELDED_PREFERENCE_RULING, lift=lift)
                 if own > cap.longitudinal
                 else _Tier(f.id, f.ref, cap.longitudinal, pref_l, lift=lift))
         src_ring = Source(GEN, "common.roles.apron ring edge (2026-08-21b)",
