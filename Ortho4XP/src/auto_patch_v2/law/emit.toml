@@ -945,6 +945,7 @@ hard_rulings = [
   # RULINGS 2026-10-26n (Q162): an apron a steep runway joins is ONE plane
   # (constraints/steep_apron.py), its level the junction mouth's
   "rulesets.apron terrace plane at a steep runway",
+  "rulesets.common.helipad_max_tilt pad plane",          # owner RULINGS 2026-11-29c (#2324): a helipad is ONE plane tilting at most 1.5 % (constraints/helipad)
   "door airside give",                                   # #798 round 3 (owner RULINGS 2026-10-19ac): an airside vertex a door pad's hard rows reach is solved in stage 2 within door_airside_give_m of its stage-1 level (constraints/door_pad.blend_release)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
   "rulesets.runway.first_hold",                          # owner RULINGS 2026-11-02a (4) (#1742): each runway column within runway_first_slack_m of its stage-0 value (solve/runway_first) - the LAST conflict tier, so it yields to every airside hard law
@@ -988,7 +989,8 @@ hard_conflict_ranks = [
    "common.roles.apron on the shared edge portion",
    "apron body chord, stationed across the face", "plane_gradient", "apron body chord, strict",
    "door line keeps the apron cap",
-   "rulesets.apron terrace plane at a steep runway"],                                  # #798: the door line is an apron law
+   "rulesets.apron terrace plane at a steep runway",
+   "rulesets.common.helipad_max_tilt pad plane"],                                     # #798: the door line is an apron law; 29c: the helipad stands on its helicopter apron
   ["structures.building_pad pad_slope_max ceiling", "structures.building_pad platform plane",
    "structures.building_pad authored base plane ceiling",           # 19o (1): the pad's own tier
    "structures.building_pad frontage_hold", "structures.building_pad storey shell datum",

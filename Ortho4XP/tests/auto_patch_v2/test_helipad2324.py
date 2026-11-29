@@ -5,13 +5,14 @@ park (``model/helipad``, ``airport/load``, ``classify/sources``,
 from __future__ import annotations
 
 import importlib
+import math
 import types
 
 from auto_patch_v2.classify import sources as S
 from auto_patch_v2.constraints import helipad as H
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import Surface
-from auto_patch_v2.model.constraints import Flat
+from auto_patch_v2.model.constraints import Diff, Linear
 from auto_patch_v2.model.helipad import (
     HELIPAD_PREFIX,
     helipad_ring,
@@ -77,20 +78,83 @@ def _face(ref, role, ring):
     return types.SimpleNamespace(ref=ref, role=role, ring=ring, holes=())
 
 
-def test_each_pad_is_its_own_flat_group_and_leaves_the_taxi_edge_out():
+def _verts(xy):
+    return {v: types.SimpleNamespace(xy=p) for v, p in xy.items()}
+
+
+def test_each_pad_is_its_own_plane_and_leaves_the_taxi_edge_out():
     faces = {1: _face("helipad:H1", "apron", (1, 2, 3, 4)),
              2: _face("helipad:H1#1", "apron", (4, 5, 6)),
              3: _face("helipad:H2", "apron", (7, 8, 9, 10)),
              4: _face("pav3", "stub", (9, 10, 11)),
              5: _face("pav4", "apron", (1, 2, 12))}
-    pm = types.SimpleNamespace(faces=faces, ring_vertices=lambda ring: list(ring))
+    xy = {1: (0, 0), 2: (12, 0), 3: (12, 12), 4: (0, 12), 5: (-6, 12), 6: (-6, 0),
+          7: (100, 0), 8: (112, 0), 9: (112, 12), 10: (100, 12), 11: (106, 20),
+          12: (6, -6)}
+    pm = types.SimpleNamespace(faces=faces, ring_vertices=lambda ring: list(ring),
+                               vertices=_verts(xy))
     law = Law.for_airport("KASE")
     assert H._helipad_groups(pm, law) == {"helipad:H1": (1, 2, 3, 4, 5, 6),
                                         "helipad:H2": (7, 8)}
     rows = H.helipad_level(pm, law, None)
-    assert all(isinstance(r, Flat) for r in rows)
-    assert [r.group for r in rows] == [(1, 2, 3, 4, 5, 6), (7, 8)]
+    by = {}
+    for r in rows:
+        by.setdefault(r.source.inputs[0], []).append(r)
+    # H1: 3 non-basis vertices x 2 coplanar rows + the 16-direction cone
+    assert sum(isinstance(r, Linear) for r in by["helipad:H1"]) == 3 * 2 + 16
+    # H2 is a chord (its taxi edge left out): one capped pair
+    assert [type(r) for r in by["helipad:H2"]] == [Diff]
+    assert all(r.source.ruling.startswith(H.RULING) for r in rows)
+    assert H.RULING in law.tables.emit.design.hard_rulings
     assert H.STATS[H.GEN] == {"pads": 2, "vertices": 8}
+
+
+def _solve_pad(ground_grade: float):
+    """A 12 m pad (one diagonal, two faces) on ground falling at
+    ``ground_grade`` along x: the hard pad rows with the ground as a
+    least-squares target."""
+    import numpy as np
+    from scipy.optimize import LinearConstraint, minimize
+    faces = {1: _face("helipad:H1", "apron", (1, 2, 3)),
+             2: _face("helipad:H1#1", "apron", (1, 3, 4, 5))}
+    xy = {1: (0.0, 0.0), 2: (12.0, 0.0), 3: (12.0, 12.0), 4: (0.0, 12.0), 5: (6.0, 6.0)}
+    pm = types.SimpleNamespace(faces=faces, ring_vertices=lambda ring: list(ring),
+                               vertices=_verts(xy))
+    rows = H.helipad_level(pm, Law.for_airport("ZZZZ"), None)
+    vs = sorted(xy)
+    col = {v: i for i, v in enumerate(vs)}
+    A, lo, hi = [], [], []
+    for r in rows:
+        a = np.zeros(len(vs))
+        for v, c in r.terms:
+            a[col[v]] += c
+        A.append(a)
+        lo.append(-np.inf if r.lo is None else r.lo)
+        hi.append(np.inf if r.hi is None else r.hi)
+    # the ground falls along x, with a 0.3 m bump at the pad's centre
+    ground = np.array([100.0 - ground_grade * xy[v][0] + 0.3 * (v == 5) for v in vs])
+    res = minimize(lambda z: float(((z - ground) ** 2).sum()), ground,
+                   jac=lambda z: 2 * (z - ground), method="trust-constr",
+                   constraints=[LinearConstraint(np.array(A), lo, hi)],
+                   options={"gtol": 1e-12, "xtol": 1e-12, "maxiter": 5000})
+    z = dict(zip(vs, res.x, strict=True))
+    P = np.array([[xy[v][0], xy[v][1], 1.0] for v in vs])
+    coef, *_ = np.linalg.lstsq(P, res.x, rcond=None)
+    planarity = float(np.abs(P @ coef - res.x).max())
+    return z, planarity, float(np.hypot(coef[0], coef[1]))
+
+
+def test_a_pad_on_a_steeper_slope_is_one_plane_tilting_at_most_the_cap():
+    z, planarity, slope = _solve_pad(0.018)
+    assert planarity < 1e-6                   # one plane: the bump at 5 is gone
+    # tilts WITH the ground, to the cap (the 16-direction cone is inscribed:
+    # along a cone direction it binds at cap * cos(pi / 16))
+    assert 0.015 * math.cos(math.pi / 16) - 1e-6 <= slope <= 0.015 + 1e-6
+
+
+def test_a_pad_on_flat_ground_stays_flat():
+    z, planarity, slope = _solve_pad(0.0)
+    assert planarity < 1e-6 and slope < 1e-6
 
 
 def test_the_level_generator_is_registered():
