@@ -16,6 +16,7 @@ import types
 import O4_Airport_Elevation_Insets as INSETS
 import pytest
 from elevation_access.definitions import provider_serves_country
+from elevation_access.gdal_support import has_gdal
 from elevation_access.strategies.wcs_kvp import WcsKvpStrategy
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,6 +57,7 @@ def test_definition_is_an_enabled_state_wcs_inset(shipped):
     assert not provider_serves_country(sc, "ARG")
 
 
+@pytest.mark.skipif(not has_gdal, reason="GDAL required")
 def test_request_is_a_projected_subset_at_the_target_grid(shipped):
     urls = WcsKvpStrategy()._request_urls(shipped["SANTACATARINA1M"], _BOX,
                                           1.0)
@@ -70,6 +72,7 @@ def test_request_is_a_projected_subset_at_the_target_grid(shipped):
     assert height == pytest.approx(north_max - north_min, abs=1)
 
 
+@pytest.mark.skipif(not has_gdal, reason="GDAL required")
 def test_large_box_tiles_within_max_request_pixels(shipped):
     box = (-48.60, -27.71, -48.50, -27.63)  # ~10 x 9 km
     urls = WcsKvpStrategy()._request_urls(shipped["SANTACATARINA1M"], box,

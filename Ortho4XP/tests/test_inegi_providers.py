@@ -194,6 +194,7 @@ def _fetch_one_sheet(tmp_path, monkeypatch):
                                                                abs=0.01)
 
 
+@pytest.mark.skipif(not has_gdal, reason="GDAL required")
 def test_fetch_over_the_sheet_cap_is_unavailable(tmp_path, monkeypatch):
     from elevation_access.base import ProviderUnavailable
 
