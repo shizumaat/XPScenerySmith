@@ -1,0 +1,100 @@
+# Lidar shoreline: where 1 m-class elevation exists, it defines the water edge (#2328)
+
+Lane `llidarcoast`, 2026-11-29. Owner 2026-11-29T18:15Z: "Where we have
+1m data, I think it should trump osm coastline in determining the actual
+water edge as it would be more accurate right? OSM is not that fine."
+Builds on `coastline-band-mesh-detail-spec.md` (lcoastmesh), whose
+measurements motivate it: lidar sea edge vs OSM coast at Kilauea p5
+-19.9 / p50 -4.0 / p95 +12.0 m, Saba p95 +27.1 m; the lidar height ON the
+OSM line p95 28-33 m (the OSM line runs up cliffs).
+
+## 1. Consumer census (RULINGS 2026-08-30l): every pass reading the OSM coastline / SEA-LAND partition
+
+There are exactly TWO readers of the coastline ways that feed the
+partition, and both apply the #1354 vetting
+(`O4_Coastline_Vetting.vet_coastline`) right after
+`OSM_to_MultiLineString`; every other consumer reads one of them.
+
+| # | Consumer (module) | Reads | Role | After this change |
+|---|---|---|---|---|
+| R1 | `include_sea` (O4_Vector_Map) | coastline ways (downloads when absent) | **mesh constrained segments** (`encode_MultiLineString`, "SEA"), sea seeds, seawalls | reads the derived line |
+| R2 | `cached_coastline_multilinestring` (O4_Vector_Map) | coastline cache, never downloads | the cache reader behind rows 4-10 | reads the derived line |
+| 1 | `sea_area_from_coastline` (O4_Vector_Map) | a line from R1/R2 | the tree's ONE SEA polygonisation | unchanged (its input changed) |
+| 2 | `sea_seed_areas`, `withhold_highland_seeds`, `sea_seed_points` | sea area from R1 | **sea seeds** (Triangle4XP SEA attribute) | follow R1 |
+| 3 | `insert_seawalls`, `coastline_wall_admission` | sea area from R1, patch pavement | seawall at pavement/sea | follow R1; airport boxes keep OSM (3.4) |
+| 4 | `cached_tile_water`, `cached_masked_water`, `cached_tile_land_area` | R2 | v2 water witness, imagery plan, R21 land continuity | follow R2 (memo cleared) |
+| 5 | `cached_constrained_shore` | R2 | **§39 shore witness** (hairline pre-flight, v2 frame) | follows R2 = the segments R1 constrains |
+| 6 | `dem_production` water witness / shore lines (auto_patch_v2) | rows 4, 5 | airport frame | follow R2; airport boxes keep OSM |
+| 7 | `flat_site_mode`, `terrain_cut_stage` (auto_patch) | row 4 | flat-site water cut, land continuity | follow R2 |
+| 8 | `_tile_sea_wkt` -> `O4_Layer_Shore_Fill` (O4_Elevation_Level) | R2 | **coastline band bake**: OSM-sea cells at 0 m, land holes filled | follows R2 (memo cleared) |
+| 9 | `O4_World_Drape_Water` | R2 | world drape water | follows R2 |
+| 10 | `O4_Sea_Leak_Guard._coastline_sea` | R2 | post-mesh guard: SEA triangles inside the sea | follows R2 = the line R1 encoded |
+| 11 | `O4_Mask_Utils.record_water_tris` -> water masks (depth-graded, RULINGS 2026-11-24c/g/j) | mesh SEA triangles | **water masks** | follow the mesh (R1) |
+| 12 | DSF sea / "the mesh owns the water" (O4_DSF_Utils) | mesh triangles | DSF water | follows the mesh |
+| 13 | cliff faces overlay (#2096) | steep mesh triangles | overlay | follows the mesh |
+| 14 | `ensure_coastline_band` cell selection (O4_Elevation_Level) | coastline ways, own reader | which 0.1 deg cells to fetch | **stays OSM**: the product is derived FROM the band (no cycle) |
+| 15 | `O4_Bathymetry_Band._band_geometry` / `_vetted` | coastline ways, own reader | bathymetry cell selection, "is coastal" | **stays OSM** (selection, not partition) |
+| 16 | `tools/seawall_admission.py` | coastline | offline tool | untouched |
+
+## 2. The derivation site
+
+ONE product, `O4_Lidar_Shoreline`, computed once per build in DEM prep
+right after the coastline band is ensured
+(`load_airports_and_prepare_dem`, where `dico_airports` is in hand) and
+written to `<build_dir>/lidar_shoreline.json`; R1 and R2 apply it to the
+vetted OSM line (`apply_lidar_shoreline`), so rows 1-13 read it and
+nothing is trimmed per consumer.  A user custom coastline is never
+touched, and a tile not in coastline mode (or whose band VRT changed
+since the product was written) reads OSM.
+
+The product is two tile-relative polygons, `to_sea` and `to_land`: the
+ground where the lidar contradicts OSM.  The derived sea is
+`(sea_osm ∪ to_sea) − to_land`, re-expressed as a coastline
+MultiLineString in OSM's convention (land on the left; island rings CCW,
+interior seas CW; open lines ending on the tile frame) so
+`sea_area_from_coastline` rebuilds exactly that sea.
+
+## 3. The rule (per answered band cell at <= 2 m)
+
+Each cell raster is read decimated (nearest) to a posting P = 2 m.
+
+1. **Lidar land** = valid and z > 0 m (the band's own vertical datum;
+   the lidar's sea is its nodata edge, read directly).  **Lidar sea
+   candidates** = nodata or z <= 0 m.
+2. **Reach.** Only ground within S = 60 m of the OSM coastline AND within
+   S of valid lidar data may change (p5..p95 offset -20..+27 m; 3.8 %
+   beyond 30 m).  Beyond the reach OSM stands.
+3. **Connectivity.** A candidate turns to sea only in a component
+   (inside the reach) that touches OSM sea: a land nodata hole (Saba:
+   199,474) is never sea; a harbour/pier gap whose 0 m is noisy turns
+   only where open to the sea.  A lidar-land component inside OSM sea
+   smaller than 400 m² (rock, pier deck, boat return) is not land.
+4. **Airport boxes keep OSM**: the aerodrome boxes
+   (`INSETS._airport_bounding_boxes`, margin 300 m) are removed from the
+   reach, so the patch, its seawall and its §39 witness see one
+   coastline whatever the lidar says there.
+5. **Polygonise, simplify.** `to_sea` / `to_land` are polygonised (GDAL),
+   simplified to 1.0 m and parts below 4 P² dropped; the derived line
+   is then simplified once more at 1.0 m so its nodes keep the §39
+   spacing.
+6. **Seam.** Ground outside the answered <= 2 m cells and beyond the
+   reach keeps OSM; the union jogs along the reach edge by the local
+   offset (p50 4 m).
+
+Datum: the band's providers serve orthometric heights (NAVD88 / local
+MSL); 0 m is mean sea level, 0.3-1 m below mean high water (OSM's
+intent): on a beach the line runs a few metres seaward of MHW, on a
+cliff it coincides.  Recorded, not corrected.
+
+## 4. Not done here (recorded)
+
+- Readers that run BEFORE DEM prep on a first build
+  (`derive_auto_patch_selection`) read OSM; the airport boxes keep OSM,
+  so the airport side sees one line either way.
+- The bathymetry band's own 0 m contour (DSF sea-floor rasters) is not
+  reconciled to the new line.
+- Band cells at 5 / 10 m are not used (the owner's "1 m data").
+- A lidar survey that stops ALONG the shore (land beyond it nodata) can
+  read up to S x S of land as sea at its lateral end (no survey-extent
+  layer exists to tell the two nodata apart).
+- Approach rings' shore (lcoastmesh section 6) unchanged.
