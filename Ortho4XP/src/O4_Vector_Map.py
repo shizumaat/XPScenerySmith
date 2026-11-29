@@ -27,6 +27,7 @@ import O4_Airport_Elevation_Insets as INSETS
 import O4_Elevation_Level as ELEVATION_LEVEL
 import O4_Unpatched_Airports as UNPATCHED
 import O4_Coastline_Vetting as COAST_VET
+import O4_Lidar_Shoreline as LIDAR_SHORE
 from auto_patch import driver as AUTOPATCH
 from auto_patch import selection as _SELECTION
 from auto_patch import osm_aeroway as OSMAERO
@@ -1687,6 +1688,9 @@ def load_airports_and_prepare_dem(tile):
     # approach-visibility ladder). No-op -- and a byte-identical build --
     # on the default "auto".
     ELEVATION_LEVEL.ensure_tile_overlay(tile, dico_airports)
+    # #2328: the band's own shoreline, derived once, read by both
+    # coastline readers (docs/specs/lidar-shoreline-spec.md).
+    LIDAR_SHORE.ensure_lidar_shoreline(tile, dico_airports)
     # Approach-graded elevation rings (docs/specs/approach-graded-
     # elevation-rings-spec.md §6 row 1): the ring cells around every
     # inset-holding aerodrome of this tile (and of a cached neighbour).
@@ -3086,6 +3090,8 @@ def cached_coastline_multilinestring(tile):
         coastline, _dropped = COAST_VET.vet_coastline(
             coastline, tile.lat, tile.lon,
             lambda: COAST_VET.tile_sea_witness(tile))
+        # #2328: inside a 1 m band the lidar's shore is the water edge.
+        coastline = LIDAR_SHORE.apply_lidar_shoreline(coastline, tile)
     if coastline is None or coastline.is_empty:
         return (None, custom_source)
     return (coastline, custom_source)
@@ -3364,6 +3370,8 @@ def include_sea(vector_map, tile, patches_area=None, graded_area=None):
         # theirs and is never second-guessed).
         coastline, _dropped = COAST_VET.vet_coastline(
             coastline, tile.lat, tile.lon, lambda: witness)
+        # #2328: the one water edge every coastline reader shares.
+        coastline = LIDAR_SHORE.apply_lidar_shoreline(coastline, tile)
     if not coastline.is_empty:
         # 1) encoding the coastline
         UI.vprint(1, "    * Encoding coastline.")
