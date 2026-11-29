@@ -190,7 +190,8 @@ meter-class. OpenTopography hosts no African or Asian city lidar.
 
 Shipped: Uruguay (national), Espirito Santo, Curitiba, Pernambuco
 (drop).  Confirmed but not integrable anonymously: Mexico INEGI 5 m /
-1.5 m lidar (JavaScript-driven downloads — headless-browser only),
+1.5 m lidar (JavaScript-driven downloads — headless-browser only;
+SUPERSEDED 2026-11-29, see "Mexico INEGI: anonymous endpoints" below),
 Argentina IGN 5 m (form-bound, migration outage through late 2025,
 partial coverage), Ecuador SIGTIERRAS 3-5 m MDT (2026-07-16 UPDATE:
 the sigtierras.gob.ec host is now an info-only shell; the actual data
@@ -280,3 +281,32 @@ beyond NRW/Bavaria.
   the shipped `SWISSALTI3D.elv` already targets v1).
 - Concrete fetch endpoints for Sweden and Finland; first-hand probe of
   the Japan GSI tile scheme; Australia ELVIS/AWS hosting.
+
+## Mexico INEGI: anonymous endpoints (probe 2026-11-29)
+
+The viewer at `https://www.inegi.org.mx/app/geo2/elevacionesmex/` is a
+JavaScript front end over plain HTTP endpoints; none needs a browser,
+cookie or login (all tested with curl):
+
+* **CEM 4.0 / 3.0, 15 m, national** -- GeoServer WCS 1.0.0,
+  `https://gaia.inegi.org.mx/geoserver/wcs?request=GetCoverage&service=WCS&version=1.0.0&coverage=cem4_workespace:cem15m_3857&crs=epsg:4326&bbox=W,S,E,N&resx=0.000135&resy=0.000135&format=GeoTIFF`
+  (CEM 3.0: `cem30_workespace:cem3_r15`, also `_r30/_r60/_r90/_r120`).
+  int16 whole metres, EPSG:4326, nodata 32767 (CEM 4) / -32768 (CEM 3).
+  MMSL window (0.08 x 0.06 deg): 1 MB in 0.9 s; a 0.5 x 0.5 deg window
+  27.5 MB in 11 s.  Layer names come from `api/versiones` and
+  `api/resoluciones?version=<id>`.  WFS on the same host is 401.
+* **LiDAR-derived 1:10 000 sheets** (terrain `T` / surface `S`):
+  `POST getF10KDescarga.do` is not needed for discovery --
+  `POST .../elevacionesmex/getFormato10k.do` with `res=5&mod=T` lists every
+  sheet (26,334 at 5 m; 1,843 at `res=1.5`) as `{cve, x, y}` (centroid,
+  EPSG:3857); `POST getF10KDescarga.do` with `res=..&mod=T&cve=<sheet>`
+  returns `url_descarga` and `archivo` (`|_b.zip,4.63 MB|...`); the file is
+  `url_descarga + "_b.zip"` (BIL), a direct static download.
+  5 m: float32, UTM (ITRF2008), nodata ~-3.4e38, ~6 x 7 km per sheet
+  (F12B44C4 at MMSL: 4.6 MB).  1.5 m covers ~22,000 km2 (MMMX, MMUN, MMHO
+  yes; MMSL, MMGL, MMMY, MMTJ no); 5 m covers ~1.04 M km2 (all eleven
+  major airports tried).  Coverage outlines:
+  `js/capas/malla10k_{T5,T1_5,S5,S1_5}_min.geojson` (EPSG:3857).
+* Caveats: the 5 m sheets are titled "derived from satellite and airborne
+  sensors" (edition 2015 at MMSL) -- mixed-source, not all lidar; check the
+  licence (INEGI free-use terms, attribution) before shipping.
