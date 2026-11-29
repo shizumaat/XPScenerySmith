@@ -39,7 +39,6 @@ FLIPPED = {
     "arcgis_lerc_tiles": "ZAGREB1M",
     "arcgis_export_image": "HILLSBOROUGHNATIVE",
     "arcgis_feature_tiles": "IRELAND1M",
-    "wfs_tile_index": "FRANCE50CM",
     "xyz_text_tiles": "JAPAN5M",
     "stac_dated_strips": "ARCTICDEM2M",
 }
@@ -142,7 +141,12 @@ def test_a_truncated_wfs_listing_is_declined(registry, tmp_path,
         lambda response, label: {"numberMatched": 5000,
                                  "features": [{"properties": {"url": "u"}}]
                                  * 120})
-    definition = registry["FRANCE50CM"]
+    # No shipped provider reads a WFS index since #2335: FRANCE50CM's
+    # coverage and keys stand in for one.
+    definition = dict(
+        registry["FRANCE50CM"], access_strategy="wfs_tile_index",
+        wfs_service_url="https://wfs.test/ows", wfs_type_name="T:tiles",
+        url_property="url")
     _assert_declined(definition, _whole_tile(definition), tmp_path)
 
 

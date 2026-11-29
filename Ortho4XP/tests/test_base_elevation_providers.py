@@ -326,10 +326,8 @@ def test_shipped_definitions_parse(shipped_registry):
     assert ea_definitions._coverage_bbox_intersects(
         islandsdem, (-22.66, 63.96, -22.55, 64.01)  # Keflavik
     )
-    # France's WFS-indexed LiDAR HD tiles.
-    assert (
-        shipped_registry["FRANCE50CM"]["access_strategy"] == "wfs_tile_index"
-    )
+    # France's LiDAR HD, windowed through the GeoPF WMS-R (#2335).
+    assert shipped_registry["FRANCE50CM"]["access_strategy"] == "wcs_kvp"
     # Japan's slippy text tiles and Taiwan's manual XYZ archives.
     assert shipped_registry["JAPAN5M"]["access_strategy"] == "xyz_text_tiles"
     assert (

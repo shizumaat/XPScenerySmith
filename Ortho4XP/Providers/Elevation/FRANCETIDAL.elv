@@ -18,11 +18,15 @@
 # the terrain-selection helpers filter this role out.
 role=bathymetry
 
-# ---- Access keys copied VERBATIM from FRANCE50CM.elv (same service) ----
-access_strategy=wfs_tile_index
-wfs_service_url=https://data.geopf.fr/wfs/ows
-wfs_type_name=IGNF_LIDAR-HD_METADONNEE:metadata
-url_property=url_mnt
+# ---- Access keys copied VERBATIM from FRANCE50CM.elv (same service,
+# windowed GeoPF WMS-R since #2335; open sea answers nodata -9999) ----
+access_strategy=wcs_kvp
+wcs_getcoverage_template=https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&STYLES=&CRS=EPSG:2154&BBOX={xmin},{ymin},{xmax},{ymax}&WIDTH={width}&HEIGHT={height}&FORMAT=image/geotiff
+source_epsg=2154
+max_request_pixels=5010
+# Above value_floor_m below, so it must be declared: the tag alone would
+# not survive an untagged answer.
+source_nodata=-9999
 
 # Native ground resolution of the source rasters, in metres.
 native_resolution_m=0.5

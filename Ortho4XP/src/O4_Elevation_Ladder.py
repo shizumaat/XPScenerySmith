@@ -114,3 +114,29 @@ def _opt_in_admits(definition, class_m):
         if rung.label == opted:
             return float(class_m) >= rung.resolution_m
     return False
+
+
+def prefer_requested_level(entries, level_m, native_m):
+    """``entries`` reordered for a REQUESTED level (#2335): first the ones
+    whose native resolution is at most ``level_m``, the closest to it
+    first (the coarsest that still delivers the level: a 1 m ask takes a
+    1 m source over a 0.5 m one, which is fetched in whole native tiles
+    and warped down); then the coarser ones, finest first; entries with
+    no declared resolution last.  Ladder order breaks every tie (stable
+    sort).  ``native_m(entry)`` reads an entry's native metres.
+
+    ``level_m`` None ("auto": take the finest) leaves the order as is.
+    """
+    entries = list(entries)
+    if level_m is None:
+        return entries
+    level = float(level_m) * (1.0 + 1e-6)
+
+    def _key(entry):
+        native = native_m(entry)
+        if native is None:
+            return (2, 0.0)
+        native = float(native)
+        return (0, -native) if native <= level else (1, native)
+
+    return sorted(entries, key=_key)
