@@ -1114,7 +1114,12 @@ def _band_cell_sources(lat, lon, column, row, rung, level_m,
                 "path": path,
                 "stem": os.path.splitext(os.path.basename(path))[0],
             })
-    return sources
+    # #2335: the tier's level (pinned, else its class) picks the source
+    # closest to it without being coarser, before the ladder's priority.
+    return LADDER.prefer_requested_level(
+        sources, rung.resolution_m if level_m is None else level_m,
+        lambda source: source["source_rung"].native_resolution_m,
+    )
 
 
 def _band_provider_code(cells):
@@ -2344,6 +2349,7 @@ def _approach_ring_cell(
                 "band_path": None,
                 "stem": None,
             }
+        rung_sources = []
         for definition in _approach_ring_candidates(
             lat, lon, providers_config, rung.resolution_m,
             rung_label=rung.label, ladder=rungs,
@@ -2360,10 +2366,16 @@ def _approach_ring_cell(
             )
             if source_rung is None:
                 continue
-            sources.append(_ring_cell_source_entry(
+            rung_sources.append(_ring_cell_source_entry(
                 lat, lon, column, row, rung, reach_ring, definition["code"],
                 source_rung,
             ))
+        # #2335: the ring's class picks the source closest to it without
+        # being coarser, before the ladder's priority.
+        sources.extend(LADDER.prefer_requested_level(
+            rung_sources, rung.resolution_m,
+            lambda source: source["source_rung_native_m"],
+        ))
     chosen = _ring_cell_choice(sources, outcomes or {})
     if chosen is not None:
         return dict(chosen, sources=sources)
