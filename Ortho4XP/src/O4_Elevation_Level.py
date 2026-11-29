@@ -354,6 +354,34 @@ def _coastline_cell_source(definition, rung, level_m):
     return source, max(float(level_m), source.native_resolution_m)
 
 
+def _coastline_cell_fallbacks(definition, first, level_m):
+    """The provider's OTHER surround rungs a pinned band cell falls through
+    to when ``first`` (:func:`_coastline_cell_source`) has no coverage
+    there: ``[(SurroundRung, warp resolution m)]`` -- the finer rungs
+    first (coarsest of them first: each still delivers the level asked),
+    then the coarser ones (finest first) -- each warped at
+    ``max(level, native)``, never finer than the source publishes.
+
+    "auto" (``level_m`` None) has no fall-through rungs (unchanged).
+    MEASURED (+22-160, near / mid / far 1 / 5 / 10 m): the mid and far
+    tiers asked USGS3DEP's 1/9 arc-second rung, which has no Hawaii
+    coverage, and those cells stood on the 90 m base -- the sea cliffs
+    east of Kilauea Point among them.
+    """
+    if level_m is None or definition is None or first is None:
+        return []
+    others = [rung for rung in _surround_rungs(definition)
+              if rung.label != first.label]
+    finer = sorted((r for r in others
+                    if r.native_resolution_m <= first.native_resolution_m),
+                   key=lambda r: -r.native_resolution_m)
+    coarser = sorted((r for r in others
+                      if r.native_resolution_m > first.native_resolution_m),
+                     key=lambda r: r.native_resolution_m)
+    return [(rung, max(float(level_m), rung.native_resolution_m))
+            for rung in finer + coarser]
+
+
 def _coastline_band_grid_factor(cells, levels):
     """Working-grid factor the band stamp records: the larger of the
     "auto" tiers' and the pinned tiers'.
@@ -992,6 +1020,12 @@ def ensure_coastline_band(tile, dico_airports):
                 break
 
     existing_cells = [cell for cell in cells if cell.get("answered")]
+    unanswered = len(cells) - len(existing_cells)
+    if unanswered and existing_cells:
+        UI.vprint(
+            1, "   INFO: %d of %d coastline band cell(s) got no data from"
+            " any rung of the elevation ladder; the base elevation source"
+            " stands there." % (unanswered, len(cells)))
     if existing_cells:
         code = _band_provider_code(existing_cells)
     if not existing_cells:
@@ -1059,17 +1093,19 @@ def _band_cell_sources(lat, lon, column, row, rung, level_m,
         )
         if source_rung is None:
             continue
-        path = (cell_path or FNAMES.coastline_band_cell_dem)(
-            lat, lon, column, row, definition["code"], resolution_m,
-            source_rung.token,
-        )
-        sources.append({
-            "code": definition["code"],
-            "source_rung": source_rung,
-            "resolution_m": resolution_m,
-            "path": path,
-            "stem": os.path.splitext(os.path.basename(path))[0],
-        })
+        for (one_rung, one_m) in [(source_rung, resolution_m)] + \
+                _coastline_cell_fallbacks(definition, source_rung, level_m):
+            path = (cell_path or FNAMES.coastline_band_cell_dem)(
+                lat, lon, column, row, definition["code"], one_m,
+                one_rung.token,
+            )
+            sources.append({
+                "code": definition["code"],
+                "source_rung": one_rung,
+                "resolution_m": one_m,
+                "path": path,
+                "stem": os.path.splitext(os.path.basename(path))[0],
+            })
     return sources
 
 
@@ -1286,6 +1322,7 @@ def bake_tile_overlay_into_alt_dem(tile):
         ),
         region=None,
         label="tile elevation overlay",
+        shore=True,
     )
     if outcome["blended"]:
         tile.dem.tile_overlay_provenance = {
@@ -1359,8 +1396,39 @@ def _region_strip_mask(
     return mask.astype(bool)
 
 
+def _tile_sea_wkt(tile):
+    """The tile's OSM sea (the tree's single SEA/LAND partition,
+    ``O4_Vector_Map.sea_area_from_coastline`` over the coastline already
+    on disk) as EPSG:4326 WKT, or ``None`` when there is no coastline.
+    Read once per tile."""
+    memo = getattr(tile, "_shore_sea_wkt", "unset")
+    if memo != "unset":
+        return memo
+    wkt = None
+    try:
+        import O4_Vector_Map as VMAP
+        from shapely.affinity import translate
+
+        coastline, custom = VMAP.cached_coastline_multilinestring(tile)
+        if coastline is not None and not coastline.is_empty:
+            sea = VMAP.sea_area_from_coastline(
+                coastline, tile.lat, tile.lon, custom)
+            if not sea.is_empty:
+                wkt = translate(sea, xoff=tile.lon, yoff=tile.lat).wkt
+    except Exception as error:
+        UI.vprint(1, "   WARNING: the coastline sea is unreadable for the"
+                  " elevation layer's shore (", type(error).__name__,
+                  "); its holes are filled as land.")
+    try:
+        tile._shore_sea_wkt = wkt
+    except Exception:                                      # pragma: no cover
+        pass
+    return wkt
+
+
 def bake_overlay_layer_into_alt_dem(
-    tile, overlay_path, *, feather_m, region=None, label="overlay"
+    tile, overlay_path, *, feather_m, region=None, label="overlay",
+    shore=False,
 ):
     """Blend ONE cached elevation layer into ``tile.dem.alt_dem``.
 
@@ -1388,6 +1456,13 @@ def bake_overlay_layer_into_alt_dem(
     inside it, and the blurred-mask hand-back then ramps the layer to
     whatever is already in ``alt_dem`` over ``feather_m`` INSIDE the
     region edge.  ``label`` names the layer in log lines.
+
+    ``shore`` fits the layer to the one shoreline first
+    (:mod:`O4_Layer_Shore_Fill`, spec coastline-band-mesh-detail): inside
+    the layer's own footprint a hole within ``feather_m`` of data is
+    filled on land and set to sea level in the OSM sea, so the hand-back
+    to the base runs only at the footprint's edge and in holes wider than
+    the feather -- never along the waterline or through speckle.
 
     Returns ``{"blended": bool, "offset_m": float | None}`` -- the median
     layer-minus-current difference over the feather band, the datum
@@ -1487,6 +1562,18 @@ def bake_overlay_layer_into_alt_dem(
 
         blended_any = False
         ring_samples = []
+        shore_boxes = None
+        shore_sea = None
+        halo_cells = feather_cells
+        if shore:
+            import O4_Layer_Shore_Fill as SHORE_FILL
+
+            shore_boxes = [box for (box, _posting_m)
+                           in SHORE_FILL.raster_members(overlay_path)]
+            shore_sea = _tile_sea_wkt(tile)
+            # the land fill reaches one feather, the sea level two, and
+            # the blur one more beyond them
+            halo_cells = 3 * feather_cells
 
         def _read_overlay_rows(row_start, row_stop):
             """Read overlay rows [row_start, row_stop) clipped to the file."""
@@ -1540,6 +1627,12 @@ def bake_overlay_layer_into_alt_dem(
                 & (v10 != overlay_nodata)
                 & (v11 != overlay_nodata)
             )
+            if shore:
+                # the shore rule samples what valid support there is
+                # (bilinear renormalised over the valid corners), so a
+                # speckled source is not eroded to a sparser grid first
+                (values, support_valid) = _renormalized_bilinear(
+                    (v00, v01, v10, v11), rx, ry, overlay_nodata)
             valid = (
                 support_valid
                 & row_inside[:, None]
@@ -1597,10 +1690,15 @@ def bake_overlay_layer_into_alt_dem(
 
         for strip_start in range(0, grid_rows, strip_rows):
             strip_stop = min(strip_start + strip_rows, grid_rows)
-            halo_start = max(strip_start - feather_cells, 0)
-            halo_stop = min(strip_stop + feather_cells, grid_rows)
+            halo_start = max(strip_start - halo_cells, 0)
+            halo_stop = min(strip_stop + halo_cells, grid_rows)
             extended_rows = numpy.arange(halo_start, halo_stop)
             values_ext, valid_ext = _strip_values_and_valid(extended_rows)
+            if shore_boxes:
+                values_ext, valid_ext = _shore_fill_strip(
+                    values_ext, valid_ext, shore_boxes, shore_sea,
+                    grid_x, grid_y, halo_start, halo_stop, x_step, y_step,
+                    feather_cells)
             if region_wkt is not None and valid_ext.any():
                 # The exact ring-union mask: a layer is blended only
                 # inside its own region, and the blurred hand-back below
@@ -1687,6 +1785,53 @@ def bake_overlay_layer_into_alt_dem(
                 % int(INSETS.INSET_DATUM_WARNING_THRESHOLD_M),
             )
     return {"blended": blended_any, "offset_m": offset}
+
+
+def _renormalized_bilinear(corners, rx, ry, nodata):
+    """``(values, valid)``: the bilinear sample over the VALID corners
+    only, weights renormalised; valid where any corner is."""
+    (v00, v01, v10, v11) = corners
+    weights = ((1.0 - ry) * (1.0 - rx), (1.0 - ry) * rx,
+               ry * (1.0 - rx), ry * rx)
+    total = numpy.zeros(numpy.broadcast(v00, rx, ry).shape, numpy.float32)
+    mass = numpy.zeros_like(total)
+    for (corner, weight) in zip(corners, weights):
+        good = corner != nodata
+        total += numpy.where(good, weight, 0.0)
+        mass += numpy.where(good, weight * corner, 0.0)
+    valid = total > 1e-6
+    values = numpy.where(valid, mass / numpy.where(valid, total, 1.0), 0.0)
+    return values.astype(numpy.float32), valid
+
+
+def _shore_fill_strip(values, valid, boxes, sea_wkt, grid_x, grid_y,
+                      row_start, row_stop, x_step, y_step, reach_cells):
+    """One strip of :func:`bake_overlay_layer_into_alt_dem`'s ``shore``
+    rule: ``(values, covered)``, computed only over the columns where the
+    footprint has a hole (plus the reach on each side)."""
+    import O4_Layer_Shore_Fill as SHORE_FILL
+
+    inside = SHORE_FILL.footprint_mask(
+        boxes, grid_x, grid_y[row_start:row_stop])
+    holes = inside & ~valid
+    if not holes.any():
+        return values, valid
+    columns = numpy.nonzero(holes.any(axis=0))[0]
+    c0 = max(int(columns[0]) - 3 * reach_cells, 0)
+    c1 = min(int(columns[-1]) + 3 * reach_cells + 1, len(grid_x))
+    sea = None
+    if sea_wkt is not None:
+        sea = _region_strip_mask(
+            sea_wkt, grid_x, grid_y, row_start, row_stop, x_step, y_step
+        )[:, c0:c1]
+    block_values, block_covered = SHORE_FILL.reconcile(
+        values[:, c0:c1], valid[:, c0:c1], inside[:, c0:c1], sea,
+        reach_cells)
+    values = values.copy()
+    valid = valid.copy()
+    values[:, c0:c1] = block_values
+    valid[:, c0:c1] = block_covered
+    return values, valid
 
 
 # ══════════════════════════════════════════════════════════════════════

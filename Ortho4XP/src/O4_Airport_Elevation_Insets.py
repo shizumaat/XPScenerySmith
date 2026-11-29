@@ -10205,6 +10205,9 @@ def resolve_working_grid_factor(tile, base_dem):
     IDENTICAL to the historic decision (the byte-inert auto path).
     """
     historic = _historic_working_grid_factor(tile, base_dem)
+    # The data posting weights (O4_Curv_Data_Posting) read what the grid
+    # would have been without a layer raising it.
+    tile.historic_working_grid_factor = historic
     configured = parse_working_grid_arc_seconds(
         getattr(tile, "working_grid_arc_seconds", "auto")
     )
