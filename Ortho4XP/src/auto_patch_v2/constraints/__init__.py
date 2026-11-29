@@ -16,7 +16,7 @@ from ..model.airport import Airport
 from ..model.constraints import ConstraintSet, Row
 from ..model.planar import PlanarMap
 from . import (agp_plate, apron, cluster_pad, deck_anchor, eat, edge_deck, fill_bank,
-               flat_site, foot_rows, groundside, hard_plane, door_pad,
+               flat_site, foot_rows, groundside, hard_plane, helipad, door_pad,
                junction_mesh, kerb_frontage,
                deck_stack, no_step, object_floor, pad_frontage_gs, pad_fronting,
                pad_sunk_level, pads,
@@ -64,6 +64,7 @@ GENERATORS: tuple[tuple[str, Generator], ...] = (
     # §42 (1b) (owner RULINGS 2026-09-27a (5)): a hard ground plane is ONE
     # level (a Flat), its level the runway-edge frontage's
     ("hard_plane_level", hard_plane.hard_plane_level),
+    ("helipad_level", helipad.helipad_level),
     # RULINGS 2026-10-26n (Q162): an apron a steep runway joins is ONE
     # terrace plane at its junction mouth's level
     ("steep_apron_plane", steep_apron.steep_apron_plane),

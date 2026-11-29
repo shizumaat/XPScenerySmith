@@ -446,6 +446,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model.floor_ground",
         "auto_patch_v2.model.frame",
         "auto_patch_v2.model.free_bridge",
+        "auto_patch_v2.model.helipad",
         "auto_patch_v2.model.placement",
         "auto_patch_v2.model.planar",
         "auto_patch_v2.model.pulse",
@@ -816,6 +817,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model.frame",
         "auto_patch_v2.model.free_bridge",
         "auto_patch_v2.model.grade_separation",
+        "auto_patch_v2.model.helipad",
         "auto_patch_v2.model.islands",
         "auto_patch_v2.model.map_memo",
         "auto_patch_v2.model.pad_terrace",
@@ -1790,6 +1792,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.constraints.eat",
         "auto_patch_v2.constraints.edge_deck",
         "auto_patch_v2.constraints.deck_edge_weld",
+        "auto_patch_v2.constraints.helipad",
         "auto_patch_v2.geom.deck_end_edge",
         "auto_patch_v2.constraints.edge_floor",
         "auto_patch_v2.constraints.end_lip",
@@ -1937,6 +1940,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model.free_bridge",
         "auto_patch_v2.model.ground_fit",
         "auto_patch_v2.model.hard_plane",
+        "auto_patch_v2.model.helipad",
         "auto_patch_v2.model.islands",
         "auto_patch_v2.model.map_memo",
         "auto_patch_v2.model.placement",
@@ -1993,6 +1997,7 @@ GENERATOR_MODULES: dict[str, str] = {
     "junction_mesh": "junction_mesh",
     "apron_within_shape": "apron",
     "hard_plane_level": "hard_plane",
+    "helipad_level": "helipad",
     "steep_apron_plane": "steep_apron",
     "door_pad_level": "door_pad",
     "apron_edge_portions": "apron",
@@ -2186,6 +2191,9 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
     """),
     "hard_plane": _mods(_GENERATOR_CORE + """
         constraints.hard_plane model.airport model.hard_plane
+    """),
+    "helipad": _mods(_GENERATOR_CORE + """
+        constraints.helipad model.airport model.helipad
     """),
     "steep_apron": _mods(_GENERATOR_CORE + """
         geom.exact
@@ -2557,6 +2565,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
     """),
 }
 CODE_MODULES["constraints.assembly"] = _mods("""
+    constraints.helipad model.helipad
     geom.channel_declared
     airport.cut_portal_seat
     airport.hung_wall_seat airport.wall_top
@@ -2823,6 +2832,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
 #: codec and certificate).  The late cut and the late solve share one
 #: closure: ``pipeline.late_stage`` reaches the whole of both halves.
 CODE_MODULES["solve"] = _mods("""
+    model.helipad
     geom.deck_spans planar.deck_span_cut planar.route_lines
     planar.channel_ramp
     airport.cut_portal airport.cut_portal_seat
@@ -3039,6 +3049,7 @@ CODE_MODULES["solve"] = _mods("""
     model.clocks
 """)
 CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
+    constraints.helipad model.helipad
     pipeline.registry_writes
     geom.deck_spans planar.deck_span_cut planar.route_lines
     pipeline.late_view
@@ -3282,6 +3293,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     model.clocks
 """)
 CODE_MODULES["emit"] = _mods("""
+    model.helipad
     geom.deck_spans planar.deck_span_cut planar.route_lines
     airport.band_run
     airport.deck_roof airport.ramp_feet geom.channel_declared planar.basin_author_ground
@@ -3482,6 +3494,7 @@ CODE_MODULES["emit"] = _mods("""
     model.clocks
 """)
 CODE_MODULES["verify"] = _mods("""
+    model.helipad
     geom.channel_declared
     airport.cut_portal_seat
     airport.hung_wall_seat airport.wall_top

@@ -24,6 +24,7 @@ from ..model.airport import (GAP_SHEET_PREFIX, Airport, Boundary, Building,
                              Runway, RunwayEnd, Startup, Surface, TaxiEdge,
                              TaxiNode)
 from ..model.frame import XY, Frame
+from ..model import helipad as _helipad
 from . import approach as _approach
 from . import apt_dat as _apt
 from . import borrow as _borrow
@@ -382,7 +383,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                  _ring(p.rings[0], to_xy),
                  tuple(_ring(h, to_xy) for h in p.rings[1:]), p.description,
                  _borrow.BORROWED_SOURCE if i >= n_own_pav else "")
-        for i, p in enumerate(apt.pavements))
+        for i, p in enumerate(apt.pavements)) + _helipad_pavements(apt, to_xy)
     lines = tuple(
         LinearFeature(f"line{ln.index}", ln.line_type,
                       tuple(to_xy(lo, la) for lo, la in ln.points), ln.closed)
@@ -1271,6 +1272,22 @@ def _edge_line(eid: str, poly, root: str, index, to_xy, mark):
                     bool(fac is not None and fac.ring), float(sol.base_y),
                     float(sol.top_y), float(sol.solid_top_y),
                     float(sol.opaque_share), float(sol.half_width_m))
+
+
+def _helipad_pavements(apt, to_xy) -> tuple[Pavement, ...]:
+    """#2324: every row-102 helipad as a PAD pavement (``model/helipad``):
+    its heading-turned length x width footprint, graded flat at its own
+    level by ``constraints/helipad``."""
+    out = []
+    for h in apt.helipads:
+        surf = _helipad.helipad_surface(h.surface, normalise_surface)
+        if surf is None or h.length_m <= 0 or h.width_m <= 0:
+            continue
+        out.append(Pavement(
+            f"{_helipad.HELIPAD_PREFIX}{h.name}", surf,
+            _helipad.helipad_ring(to_xy(h.lon, h.lat), h.heading_deg,
+                                  h.length_m, h.width_m), (), h.name))
+    return tuple(out)
 
 
 def _ring(pts: _t.Sequence[tuple[float, float]],

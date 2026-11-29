@@ -50,6 +50,7 @@ from shapely.strtree import STRtree
 
 from ..geom.parts import nonempty_polygon_parts
 from ..law.tables import role_side
+from ..model.helipad import helipad_rings
 
 __all__ = ["BEYOND", "unreachable_after_pads"]
 
@@ -97,7 +98,8 @@ def _after_pads(base_regions: list, pad_regions: _t.Sequence, law, airport
     pads = unary_union([r.polygon for r in pad_regions
                         if r.polygon is not None and not r.polygon.is_empty])
     starts = [s.xy for s in getattr(airport, "startups", ()) or ()]
-    rep = unreachable_aprons(entries, runways, law, load_rules(), starts, bridge=pads)
+    rep = unreachable_aprons(entries, runways, law, load_rules(), starts, bridge=pads,
+                             helipads=helipad_rings(airport))
     if not rep.get("reach_demoted"):
         return base_regions, {"reach_after_pads": 0}
     kept: dict[int, list] = {}

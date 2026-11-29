@@ -31,14 +31,18 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
+from ..model.helipad import helipad_rings
 from .evidence import polygon_parts
 
 __all__ = ["stand_ground", "holds_stand", "startup_tree"]
 
 
 def startup_tree(airport) -> STRtree | None:
-    """The 1300 startups of ``airport`` as a tree of points (frame xy)."""
+    """The STANDS of ``airport`` as a tree of points (frame xy): its 1300
+    startups and (#2324) the centre of every row-102 helipad pad — a
+    helicopter stands on its pad as an aeroplane does at a startup."""
     pts = [Point(st.xy) for st in getattr(airport, "startups", ()) or ()]
+    pts += [Polygon(r).centroid for r in helipad_rings(airport)]
     return STRtree(pts) if pts else None
 
 

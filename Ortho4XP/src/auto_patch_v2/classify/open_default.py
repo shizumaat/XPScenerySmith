@@ -100,6 +100,10 @@ def apron_witness(face: Polygon, src: SourceRecord | None,
     contiguity) may make the face ``apron``."""
     if start_tree is not None and len(start_tree.query(face, predicate="contains")) > 0:
         return A1, "startup on the face"
+    if src is not None and src.helipads > 0:
+        # #2324: the page a helipad stands on or fronts is a HELICOPTER
+        # APRON, every face of it — a stand certain as a 1300 startup
+        return A1, f"{src.helipads} helipad(s) on or touching the source"
     lot = rules.lot
     if has_lobe(face, rules.corridor.max_width_m):
         if cell_cover >= lot.parking_cover_fraction:

@@ -1190,6 +1190,7 @@ def absorb_enclosed_pavement(faces: list[tuple[Polygon, Region]],
 
 
     absorbed = detached = 0
+    from ..model.helipad import is_helipad_ref
     from ..model.planar import PLATEAU_MARK
     for i in sorted(range(len(faces)), key=lambda k: polys[k].area):
         if keep[i] is None or faces[i][1].role not in role_set:
@@ -1199,6 +1200,9 @@ def absorb_enclosed_pavement(faces: list[tuple[Polygon, Region]],
         # piece is enclosed in its apron's ring BY CONSTRUCTION and is its
         # own face — absorbing it would erase the stand line it states
         if PLATEAU_MARK in str(faces[i][1].ref):
+            continue
+        # #2324: a helipad pad is its own face, ONE level of its own
+        if is_helipad_ref(faces[i][1].ref):
             continue
         poly = keep[i][0]
         if poly.area <= 0.0:

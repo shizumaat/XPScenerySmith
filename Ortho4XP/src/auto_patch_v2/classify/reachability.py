@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import typing as _t
 
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
@@ -94,13 +94,15 @@ class _Room:
 
 def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
                        startups: _t.Sequence[tuple[float, float]] = (),
-                       bridge=None) -> dict[str, float]:
+                       bridge=None, helipads: _t.Sequence = ()) -> dict[str, float]:
     """Demote every apron face of ``final`` aircraft cannot reach (module
     docstring), in place.  ``runways`` are the runway polygons, ``startups``
     the apt.dat 1300 positions in the frame.  ``bridge`` -- the building
     pads cut out of the pavement (``planar/reach_after_pads``) -- joins
     the pavement for the "joined to the taxi network" read only: the room
-    never crosses it.  Returns the report counters."""
+    never crosses it.  ``helipads`` -- the row-102 pad rings (#2324): a
+    face a pad touches is never beyond (a helicopter reaches its pad, and
+    the apron the pad fronts, by air).  Returns the report counters."""
     from .open_default import unclassified_groundside_role
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0}
     aprons = [f for f in final if f[0] == "apron"]
@@ -113,6 +115,8 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     ttree = STRtree([f[2] for f in taxis]) if taxis else None
     stands = [Point(xy) for xy in startups]
     stree = STRtree(stands) if stands else None
+    pad_polys = [Polygon(r) for r in helipads]
+    ptree = STRtree(pad_polys) if pad_polys else None
     # only pavement JOINED to the taxi network can lie beyond a passage: a
     # detached island is the touch-chain ladder's (``roles.classify``)
     closed = (air if bridge is None or bridge.is_empty
@@ -129,6 +133,8 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
         if not face.intersects(joined):
             continue
         if stree is not None and len(stree.query(face, predicate="contains")):
+            continue
+        if ptree is not None and len(ptree.query(face.buffer(weld), predicate="intersects")):
             continue
         letter = (taxis[int(ttree.query_nearest(face)[0])][3]
                   if ttree is not None else None)

@@ -110,6 +110,8 @@ from .blast_pad import blast_pad_end
 from .end_pad import end_pad_split, taxi_reaches_end, widened
 from .wrap_page import wide_on_wrapping_page
 from .gap_stands import holds_stand as _holds_startup   # the one 1300-containment read
+from .gap_stands import startup_tree
+from ..model.helipad import helipad_rings
 from .island_spurs import island_spurs
 from .storey_edge import ARM_PAD_KEY, STOREY_Y_KEY
 from .evidence import Chain, Evidence, build_evidence, polygon_parts
@@ -340,8 +342,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     truck_tree = STRtree([ln for ln, _c in truck_parts]) if truck_parts else None
     pav_tree = STRtree([g for _i, g in ev.pavement_polys])
     pav_of = dict(ev.pavement_polys)
-    starts = [Point(st.xy) for st in airport.startups]
-    start_tree = STRtree(starts) if starts else None
+    start_tree = startup_tree(airport)     # 1300 startups + helipads (#2324)
     scored: list[tuple[Polygon, str, str, str | None, dict, bool]] = []
     through = _through_routes(ev, rules) if prox is not None else []
     corridors = _route_corridors(through, ev, rules) if prox is not None else None
@@ -703,8 +704,11 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         # §110's lot-or-ribbon verdict as before (a one-aisle car park is
         # 16 m wide and is a lot, not a road).
         rest = "apron"
+        # #2324: a HELICOPTER APRON (its page fronts a helipad) is a row of
+        # stands one pad wide — road-wide by shape, never the road
         road_w = (narrow_road(face, rules) if role == "apron" and not apron_refused
                   and not is_neck and not _holds_startup(face, start_tree)
+                  and not getattr(src_of.get(ref), "helipads", 0)
                   and apron_witness(face, src_of.get(ref), evid, start_tree,
                                     _apron_cover(face, apron_u), rules)[0] is not None
                   else None)
@@ -938,7 +942,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     # ── 19ag: pavement aircraft cannot reach is groundside (#808) ───
     from .reachability import unreachable_aprons
     stats.update(unreachable_aprons(final, [p for _rw, p in ev.runway_polys], law,
-                                    rules, [s.xy for s in airport.startups]))
+                                    rules, [s.xy for s in airport.startups],
+                                    helipads=helipad_rings(airport)))
     # ── the taxiway letter where the 1202 route states none: the chains
     # were lettered by their pavement width (``build_evidence``); a face no
     # lettered chain reaches takes its lettered neighbours' (master
