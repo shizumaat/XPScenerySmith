@@ -246,7 +246,10 @@ def validate_las_tile(path, definition):
     * a point format other than 6;
     * a size that disagrees with ``offset + count x record_length`` (a
       short or padded file; trailing EVLRs are allowed);
-    * a header CRS other than ``source_crs``.
+    * a header CRS other than ``source_crs`` -- a header declaring NONE
+      only when the provider says its tiles carry none
+      (``header_crs_required=False``: the PMSP 2017 LAS 1.0 tiles hold no
+      GeoKeys; ``source_crs`` is the dataset's published CRS).
     """
     import struct
 
@@ -304,6 +307,8 @@ def validate_las_tile(path, definition):
                     "crs": units["label"]}
         epsg = _las_crs_epsg(reader.header)
     wanted = int(float(definition.get("source_crs", 0) or 0))
+    if epsg is None and not _las_header_crs_required(definition):
+        epsg = wanted
     if epsg != wanted:
         raise product_refused_unavailable(
             "%s: %s declares CRS EPSG:%s, the provider declares EPSG:%d"
@@ -324,6 +329,14 @@ def _las_point_formats(definition):
             except ValueError:
                 continue
     return sorted(formats) or [6]
+
+
+def _las_header_crs_required(definition):
+    """``header_crs_required`` (default true): must every tile's header
+    declare its CRS?  ``False`` takes a header declaring none as
+    ``source_crs``; a header declaring ANOTHER CRS is refused either way."""
+    return str((definition or {}).get("header_crs_required", "true")).strip(
+    ).lower() not in ("false", "0", "no")
 
 
 def _las_crs_from_header(definition):
@@ -790,7 +803,15 @@ class LasTileIndexStrategy:
         FOOTPRINT is tested against the buffered boundary polygon exactly
         as the ArcGIS branch does.  ``index_url_field`` names a tile's
         download URL, ``index_name_field`` its file name (the source id is
-        the name without its last extension).
+        the name without its last extension).  An index whose features
+        carry NO url attribute (a WFS grid of sheet codes -- GeoSampa's
+        ``quadricula_folha_mds``) takes each URL from
+        ``tile_url_template`` with ``{name}`` = the name attribute.
+
+        An ``index_url`` holding a query (``?``: a WFS GetFeature GeoJSON
+        request) is a service response, not a file: it is opened as is
+        (GDAL's own HTTP read of the whole response), never through
+        ``/vsicurl/`` range reads.
 
         An index that cannot be opened or read is no coverage answer
         (TRANSIENT); a readable index listing no tile over the footprint
@@ -806,8 +827,10 @@ class LasTileIndexStrategy:
             "index_url_field", LAS_OGR_DEFAULT_URL_FIELD)).strip()
         name_field = str(definition.get(
             "index_name_field", LAS_OGR_DEFAULT_NAME_FIELD)).strip()
+        template = str(definition.get("tile_url_template", "")).strip()
         path = (index_url if index_url.startswith("/vsi")
-                or "://" not in index_url else "/vsicurl/" + index_url)
+                or "://" not in index_url or "?" in index_url
+                else "/vsicurl/" + index_url)
         wgs84 = osr.SpatialReference()
         wgs84.ImportFromEPSG(4326)
         wgs84.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -855,6 +878,8 @@ class LasTileIndexStrategy:
                     name = (feature.GetField(name_field)
                             if feature.GetFieldIndex(name_field) >= 0
                             else None)
+                    if name and not url and template:
+                        url = self._tile_url(definition, str(name).strip())
                     if not url or not name:
                         unusable += 1
                         continue

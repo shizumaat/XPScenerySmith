@@ -719,6 +719,13 @@
    "evidence": "snippet",
    "summary": "DGM1 appears under dl-de/by-2.0 in catalogues, but the licence of the INSPIRE WCS used was not confirmed; provider disabled."
   },
+  "SAOPAULO1M": {
+   "licence": "GNU General Public License v3.0 (GPL-3.0)",
+   "attribution": "Prefeitura de Sao Paulo (PMSP) -- Mapeamento 3D 2017 lidar, via GeoSampa and AWS Open Data",
+   "terms": "https://www.gnu.org/licenses/gpl-3.0.html",
+   "evidence": "licence-named",
+   "summary": "GPL-3.0 (AWS Open Data registry pmsp-lidar.yaml): a copyleft software licence on data; held until the owner rules how library entries derived from it may publish."
+  },
   "SARDINIA1M": {
    "licence": "Creative Commons Attribution (Regione Sardegna open data)",
    "attribution": "Regione Autonoma della Sardegna",

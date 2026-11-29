@@ -330,7 +330,11 @@ RIODEJANEIRO5M (covers SBGL/SBRJ).  Ranked new candidates:
    `laz-m3dc-pmsp.s3.sa-east-1.amazonaws.com/MDS_color_{cd_quadricula}.laz`,
    index = GeoSampa WFS `geoportal:quadricula_folha_mds`.  GPL-3.0 (needs a
    licence ruling).  `las_tile_index` + URL-template fallback in
-   `_discover_ogr`.  ~1-1.5 days.
+   `_discover_ogr`.  ~1-1.5 days.  SHIPPED 2026-11-29 as `SAOPAULO1M`
+   (lane lsaopaulo; owner approval 15:37Z): the tiles are LAS 1.0 point
+   format 3 with no CRS record (`header_crs_required=False`); the EPT copy
+   was not used (the engine reads no EPT; whole LAZ reuses the strategy).
+   SBSP witness: 36 tiles, 1.0 GB, 137 s; airport valid 91.5 %.
 4. Cordoba IDECOR `idecor:dem_5m_cba_ext` (SACO), 5 m surface, whole
    metres; WCS 1.0.0 only (2.0.1 envelope broken), EPSG:22174.  Low value.
 5. Not now: Distrito Federal 1 m (only via ArcGIS Profile GP, NoData over
