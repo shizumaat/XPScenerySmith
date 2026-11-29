@@ -41,6 +41,7 @@ FLIPPED = {
     "arcgis_feature_tiles": "IRELAND1M",
     "wfs_tile_index": "FRANCE50CM",
     "xyz_text_tiles": "JAPAN5M",
+    "stac_dated_strips": "ARCTICDEM2M",
 }
 
 
@@ -58,6 +59,7 @@ WHOLE_TILE = {
     "IRELAND1M": (-8, 53, -7, 54),
     "FRANCE50CM": (2, 48, 3, 49),
     "JAPAN5M": (139, 35, 140, 36),
+    "ARCTICDEM2M": (-52, 64, -51, 65),
 }
 
 
@@ -82,7 +84,8 @@ def test_the_provider_reads_windows(registry, strategy, code):
 
 @needs_gdal
 @pytest.mark.parametrize("code", ["HESSE1M", "BAVARIA1M",
-                                  "HILLSBOROUGHNATIVE", "JAPAN5M"])
+                                  "HILLSBOROUGHNATIVE", "JAPAN5M",
+                                  "ARCTICDEM2M"])
 def test_a_whole_tile_is_declined_before_any_request(
         registry, code, tmp_path, monkeypatch):
     import requests
@@ -158,3 +161,17 @@ def test_a_band_cell_fits_the_tile_grid_cap(registry):
             worst = max(worst, (int(x1 // 1000) - int(x0 // 1000) + 1)
                         * (int(y1 // 1000) - int(y0 // 1000) + 1))
     assert worst <= cap
+
+
+@needs_gdal
+def test_an_arcticdem_band_cell_is_not_declined(registry, tmp_path,
+                                                monkeypatch):
+    """A 0.1 degree cell at 2 m passes the strip composite's pixel cap: it
+    reaches the search (here answering nothing -> no coverage)."""
+    definition = registry["ARCTICDEM2M"]
+    strategy_class = ACCESS_STRATEGIES["stac_dated_strips"]
+    monkeypatch.setattr(strategy_class, "discover",
+                        lambda self, *a, **k: None)
+    strategy = strategy_class()
+    assert strategy.fetch(definition, (-51.8, 64.1, -51.7, 64.2), 2.0,
+                          str(tmp_path / "cell.tif")) is None

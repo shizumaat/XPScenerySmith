@@ -36,7 +36,7 @@ first never leaves a numeric-level tile on the base DEM.
 | `arcgis_feature_tiles` | IRELAND1M TEXAS1M | FLIPPED | `max_archives_per_airport` (8; Texas 16 remote members).  Ireland downloads each listed archive WHOLE: the count is bounded, the bytes per archive are not -- follow-up below. |
 | `wfs_tile_index` | FRANCE50CM FRANCETIDAL | FLIPPED | WFS `count=120` + `numberMatched` truncation -> unavailable.  Cap left at 120 on purpose: tiles are downloaded whole at 0.5 m (~16 MB each); cells past 120 tiles (north of ~48 N) fall to FRANCE1M (windowed wcs_kvp, same IGN lidar). |
 | `xyz_text_tiles` | JAPAN5M | FLIPPED | Zoom-15 text tiles; a cell is ~100.  The 4,096-tile mosaic cap used to answer `None` (a durable no-coverage!); it now raises `cap_exceeded_unavailable` before any request. |
-| `stac_dated_strips` | ARCTICDEM2M | STAGE 2 (pending) | Windowed COG strip reads, `max_strips` (40) per composite.  NEW cap `MAXIMUM_PIXELS_PER_FETCH` on the composite grid (`max_pixels_per_fetch`); a whole tile at 2 m (~1.4 G px) is declined -> per cell. |
+| `stac_dated_strips` | ARCTICDEM2M | FLIPPED (stage 2) | Windowed COG strip reads, at most `max_strips` (40) per composite.  NEW cap `MAXIMUM_PIXELS_PER_FETCH` = 100 M px on the composite grid (`max_pixels_per_fetch`), checked before the search: a 2 m cell at 64 N is ~15 M px; a whole tile at 2 m (~1.4 G px) is declined -> per cell. |
 | `las_tile_index` | 5 | LEFT | Point clouds downloaded whole and gridded (GBs per cell). |
 | `aoi_zip_download` | 3 | LEFT | One POSTed AOI zip, no ranges, no Content-Length. |
 | `authenticated_token_search` | 3 (Portugal) | LEFT | A token redemption per item, signed-in session. |

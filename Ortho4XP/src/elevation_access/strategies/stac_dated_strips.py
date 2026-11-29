@@ -30,7 +30,9 @@ import os
 import zlib
 
 import numpy
+import O4_Geo_Utils as GEO
 
+from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal
 from elevation_access.registry import register_access_strategy
 from elevation_access.stac_assets import _stac_asset_href_to_vsicurl
@@ -164,11 +166,18 @@ def _item_reaches(item, box):
 class StacDatedStripsStrategy(StacCloudOptimizedGeoTiffStrategy):
     """Newest-valid-first composite of dated strips (module docstring)."""
 
-    # One composite of up to max_strips strip reads is an airport-box
-    # job; a whole-tile overlay would read every strip of a degree cell.
-    supports_wide_area = False
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:37Z; docs/specs/coastline-band-providers.md): up to
+    # max_strips windowed strip reads over a composite grid of at most
+    # MAXIMUM_PIXELS_PER_FETCH; a bigger box (a whole tile at 2 m, ~1.4 G
+    # px) answers unavailable and is asked per cell.
+    supports_wide_area = True
 
     _DEFAULT_MAX_STRIPS = 40
+
+    #: A 0.1 degree cell at 1 m at 51 N is ~7,000 x 11,100 px; each strip
+    #: read and the composite hold a float32 grid of this size.
+    MAXIMUM_PIXELS_PER_FETCH = 100 * 1000 * 1000
 
     def _search_url_and_body(self, definition, bounding_box_wgs84):
         (url, body, collections, bbox) = super()._search_url_and_body(
@@ -182,6 +191,8 @@ class StacDatedStripsStrategy(StacCloudOptimizedGeoTiffStrategy):
               destination_path):
         if not has_gdal:
             return None
+        self._refuse_oversize(definition, bounding_box_wgs84,
+                              target_resolution_m, destination_path)
         items = self.discover(definition, bounding_box_wgs84)
         if not items:
             return None
@@ -197,6 +208,21 @@ class StacDatedStripsStrategy(StacCloudOptimizedGeoTiffStrategy):
             return None
         return self._record(definition, items, state, bounding_box_wgs84,
                             target_resolution_m)
+
+    def _refuse_oversize(self, definition, bounding_box_wgs84,
+                         target_resolution_m, destination_path=None):
+        """THE CAP CLASS: a composite grid past ``max_pixels_per_fetch``
+        answers unavailable before the search -- never a no-coverage."""
+        (west, south, east, north) = bounding_box_wgs84
+        pixel_m = max(float(target_resolution_m or 0.0), 0.1)
+        width = (east - west) * GEO.lon_to_m((south + north) / 2.0) / pixel_m
+        height = (north - south) * GEO.lat_to_m / pixel_m
+        maximum = int(float(definition.get(
+            "max_pixels_per_fetch", self.MAXIMUM_PIXELS_PER_FETCH)))
+        if width * height > maximum:
+            raise cap_exceeded_unavailable(
+                definition, "%d x %d px" % (width, height),
+                "%d px" % maximum, "max_pixels_per_fetch", destination_path)
 
     def _composite(self, definition, strips, bounding_box_wgs84,
                    target_resolution_m, destination_path):
