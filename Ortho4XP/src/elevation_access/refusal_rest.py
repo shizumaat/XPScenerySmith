@@ -8,10 +8,14 @@ refused queries over +48+002 / +45+005 / +49+002 in one run.
 A REFUSAL is the server ANSWERING that it will not serve the query: a
 :class:`~elevation_access.base.ProviderQueryError` (a 4xx that is not
 404 / 410), or a :class:`~elevation_access.base.TransientFetchError` the
-discovery classifier raised for a server answer (a 5xx, a 429, a 200
-error envelope -- ``error.server_answered``).  A timeout or a dead
-connection is NOT one: that may be this machine's network, and a day
-without the provider would follow it.
+discovery classifier raised for a server answer (a 200 error envelope,
+a listing that lost its items -- ``error.server_answered``).  A timeout
+or a dead connection is NOT one: that may be this machine's network, and
+a day without the provider would follow it.  Nor is a 5xx (#2306,
+2026-11-29: TNM's gateway answered 504 to 2 of 3 identical PHNL queries
+and USGSOPR / USGSLPC rested 24 h): that is an OUTAGE, which
+:mod:`elevation_access.provider_outage` rests ~20 min; and a 429 belongs
+to :mod:`elevation_access.rate_limit`.
 
 After a refusal the provider is not asked again, for any airport, until
 :data:`REST_S` has passed.  The rest is per PROVIDER (it covers every
@@ -31,6 +35,7 @@ import time
 import O4_UI_Utils as UI
 
 from elevation_access.base import ProviderQueryError, TransientFetchError
+from elevation_access.provider_outage import is_outage
 from elevation_access.rest_file import RestFile
 
 __all__ = [
@@ -55,11 +60,14 @@ _GATES = {}           # code -> the lock its first asking holds
 
 
 def is_refusal(error) -> bool:
-    """Is ``error`` a server's refusal (not a network failure)?"""
+    """Is ``error`` a server's refusal (not a network failure, not an
+    outage, not a rate limit)?"""
     if isinstance(error, ProviderQueryError):
         return True
-    return isinstance(error, TransientFetchError) and bool(
-        getattr(error, "server_answered", False))
+    if not isinstance(error, TransientFetchError) or is_outage(error):
+        return False
+    return bool(getattr(error, "server_answered", False)) and (
+        getattr(error, "http_status", None) != 429)
 
 
 def remember_refusal(code, error, query=None, now=None):

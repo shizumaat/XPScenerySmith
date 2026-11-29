@@ -23,10 +23,16 @@ from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.failures import (
     error_message_indicates_transient_network_failure,
 )
-from elevation_access.provider_outage import ProviderOutage, is_outage
+from elevation_access.provider_outage import (
+    ProviderOutage,
+    is_outage,
+    outage_recorded,
+)
 
 __all__ = [
+    "OUTAGE_RETRY_DELAYS_S",
     "RETRY_DELAYS_S",
+    "retry_outage",
     "retry_transient",
 ]
 
@@ -37,6 +43,13 @@ __all__ = [
 #: GetCapabilities hung past 120 s right after a 429), so a 30 s retry
 #: only stalls again.
 RETRY_DELAYS_S = (60.0, 180.0, 300.0)
+
+#: Seconds to wait before each further asking of one DISCOVERY request
+#: that met an outage (a 5xx, a timeout), before the outage is declared.
+#: Seconds, not minutes: TNM's gateway answers intermittently (#2306,
+#: 2026-11-29: of 3 identical PHNL queries one answered 200 after 20.8 s,
+#: two 504 after 29 s).
+OUTAGE_RETRY_DELAYS_S = (5.0, 15.0)
 
 
 def _is_transient_fetch_error(error) -> bool:
@@ -54,14 +67,30 @@ def _provider_pause_key(code) -> str:
     return "https://elevation-provider-%s/" % str(code).lower()
 
 
-def retry_transient(attempt, code, label, delays=None):
+def retry_outage(attempt, code, label, delays=None):
+    """``attempt()``, asked again after each of ``delays``
+    (:data:`OUTAGE_RETRY_DELAYS_S`) when it met an OUTAGE (a 5xx, a
+    timeout) -- but never while provider ``code``'s shared outage record
+    is live: once any build has declared it down, nothing more is sent
+    (``provider_outage``).  The last error is re-raised for
+    ``provider_outage.asking_provider`` to record."""
+    return retry_transient(
+        attempt, code, label,
+        OUTAGE_RETRY_DELAYS_S if delays is None else delays,
+        retry_if=lambda error: is_outage(error) and not outage_recorded(
+            code))
+
+
+def retry_transient(attempt, code, label, delays=None, retry_if=None):
     """``attempt()``, asked again after each of ``delays`` on a transient raise.
 
     Returns what ``attempt`` returns; re-raises the last error when the
-    delays are spent, when the error is not transient, or on Stop.
-    ``label`` names the airport in the retry line.
+    delays are spent, when the error is not transient (``retry_if``,
+    default: a transient failure that is not an outage), or on Stop.
+    ``label`` names the airport or the request in the retry line.
     """
     delays = RETRY_DELAYS_S if delays is None else tuple(delays)
+    retry_if = _is_transient_fetch_error if retry_if is None else retry_if
     key = _provider_pause_key(code)
     for number in range(len(delays) + 1):
         if not PUSHBACK.wait_for_host(key):
@@ -71,13 +100,13 @@ def retry_transient(attempt, code, label, delays=None):
             return attempt()
         except Exception as error:
             if (number >= len(delays) or UI.red_flag
-                    or not _is_transient_fetch_error(error)):
+                    or not retry_if(error)):
                 raise
             wait = float(delays[number]) * random.uniform(0.75, 1.25)
             PUSHBACK.pause_host(key, wait)
             UI.vprint(
                 1,
-                "    [insets] %s: %s failed on transport (%s) - asking "
+                "    [insets] %s: %s failed (%s) - asking "
                 "again in %.0f s (retry %d of %d); %s is paused for every "
                 "airport meanwhile."
                 % (label, code, str(error).splitlines()[0][:200], wait,

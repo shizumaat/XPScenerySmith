@@ -729,7 +729,7 @@ class LasTileIndexStrategy:
         from shapely.geometry import box as shapely_box
 
         items = tnm_listing_items(self._index_url(definition, query_box),
-                                  description)
+                                  description, code=definition.get("code"))
         if items is None:
             return None
         extensions = tuple(
