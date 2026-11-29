@@ -264,11 +264,16 @@ class WcsKvpStrategy:
     @staticmethod
     def _warp(definition, bounding_box_wgs84, target_resolution_m,
               destination_path, scratch_paths, urls):
+        # A server that tags no nodata (SIGSC's GeoServer reads 0.0 over
+        # sea and voids) declares its fill as ``source_nodata``, the key
+        # the other strategies already read, so the warp masks it before
+        # resampling instead of blending a false sea level into the coast.
         warped = warp_vsicurl_sources_to_geotiff(
             scratch_paths,
             bounding_box_wgs84,
             target_resolution_m,
             destination_path,
+            source_nodata=_parse_float(definition.get("source_nodata")),
             value_floor_m=float(definition.get("value_floor_m", -600.0)),
             vertical_unit=_raster_vertical_unit(definition),
             provider_code=definition.get("code"),

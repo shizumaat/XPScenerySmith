@@ -119,6 +119,8 @@ def test_shipped_definitions_parse(shipped_registry):
         "CURITIBA50CM",
         "PERNAMBUCO1M",
         "RIODEJANEIRO5M",
+        # Santa Catarina state MDT-2012 (SIGSC WCS).
+        "SANTACATARINA1M",
         "CZECHIA2M",
         "LITHUANIA1M",
         "HONGKONG5M",
@@ -240,6 +242,7 @@ def test_shipped_definitions_parse(shipped_registry):
         == "tile_grid_http"
     )
     assert shipped_registry["CURITIBA50CM"]["access_strategy"] == "wcs_kvp"
+    assert shipped_registry["SANTACATARINA1M"]["access_strategy"] == "wcs_kvp"
     assert (
         shipped_registry["PERNAMBUCO1M"]["access_strategy"]
         == "xyz_archive_drop"

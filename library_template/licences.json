@@ -719,6 +719,13 @@
    "evidence": "snippet",
    "summary": "DGM1 appears under dl-de/by-2.0 in catalogues, but the licence of the INSPIRE WCS used was not confirmed; provider disabled."
   },
+  "SANTACATARINA1M": {
+   "licence": "Free access (SDE Santa Catarina; no licence stated)",
+   "attribution": "SDE/SC, Levantamento Aerofotogrametrico de Santa Catarina 2010-2012 (SIGSC)",
+   "terms": "https://sigsc.sc.gov.br/1_Metadados_Matriciais_v1.pdf",
+   "evidence": "none-found",
+   "summary": "SIGSC names no licence: its raster metadata says 'O acesso ao dado e livre' (free access) and the WCS declares Fees/AccessConstraints NONE (read 2026-11-29)."
+  },
   "SARDINIA1M": {
    "licence": "Creative Commons Attribution (Regione Sardegna open data)",
    "attribution": "Regione Autonoma della Sardegna",
