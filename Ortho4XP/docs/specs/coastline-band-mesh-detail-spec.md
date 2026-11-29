@@ -144,9 +144,25 @@ Saba cliff (17.6300, -63.2550, r 400 m): mesh vs the 1 m lidar rms 2.18 ->
   the issue's attribution of the post-load stall to its 860k overlay
   triangles is untested here.
 
-## 7. After
+## 7. After (harness builds `lcoastmesh_kauai2`, `lcoastmesh_tncs2`, sha c1dacb783)
 
-See the lane report (harness builds `lcoastmesh_kauai2`, `lcoastmesh_tncs2`).
+| Site | Quantity | Before (owner 1.0.592 / issue) | After |
+|---|---|---|---|
+| Kilauea, r 400 m | mesh vs 1 m lidar | rms 6.78, p50 2.19, p95 14.98 m | rms 3.20, p50 0.60, p95 4.99 m |
+| Kilauea, r 400 m | slope > 1 | rms 9.87, p95 21.1 m | rms 6.00, p95 12.7 m |
+| Kilauea, r 400 m | `.alt` vs lidar | rms 6.97, p95 15.5 m | rms 1.58, p95 2.26 m |
+| Kilauea, r 400 m | triangles; max edge p50 / p90 | 2,588; 17.3 / 48.5 m | 3,233; 13.9 / 38.5 m |
+| +22-160 | triangles; DSF | 4,548,712; 92.2 MB | 4,552,482; 96.2 MB (encoded; step 4 stopped on 7 orthophotos a lane may not download) |
+| +22-160 | cliff overlay | 651,501 tris / 54,179 charts | 772,058 / 70,239 |
+| +22-160 | per 0.1 deg cell triangles | — | x0.32 .. x1.33 (budget-bound, redistributed) |
+| Saba cliff (17.6300, -63.2550), r 400 m | mesh vs 1 m lidar | auto: rms 2.18, p95 4.29 m | 1 m: rms 1.28, p95 1.69 m |
+| +17-064 at 1 m | triangles; DSF | 4.68 M; 98.3 MB | 4,685,028; 94.1 MB |
+| +17-064 at 1 m | cliff overlay | 859,720 / 50,774 | 788,081 / 32,960 |
+
+The Kilauea build met a USGS outage (TNM discovery status 500 on both
+attempts), so the five unanswered cells (the cliffs east of lon -159.4)
+stood on the base again: the fall-through (section 4.3) is twin-tested,
+not yet exercised on the real site.
 
 ## 8. Owner questions (#2317)
 
