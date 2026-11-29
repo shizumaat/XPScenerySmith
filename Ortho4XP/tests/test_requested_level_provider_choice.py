@@ -4,15 +4,9 @@ resolution is closest to it without being coarser, before priority.
 Synthetic definitions only: a 0.5 m provider ranked above a 1 m one (the
 FRANCE50CM / FRANCE1M shape), and a 30 m one below both."""
 
-import os
-import sys
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-
-import pytest
-
 import O4_Elevation_Ladder as LADDER
 import O4_Elevation_Level as LEVEL
+import pytest
 
 FINE = {"code": "FINE50CM", "native_resolution_m": "0.5"}
 ONE = {"code": "ONE1M", "native_resolution_m": "1"}
