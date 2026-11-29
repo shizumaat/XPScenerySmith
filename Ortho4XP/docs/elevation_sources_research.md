@@ -321,6 +321,9 @@ RIODEJANEIRO5M (covers SBGL/SBRJ).  Ranked new candidates:
    `https://sigsc.sc.gov.br/sigserver/SIGSC/wcs?...coverageId=SIGSC__MDT-2012&subset=E(..)&subset=N(..)&format=image/tiff`,
    EPSG:31982; 2x2 km = 16.8 MB in 9.2 s; SBFL 7.32 m (field 5 m).  No
    nodata tag (sea/voids read 0.0).  `wcs_kvp`.  ~0.5 day.
+   SHIPPED 2026-11-29 as SANTACATARINA1M (`source_nodata=0`, SCALESIZE,
+   4000 px tiles); SBFL witness: native 1 m, airport valid 0.879 (the
+   rest is bay), median +1.5 m over FABDEM.
 2. ANADEM v1 (ANA/UFRGS), 30 m bare-earth, all Brazil: static COGs
    `https://metadados.snirh.gov.br/files/anadem_v1_tiles/anadem_v1_{MGRS}.tif`
    (~55 tiles, EPSG:4326, nodata -9999); 403 without a User-Agent.  A
