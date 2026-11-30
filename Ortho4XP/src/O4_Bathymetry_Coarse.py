@@ -18,6 +18,8 @@ Formosa):
 * its alpha is zero on and next to fine data, rising over
   :data:`FINE_JOIN_FEATHER_M`, so a fine pixel keeps its exact value and
   the join shows no step;
+* a post at or above sea level over mapped sea is no depth: it does not
+  raise the alpha (:func:`_sea_alpha`, #2345);
 * its top is the tile's ``shallow_water_opacity`` (0.85 by default, as
   for every depth ramp: :func:`O4_Bathymetry_Band.shallow_water_opacity`).
 """
@@ -49,6 +51,9 @@ COVERAGE_FADE_M = 900.0
 #: Gaussian sigma that removes the source grid's stair-steps (half a pixel
 #: of the 450 m grid).
 SMOOTHING_SIGMA_M = 225.0
+#: One post of the source grid; a finer regional source fades over the same
+#: distance, as it is smoothed by the same sigma.
+POST_M = 2.0 * SMOOTHING_SIGMA_M
 #: The alpha is computed on the 6144 px window divided by this.
 _DECIMATION = 8
 #: Fine data within this many decimated pixels forces the alpha to zero,
@@ -178,6 +183,80 @@ def _ramp(distance_m, width_m):
     return r * r * (3.0 - 2.0 * r)
 
 
+def _any_of_block(full):
+    """``full`` (6144 px) on the decimated grid: any pixel of the block."""
+    size = full.shape[0] // _DECIMATION
+    return full.reshape(size, _DECIMATION, size, _DECIMATION).any(axis=(1, 3))
+
+
+def _distance_m(mask, pixel_m):
+    """Distance to the nearest True pixel (infinite when there is none)."""
+    from scipy.ndimage import distance_transform_edt
+
+    if not mask.any():
+        return numpy.full(mask.shape, numpy.inf, dtype=numpy.float32)
+    return distance_transform_edt(~mask) * pixel_m
+
+
+def _smoothed_depth(values, counted, sigma):
+    """The depth (land as zero) averaged over the ``counted`` pixels."""
+    from scipy.ndimage import gaussian_filter
+
+    weight = gaussian_filter(counted.astype(numpy.float32), sigma)
+    return gaussian_filter(
+        numpy.where(counted, numpy.minimum(values, 0.0), 0.0), sigma
+    ) / numpy.maximum(weight, 1e-3)
+
+
+def _square_cover(til_x, til_y, zoomlevel, mesh_tiles, size):
+    """The decimated pixels of the degree tiles in ``mesh_tiles``: elsewhere
+    the pre-mask reads sea for want of a mesh.  ``None`` = all of them."""
+    if mesh_tiles is None:
+        return numpy.ones((size, size), dtype=bool)
+    (px0, py0) = GEO.wgs84_to_pix(
+        *GEO.gtile_to_wgs84(til_x, til_y, zoomlevel), zoomlevel)
+    cover = numpy.zeros((size, size), dtype=bool)
+    for (lat, lon) in mesh_tiles:
+        (west, north) = GEO.wgs84_to_pix(lat + 1, lon, zoomlevel)
+        (east, south) = GEO.wgs84_to_pix(lat, lon + 1, zoomlevel)
+        (x0, x1, y0, y1) = (
+            max(int(round(v / _DECIMATION)), 0)
+            for v in (west - px0 + 1024, east - px0 + 1024,
+                      north - py0 + 1024, south - py0 + 1024))
+        cover[y0:y1, x0:x1] = True
+    return cover
+
+
+def _sea_alpha(alpha, values, sea, land, inland, pixel_m, sigma, alpha_of):
+    """``alpha`` without what posts at or above sea level raise over mapped
+    sea (#2345): nobody sounded the water there, so it is no shallow.
+
+    Two such readings keep their alpha: one within a post of mapped land
+    AND of a measured depth is the post straddling a true shore, and a
+    measured inland body keeps the depth alpha of its flats (the Ria
+    Formosa).  A lone post takes the depth of the soundings around it (a
+    drying bar on a bank stays visible, a spurious one in deep water goes);
+    farther than a post from any sounding there is nothing to take and the
+    alpha is zero, rising over two posts, so the distance fade stands there
+    with no step.
+    """
+    valid = values > -32000.0
+    unsounded = sea & ~land & ~inland & valid & (values >= 0.0)
+    if not unsounded.any():
+        return alpha
+    off_sounding = _distance_m((valid & (values < 0.0)) | inland, pixel_m)
+    unsounded &= ((off_sounding > POST_M)
+                  | (_distance_m(land, pixel_m) > POST_M))
+    if not unsounded.any():
+        return alpha
+    sounded = alpha_of(_smoothed_depth(values, valid & ~unsounded, sigma))
+    sounded *= _ramp(
+        _distance_m(unsounded & (off_sounding > POST_M), pixel_m),
+        2.0 * POST_M)
+    share = _ramp(_distance_m(inland, pixel_m), POST_M)
+    return alpha + (numpy.minimum(sounded, alpha) - alpha) * share
+
+
 def _measured_inland(inland_full, values):
     """The 6144 px inland-water pixels whose water body the source measures
     at or below sea level somewhere in the window (``values``: the source on
@@ -191,9 +270,7 @@ def _measured_inland(inland_full, values):
     """
     from scipy.ndimage import label
 
-    size = values.shape[0]
-    blocks = inland_full.reshape(size, _DECIMATION, size, _DECIMATION)
-    inland = blocks.any(axis=(1, 3))
+    inland = _any_of_block(inland_full)
     (bodies, count) = label(inland, structure=numpy.ones((3, 3)))
     if not count:
         return None
@@ -207,12 +284,13 @@ def _measured_inland(inland_full, values):
 
 
 def square_alpha(til_x, til_y, tile, fill: CoarseFill, sea_full,
-                 inland_full=None):
+                 inland_full=None, mesh_tiles=None):
     """The fill's 4096 px alpha for one mask square, zero off the water
     (``sea_full``: the 6144 px pre-mask's sea pixels; ``inland_full``: its
-    inland-water pixels, of which only :func:`_measured_inland` ones count),
-    or ``None`` when it adds nothing."""
-    from scipy.ndimage import distance_transform_edt, gaussian_filter
+    inland-water pixels, of which only :func:`_measured_inland` ones count;
+    ``mesh_tiles``: the degree tiles whose meshes the pre-mask holds), or
+    ``None`` when it adds nothing."""
+    from scipy.ndimage import distance_transform_edt
 
     size = 6144 // _DECIMATION
     values = BAND.read_band_window(
@@ -225,19 +303,30 @@ def square_alpha(til_x, til_y, tile, fill: CoarseFill, sea_full,
     (latitude, _) = GEO.gtile_to_wgs84(til_x, til_y, tile.mask_zl)
     pixel_m = GEO.webmercator_pixel_size(latitude, tile.mask_zl) * _DECIMATION
     sigma = max(SMOOTHING_SIGMA_M / pixel_m, 0.5)
-    weight = gaussian_filter(valid.astype(numpy.float32), sigma)
-    depth = gaussian_filter(
-        numpy.where(valid, numpy.minimum(values, 0.0), 0.0), sigma
-    ) / numpy.maximum(weight, 1e-3)
     water_full = sea_full
+    measured = None
     if inland_full is not None and inland_full.any():
         measured = _measured_inland(inland_full, values)
         if measured is not None:
             water_full = sea_full | measured
     if not water_full[1024:5120, 1024:5120].any():
         return None
-    alpha = 255.0 * BAND.shallow_water_opacity(tile) * BAND.depth_spline(
-        depth, getattr(tile, "reef_visibility_depth", 25.0))
+
+    def alpha_of(depth):
+        return 255.0 * BAND.shallow_water_opacity(tile) * BAND.depth_spline(
+            depth, getattr(tile, "reef_visibility_depth", 25.0))
+
+    alpha = alpha_of(_smoothed_depth(values, valid, sigma))
+    if sea_full.any():
+        land = ~sea_full if inland_full is None else ~(sea_full | inland_full)
+        alpha = _sea_alpha(
+            alpha, values,
+            _any_of_block(sea_full) & _square_cover(
+                til_x, til_y, tile.mask_zl, mesh_tiles, size),
+            _any_of_block(land),
+            (numpy.zeros((size, size), dtype=bool) if measured is None
+             else _any_of_block(measured)),
+            pixel_m, sigma, alpha_of)
     if not valid.all():
         alpha *= _ramp(distance_transform_edt(valid) * pixel_m,
                        COVERAGE_FADE_M)

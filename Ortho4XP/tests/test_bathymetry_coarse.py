@@ -207,3 +207,63 @@ def test_inland_water_above_sea_level_keeps_its_mask(tmp_path):
     assert COARSE.square_alpha(*_square(), _tile(),
                                COARSE.CoarseFill(path, None),
                                numpy.zeros_like(inland), inland) is None
+
+
+def _shoal_square(tmp_path, values, read=True, **extra):
+    """The alpha over open sea west of a mapped shore, whose coarse posts
+    are ``values`` by column (a post is 0.004 degrees, about 450 m)."""
+    posts = numpy.broadcast_to(values, (300, 300)).astype(numpy.float32)
+    path = _raster(tmp_path / "c.tif", posts, LON - 0.1, LAT + 1.1, 0.004)
+    (til_x, til_y) = _square()
+    (_, west) = GEO.gtile_to_wgs84(til_x, til_y, ZOOM)
+    (_, east) = GEO.gtile_to_wgs84(til_x + 16, til_y, ZOOM)
+    sea = _all_sea()
+    shore = 1024 + int(4096 * (LON + 0.5 - west) / (east - west))
+    sea[:, shore:] = False
+    alpha = COARSE.square_alpha(
+        til_x, til_y, _tile(), COARSE.CoarseFill(path, None), sea, **extra)
+    if not read:
+        return alpha
+    post_px = 0.004 * 4096 / (east - west)
+    return (alpha, lambda posts_off_shore: int(alpha[
+        2048, int(shore - 1024 - posts_off_shore * post_px)]))
+
+
+def _columns(shoal_posts, depth, shoal=2.0):
+    columns = numpy.full(300, depth, dtype=numpy.float32)
+    columns[150 - shoal_posts:] = shoal        # the shore is column 150
+    return columns
+
+
+def test_posts_above_sea_level_over_mapped_sea_raise_nothing(tmp_path):
+    """#2345: 'land' posts far off the mapped shore, by no sounding."""
+    (alpha, at) = _shoal_square(tmp_path, _columns(5, -8.0))
+    assert at(0.5) == at(1.5) == at(2.5) == 0
+    assert at(9) > 100                         # the soundings keep theirs
+    rows = alpha[2048].astype(int)
+    sea = rows[:numpy.flatnonzero(rows)[-1]]
+    assert abs(numpy.diff(sea)).max() <= 6     # no step at the boundary
+
+
+def test_the_post_straddling_a_true_shore_keeps_its_alpha(tmp_path):
+    (_, at) = _shoal_square(tmp_path, _columns(0, -3.0, 40.0))
+    assert min(at(d) for d in (0.2, 0.5, 1, 2, 4, 8)) > 190
+
+
+def test_a_lone_drying_post_on_a_bank_stays_visible(tmp_path):
+    columns = _columns(0, -2.0, 40.0)
+    columns[144] = 0.4
+    (_, at) = _shoal_square(tmp_path, columns)
+    assert min(at(d) for d in (3, 4, 5, 5.5, 6, 7, 8)) > 190
+
+
+def test_a_lone_post_in_deep_water_raises_nothing(tmp_path):
+    columns = _columns(0, -300.0, 40.0)
+    columns[144] = 0.4
+    assert _shoal_square(tmp_path, columns, read=False) is None
+
+
+def test_land_read_as_sea_for_want_of_a_mesh_changes_nothing(tmp_path):
+    columns = _columns(5, -8.0)
+    (_, at) = _shoal_square(tmp_path, columns, mesh_tiles=[(LAT + 5, LON)])
+    assert at(2.5) > 200
