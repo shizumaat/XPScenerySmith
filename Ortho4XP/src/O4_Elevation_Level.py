@@ -1140,7 +1140,20 @@ def _band_cell_sources(lat, lon, column, row, rung, level_m,
     return LADDER.prefer_requested_level(
         sources, rung.resolution_m if level_m is None else level_m,
         lambda source: source["source_rung"].native_resolution_m,
+        lambda source: _stands_in(source["code"]),
     )
+
+
+def _stands_in(code):
+    """Does provider ``code`` only stand in where no ground survey serves:
+    a GLOBAL one, or a surface model (a stereo or building-masked model)?"""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    definition = INSETS.elevation_providers_dict.get(code) or {}
+    return bool(
+        str(definition.get("country", "")).strip().upper() == "GLOBAL"
+        or definition.get(INSETS.SURFACE_MODEL_BUILDING_MASKING)
+        or definition.get(INSETS.STEREO_SURFACE_MODEL))
 
 
 def _band_provider_code(cells):
@@ -2433,6 +2446,7 @@ def _approach_ring_cell(
         sources.extend(LADDER.prefer_requested_level(
             rung_sources, rung.resolution_m,
             lambda source: source["source_rung_native_m"],
+            lambda source: _stands_in(source["provider"]),
         ))
     chosen = _ring_cell_choice(sources, outcomes or {})
     if chosen is not None:

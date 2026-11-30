@@ -116,7 +116,7 @@ def _opt_in_admits(definition, class_m):
     return False
 
 
-def prefer_requested_level(entries, level_m, native_m):
+def prefer_requested_level(entries, level_m, native_m, fallback=None):
     """``entries`` reordered for a REQUESTED level (#2335): first the ones
     whose native resolution is at most ``level_m``, the closest to it
     first (the coarsest that still delivers the level: a 1 m ask takes a
@@ -124,6 +124,10 @@ def prefer_requested_level(entries, level_m, native_m):
     and warped down); then the coarser ones, finest first; entries with
     no declared resolution last.  Ladder order breaks every tie (stable
     sort).  ``native_m(entry)`` reads an entry's native metres.
+
+    ``fallback(entry)`` names the entries that only stand in: a ground
+    survey of the place goes before every one of them, however close the
+    level (a 30 m ring took the global 30 m model over a 10 m survey).
 
     ``level_m`` None ("auto": take the finest) leaves the order as is.
     """
@@ -133,10 +137,13 @@ def prefer_requested_level(entries, level_m, native_m):
     level = float(level_m) * (1.0 + 1e-6)
 
     def _key(entry):
+        stands_in = bool(fallback is not None and fallback(entry))
         native = native_m(entry)
         if native is None:
-            return (2, 0.0)
+            return (2, False, 0.0)
         native = float(native)
-        return (0, -native) if native <= level else (1, native)
+        if native <= level:
+            return (0, stands_in, -native)
+        return (1, stands_in, native)
 
     return sorted(entries, key=_key)

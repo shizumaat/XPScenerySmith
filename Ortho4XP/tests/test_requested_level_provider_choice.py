@@ -70,3 +70,15 @@ def test_coarser_sources_follow_finest_first_and_unknown_last():
                    if "native_resolution_m" in d else None))
     assert [d["code"] for d in ordered] == [
         "FINE50CM", "ONE1M", "COARSE30", "UNKNOWN"]
+
+
+def test_a_global_or_surface_model_never_beats_a_ground_survey(monkeypatch):
+    """A 30 m ring cell: a 10 m survey before the global 30 m model."""
+    import O4_Airport_Elevation_Insets as INSETS
+    monkeypatch.setattr(INSETS, "elevation_providers_dict", {
+        "SURVEY": {"country": "USA"}, "GLOBE": {"country": "GLOBAL"},
+        "STEREO": {"country": "GRL", INSETS.STEREO_SURFACE_MODEL: True}})
+    entries = [("GLOBE", 30.0), ("STEREO", 2.0), ("SURVEY", 10.0)]
+    ordered = LADDER.prefer_requested_level(
+        entries, 30.92, lambda e: e[1], lambda e: LEVEL._stands_in(e[0]))
+    assert [code for code, _native in ordered] == ["SURVEY", "GLOBE", "STEREO"]
