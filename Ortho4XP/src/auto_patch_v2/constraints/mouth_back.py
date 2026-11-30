@@ -25,9 +25,9 @@ value.
 """
 from __future__ import annotations
 
-import math
 import typing as _t
 
+from ..geom import exact
 from ..geom.plates import plates_plan, plates_z
 from ..law.tables import is_structure_role, role_side
 from ..model.constraints import Linear, Source
@@ -98,7 +98,7 @@ def strip_rows(planar, law, tn, inputs: tuple) -> list[Linear]:
     if not getattr(tn, "mouth_back", ()) or len(tn.axis) < 2:
         return []
     (x0, y0), (x1, y1) = tn.axis[0], tn.axis[1]
-    L = math.hypot(x1 - x0, y1 - y0) or 1.0
+    L = exact.hypot(x1 - x0, y1 - y0) or 1.0
     into = ((x0 - x1) / L, (y0 - y1) / L)
     reach = float(law.tables.structures.tunnel.mouth_standoff_m)
     tol = float(law.tables.structures.placement.split_tol_m)
