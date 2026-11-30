@@ -837,6 +837,12 @@ def ensure_coastline_band(tile, dico_airports):
             INSETS._airport_bounding_boxes(
                 tile,
                 dico_airports,
+                # The tile's own inset selection (ICAO-only by default):
+                # the band's near/mid tiers follow the same airports the
+                # insets do, never every ULM strip in the tile (owner
+                # 2026-11-30T00:02Z, LESO: 12 cells at 1 m).
+                only=INSETS.inset_keys(
+                    dico_airports, INSETS.resolved_inset_mode(tile)),
                 margin_m=getattr(
                     tile, "airport_elevation_inset_margin_m", 2000.0
                 ),
