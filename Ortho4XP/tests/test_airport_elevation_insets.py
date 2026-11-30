@@ -3137,6 +3137,8 @@ def test_xyz_tiles_primary_layer_serves(tmp_path, monkeypatch):
 def test_xyz_tiles_fall_back_to_composite(tmp_path, monkeypatch):
     import requests
 
+    # every ask reaches the fake server: nothing is kept between them
+    monkeypatch.setenv("O4_NATIVE_STORE_DIR", "")
     patch_inset_code(monkeypatch, "has_gdal", True)
     # The 5 m layer has no tiles here; the nationwide composite does.
     monkeypatch.setattr(

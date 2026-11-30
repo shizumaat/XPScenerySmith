@@ -6,11 +6,10 @@ Everything used by this strategy alone lives in this file; what it
 shares with other strategies is imported from ``elevation_access``.
 """
 
+import contextlib
 import datetime
 import os
 import re
-
-import contextlib
 
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import _coverage_bbox_intersects

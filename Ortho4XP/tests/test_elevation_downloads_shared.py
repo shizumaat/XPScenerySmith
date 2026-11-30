@@ -77,7 +77,7 @@ else:
 
 def _tile(tmp_path, what, mode, tag):
     script = tmp_path / "tile.py"
-    script.write_text(_TILE, encoding="utf-8")
+    script.write_text(_TILE, encoding="utf-8", newline="\n")
     return subprocess.Popen(
         [sys.executable, str(script), what, mode, str(tmp_path), tag, _SRC],
         stdout=subprocess.PIPE, text=True, encoding="utf-8")
@@ -201,7 +201,7 @@ def test_a_bad_answer_is_never_kept(tmp_path, answer, error):
 
 def test_an_unusable_store_still_downloads(tmp_path, monkeypatch):
     blocker = tmp_path / "file"
-    blocker.write_text("", encoding="utf-8")
+    blocker.write_text("", encoding="utf-8", newline="\n")
     monkeypatch.setenv(STORE.STORE_ENV, str(blocker / "under"))
     assert STORE.fetch_url(_URL, str(tmp_path / "t.zip"), get=_get())
 

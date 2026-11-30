@@ -14,7 +14,11 @@ import numpy
 import O4_UI_Utils as UI
 
 from elevation_access import native_store
-from elevation_access.base import ProviderQueryError, ProviderUnavailable
+from elevation_access.base import (
+    ProviderQueryError,
+    ProviderUnavailable,
+    TransientFetchError,
+)
 from elevation_access.capabilities import (
     lerc_decode_available,
     lerc_worker_argv,
