@@ -50,8 +50,19 @@ the bore (A's reading):
 3. the skirt is the ground BEHIND the face only, the wings' own slope beside it;
 4. the runway's zone runs to the skirt's rear edge.
 
-Replay arm with B and C set by hand (not code; skirt all round): the run from the
-runway edge to the face is continuous at every mouth (table in the PR body).
+Ground along the bore, runway edge / half way / 10 m behind the mapped end / in
+front of the face; "B+C" is a replay arm with the four floors and tops set by
+hand (not code, skirt all round):
+
+| mouth | installed mesh | A (built) | A + B + C arm | pack: back, leg foot |
+|---|---|---|---|---|
+| -319@0 | 47.0 / 43.2 / 41.6 / 37.6 | 47.0 / 46.0 / 45.5 / 37.6 | 47.0 / 46.7 / 47.5 / 39.5 | 47.5, 39.5 |
+| -319@1 | 47.0 / 43.1 / 41.7 / 42.7 | 47.0 / 45.6 / 44.6 / 42.7 | 47.0 / 46.9 / 47.2 / 41.0 | 47.5, 41.0 |
+| -32@0 | 40.1 / 40.1 / 36.5 / 32.6 | 40.1 / 40.1 / 36.4 / 32.6 | 40.1 / 40.1 / 39.9 / 27.6 | 40.0, 27.8 |
+| -32@1 | 40.1 / 39.9 / 37.5 / 37.0 | 40.1 / 40.2 / 40.2 / 37.0 | 40.1 / 40.1 / 42.3 / 35.2 | 42.0-42.5, 35.0 |
+
+A leaves -319@1's strip 2.4 m low at the road: its kerb is the rim of a cut that
+stands 6 m BEHIND the face, pinned at the DEM of that slope (43.7-44.3); C moves it.
 It also shows why 3 is needed (a level skirt in front of the wings buries them)
 and that the road is cut (the question below).
 
