@@ -12,6 +12,7 @@ import os
 
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.capabilities import (
     lerc_decode_available,
@@ -165,20 +166,17 @@ class ArcgisLercTileStrategy:
                         .replace("{row}", str(tile_y))
                         .replace("{col}", str(tile_x))
                     )
-                    try:
-                        response = session.get(url, timeout=60)
-                    except Exception:
-                        continue
-                    if (
-                        response.status_code != 200
-                        or not response.content
-                    ):
-                        continue
                     name = "%d_%d" % (tile_x, tile_y)
-                    with open(
-                        os.path.join(blob_directory, name + ".lerc"), "wb"
-                    ) as handle:
-                        handle.write(response.content)
+                    try:
+                        if not native_store.fetch_url(
+                                url, os.path.join(blob_directory,
+                                                  name + ".lerc"),
+                                get=session.get, timeout=60):
+                            continue
+                    except Exception:
+                        if UI.red_flag:
+                            raise
+                        continue
                     fetched.append((tile_x, tile_y, name))
             if not fetched:
                 return None

@@ -58,8 +58,8 @@ import O4_Step_Wait as STEP_WAIT
 import requests
 
 __all__ = ["FAILED", "INVALID", "READY", "STOPPED", "Resource", "Result",
-           "Watcher", "fetch", "hold_flight", "in_flight", "request_counts",
-           "server_slot", "sweep_stale_temporaries", "write_body"]
+           "Watcher", "fetch", "hold_flight", "in_flight", "last_outcome",
+           "request_counts", "server_slot", "sweep_stale_temporaries", "write_body"]
 
 READY = "ready"
 FAILED = "failed"
@@ -565,6 +565,14 @@ def in_flight(resource: Resource) -> bool:
         return True
     SLOTS.release_os_lock(flight)
     return False
+
+
+def last_outcome(resource: Resource) -> tuple:
+    """``(outcome, when it ended)`` of the resource's last flight, ``("",
+    0.0)`` when none is recorded."""
+    state = FNAMES.read_json_dict(_state_stem(resource) + ".json")
+    return (str(state.get("outcome") or ""),
+            float(state.get("finished_at") or 0.0))
 
 
 def _temporary_is_stale(path: str, pid: int, grace: float, now: float) -> bool:

@@ -50,6 +50,7 @@ except ImportError:
     has_gdal = False
 
 import O4_Bathymetry_Source_Revision as SOURCE_REVISION
+import O4_Download_Manager as DOWNLOADS
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
 import O4_Held_File as HELD
@@ -1811,6 +1812,18 @@ def _ensure_bathymetry_band_now(
             # Overhang cells live in the (possibly not yet created)
             # neighbour tile's band directory.
             os.makedirs(os.path.dirname(cell["path"]), exist_ok=True)
+            # An overhang cell is the neighbour tile's own cell too, and
+            # the band locks are per tile: one flight per cell (#2258).
+            with DOWNLOADS.hold_flight(cell["path"] + ".lock",
+                                       lambda: UI.red_flag) as held:
+                if not held:
+                    return (cell["stem"], None)
+                if (os.path.isfile(cell["path"])
+                        and _cell_file_state(cell["path"]) == "valid"):
+                    return (cell["stem"], "ok")
+                return _fetch_held_cell(cell)
+
+        def _fetch_held_cell(cell):
             temporary_path = "%s.part%d.tif" % (
                 cell["path"],
                 os.getpid(),

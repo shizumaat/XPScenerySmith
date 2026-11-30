@@ -12,6 +12,7 @@ import os
 
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.base import TransientFetchError
 from elevation_access.definitions import (
     _WEB_MERCATOR_HALF_CIRCUMFERENCE,
@@ -136,12 +137,18 @@ class XyzTextTileStrategy:
                     .replace("{x}", str(tile_x))
                     .replace("{y}", str(tile_y))
                 )
+                tile_path = temporary_path + ".txt"
                 try:
-                    response = session.get(url, timeout=60)
+                    if not native_store.fetch_url(
+                            url, tile_path, get=session.get, timeout=60):
+                        missing += 1
+                        continue
+                    with open(tile_path, "r", encoding="utf-8") as handle:
+                        text = handle.read()
+                    os.remove(tile_path)
                 except Exception:
-                    missing += 1
-                    continue
-                if response.status_code != 200:
+                    if UI.red_flag:
+                        raise
                     missing += 1
                     continue
                 try:
@@ -151,7 +158,7 @@ class XyzTextTileStrategy:
                                 -32768.0 if token == "e" else float(token)
                                 for token in line.split(",")
                             ]
-                            for line in response.text.strip().split("\n")
+                            for line in text.strip().split("\n")
                         ],
                         dtype=numpy.float32,
                     )

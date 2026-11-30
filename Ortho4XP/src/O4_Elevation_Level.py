@@ -36,6 +36,7 @@ import O4_Elevation_Ladder as LADDER
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
+from elevation_access import native_store
 
 # Level (metres) -> working-grid densification factor (grid spacing is
 # 1/factor arc-seconds).  The "1" level carries meter-class sources on a
@@ -921,15 +922,15 @@ def ensure_coastline_band(tile, dico_airports):
             # ladder rung whose native resolution is at most that class --
             # one derivation site, shared (the band took the ring's defect
             # through the very same no-ladder ``fetch_inset`` call).
+            needed_area = STRIP.cell_strip(shore_strip, approach_ring_cell_box(
+                lat, lon, cell_column, cell_row))
             sources = _band_cell_sources(
                 lat, lon, cell_column, cell_row, rung, band_levels[tier],
-                providers_config,
+                providers_config, needed_area=needed_area,
             )
             if not sources:
                 cells_without_a_rung += 1
                 continue
-            needed_area = STRIP.cell_strip(shore_strip, approach_ring_cell_box(
-                lat, lon, cell_column, cell_row))
             if needed_area is not None and needed_area.is_empty:
                 cells_off_the_strip += 1
                 continue
@@ -1107,7 +1108,7 @@ def _band_cell_providers(box, class_m, providers_config):
 
 
 def _band_cell_sources(lat, lon, column, row, rung, level_m,
-                       providers_config, cell_path=None):
+                       providers_config, cell_path=None, needed_area=None):
     """Every ladder provider that can serve one band cell of ``rung``, in
     ladder order: ``{code, source_rung, resolution_m, path, stem}``.
     ``cell_path`` names the cache (default the band's own cells; the
@@ -1141,8 +1142,27 @@ def _band_cell_sources(lat, lon, column, row, rung, level_m,
         sources, rung.resolution_m if level_m is None else level_m,
         lambda source: source["source_rung"].native_resolution_m,
         lambda source: _stands_in(source["code"]),
-        lambda source: os.path.isfile(source["path"]),
+        _held_sources(
+            sources, lambda source: source["path"], needed_area,
+            approach_ring_cell_box(lat, lon, column, row)),
     )
+
+
+def _held_sources(sources, path_of, needed, box):
+    """The ``held`` predicate of one cell's sources (RULINGS 2026-11-30e):
+    the rasters on disk that cover the need; none, the sources whose finer
+    raster of the same rung does (cut from it without a request)."""
+    from elevation_access import cell_flight
+
+    def covers(source):
+        path = path_of(source)
+        return bool(path) and os.path.isfile(path) and \
+            cell_flight.missing_area(path, needed, box) is None
+
+    def finer(source):
+        return cell_flight.finer_held(source["path"], needed, box) is not None
+
+    return covers if any(covers(source) for source in sources) else finer
 
 
 def _stands_in(code):
@@ -1181,18 +1201,20 @@ def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
     path = source["path"]
     stem = source["stem"]
     definition = source["source_rung"].definition
+    box = approach_ring_cell_box(lat, lon, cell["column"], cell["row"])
     if os.path.isfile(path):
         INSETS.mask_fetched_provider_fill(path, definition, label=stem)
         if INSETS.geotiff_is_constant_value(path):
             discard(path, stem)
             return False
+        _complete_held_cell(source, cell, box, label)
         cell_outcomes[stem] = "ok"
         return True
     if cell_outcomes.get(stem) == INSETS.NO_COVERAGE:
         return False
     outcome, detail = _fetch_cell(
         definition,
-        approach_ring_cell_box(lat, lon, cell["column"], cell["row"]),
+        box,
         source["resolution_m"],
         path,
         needed_area=cell.get("needed_area"),
@@ -1211,13 +1233,31 @@ def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
     return True
 
 
+def _complete_held_cell(source, cell, box, label):
+    """A held cell fetched for another strip (RULINGS 2026-11-30e): only
+    what it lacks of this need is fetched and merged; a failure keeps the
+    held cell."""
+    from elevation_access import cell_flight
+
+    if cell_flight.missing_area(
+            source["path"], cell.get("needed_area"), box) is None:
+        return
+    outcome, detail = _fetch_cell(
+        source["source_rung"].definition, box, source["resolution_m"],
+        source["path"], needed_area=cell.get("needed_area"))
+    if outcome == _CELL_RAISED:
+        UI.vprint(2, "   " + label, source["stem"],
+                  "keeps the part it holds:", str(detail))
+
+
 #: :func:`_fetch_cell`'s outcomes beside ``NO_COVERAGE``.
 _CELL_OK = "ok"
 _CELL_CONSTANT = "constant"
 _CELL_RAISED = "raised"
 
 
-def _fetch_cell(definition, box, resolution_m, path, needed_area=None):
+def _fetch_cell(definition, box, resolution_m, path, needed_area=None,
+                refresh=False, partial=None):
     """Ask one provider for one 0.1 degree cell -- THE one fetch every
     graded-cell walk shares (coastline band, approach rings, the cellular
     tile overlay).  Returns ``(outcome, detail)``:
@@ -1234,21 +1274,32 @@ def _fetch_cell(definition, box, resolution_m, path, needed_area=None):
     ``needed_area`` (EPSG:4326 geometry, the band's shore strip in the
     cell, #2335) limits the fetch to the sub-requests and index tiles that
     meet it (:mod:`elevation_access.needed_area`); the rest is nodata.
+    One flight per raster, held data first and only the missing part asked
+    for (:mod:`elevation_access.cell_flight`): an ``OK`` whose detail is
+    ``None`` was written by another flight.
     """
     import O4_Airport_Elevation_Insets as INSETS
-    from elevation_access.needed_area import needing
+    from elevation_access import cell_flight
 
-    try:
-        with needing(needed_area):
-            provenance = INSETS.fetch_inset(definition, box, resolution_m,
-                                            path)
-    except Exception as error:
-        return _CELL_RAISED, error
-    if provenance is None:
-        return INSETS.NO_COVERAGE, None
-    if INSETS.geotiff_is_constant_value(path):
+    outcome, detail = cell_flight.obtain_cell(
+        path, lambda written: INSETS.fetch_inset(definition, box,
+                                                 resolution_m, written),
+        box, resolution_m, INSETS.geotiff_is_constant_value,
+        needed=needed_area, refresh=refresh, partial=partial)
+    if outcome == cell_flight.OK:
+        return _CELL_OK, detail
+    if outcome == cell_flight.CONSTANT:
         return _CELL_CONSTANT, None
-    return _CELL_OK, provenance
+    if outcome == cell_flight.RAISED:
+        return _CELL_RAISED, detail
+    return INSETS.NO_COVERAGE, None
+
+
+def _held_whole(path):
+    """Is ``path`` on disk, holding its WHOLE cell (not a shore strip)?"""
+    from elevation_access import cell_flight
+
+    return os.path.isfile(path) and not cell_flight.is_partial(path)
 
 
 def resolve_coastline_band_plan(tile):
@@ -2447,7 +2498,8 @@ def _approach_ring_cell(
             source["fetch_rank"] = (len(sources), rank)
         sources.extend(_ring_source_order(
             rung_sources, rung.resolution_m,
-            lambda source: approach_ring_cell_source(source) is not None))
+            _held_sources(rung_sources, approach_ring_cell_source, None,
+                          box)))
     chosen = _ring_cell_choice(sources, outcomes or {})
     if chosen is not None:
         return dict(chosen, sources=sources)
@@ -2535,13 +2587,14 @@ def approach_ring_cell_source(cell):
     """The on-disk raster answering a plan cell, or ``None``.
 
     The ring cache first, then the coastline band's cell of the SAME stem
-    (reused by reference, spec section 5).
+    (reused by reference, spec section 5) where it holds the whole cell:
+    a band cell fetched for its shore strip alone does not answer a ring
+    (RULINGS 2026-11-30e).
     """
-    for key in ("path", "band_path"):
-        path = cell.get(key)
-        if path and os.path.isfile(path):
-            return path
-    return None
+    if cell.get("path") and os.path.isfile(cell["path"]):
+        return cell["path"]
+    band_path = cell.get("band_path")
+    return band_path if band_path and _held_whole(band_path) else None
 
 
 def read_approach_ring_stamp(lat, lon):
@@ -2747,6 +2800,8 @@ def ensure_approach_rings(tile, dico_airports, refresh=False):
     """
     import O4_Airport_Elevation_Insets as INSETS
 
+    if refresh:
+        native_store.refresh_from_now()
     tile.rings_fetched_last_build = 0
     tile.rings_coarsened_last_build = 0
     if resolve_approach_ring_plan(tile, dico_airports) is None:
@@ -2788,7 +2843,7 @@ def ensure_approach_rings(tile, dico_airports, refresh=False):
     # independent; each walks its cell's sources (the ladder's
     # fall-through).  Pass 3 below records every result in STEM order, so
     # outcomes, sidecars and the stamp never depend on completion order.
-    results = _fetch_approach_ring_cells(lat, lon, jobs)
+    results = _fetch_approach_ring_cells(lat, lon, jobs, refresh)
     tile.rings_coarsened_last_build = sum(
         1 for answered, _rung, _provenance, _attempts in results
         if answered is _RING_FETCH_COARSENED)
@@ -2963,7 +3018,7 @@ def _ensure_ring_candidate_footprints(tile, refresh=False):
     )
 
 
-def _fetch_approach_ring_cells(lat, lon, jobs):
+def _fetch_approach_ring_cells(lat, lon, jobs, refresh=False):
     """Fetch ``jobs`` (``(cell, walk)`` pairs, :func:`_ring_cell_walk`) in
     a bounded pool, each cell walking its sources in ladder order: a
     source answering no coverage, a fill or a raised failure hands the
@@ -3015,6 +3070,8 @@ def _fetch_approach_ring_cells(lat, lon, jobs):
                     ),
                     source["class_m"],
                     source["path"],
+                    refresh=refresh,
+                    partial=source.get("band_path"),
                 )
         except Exception as error:
             return _CELL_RAISED, error
@@ -3044,7 +3101,9 @@ def _fetch_approach_ring_cells(lat, lon, jobs):
                     return (_stop() or _RING_FETCH_SKIPPED, None, None,
                             attempts)
                 if outcome == _CELL_OK:
-                    return (source, source_rung, detail, attempts)
+                    # no record: another flight wrote the raster
+                    return (source, source_rung,
+                            detail or _RING_FETCH_CACHED, attempts)
                 attempts.append((
                     source, outcome,
                     source["path"] if outcome == _CELL_CONSTANT else detail,

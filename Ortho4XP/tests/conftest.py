@@ -554,6 +554,17 @@ def _dds_cache_is_per_test(monkeypatch, tmp_path_factory, request):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _native_store_is_per_test(monkeypatch, tmp_path_factory, request):
+    """Each test has its OWN store of provider native files and cell
+    flights (``O4_NATIVE_STORE_DIR``, #2258): a file one test's fake server
+    served never answers the next.  The folder is only named here."""
+    slot = hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
+    monkeypatch.setenv("O4_NATIVE_STORE_DIR", os.path.join(
+        str(tmp_path_factory.getbasetemp()), "native_store", slot))
+    yield
+
+
 _LEDGER_BASE = None
 
 

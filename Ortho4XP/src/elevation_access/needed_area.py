@@ -30,18 +30,28 @@ __all__ = ["needing", "box_needed"]
 _NEEDED = contextvars.ContextVar("elevation_needed_area", default=None)
 
 
+class _Need:
+    """One fetch's needed area, and whether a strategy read it."""
+
+    def __init__(self, prepared):
+        self.prepared = prepared
+        self.limited = False
+
+
 @contextlib.contextmanager
 def needing(area_wgs84):
     """Within the block, fetches need only ``area_wgs84`` (a shapely
-    geometry in EPSG:4326 degrees); ``None`` needs everything."""
-    prepared = None
+    geometry in EPSG:4326 degrees); ``None`` needs everything.  Yields
+    the need: ``limited`` says whether a strategy asked :func:`box_needed`
+    under an area (one that never did fetched the whole box)."""
+    need = _Need(None)
     if area_wgs84 is not None:
         from shapely.prepared import prep
 
-        prepared = prep(area_wgs84)
-    token = _NEEDED.set(prepared)
+        need.prepared = prep(area_wgs84)
+    token = _NEEDED.set(need)
     try:
-        yield
+        yield need
     finally:
         _NEEDED.reset(token)
 
@@ -54,9 +64,11 @@ def box_needed(box, source_epsg=4326):
     four corners -- never smaller than the box, so the test only errs
     towards fetching.
     """
-    prepared = _NEEDED.get()
-    if prepared is None:
+    need = _NEEDED.get()
+    if need is None or need.prepared is None:
         return True
+    need.limited = True
+    prepared = need.prepared
     from shapely.geometry import box as shapely_box
 
     return prepared.intersects(

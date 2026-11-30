@@ -10,6 +10,8 @@ import datetime
 import os
 import re
 
+import contextlib
+
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import _coverage_bbox_intersects
 from elevation_access.discovery import (
@@ -178,6 +180,11 @@ class DegreeNamedCogStrategy:
             "existence probe for %s returned status %s - transient, NOT "
             "recorded as no-coverage" % (url, response.status_code)
         )
+
+    def remote_reads(self):
+        """Around every remote read of this strategy's cells (nothing
+        here; an archive reader hears an unreadable archive)."""
+        return contextlib.nullcontext()
 
     def cell_source(self, definition, cell_latitude, cell_longitude):
         """The GDAL path of one cell's raster, or ``None`` when the
