@@ -1128,6 +1128,23 @@ class TestObjectFootprintCache:
             harness.dsf_path, xplane_root=None) == first
         assert len(harness.partition_calls) == partitions
 
+    def test_the_live_dsf_is_read_as_installed(
+            self, object_building_harness, monkeypatch):
+        """#2343: the inset pass names the LIVE DSF, which the object stage
+        rewrites at the end of every build; the reading is the installed
+        pack's, so the next build HITS and the sidecar is the patch
+        build's own."""
+        from auto_patch_v2.airport import backup_state
+        harness = object_building_harness
+        live = harness.dsf_path + ".rewritten"
+        monkeypatch.setattr(backup_state, "pristine_dsf_path",
+                            lambda path: harness.dsf_path)
+        first = D.read_dsf_object_buildings(harness.dsf_path, xplane_root=None)
+        partitions = len(harness.partition_calls)
+        D._OBJECT_READER_MEMO.clear()
+        assert D.read_dsf_object_buildings(live, xplane_root=None) == first
+        assert len(harness.partition_calls) == partitions
+
     def test_a_body_the_dsf_names_or_a_vendor_lookalike_invalidates(
             self, object_building_harness):
         """Only an UNREAD engine body leaves the key: one the DSF names

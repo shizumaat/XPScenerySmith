@@ -881,6 +881,11 @@ def read_dsf_object_buildings(
     threads (and the pipeline's own read after them) would otherwise
     each re-run the whole parse + partition.
     """
+    from auto_patch_v2.airport.backup_state import pristine_dsf_path
+    # THE PACK AS INSTALLED (#2343): the inset pass names the live DSF,
+    # which the object stage rewrites at the end of every build -- the
+    # next build then recomputed the whole partition over our own write.
+    dsf_path = pristine_dsf_path(dsf_path)
     sidecar_path, fingerprint = _object_buildings_sidecar(dsf_path, cache_dir)
     return _serve_object_reader(
         "buildings", dsf_path, sidecar_path, fingerprint,
