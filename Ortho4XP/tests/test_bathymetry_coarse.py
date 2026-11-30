@@ -209,7 +209,7 @@ def test_inland_water_above_sea_level_keeps_its_mask(tmp_path):
                                numpy.zeros_like(inland), inland) is None
 
 
-def _shoal_square(tmp_path, values, read=True, **extra):
+def _shoal_square(tmp_path, values, read=True, reefs=(), **extra):
     """The alpha over open sea west of a mapped shore, whose coarse posts
     are ``values`` by column (a post is 0.004 degrees, about 450 m)."""
     posts = numpy.broadcast_to(values, (300, 300)).astype(numpy.float32)
@@ -221,7 +221,8 @@ def _shoal_square(tmp_path, values, read=True, **extra):
     shore = 1024 + int(4096 * (LON + 0.5 - west) / (east - west))
     sea[:, shore:] = False
     alpha = COARSE.square_alpha(
-        til_x, til_y, _tile(), COARSE.CoarseFill(path, None), sea, **extra)
+        til_x, til_y, _tile(), COARSE.CoarseFill(path, None, reefs), sea,
+        **extra)
     if not read:
         return alpha
     post_px = 0.004 * 4096 / (east - west)
@@ -267,3 +268,13 @@ def test_land_read_as_sea_for_want_of_a_mesh_changes_nothing(tmp_path):
     columns = _columns(5, -8.0)
     (_, at) = _shoal_square(tmp_path, columns, mesh_tiles=[(LAT + 5, LON)])
     assert at(2.5) > 200
+
+
+def test_a_reef_atlas_keeps_the_flats_it_covers(tmp_path):
+    box = (LON - 1.0, LAT - 1.0, LON + 2.0, LAT + 2.0)
+    (_, at) = _shoal_square(tmp_path, _columns(5, -8.0), reefs=(box,))
+    assert at(0.5) > 200 and at(2.5) > 200
+    boxes = COARSE._reef_boxes()               # the registry's own atlas
+    assert any(w <= -172.0 and e >= 0.0 and s <= -14.0 and n >= 22.0
+               for (w, s, e, n) in boxes)
+    assert not any(n >= 60.0 for (_w, _s, _e, n) in boxes)

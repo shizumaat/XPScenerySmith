@@ -19,7 +19,8 @@ Formosa):
   :data:`FINE_JOIN_FEATHER_M`, so a fine pixel keeps its exact value and
   the join shows no step;
 * a post at or above sea level over mapped sea is no depth: it does not
-  raise the alpha (:func:`_sea_alpha`, #2345);
+  raise the alpha (:func:`_sea_alpha`, #2345), except where a reef atlas
+  covers the place (:func:`_reef_boxes`);
 * its top is the tile's ``shallow_water_opacity`` (0.85 by default, as
   for every depth ramp: :func:`O4_Bathymetry_Band.shallow_water_opacity`).
 """
@@ -69,6 +70,8 @@ class CoarseFill(NamedTuple):
 
     coarse_path: str
     fine_vrt: Optional[str]
+    #: The declared extent of the reef atlases (:func:`_reef_boxes`).
+    reef_boxes: tuple = ()
 
 
 def _coarse_definition(tile) -> Optional[dict]:
@@ -79,6 +82,19 @@ def _coarse_definition(tile) -> Optional[dict]:
         INSETS.select_bathymetry_definitions(tile.lat, tile.lon),
         True, False)[2]
     return coarse[0] if coarse else None
+
+
+def _reef_boxes() -> tuple:
+    """The declared extent of every provider that maps reefs (``.elv`` key
+    ``maps_reefs``), whether or not its data is on this machine."""
+    import O4_Airport_Elevation_Insets as INSETS
+    from elevation_access.definitions import coverage_boxes
+
+    if not INSETS.elevation_providers_dict:
+        INSETS.initialize_elevation_providers_dict()
+    return tuple(
+        box for definition in INSETS.elevation_providers_dict.values()
+        if definition.get("maps_reefs") for box in coverage_boxes(definition))
 
 
 def _raster_path(tile, definition: dict) -> str:
@@ -103,9 +119,9 @@ def ensure_coarse_fill(tile, fine_vrt) -> Optional[CoarseFill]:
     if os.path.isfile(path + _NO_DATA_SUFFIX):
         return None
     if os.path.isfile(path):
-        return CoarseFill(path, fine_vrt)
+        return CoarseFill(path, fine_vrt, _reef_boxes())
     try:
-        return (CoarseFill(path, fine_vrt)
+        return (CoarseFill(path, fine_vrt, _reef_boxes())
                 if _fetch_raster(tile, definition, path) else None)
     except Exception as error:
         UI.vprint(1, "   WARNING: coarse bathymetry skipped:", str(error))
@@ -208,22 +224,31 @@ def _smoothed_depth(values, counted, sigma):
     ) / numpy.maximum(weight, 1e-3)
 
 
-def _square_cover(til_x, til_y, zoomlevel, mesh_tiles, size):
-    """The decimated pixels of the degree tiles in ``mesh_tiles``: elsewhere
-    the pre-mask reads sea for want of a mesh.  ``None`` = all of them."""
-    if mesh_tiles is None:
-        return numpy.ones((size, size), dtype=bool)
+def _square_cover(til_x, til_y, zoomlevel, boxes, size):
+    """The decimated pixels inside ``boxes`` (west, south, east, north)."""
     (px0, py0) = GEO.wgs84_to_pix(
         *GEO.gtile_to_wgs84(til_x, til_y, zoomlevel), zoomlevel)
     cover = numpy.zeros((size, size), dtype=bool)
-    for (lat, lon) in mesh_tiles:
-        (west, north) = GEO.wgs84_to_pix(lat + 1, lon, zoomlevel)
-        (east, south) = GEO.wgs84_to_pix(lat, lon + 1, zoomlevel)
+    for (west, south, east, north) in boxes:
+        (west, north) = GEO.wgs84_to_pix(north, west, zoomlevel)
+        (east, south) = GEO.wgs84_to_pix(south, east, zoomlevel)
         (x0, x1, y0, y1) = (
             max(int(round(v / _DECIMATION)), 0)
             for v in (west - px0 + 1024, east - px0 + 1024,
                       north - py0 + 1024, south - py0 + 1024))
         cover[y0:y1, x0:x1] = True
+    return cover
+
+
+def _judged_sea(til_x, til_y, zoomlevel, mesh_tiles, reef_boxes, size):
+    """Where a post at or above sea level over sea is no depth: where a mesh
+    says it is sea (``mesh_tiles``, ``None`` = everywhere) and no reef atlas
+    covers it, reefs being the shallows such a post does read."""
+    cover = ~_square_cover(til_x, til_y, zoomlevel, reef_boxes, size)
+    if mesh_tiles is not None:
+        cover &= _square_cover(
+            til_x, til_y, zoomlevel,
+            [(lon, lat, lon + 1, lat + 1) for (lat, lon) in mesh_tiles], size)
     return cover
 
 
@@ -321,8 +346,9 @@ def square_alpha(til_x, til_y, tile, fill: CoarseFill, sea_full,
         land = ~sea_full if inland_full is None else ~(sea_full | inland_full)
         alpha = _sea_alpha(
             alpha, values,
-            _any_of_block(sea_full) & _square_cover(
-                til_x, til_y, tile.mask_zl, mesh_tiles, size),
+            _any_of_block(sea_full) & _judged_sea(
+                til_x, til_y, tile.mask_zl, mesh_tiles, fill.reef_boxes,
+                size),
             _any_of_block(land),
             (numpy.zeros((size, size), dtype=bool) if measured is None
              else _any_of_block(measured)),
