@@ -13,6 +13,7 @@ import pickle
 import subprocess
 import sys
 import textwrap
+import time as _time
 from pathlib import Path
 
 import numpy as np
@@ -451,6 +452,7 @@ def test_a_first_build_names_no_miss_by_its_own_other_pass(tmp_path, capsys):
     rep = fc.finish()
     assert "why_miss" not in rep["stages"]["planar@prefix1"], rep["stages"]
     assert "rebuilt" not in capsys.readouterr().out
+    _time.sleep(0.05)                       # past the file system's clock tick
     fc2 = _cache(tmp_path, ToyAirport("TOYS", ToyDem()), law)
     ap2 = fc2.airport(ToyAirport("TOYS", ToyDem()))
     fc2.window(True)

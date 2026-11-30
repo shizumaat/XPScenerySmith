@@ -385,13 +385,15 @@ class FrontCache:
         record of this stage an EARLIER build left on disk (#2205; headers
         only), in the report and the log.  A record this build wrote (a
         prefix re-run's, on another classification) is not why it missed:
-        a first build says nothing."""
+        a first build says nothing.  A file system stamps a write with its
+        clock's last tick, up to 10 ms before ``time.time()`` (Linux): a
+        record inside that of the start is this build's."""
         def age(row: tuple) -> float:
             try:
                 return os.path.getmtime(os.path.join(self.folder, row[0]))
             except OSError:
                 return 0.0
-        rows = [r for r in self.why_miss(stage) if r[1] and age(r) < self.started]
+        rows = [r for r in self.why_miss(stage) if r[1] and age(r) < self.started - 0.01]
         if rows:
             field = max(rows, key=age)[1]          # the newest record's
             rep["why_miss"] = field

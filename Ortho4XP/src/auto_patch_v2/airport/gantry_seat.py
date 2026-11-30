@@ -1,13 +1,13 @@
 """A SUNK GANTRY OFF A RUNWAY END IS LEVEL WITH IT (RULINGS
-2026-11-30b / 30c, #2243): an ``OBJECT_AGL`` structure sunk into falling ground is seated by its TOP BEAM
-plane -- the highest of its planes that carries the pack's rows (its
-lights), found by ``ground_frame_riders``' own reading -- at the solved
+2026-11-30b / 30c, #2243): an ``OBJECT_AGL`` structure sunk into falling
+ground is seated by its TOP BEAM plane -- the highest of its planes that
+carries the pack's rows (its lights), found by ``ground_frame_riders``' own reading -- at the solved
 runway-end elevation; the rows on it ride it unchanged to each other.  Its
 witnesses: the lift is negative; both ends of its PLAN AXIS (the long axis
 of its geometry's plan box, never the row heading) lie on the extended
 centreline (``centreline_seat.on_extended_centreline``) and the
-axis runs along it; it is OPEN in plan (its shadow covers less than half its plan box: a frame, not a building); and it
-carries rows.
+axis runs along it; it is OPEN in plan (its shadow covers less than half
+its plan box: a frame, not a building); and it carries rows.
 """
 from __future__ import annotations
 
@@ -29,6 +29,8 @@ def _plan(frames: _t.Sequence[_t.Any]) -> "tuple[tuple, _t.Any, _t.Any] | None":
     geometry's plan triangles)`` of one family's frames."""
     import numpy as np
     import shapely
+
+    from ..model.frame import rotated_rectangle
     from .anchor_rule import _m_per_deg
     la, lo = frames[0].lat, frames[0].lon
     shadow = []
@@ -41,7 +43,7 @@ def _plan(frames: _t.Sequence[_t.Any]) -> "tuple[tuple, _t.Any, _t.Any] | None":
     tris = tris[shapely.area(tris) > 1e-6]
     if not tris.size:
         return None
-    box = shapely.minimum_rotated_rectangle(shapely.multipolygons(tris))
+    box = rotated_rectangle(shapely.multipolygons(tris))
     if box.geom_type != "Polygon":
         return None
     c = [np.array(q) for q in list(box.exterior.coords)[:4]]
