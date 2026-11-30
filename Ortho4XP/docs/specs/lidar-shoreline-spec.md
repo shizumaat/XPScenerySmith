@@ -83,6 +83,14 @@ Each cell raster is read decimated (nearest) to a posting P = 2 m.
    same geometry keeps them.
 5. **Polygonise, simplify.** `to_sea` / `to_land` are polygonised (GDAL),
    simplified to 2.0 m (the posting) and parts below 4 P² dropped.
+   **Surface models set no shore** (RULINGS 2026-11-30a, product v3): a
+   cell whose provider's definition declares `surface_model_building_masking`
+   or `stereo_surface_model` is skipped before it is read, in both
+   directions; its heights still serve the band.  The provider is read
+   from the cell's file name (`cell_CC_RR_<code>_...`, longest code); a
+   cell no registered provider claims is skipped too.  A band of only such
+   cells writes no product: OSM stands.  Cells are judged one by one, so a
+   bare-earth neighbour sets the shore up to the cell edge.
 6. **Seam.** Ground outside the answered <= 2 m cells and beyond the
    reach keeps OSM; the union jogs along the reach edge by the local
    offset (p50 4 m).
@@ -126,3 +134,12 @@ lidar and OSM meet) and the five band cells east of lon -159.4 that the
 NOT measured (no tile build in this lane, usage): mesh rms near the
 shore, triangle count, DSF size, the §39 pre-flight on the new nodes,
 the sea-leak guard on the new sea.
+
+### 5.1 Surface models excluded (v3, RULINGS 2026-11-30a), +64-052 cached band
+
+Offline `_derive` on the installed tile's band (42 surface-model cells at
+2 / 5 m, 48 cells at 30 m which never answered): to_sea 2,762,691 -> 0 m²,
+to_land 17,710,015 -> 0 m² (no product; OSM stands).  Of the 285 mesh
+vertices over 12 m above every neighbour (#2338's window), on land: 284
+before, 27 after (257 stood in `to_land`).  No mesh was rebuilt: whether
+the 27 stay spikes, and what the 258 become, is not measured.

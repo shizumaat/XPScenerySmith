@@ -147,3 +147,51 @@ def test_a_ground_row_under_a_roof_is_not_lifted_past_the_allowance(tmp_path):
     c = _obj(tmp_path, "canopy.obj", (3.0, 3.2))
     rows = [_row(c, None, kind="OBJECT"), _row("lib/car.obj", Z - 2.5, north=2)]
     assert _seats(tmp_path, rows) == ()
+
+
+def _beam_gantry(tmp_path):
+    """Two 0.4 m beams across the axis (north 5 and north -5), y 90."""
+    vt, idx = [], []
+    for zc in (-5.0, 5.0):
+        b = len(vt)
+        vt += [(-3, 90, zc - .2), (3, 90, zc - .2), (-3, 90, zc + .2), (3, 90, zc + .2)]
+        idx += [b, b + 1, b + 2, b + 1, b + 3, b + 2]
+    body = ["I", "800", "OBJ", f"POINT_COUNTS {len(vt)} 0 0 {len(idx)}"]
+    body += [f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in vt]
+    body += [f"IDX {i}" for i in idx] + [f"TRIS 0 {len(idx)}"]
+    (tmp_path / "objects").mkdir(exist_ok=True)
+    (tmp_path / "objects" / "beams.obj").write_text(
+        "\n".join(body) + "\n", encoding="utf-8", newline="\n")
+    return "objects/beams.obj"
+
+
+def test_a_light_in_a_gap_of_the_gantry_rides_at_its_authored_offset(tmp_path):
+    """#2243 (owner 2026-11-30): the end bar's light stands 0.25 m off the
+    end beam -- over no surface -- at the beam's exact height: it rides,
+    every light keeping its authored offset from the deck.  A light off
+    the beam's height, or past ``contact_m``, or beside the gantry on the
+    ground converts."""
+    g = _beam_gantry(tmp_path)
+    lift = -80.0
+    za = Z + 2.3 + lift
+    rows = [_row(g, lift, kind="OBJECT_AGL"),
+            _row("lib/light.obj", za + 90.0, north=5),
+            _row("lib/light.obj", za + 90.0, north=-5),
+            _row("lib/light.obj", za + 90.0, north=5.45),      # the gap
+            _row("lib/light.obj", za + 91.0, north=5.45),      # another height
+            _row("lib/light.obj", za + 90.0, north=5.9)]       # past contact
+    seats = _seats(tmp_path, rows)
+    assert [s.index for s in seats] == [1, 2, 3]
+    deck = Z + lift + 90.0
+    assert all(abs(s.elevation - deck) < 1e-6 for s in seats)
+
+
+def test_a_row_on_the_ground_beside_a_deck_is_not_lifted_by_it(tmp_path):
+    """Beside a garage deck at the deck's height, on the ground there
+    (a hillside): its conversion moves it less than riding would."""
+    g = _obj(tmp_path, "garage.obj", (0.0, 3.5))
+    rows = [_row(g, None, kind="OBJECT"), _row("lib/car.obj", ZA + 3.5, north=5),
+            _row("lib/car.obj", ZA + 3.5, north=10.3)]
+    ground = lambda la, lo: ZA + 3.6 if la > LAT + 10.2 * M else Z  # noqa: E731
+    seats = GR.ground_rider_seats(rows, (1, 2), str(tmp_path), {}, ground, 0.5, LAW)
+    assert [s.index for s in seats] == [1]

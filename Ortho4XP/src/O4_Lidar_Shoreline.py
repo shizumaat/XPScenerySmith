@@ -16,6 +16,9 @@ ground within :data:`REACH_M` of the OSM coastline and of valid lidar
 changes -- at aerodromes too (owner 2026-11-29: the more accurate shore
 wherever 1 m lidar meets it) -- and a lidar sea candidate turns to sea
 only when it is open to OSM's sea (a nodata hole on land stays land).
+A band cell served by a SURFACE model (a property its provider's
+definition declares) gives heights only: the water edge there is OSM's
+(RULINGS 2026-11-30a; :func:`_sets_the_shore`).
 The product exists before the airport patch reads the coast, and its
 geometry keys every patch's DEM fingerprint (:func:`product_identity`).
 """
@@ -41,7 +44,7 @@ MIN_LAND_M2 = 400.0      # a lidar "island" inside OSM sea below this: noise
 SIMPLIFY_M = 2.0         # the posting (+22-160: 13,864 nodes; 51,324 at 1 m)
 LAND_ABOVE_M = 0.0       # the band's own vertical datum: 0 m is the sea
 PRODUCT_NAME = "lidar_shoreline.json"
-PRODUCT_VERSION = 2      # 2: stair-smoothed polygons (2026-11-29)
+PRODUCT_VERSION = 3      # 3: no surface-model cells (RULINGS 2026-11-30a)
 _MEMOS = ("_lidar_shoreline", "_water_datum_layers", "_shore_sea_wkt",
           "_constrained_shore")
 
@@ -250,6 +253,7 @@ def ensure_lidar_shoreline(tile):
 def _derive(tile, vrt):
     """``(to_sea, to_land)`` tile-relative, or None without fine cells or a
     coastline."""
+    import O4_Airport_Elevation_Insets as INSETS
     import O4_Vector_Map as VMAP
     from osgeo import gdal
 
@@ -267,7 +271,10 @@ def _derive(tile, vrt):
     cells = [p for p in (gdal.Open(vrt).GetFileList() or [])
              if p.lower().endswith(".tif")]
     sea_parts, land_parts = [], []
+    providers = INSETS.elevation_providers_dict
     for cell in sorted(cells):
+        if not _sets_the_shore(cell, providers):
+            continue
         answer = _cell(cell, sea_wkt, coast_wkt)
         if answer is not None:
             sea_parts.append(answer[0])
@@ -277,6 +284,26 @@ def _derive(tile, vrt):
     back = lambda g: translate(g, xoff=-tile.lon, yoff=-tile.lat)  # noqa
     return (back(ops.unary_union(sea_parts)),
             back(ops.unary_union(land_parts)))
+
+
+def _sets_the_shore(path, providers):
+    """Does the band cell ``path`` come from a provider whose heights are
+    the GROUND, so that its sea edge is the shore?  Not from a SURFACE
+    model (either of the definition's two declarations of one): its
+    blunders over water read as land.  The provider is the one whose code
+    leads the cell's name after ``cell_CC_RR_``
+    (``O4_File_Names._graded_cell_stem``; the longest match).  A cell no
+    known provider claims is not evidence: OSM stands."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    stem = os.path.basename(path).split("_", 3)[-1].lower()
+    codes = [code for code in providers
+             if stem.startswith(code.lower() + "_")]
+    if not codes:
+        return False
+    definition = providers[max(codes, key=len)]
+    return not (definition.get(INSETS.SURFACE_MODEL_BUILDING_MASKING)
+                or definition.get(INSETS.STEREO_SURFACE_MODEL))
 
 
 def _cell(path, sea_wkt, coast_wkt):
