@@ -243,6 +243,39 @@ def machine_available_memory_gigabytes() -> float:
     return float(probed)
 
 
+def available_ignores_resident() -> bool:
+    """Does :func:`machine_available_memory_gigabytes` still count memory a
+    process HOLDS?  macOS' ``memorystatus_level`` counts every active and
+    inactive page as available (it could be compressed): a process that
+    wrote 12 GB left it at 91 % (measured 2026-11-30).  Only wired and
+    already-compressed memory lowers it, so a gate must subtract what the
+    builds hold itself (``O4_Machine_Memory``)."""
+    return "dar" in sys.platform
+
+
+#: ``rusage_info_v4`` (``proc_pid_rusage``): a 16-byte uuid, then 64-bit
+#: words; the physical footprint is word 7, its lifetime peak word 28
+_RUSAGE_WORDS, _FOOTPRINT_WORD, _PEAK_WORD = 64, 7, 28
+
+
+def process_footprint_gigabytes(pid: int, peak: bool = False):
+    """``pid``'s physical footprint now (``peak``: the largest of its
+    life), or ``None`` where the platform does not say.  macOS only: the
+    resident size ``ps`` reads drops as pages are COMPRESSED (a 36 GB solve
+    read 0.3 GB resident on 2026-11-27), the footprint does not."""
+    if "dar" not in sys.platform:
+        return None
+    try:
+        import ctypes
+        words = (ctypes.c_uint64 * (2 + _RUSAGE_WORDS))()
+        if ctypes.CDLL(None).proc_pid_rusage(int(pid), 4, words) != 0:
+            return None
+        word = _PEAK_WORD if peak else _FOOTPRINT_WORD
+        return words[2 + word] / (1024.0 ** 3)
+    except Exception:
+        return None
+
+
 def machine_memory_pressure() -> str:
     """The kernel's memory pressure now: ``normal``, ``warn`` or
     ``critical`` (macOS ``kern.memorystatus_vm_pressure_level`` 1/2/4, the

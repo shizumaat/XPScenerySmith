@@ -1378,7 +1378,7 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
     worker each, or serially — and return their status records."""
     from . import config as _cfg
     from . import slot_gated_pool as _GATED
-    from o4_engine.airport_time_model import longest_first
+    from o4_engine.airport_time_model import booking_gigabytes, longest_first
     import time as _time
     results: list[dict] = []
     if _cfg.PARALLEL_AIRPORTS and len(tasks) > 1:
@@ -1460,6 +1460,7 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
 
             _GATED.run(longest_first(tasks), width=n, start=_start, on_done=_done,
                        label=lambda t: "airport %s" % t["icao"],
+                       gb=lambda t: booking_gigabytes(t["icao"]),
                        teardown=_teardown, on_tick=_drain_progress,
                        on_wait=lambda: UI.lvprint(
                            0, "   Auto-patch: waiting for a machine slot "

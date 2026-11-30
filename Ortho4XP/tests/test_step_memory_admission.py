@@ -56,6 +56,8 @@ def machine(monkeypatch, tmp_path):
     monkeypatch.setattr(PU, "machine_core_count", lambda: 16)
     monkeypatch.setattr(PU, "machine_memory_gigabytes", lambda: 64.0)
     free = {"gb": 64.0}
+    # the synthetic free memory is the whole reading, on every platform
+    monkeypatch.setattr(PU, "available_ignores_resident", lambda: False)
     monkeypatch.setattr(PU, "machine_available_memory_gigabytes",
                         lambda: free["gb"])
     return free

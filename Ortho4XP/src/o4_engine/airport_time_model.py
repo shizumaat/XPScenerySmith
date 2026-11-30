@@ -42,6 +42,7 @@ import statistics
 import time
 
 __all__ = ["STORE_DIRECTORY", "record", "note_phases", "predict_each", "longest_first",
+           "booking_gigabytes",
            "wall_seconds", "size_km"]
 
 STORE_DIRECTORY = os.path.join(
@@ -114,6 +115,11 @@ def _load(icao, store=None):
 _PENDING_PHASES: dict = {}
 #: and its stage cache's answers (``{ICAO: {"hit": [...], ...}}``)
 _PENDING_CACHE: dict = {}
+#: what a recorded peak is booked with on top: the next build of the same
+#: airport may grow past the last one (``step_memory``'s own margin)
+PEAK_MARGIN = 1.15
+#: and its process's peak footprint (``{ICAO: GB}``)
+_PENDING_PEAK: dict = {}
 
 
 def note_phases(icao, wall_s):
@@ -127,6 +133,9 @@ def note_phases(icao, wall_s):
     try:
         given = dict(wall_s or {})
         cache = given.pop("stage_cache", None)
+        peak = given.pop("peak_gb", None)
+        if icao and _finite(peak):
+            _PENDING_PEAK[str(icao).upper()] = float(peak)
         clocks = {str(k): round(float(v), 2) for k, v in given.items()
                   if k != "total" and _finite(v)}
         if icao and clocks:
@@ -151,6 +160,9 @@ def record(icao, seconds, size=None, store=None, now=None):
         cache = _PENDING_CACHE.pop(str(icao).upper(), None)
         if cache:
             entry["stage_cache"] = cache
+        peak = _PENDING_PEAK.pop(str(icao).upper(), None)
+        if _finite(peak):
+            entry["peak_gb"] = peak
         if _finite(size):
             entry["features"] = {"size_km": round(float(size), 3)}
         records = (_load(icao, store) + [entry])[-RECORDS_KEPT:]
@@ -258,3 +270,23 @@ def longest_first(tasks: list) -> list:
     order = sorted(range(len(tasks)),
                    key=lambda i: (-float(seconds.get(tasks[i]["icao"]) or 0.0), i))
     return [tasks[i] for i in order]
+
+
+def booking_gigabytes(icao, store=None):
+    """What ``icao``'s build books on the machine ledger: the largest peak
+    footprint its records hold times :data:`PEAK_MARGIN`
+    (a cached solve's record is small, so the largest, never the last),
+    at most half of what the machine may give builds (a need no moment of
+    a busy run could meet would wait for the whole run to end); ``None``
+    — the flat worker's — with no recorded peak.  Never raises."""
+    try:
+        import O4_Machine_Slots as SLOTS
+        import O4_Parallel_Utils as PU
+        peak = max([r["peak_gb"] for r in _load(icao, store)
+                    if _finite(r.get("peak_gb"))] or [0.0])
+        if not peak:
+            return None
+        room = PU.machine_memory_gigabytes() - SLOTS.headroom_gigabytes()
+        return min(peak * PEAK_MARGIN, max(1.0, room / 2.0))
+    except Exception:
+        return None

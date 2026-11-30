@@ -507,9 +507,7 @@ def step_memory_budget_gigabytes():
     free ("this run's steps hold 98.5 of its 79.4 GB budget") — booked
     memory its steps had long grown into or would never reach.
     """
-    import O4_Parallel_Utils as PARALLEL_UTILS
-
-    return max(0.0, PARALLEL_UTILS.machine_available_memory_gigabytes()
+    return max(0.0, MEMORY.snapshot().free_gb
                - O4_Machine_Slots.headroom_gigabytes())
 
 
@@ -1760,9 +1758,7 @@ class ParallelBuildRun:
         booked and do not yet use, or the machine — then, for the machine, who holds its memory (the
         ledger's ``note_wait``: logged when the holders change; an app
         run's wait also asks the lanes to leave it room)."""
-        import O4_Parallel_Utils as PARALLEL_UTILS
-
-        free = PARALLEL_UTILS.machine_available_memory_gigabytes()
+        free = MEMORY.snapshot().free_gb
         booked = self._run_booked_locked()
         kept = O4_Machine_Slots.headroom_gigabytes()
         if machine is not None:

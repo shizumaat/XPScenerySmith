@@ -54,6 +54,7 @@ from pathlib import Path
 
 import O4_Machine_Memory as _MEM
 import O4_Machine_Slots as _SLOTS
+import O4_Parallel_Utils as _PU
 from o4_engine import step_memory as _STEP_MEMORY
 
 __all__ = ["DEFAULT_GB", "admit", "admit_process", "claim_lane"]
@@ -123,8 +124,12 @@ def _estimate_gigabytes(kind: str, subject: str = "") -> float:
 
 
 def _peak_gigabytes() -> float:
-    """This process's peak resident memory (``ru_maxrss``: bytes on macOS,
-    KiB elsewhere), 0 where the platform has no ``resource``."""
+    """This process's peak footprint (macOS), else its peak resident
+    memory (``ru_maxrss``: bytes on macOS, KiB elsewhere), 0 where the
+    platform has no ``resource``."""
+    peak = _PU.process_footprint_gigabytes(os.getpid(), peak=True)
+    if peak is not None:
+        return peak
     try:
         import resource
     except ImportError:

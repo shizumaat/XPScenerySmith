@@ -39,6 +39,8 @@ def machine(monkeypatch, tmp_path):
     monkeypatch.setattr(PU, "machine_memory_gigabytes", lambda: 128.0)
     monkeypatch.setattr(PU, "machine_available_memory_gigabytes",
                         lambda: state.free)
+    # the synthetic free memory falls as a test says, on every platform
+    monkeypatch.setattr(PU, "available_ignores_resident", lambda: False)
     monkeypatch.setattr(PU, "machine_memory_pressure",
                         lambda: state.pressure)
     monkeypatch.setattr(MEMORY, "_read_process_table", lambda: [

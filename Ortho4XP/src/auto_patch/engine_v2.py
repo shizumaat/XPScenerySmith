@@ -33,6 +33,7 @@ import time
 import traceback
 import urllib.parse
 
+import O4_Parallel_Utils as _parallel
 import O4_Tile_Failures as _FAIL
 
 #: THE engine name.  v1 is retired (owner RULINGS 2026-09-13au): there is
@@ -528,6 +529,9 @@ def _phase_seconds(report: dict, worker: dict | None = None) -> dict:
     cache = _stage_cache_answers(report.get("cache"))
     if cache:
         clocks["stage_cache"] = cache
+    peak = _parallel.process_footprint_gigabytes(os.getpid(), peak=True)
+    if peak:                                   # a size, filed as peak_gb
+        clocks["peak_gb"] = round(peak, 2)
     return clocks
 
 
