@@ -66,7 +66,7 @@ def _budget(scan: "dict | None") -> "tuple[int, int]":
     nothing unasked, RULINGS 2026-11-11h (1))."""
     if scan is None:
         from .storage_shared import storage_scan_cached
-        scan = storage_scan_cached().get("scan")
+        scan = storage_scan_cached(kept=False).get("scan")
     figures = (scan or {}).get("budget") or {}
     if not figures.get("budget_set"):
         return 0, 0

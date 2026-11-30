@@ -58,3 +58,22 @@ def test_a_run_s_end_refreshes(monkeypatch):
         pass
     session.handler(RunDone())
     assert len(calls) == 2
+
+
+def test_the_next_run_opens_with_the_kept_scan(tmp_path, monkeypatch):
+    """#2161: a fresh engine answers the last run's scan at once and a
+    decision never reads it; another data folder's is not shown."""
+    import O4_File_Names as FNAMES
+    monkeypatch.setattr(SHARED, "_kept_path", lambda: str(tmp_path / "s.json"))
+    monkeypatch.setattr(FNAMES, "current_data_root", lambda: "/data")
+    monkeypatch.setitem(SHARED._STATE, "scan", None)
+    monkeypatch.setitem(SHARED._STATE, "at", 0.0)
+    assert SHARED.storage_scan_cached()["scan"] is None
+    scan = {"root": "/data", "stores": []}
+    SHARED.remember(scan)
+    SHARED._STATE.update(scan=None, at=0.0)          # the next engine process
+    shown = SHARED.storage_scan_cached()
+    assert shown["scan"] == scan and shown["age_s"] < 60
+    assert SHARED.storage_scan_cached(kept=False)["scan"] is None
+    monkeypatch.setattr(FNAMES, "current_data_root", lambda: "/other")
+    assert SHARED.storage_scan_cached()["scan"] is None
