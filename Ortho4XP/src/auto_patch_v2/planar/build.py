@@ -595,8 +595,9 @@ def build(airport: Airport, classification: Classification, law: Law,
         sstats.hard_decks.append(f"airside run-out: {_n} cell(s) cut ({_rk.area:.0f} m2)")
     # RULINGS 2026-11-20o (#2194): under a pack bridge over a mapped road
     # the zones keep off: the ground there is the road's open cut
+    from ..airport.trench_objects import solids_over
     from .pinned_span import pinned_spans
-    _ps = pinned_spans(tunnels)
+    _ps = pinned_spans(tunnels, solids_over(objects, cache, law))
     if _ps:
         from shapely.geometry import Polygon as _Poly
         from shapely.ops import unary_union as _uu

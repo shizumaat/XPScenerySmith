@@ -46,7 +46,8 @@ from . import obj8 as _obj8
 from .obj8_clip import _bulk_polys
 from .object_cut import _face_normals_y, _plan_area, _plan_segments
 
-__all__ = ["TrenchObject", "read_trench_objects", "covered_candidates", "mouth_portals"]
+__all__ = ["TrenchObject", "read_trench_objects", "covered_candidates", "mouth_portals",
+           "solids_over"]
 
 
 @_dc.dataclass(frozen=True)
@@ -88,6 +89,33 @@ def _outline(g: _obj8.ObjGeometry, q: float, idx: "np.ndarray | None" = None):
     return u if not u.is_empty else None
 
 
+def _solid_plan(o: _obj8.PlacedObject, cache: _obj8.ResourceCache, law,
+                outlines: "dict[str, object]"):
+    """The placed plan of ``o``'s solids (:func:`_outline`; ``outlines``
+    memoises the authored one per resource), or ``None``."""
+    if o.path not in outlines:
+        g = cache.geometry(o.resolved)
+        outlines[o.path] = None if g is None else _outline(g, _fe.quantum(law))
+    a = outlines[o.path]
+    return None if a is None else _fe.enter(
+        [a], _obj8.placement_affine(o.xy, o.heading_deg), _fe.quantum(law))[0]
+
+
+def solids_over(objects: _t.Iterable[_obj8.PlacedObject], cache: _obj8.ResourceCache, law
+                ) -> _t.Callable[[_t.Any], _t.Any]:
+    """``over(region)``: the part of ``region`` (a plan polygon) the solids
+    of the pack's placements stand over (their placed plans)."""
+    placed = [o for o in objects if o.resolved is not None and hasattr(o.plan_bbox, "intersects")]
+    outlines: dict[str, object] = {}
+
+    def over(region):
+        plans = [_solid_plan(o, cache, law, outlines) for o in placed
+                 if o.plan_bbox.intersects(region)]
+        return shapely.union_all(np.array([p.intersection(region) for p in plans
+                                           if p is not None], dtype=object))
+    return over
+
+
 def read_trench_objects(objects: _t.Sequence[_obj8.PlacedObject],
                         cache: _obj8.ResourceCache, law, road_ways,
                         taken: _t.AbstractSet[str] = frozenset()
@@ -123,14 +151,7 @@ def read_trench_objects(objects: _t.Sequence[_obj8.PlacedObject],
             # airport's 78 tunnel ends; ``entrance_shade`` took their plans
             # out of every cluster pad they covered (pads 50 -> 86 here).
             continue
-        if o.path not in outlines:
-            g = cache.geometry(o.resolved)
-            outlines[o.path] = None if g is None else _outline(g, _fe.quantum(law))
-        a = outlines[o.path]
-        if a is None:
-            continue
-        placed = _fe.enter([a], _obj8.placement_affine(o.xy, o.heading_deg),
-                           _fe.quantum(law))[0]
+        placed = _solid_plan(o, cache, law, outlines)
         if placed is None:
             continue
         at = tuple((ends[j][0], ends[j][1]) for j in near
