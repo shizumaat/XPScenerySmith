@@ -1114,6 +1114,23 @@ def _airport_flight_path(task: dict) -> str | None:
                         "o4_airport_flight_%s.lock" % task["icao"])
 
 
+def _flight_is_held(task: dict) -> bool:
+    """Does another tile build ``task``'s airport now?  The lock file
+    exists only while its holder lives or after one died: a file nobody
+    holds is no flight."""
+    path = _airport_flight_path(task)
+    if path is None or not os.path.exists(path):
+        return False
+    try:
+        fd = _SLOTS.try_os_lock(path)
+    except OSError:
+        return False
+    if fd is None:
+        return True
+    _SLOTS.release_os_lock(fd)
+    return False
+
+
 def _one_flight_build(task: dict) -> dict:
     """``build_write_verify_one_v2`` as the one flight of its airport across
     the tiles that build it (:func:`_airport_flight_path`); the wait is
@@ -1458,9 +1475,10 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
                 _teardown_pool(ex, results, {fut: t["icao"]},
                                set() if fut.done() else {fut})
 
+            needs = {t["icao"]: booking_gigabytes(t["icao"]) for t in tasks}
             _GATED.run(longest_first(tasks), width=n, start=_start, on_done=_done,
                        label=lambda t: "airport %s" % t["icao"],
-                       gb=lambda t: booking_gigabytes(t["icao"]),
+                       gb=lambda t: needs[t["icao"]], defer=_flight_is_held,
                        teardown=_teardown, on_tick=_drain_progress,
                        on_wait=lambda: UI.lvprint(
                            0, "   Auto-patch: waiting for a machine slot "

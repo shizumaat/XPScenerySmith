@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import O4_Machine_Memory as MEMORY  # noqa: E402
 import O4_Parallel_Utils as PU  # noqa: E402
 import test_machine_memory_ledger as _LEDGER  # noqa: E402
+from o4_engine import airport_time_model as ATM  # noqa: E402
 
 HEADROOM, GIB, _as = _LEDGER.HEADROOM, _LEDGER.GIB, _LEDGER._as
 machine = _LEDGER.machine
@@ -67,24 +68,28 @@ def _logged_gigabytes(now):
 
 
 class _Build:
-    def __init__(self, pid, tile, seconds, peak):
+    def __init__(self, pid, tile, seconds, peak, error):
+        self.error = error
         self.pid, self.tile, self.seconds, self.peak = pid, tile, seconds, peak
         self.begun = self.slot = None
 
     def holds(self, now):
         done = (now - self.begun) / max(1.0, self.seconds)
-        return 0.3 + (self.peak - 0.3) * min(1.0, 2.0 * done)
+        return 0.3 + (self.error * self.peak - 0.3) * min(1.0, 2.0 * done)
 
 
-def _replay(machine, monkeypatch, *, resident, blind, decay, book, run=RUN):
+def _replay(machine, monkeypatch, *, resident, blind, decay, book, run=RUN,
+            lent=False, error=1.0):
     """The waits of ``run`` under one gate, and the largest memory its
     builds held: ``resident`` reads trees by resident size and ``blind``
     the logged availability alone (both 1.0.590), ``decay`` lets
-    topped-up leases come down, ``book(peak)`` is what a slot books."""
+    topped-up leases come down, ``book(peak, seconds)`` is what a slot
+    books, ``lent`` leaves a waiting step's lease uncounted, and every
+    build truly peaks at ``error`` times what was recorded."""
     _as(monkeypatch, "A", "app")
     state = {"now": 0}
     tiles = {1000 + k: {"at": at, "queue": [
-        _Build(10_000 + 100 * k + j, 1000 + k, s, p)
+        _Build(10_000 + 100 * k + j, 1000 + k, s, p, error)
         for j, (s, p) in enumerate(builds)], "step": None}
         for k, (at, builds) in enumerate(run)}
     live: list = []
@@ -122,10 +127,14 @@ def _replay(machine, monkeypatch, *, resident, blind, decay, book, run=RUN):
             if state["now"] < t["at"]:
                 continue
             if t["step"] is None and t["queue"]:
-                t["step"] = MEMORY.reserve(3.0, "vector step", pid=pid)
+                t["step"] = MEMORY.reserve(3.0, "vector step", pid=pid,
+                                           step=True)
+                if lent:                   # as O4_Machine_Slots.lend does
+                    t["lent"] = MEMORY._write_record(
+                        "l", MEMORY._body(0.0, pid=pid))
             refused = None                 # slot_gated_pool.run's order
             for b in list(t["queue"]):
-                need = book(b.peak)
+                need = book(b.peak, b.seconds)
                 if len(live) >= SLOTS:
                     break
                 if refused is not None and need >= refused:
@@ -145,22 +154,27 @@ def _replay(machine, monkeypatch, *, resident, blind, decay, book, run=RUN):
                 if not t["queue"] and not any(b.tile == pid for b in live):
                     t["step"].release()
                     t["step"] = None
+                    t.pop("lent", MEMORY.Reservation()).release()
         worst = max(worst, sum(held().values()))
         state["now"] += STEP_S
     return {"total": sum(waits), "longest": max(waits), "held": worst,
             "wall": state["now"]}
 
 
-def _flat(_peak):
+def _flat(_peak, _seconds):
     return 3.0
 
 
-def _recorded(peak):
+def _recorded(peak, _seconds):
     return 1.15 * peak
 
 
+def _cold(_peak, seconds):
+    return max(3.0, ATM.COLD_GB * seconds ** ATM.COLD_POWER)
+
+
 OLD = dict(resident=True, blind=True, decay=False, book=_flat)
-NEW = dict(resident=False, blind=False, decay=True, book=_recorded)
+NEW = dict(resident=False, blind=False, decay=True, book=_recorded, lent=True)
 #: what the machine can give builds: physical less wired and the headroom
 ROOM = PHYSICAL - WIRED - HEADROOM
 
@@ -177,10 +191,13 @@ def test_phantom_bookings_made_the_recorded_waits(machine, monkeypatch):
     assert lowered["longest"] < 0.5 * old["longest"]
 
 
-def test_the_recorded_run_stays_inside_the_machine(machine, monkeypatch):
+@pytest.mark.parametrize("error", (0.8, 1.0, 1.3))
+def test_the_recorded_run_stays_inside_the_machine(machine, monkeypatch,
+                                                   error):
     """With recorded peaks the gate never lets that run hold more than the
-    machine has for builds."""
-    new = _replay(machine, monkeypatch, **NEW)
+    machine has for builds, though every build peaks at 0.8 or 1.3 times
+    its record."""
+    new = _replay(machine, monkeypatch, **dict(NEW, error=error))
     assert new["held"] <= ROOM
     assert new["total"] < 24057 / 2            # what the run recorded
 
@@ -210,6 +227,51 @@ def test_the_swap_out_captures_never_exceed_the_machine(machine, monkeypatch,
         lease.release()
 
 
+def test_eight_cold_captures_at_once_never_exceed_the_machine(
+        machine, monkeypatch):
+    """The swap-out's worst order: all ask before any has grown.  Every
+    booking counts in full (an overlap credit would admit a fourth)."""
+    machine.free = 119.0
+    monkeypatch.setattr(PU, "available_ignores_resident", lambda: True)
+    kept = []
+    for k in range(8):
+        _as(monkeypatch, "L%d" % k, "lane")
+        machine.rss[2100 + k] = 0.1
+        if MEMORY.admits(27.0, HEADROOM).ok:
+            kept.append(MEMORY.reserve(27.0, "capture", pid=2100 + k))
+    assert len(kept) == 3
+    for lease in kept:
+        lease.release()
+
+
+def test_a_waiting_steps_lease_is_not_counted(machine, monkeypatch):
+    """A vector step that only waits on its airports frees its idle lease;
+    what its airports booked stays, and the lease is back after."""
+    _as(monkeypatch, "A", "app")
+    step = MEMORY.reserve(3.0, "vector step", step=True)
+    slot = MEMORY.reserve(5.0, "an airport")
+    assert MEMORY.snapshot().outstanding_gb == pytest.approx(8.0)
+    waits = MEMORY.lent_step()
+    assert MEMORY.snapshot().outstanding_gb == pytest.approx(5.0)
+    waits.release()
+    assert MEMORY.snapshot().outstanding_gb == pytest.approx(8.0)
+    slot.release()
+    step.release()
+
+
+def test_a_build_another_tile_runs_waits_holding_nothing(tmp_path,
+                                                         monkeypatch):
+    import O4_Machine_Slots as GATE
+    from auto_patch import driver
+    path = tmp_path / "flight.lock"
+    monkeypatch.setattr(driver, "_airport_flight_path", lambda t: str(path))
+    assert not driver._flight_is_held({})
+    fd = GATE.try_os_lock(str(path))
+    assert driver._flight_is_held({})
+    GATE.release_os_lock(fd)
+    assert not driver._flight_is_held({})          # a dead holder's file
+
+
 def test_a_topped_up_lease_comes_down_with_its_tree(machine, monkeypatch):
     _as(monkeypatch, "A", "app")
     machine.rss = {701: 1.0}
@@ -226,10 +288,15 @@ def test_a_topped_up_lease_comes_down_with_its_tree(machine, monkeypatch):
 
 
 def test_an_airport_books_its_recorded_peak(tmp_path, monkeypatch):
-    from o4_engine import airport_time_model as ATM
     monkeypatch.setattr(PU, "machine_memory_gigabytes", lambda: PHYSICAL)
     store = str(tmp_path)
-    assert ATM.booking_gigabytes("AAAA", store) is None
+    monkeypatch.setattr(ATM, "size_km", lambda icao: None)
+    ATM.record("BBBB", 5000.0, store=store)        # no peak: its seconds
+    assert ATM.booking_gigabytes("BBBB", store) == pytest.approx(
+        _cold(0.0, 5000.0))
+    ATM.record("BBBB", 30.0, store=store)          # a cached solve
+    assert ATM.booking_gigabytes("BBBB", store) == pytest.approx(
+        _cold(0.0, 5000.0))
     ATM.note_phases("AAAA", {"load": 1.0, "peak_gb": 10.0})
     ATM.record("AAAA", 60.0, store=store)
     ATM.record("AAAA", 2.0, store=store)         # a cached solve: no peak
@@ -278,7 +345,9 @@ def test_a_build_with_no_room_lets_a_smaller_one_start(monkeypatch):
 if __name__ == "__main__":                 # the arms, one line each
     for name, arm in (("old", OLD), ("footprint", dict(OLD, resident=False)),
                       ("decay", dict(OLD, resident=False, decay=True)),
-                      ("real free", dict(NEW, book=_flat)), ("new", NEW)):
+                      ("round 1", dict(NEW, lent=False)), ("cold", dict(NEW, book=_cold)),
+                      ("new x0.8", dict(NEW, error=0.8)), ("new", NEW),
+                      ("new x1.3", dict(NEW, error=1.3))):
         with pytest.MonkeyPatch.context() as mp:
             import tempfile
             m = _LEDGER.machine.__wrapped__(mp, Path(tempfile.mkdtemp()))

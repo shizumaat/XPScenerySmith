@@ -1749,7 +1749,7 @@ class ParallelBuildRun:
         self._ledger_holds[(child.tile, step_key)] = MEMORY.reserve(
             max(0.0, step_memory.ledger_gigabytes(step_key, charged) - held),
             "%s %s step" % (_short_latlon(child.tile), step_key),
-            pid=getattr(process, "pid", None))
+            pid=getattr(process, "pid", None), step=True)
 
     def _hold_for_memory_locked(self, key, estimate, reason, behind="",
                                 machine=None):

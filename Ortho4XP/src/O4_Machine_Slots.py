@@ -641,9 +641,12 @@ def lend():
     a tile holding its slot while its airports queue for one would
     deadlock a full session."""
     held = lend_step()
+    waits = (_MEM.Reservation() if os.environ.get(ENV_UNGATED)
+             else _MEM.lent_step())        # its lease is not in use either
     try:
         yield
     finally:
+        waits.release()
         retake_step(held)
 
 

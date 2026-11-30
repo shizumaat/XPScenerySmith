@@ -101,7 +101,7 @@ else:
 __all__ = ["BUDGET", "ENV_DIR", "ENV_LABEL", "ENV_ROLE", "ENV_SESSION",
            "ENV_STEP_RESERVED", "XPLANE_NAMES", "Reservation", "Snapshot",
            "Verdict", "admission", "admits", "claim", "held_tiles", "hold_tile",
-           "holders_text", "ledger_dir", "note_wait", "pressure_refuses",
+           "holders_text", "ledger_dir", "lent_step", "note_wait", "pressure_refuses",
            "process_table", "yields_to_app",
            "reserve", "role", "session_id", "snapshot"]
 
@@ -493,10 +493,12 @@ def _body(gigabytes: float, **extra) -> dict:
 
 
 def reserve(gigabytes: float, what: str, pid: "int | None" = None,
-            table=None) -> Reservation:
+            table=None, step: bool = False) -> Reservation:
     """Reserve ``gigabytes`` for ``what`` on the machine ledger: the memory
     process ``pid`` (default: this one) and its tree grow into from now.
-    Held until released, or until the holding process exits."""
+    Held until released, or until the holding process exits.  ``step``: a
+    tile step's own lease, which is not counted while the step only waits
+    on airport builds that book their own (:func:`lent_step`)."""
     gigabytes = max(0.0, float(gigabytes))
     if gigabytes <= 0.0:
         return Reservation()
@@ -505,13 +507,20 @@ def reserve(gigabytes: float, what: str, pid: "int | None" = None,
     stop = {int(r.get("pid", 0)) for r in _live_records("r")} - {pid}
     base = _tree_gigabytes(pid, table, stop)
     held = _write_record("r", _body(gigabytes, what=str(what), pid=pid,
-                                    base_gb=base or 0.0))
+                                    base_gb=base or 0.0, step=bool(step)))
     if held.gigabytes > 0.0 and not os.environ.get(_ENV_ANNOUNCED):
         os.environ[_ENV_ANNOUNCED] = "1"   # once per process tree
         _say("Machine memory ledger %s: %s reserves %s GB for %s; holding "
              "now: %s." % (ledger_dir(), _label(), _gb(gigabytes), what,
                            holders_text(snapshot())))
     return held
+
+
+def lent_step() -> Reservation:
+    """This process's step only waits on builds that book their own memory
+    (``O4_Machine_Slots.lend``): until released, what its step's lease has
+    not grown into is nobody's and is not counted."""
+    return _write_record("l", _body(0.0, pid=os.getpid()))
 
 
 def hold_tile(lat: int, lon: int) -> Reservation:
@@ -706,9 +715,11 @@ def _groups(records: list, table) -> list:
         key = (body.get("session", "?"), int(body.get("pid", 0)))
         groups.setdefault(key, []).append(body)
     roots = {pid for _, pid in groups}
+    lent = {int(r.get("pid", 0)) for r in _live_records("l")}
     out = []
     for (_, pid), rows in groups.items():
-        reserved = sum(float(r.get("gb", 0.0)) for r in rows)
+        reserved = sum(float(r.get("gb", 0.0)) for r in rows
+                       if not (pid in lent and r.get("step")))
         now = _tree_gigabytes(pid, table, roots - {pid})
         base = min(float(r.get("base_gb", 0.0)) for r in rows)
         grown = max(0.0, now - base) if now is not None else 0.0

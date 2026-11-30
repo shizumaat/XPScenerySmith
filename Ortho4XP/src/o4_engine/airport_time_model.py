@@ -118,6 +118,11 @@ _PENDING_CACHE: dict = {}
 #: what a recorded peak is booked with on top: the next build of the same
 #: airport may grow past the last one (``step_memory``'s own margin)
 PEAK_MARGIN = 1.15
+#: a build with no recorded peak: gigabytes = COLD_GB x seconds^COLD_POWER.
+#: From the 21 airports whose solve seconds and peak were both recorded by
+#: 2026-11-30 (43 s - 5507 s, 0.6 - 16.8 GB); an airport's extent predicts
+#: its peak far worse (0.25 - 8.5 times)
+COLD_GB, COLD_POWER = 0.5, 0.4
 #: and its process's peak footprint (``{ICAO: GB}``)
 _PENDING_PEAK: dict = {}
 
@@ -274,19 +279,28 @@ def longest_first(tasks: list) -> list:
 
 def booking_gigabytes(icao, store=None):
     """What ``icao``'s build books on the machine ledger: the largest peak
-    footprint its records hold times :data:`PEAK_MARGIN`
-    (a cached solve's record is small, so the largest, never the last),
-    at most half of what the machine may give builds (a need no moment of
-    a busy run could meet would wait for the whole run to end); ``None``
-    — the flat worker's — with no recorded peak.  Never raises."""
+    footprint its records hold times :data:`PEAK_MARGIN` (a cached solve's
+    record is small, so the largest, never the last); with none, what a
+    build of its recorded (else predicted) seconds holds
+    (:data:`COLD_GB`).  At most half of what the machine may give builds
+    (a need no moment of a busy run could meet would wait for the whole
+    run to end); ``None`` — the flat worker's — when nothing can be read.
+    Never raises."""
     try:
         import O4_Machine_Slots as SLOTS
         import O4_Parallel_Utils as PU
-        peak = max([r["peak_gb"] for r in _load(icao, store)
+        own = _load(icao, store)
+        peak = max([r["peak_gb"] for r in own
                     if _finite(r.get("peak_gb"))] or [0.0])
-        if not peak:
-            return None
+        if peak:
+            need = peak * PEAK_MARGIN
+        else:
+            seconds = max([r["total_seconds"] for r in own
+                           if _finite(r.get("total_seconds"))]
+                          or [_predict(icao, size_km(icao), store=store)])
+            need = max(SLOTS.BUDGET["worker_gb"],
+                       COLD_GB * float(seconds) ** COLD_POWER)
         room = PU.machine_memory_gigabytes() - SLOTS.headroom_gigabytes()
-        return min(peak * PEAK_MARGIN, max(1.0, room / 2.0))
+        return min(need, max(1.0, room / 2.0))
     except Exception:
         return None
