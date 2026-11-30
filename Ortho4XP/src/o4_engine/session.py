@@ -2348,6 +2348,8 @@ class EngineSession:
         step's old record is dropped before it runs, and False."""
         if key not in REUSE.REUSABLE_STEPS:
             return False
+        # the record and the outputs the decision reads may be on the tier
+        _recall_from_tier(tile)
         (decision, detail) = FASTPATH.step_decision(tile, key)
         if decision == "run":
             UI.vprint(1, "   %s step: building (%s)."
