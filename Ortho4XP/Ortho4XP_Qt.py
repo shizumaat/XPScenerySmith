@@ -36,6 +36,8 @@ O4_Console_Encoding.configure_console_streams()
 # line per process that inherits one (one per pool worker; owner
 # 2026-11-17).  Before the first spawn below; O4_Process_Environment.
 O4_Process_Environment.strip_malloc_stack_logging()
+# No worker process is forked on macOS (#2309).
+O4_Process_Environment.spawn_workers_without_fork()
 
 # THEN, before any dispatch: claim the multiprocessing spawn bootstrap — the
 # same call, for the same reason, as in Ortho4XP.py.  On Windows and Linux

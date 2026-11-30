@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 import O4_Process_Environment as PE
 
 ENGINE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -70,3 +72,54 @@ def test_a_child_of_the_stripped_process_sees_no_variable():
     out = subprocess.run([sys.executable, "-c", code], cwd=ENGINE_ROOT, env=env,
                          capture_output=True, text=True, timeout=60)
     assert out.stdout.strip().splitlines()[-1] == "[]", out
+
+
+# ── #2309: multiprocessing children start by posix_spawn on macOS ──────
+def _in_a_fork_hostile_process(body):
+    """Run ``body`` in a fresh interpreter where a fork kills the child, as
+    PROJ's atfork handler does, and the workers come from a thread."""
+    import textwrap
+    code = textwrap.dedent("""
+        import os, sys, threading
+        sys.path.insert(0, {src!r})
+        import O4_Process_Environment as P
+        def main():
+            import concurrent.futures as cf, ctypes, multiprocessing as mp
+            hook = ctypes.CFUNCTYPE(None)(lambda: os._exit(11))
+            globals()["keep"] = hook
+            ctypes.CDLL(None).pthread_atfork(None, None, hook)
+            {body}
+            def job():
+                with cf.ProcessPoolExecutor(
+                        2, mp_context=mp.get_context("spawn")) as ex:
+                    print(sum(ex.map(abs, range(-5, 0))), flush=True)
+            t = threading.Thread(target=job); t.start(); t.join()
+        if __name__ == "__main__":
+            main()
+        """).format(src=os.path.join(ENGINE_ROOT, "src"), body=body)
+    return code
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS launcher")
+def test_worker_pool_survives_a_fatal_fork_handler(tmp_path):
+    script = tmp_path / "main.py"
+    script.write_text(_in_a_fork_hostile_process(
+        "P.spawn_workers_without_fork()"), encoding="utf-8")
+    done = subprocess.run([sys.executable, str(script)], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace",
+                          timeout=120, check=False)
+    assert done.stdout.split() == ["15"], done.stderr[-800:]
+
+
+def test_worker_launch_is_untouched_off_macos():
+    import multiprocessing.util as util
+    before = util.spawnv_passfds
+    assert PE.spawn_workers_without_fork("linux") is False
+    assert util.spawnv_passfds is before
+
+
+@pytest.mark.parametrize("name", ["Ortho4XP.py", "Ortho4XP_Qt.py"])
+def test_entry_points_install_the_worker_launcher(name):
+    with open(os.path.join(ENGINE_ROOT, name), encoding="utf-8") as fh:
+        text = fh.read()
+    assert "O4_Process_Environment.spawn_workers_without_fork()" in text
