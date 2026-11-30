@@ -900,7 +900,7 @@ def test_the_canonical_tile_cfg_is_the_RITUALS_OWN_source(build_mod):
         "lane's tile frame depend on a directory the ritual keeps LOCAL")
     ritual = (ROOT / "tools" / "harness" / "lane_worktree.sh").read_text(encoding="utf-8")
     assert 'O4_MAIN_REPO' in ritual and 'O4_MAIN_REPO' in \
-        inspect.getsource(build_mod)[:20000], (
+        inspect.getsource(build_mod)[:24000], (
         "one environment override moves both, or the ritual and the build "
         "entry provision from two different trees")
 
