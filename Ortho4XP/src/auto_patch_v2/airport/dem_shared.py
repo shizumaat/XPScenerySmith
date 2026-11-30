@@ -21,15 +21,19 @@ as itself.
 """
 from __future__ import annotations
 
+import os
+import pickle
 import typing as _t
 
+import numpy as np
 from pyproj import Transformer
 
 from .dem_production import ProductionDem, _BakedTile
 from .old_dem_fill import FillDem
 from .pool import SharedArrays, attach
 
-__all__ = ["ColdTile", "WarmDem", "share", "revive"]
+__all__ = ["ColdTile", "WarmDem", "share", "revive", "composed_keys",
+           "hand_over", "take_over"]
 
 
 class ColdTile(LookupError):
@@ -82,3 +86,47 @@ def revive(token: tuple) -> _t.Any:
     tiles = {k: None if r is None else _BakedTile(k[0], k[1], arrays[_name(k)], *r)
              for k, r in rows.items()}
     return WarmDem(frame, icao, tiles)
+
+
+def _production(dem) -> "ProductionDem | None":
+    """The ``ProductionDem`` under ``dem`` (a recorder, the old-DEM fill)."""
+    dem = getattr(dem, "_o4r_dem", dem)
+    dem = dem.inner if isinstance(dem, FillDem) else dem
+    return dem if isinstance(dem, ProductionDem) else None
+
+
+def composed_keys(dem) -> frozenset[tuple[int, int]]:
+    """The tiles ``dem`` has answered for so far (composed or absent)."""
+    real = _production(dem)
+    return frozenset(real._tiles) if real is not None else frozenset()
+
+
+def hand_over(dem, folder: str, prefix: str, known: "_t.Collection[tuple[int, int]]"
+              ) -> list:
+    """Write the tiles ``dem`` composed beyond ``known`` into ``folder`` as
+    mappable arrays; the rows :func:`take_over` reads (#2321: a neighbour
+    tile was composed twice, in the build and in its run-ahead worker)."""
+    real = _production(dem)
+    rows = []
+    for key, t in sorted((real._tiles if real is not None else {}).items()):
+        if key in known or t is None:
+            continue
+        path = os.path.join(folder, f"{prefix}{_name(key)}.npy")
+        np.save(path, t.alt)
+        rest = {k: v for k, v in t.__dict__.items() if k != "alt"}
+        rows.append((key, path, pickle.dumps(rest), dict(real.provenance)))
+    return rows
+
+
+def take_over(dem, rows: _t.Iterable[tuple]) -> None:
+    """Give ``dem`` the tiles :func:`hand_over` wrote (mapped, one copy)."""
+    real = _production(dem)
+    tiles = {}
+    for key, path, rest, notes in rows:
+        t = _BakedTile.__new__(_BakedTile)
+        t.__dict__.update(pickle.loads(rest))
+        # a plain view: a ``memmap`` scalar read costs twice an array's
+        t.alt = np.asarray(np.load(path, mmap_mode="r"))
+        tiles[key] = (t, notes)
+    if real is not None and tiles:
+        real.adopt_composed(tiles)
