@@ -370,6 +370,7 @@ def test_a_row_shows_the_engines_warning_while_a_fine_level_is_chosen(window):
     import O4_Coastline_Band_Detail as DETAIL
 
     near = window.rows["coastline_detail_near_m"]
+    window.rows["elevation_level"].set_value("coastline")
     near.set_value("1")
     assert not near.warning_label.isHidden()
     assert near.warning_label.text() == DETAIL.FINE_DETAIL_WARNING
@@ -380,3 +381,32 @@ def test_a_row_shows_the_engines_warning_while_a_fine_level_is_chosen(window):
     assert mid.warning_label.isHidden()
     mid.set_value("2")
     assert not mid.warning_label.isHidden()
+
+
+def test_a_band_detail_the_elevation_level_ignores_says_so(window):
+    """#2311 (Mac twin ``SettingsLayout.unusedNote``)."""
+    import O4_Settings_Model as SM
+
+    level = window.rows["elevation_level"]
+    level.set_value("auto")
+    row = window.rows["coastline_elevation_level"]
+    row.set_value("1")
+    assert row.warning_label.text() == SM.COASTLINE_BAND_UNUSED
+    level.set_value("coastline")
+    assert row.warning_label.text() != SM.COASTLINE_BAND_UNUSED
+    level.set_value("auto")
+    row.set_value("auto")
+    assert row.warning_label.isHidden()
+
+
+def test_the_band_rule_is_the_macs():
+    import re
+
+    import O4_Settings_Model as SM
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "Sources",
+                        "XPTerrainBuilder", "SettingsLayout.swift")
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    names = text.split("coastlineBandOnly: Set<String> = [", 1)[1].split("]")[0]
+    assert set(re.findall(r'"(\w+)"', names)) == set(SM.COASTLINE_BAND_ONLY)
+    assert '"%s"' % SM.COASTLINE_BAND_UNUSED in text
