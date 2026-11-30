@@ -210,7 +210,9 @@ def test_real_open_edges_identical(harvest):
     if not calls:
         pytest.skip("the TNCM capture reads no shell (no _ring_ends call)")
     for ring, wall_wkb, pm, want in calls:
-        assert object_cut._open_edges(ring, shapely.from_wkb(wall_wkb), pm) == want
+        # the harvest holds the wall's union; the reader takes its plan segments
+        wall = list(shapely.get_parts(shapely.from_wkb(wall_wkb)))
+        assert object_cut._open_edges(ring, wall, pm) == want
 
 
 def test_real_rim_hits_identical(harvest):
