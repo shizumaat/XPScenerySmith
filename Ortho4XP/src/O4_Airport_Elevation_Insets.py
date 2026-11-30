@@ -661,6 +661,9 @@ def initialize_elevation_providers_dict(providers_directory=None):
         # (exposed-flats lidar): visually a binary "flats" layer, so the
         # automatic paths prefer the free OpenStreetMap fallback and only
         # masks_use_DEM_too=True fetches them (spec section 4.5).
+        definition["maps_reefs"] = _parse_boolean(
+            definition.get("maps_reefs", "False")
+        )
         definition["intertidal"] = _parse_boolean(
             definition.get("intertidal", "False")
         )
