@@ -1,6 +1,6 @@
 """Processes of ``test_machine_pause``: a synthetic airport build holding a
 few tens of megabytes, and the processes around it.  Run as a script:
-``hog OUT PEAK_MB SECONDS ID`` or ``parent PIDFILE OUT`` or ``governor``."""
+``hog OUT PEAK_MB SECONDS ID`` or ``parent PIDFILE OUT LAUNCHER`` or ``governor``."""
 from __future__ import annotations
 
 import json
@@ -31,7 +31,7 @@ def hog(out, peak_mb, seconds, ident, job=None):
     with BUILDS.Running(job, on_park=lambda: events.append("park"),
                         on_resume=lambda s: events.append("resume")):
         steps = 40
-        for k in range(steps):
+        for _ in range(steps):
             held.append(bytearray(os.urandom(int(peak_mb * MB / steps))))
             time.sleep(seconds / steps)
             PAUSE.checkpoint()
@@ -54,10 +54,14 @@ def child(out):
     hog(out, 20.0, 8.0, "child")
 
 
-def parent(pidfile, out):
+def parent(pidfile, out, launcher):
     """A tile's process: it runs the governor too (asking for a pause for
     ever) and is killed while its build is parked."""
     import multiprocessing as mp
+
+    import O4_Process_Environment as PE
+    if launcher == "posix_spawn":
+        assert PE.spawn_workers_without_fork()
     request = MEMORY.ask_pause(None, ["child"], True)
     proc = mp.get_context("spawn").Process(target=child, args=(out,))
     proc.start()

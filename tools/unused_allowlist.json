@@ -485,11 +485,6 @@
   "reason": "integration test-558: the reading snapshot() returns (lmemshare); world_yield and the waits read its fields, the type name is the ledger's API"
  },
  {
-  "path": "Ortho4XP/src/O4_Machine_Memory.py",
-  "name": "role",
-  "reason": "integration test-558: the session role (app/lane/cli) the admission law reads; public for the twins that set ENV_ROLE and check it"
- },
- {
   "path": "Ortho4XP/src/O4_Sea_Leak_Guard.py",
   "name": "SeaLeak",
   "reason": "integration test-558: the guard's refusal (lflood sea-leak guard); raised by its check and caught by the tile driver's failure catalogue by type"

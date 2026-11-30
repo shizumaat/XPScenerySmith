@@ -61,6 +61,20 @@ def ledger(monkeypatch, tmp_path):
     return tmp_path
 
 
+@pytest.fixture(params=("fork", "posix_spawn"))
+def launcher(request, monkeypatch):
+    """How ``multiprocessing`` starts a worker: the stdlib's launcher, and
+    the engine's on macOS (#2309), which the engine's processes install."""
+    import multiprocessing.util
+
+    import O4_Process_Environment as PE
+    monkeypatch.setattr(multiprocessing.util, "spawnv_passfds",
+                        multiprocessing.util.spawnv_passfds)
+    if request.param == "posix_spawn":
+        assert PE.spawn_workers_without_fork()
+    return request.param
+
+
 class _Started:
     """The processes one test starts; each is ended however it ends."""
 
@@ -188,11 +202,11 @@ def test_a_hung_governor_frees_its_builds(ledger, start, monkeypatch):
 
 @posix
 @footprints
-def test_a_parked_build_dies_with_its_parent(ledger, start):
+def test_a_parked_build_dies_with_its_parent(ledger, start, launcher):
     """The tile's process is killed while its build is parked (an app quit,
     a crash): the build wakes and exits; it holds nothing after."""
     pidfile, out = ledger / "pid", ledger / "out"
-    parent = start("parent", pidfile, out)
+    parent = start("parent", pidfile, out, launcher)
     pid = int(_until(lambda: pidfile.exists()
                      and pidfile.read_text(encoding="utf-8").strip()))
     time.sleep(0.3)
@@ -300,7 +314,8 @@ class _Polling:
 
 
 @footprints
-def test_a_tiles_queue_under_the_plan_and_the_governor(ledger, small_room):
+def test_a_tiles_queue_under_the_plan_and_the_governor(ledger, small_room,
+                                                       launcher):
     """S1 to S3 with real processes: four builds that book 40 MB and grow to
     160 each, in a room that cannot hold them all: the plan starts them by
     their guesses, the governor pauses, and all four end with their work."""
@@ -320,7 +335,7 @@ def test_a_tiles_queue_under_the_plan_and_the_governor(ledger, small_room):
 
 
 @footprints
-def test_a_stopped_run_ends_its_parked_builds(ledger, small_room):
+def test_a_stopped_run_ends_its_parked_builds(ledger, small_room, launcher):
     """Stop pressed while builds are parked: the queue ends abnormally, the
     teardown ends each worker, parked or not; nothing holds memory, a slot
     or a lock after."""
@@ -341,7 +356,7 @@ def test_a_stopped_run_ends_its_parked_builds(ledger, small_room):
 
 
 @footprints
-def test_memory_back_resumes_every_build(ledger, small_room):
+def test_memory_back_resumes_every_build(ledger, small_room, launcher):
     """Another program takes all the room, then gives it back."""
     with _Polling() as polling:
         def tick():
@@ -362,7 +377,8 @@ def _pool_task(_state, k):
 
 
 @footprints
-def test_a_parked_build_starts_no_pool_task_and_goes_on(ledger, monkeypatch):
+def test_a_parked_build_starts_no_pool_task_and_goes_on(ledger, monkeypatch,
+                                                        launcher):
     """A real pool: while its build is parked no task starts, its machine
     slots go back, its stall clock stands still, and the answers are the
     serial ones."""
