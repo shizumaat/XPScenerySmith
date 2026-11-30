@@ -55,6 +55,7 @@ import re
 import typing as _t
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from .dsf_additions import def_insert_at
 from .obj8 import _to_frame, parse_obj8, resolve_resource
@@ -90,6 +91,9 @@ FOOT_SHARE = 0.15
 #: ... and its centre within this share of its width of the tree's (a
 #: pole's or a plank's faces stand around their centre)
 CENTRE_SHARE = 0.12
+#: ... and a tree's quads cross at this sine or more (a window's panes and
+#: a sign's two faces are parallel)
+CROSS_MIN = 0.3
 #: billboard width / height under which an unnamed tree is a conifer
 CONIFER_ASPECT = 0.55
 #: an unnamed broadleaf whose median tree is lower than this is shrubs
@@ -155,7 +159,8 @@ def _texture(path: str) -> str:
 
 
 def _quads(path: str) -> tuple[np.ndarray, bool, float] | None:
-    """Per quad ``(cx, cz, ymin, ymax, width, area)``, whether the file is
+    """Per quad ``(cx, cz, ymin, ymax, width, area, x0, z0,
+    x1, z1)`` (its two plan ends), whether the file is
     ONLY quads, and the area of all it draws above its ground (y 0);
     ``None`` with a drape or an animation."""
     try:
@@ -183,9 +188,26 @@ def _quads(path: str) -> tuple[np.ndarray, bool, float] | None:
     p = np.concatenate([v[at], v[at + 1]], axis=1)      # (q, 6, 3)
     lo, hi = p.min(axis=1), p.max(axis=1)
     width = np.maximum(hi[:, 0] - lo[:, 0], hi[:, 2] - lo[:, 2])
+    along = np.where(hi[:, 0] - lo[:, 0] >= hi[:, 2] - lo[:, 2], 0, 2)
+    row = np.arange(len(at))
+    run = p[row, :, along]
+    ends = [p[row, k][:, [0, 2]] for k in (run.argmin(axis=1), run.argmax(axis=1))]
     q = np.column_stack([(lo[:, 0] + hi[:, 0]) / 2, (lo[:, 2] + hi[:, 2]) / 2,
-                         lo[:, 1], hi[:, 1], width, area[at] + area[at + 1]])
+                         lo[:, 1], hi[:, 1], width, area[at] + area[at + 1], *ends])
     return q, 2 * len(first) == m, drawn
+
+
+def _halves_at_their_axis(q: np.ndarray) -> np.ndarray:
+    """``q`` with each HALF billboard's centre (one ending at a wider one's
+    centre, within a quarter of its width: 3S7's bushes are a whole quad
+    crossed by two halves) moved to that centre: one tree, not three."""
+    tree, out = cKDTree(q[:, :2]), q.copy()
+    for k, r in enumerate(q):
+        for end in (r[6:8], r[8:10]):
+            d, j = tree.query(end)
+            if j != k and d <= min(TREE_RADIUS_M, 0.25 * r[4]) and q[j, 4] > r[4]:
+                out[k, :2] = q[j, :2]
+    return out
 
 
 def _billboards_but_strays(q: np.ndarray, drawn: float, trees: list[list[float]],
@@ -203,7 +225,11 @@ def _billboards_but_strays(q: np.ndarray, drawn: float, trees: list[list[float]]
     off = np.hypot(*(q[:, k] - (np.bincount(of, q[:, k]) / count)[of] for k in (0, 1)))
     full = (off <= CENTRE_SHARE * q[:, 4]) & (q[:, 2] - t[:, 2] <= FOOT_SHARE * h) & (
         q[:, 3] - q[:, 2] >= h / 2)
-    return bool(full.mean() >= FULL_MIN)
+    ux, uz = ((q[:, 8:10] - q[:, 6:8]) / np.maximum(q[:, 4:5], 1e-6)).T
+    lead = np.unique(of, return_index=True)[1][of]
+    turn = np.zeros(len(trees))             # its quads' widest crossing
+    np.maximum.at(turn, of, np.abs(ux * uz[lead] - uz * ux[lead]))
+    return bool((full & (turn[of] >= CROSS_MIN)).mean() >= FULL_MIN)
 
 
 def _cluster(q: np.ndarray) -> tuple[list[list[float]], list[int]]:
@@ -285,7 +311,7 @@ def _read_trees(path: str) -> FlatTrees | None:
     q, only, drawn = read
     upright = q[:, 3] - q[:, 2] >= np.maximum(UPRIGHT_SHARE * q[:, 4], 0.05)
     only = only and upright.mean() >= UPRIGHT_MIN
-    q = q[upright]
+    q = q[upright] if only else _halves_at_their_axis(q[upright])
     trees, of = _cluster(q)
     if not trees or not (only or _billboards_but_strays(q, drawn, trees, of)):
         return None

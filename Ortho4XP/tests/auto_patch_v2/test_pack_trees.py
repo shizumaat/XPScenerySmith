@@ -128,6 +128,23 @@ def test_a_buried_plate_is_not_what_the_object_draws(tmp_path):
         assert (len(ft.trees) if ft else 0) == want
 
 
+def test_two_half_billboards_and_the_one_they_cross_are_one_tree(tmp_path):
+    """#2300: 3S7's bush is a whole quad crossed by two halves."""
+    vt, idx = [], []
+    for x in (0, 30):
+        for (ax, az, bx, bz) in ((x - 2, 0, x, 0), (x, 0, x + 2, 0), (x, -2, x, 2)):
+            n = len(vt)
+            vt += [f"VT {ax} 2 {az} 0 1 0 0 1", f"VT {bx} 2 {bz} 0 1 0 1 1",
+                   f"VT {bx} 0 {bz} 0 1 0 1 0", f"VT {ax} 0 {az} 0 1 0 0 0"]
+            idx += [n, n + 1, n + 2, n, n + 2, n + 3]
+    text = (f"I\n800\nOBJ\nTEXTURE t.png\nPOINT_COUNTS {len(vt)} 0 0 {len(idx)}\n"
+            + "\n".join(vt) + "\n" + "\n".join(f"IDX {i}" for i in idx)
+            + f"\nTRIS 0 {len(idx)}\n")
+    t = _with_triangles(text, 0, "0", "1", "0")
+    ft = PT.flat_trees(str(_write(tmp_path / "bushes.obj", t)))
+    assert sorted((round(x), round(z)) for x, z, _h in ft.trees) == [(0, 0), (30, 0)]
+
+
 def test_a_box_of_upright_faces_is_no_crossed_billboard(tmp_path):
     """#2300 (a wooden pole or post: four faces around its centre)."""
     t = _with_triangles(_billboards([(0, 0, 10), (0.4, 0.4, 10)], width=0.4),
