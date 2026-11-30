@@ -189,7 +189,7 @@ def test_a_neighbour_insets_label_reaches_the_row_and_the_title(window):
     label = "vector data · airport insets +48-007 (neighbour of +48-006)"
     window._on_step_progress(EV.StepProgress(
         lat=48, lon=-6, step_key="vector", label=label, percent=10.0))
-    shown = ("Download map data (roads, water, airports)"
+    shown = ("Map data, elevation and airports"
              " · airport insets +48-007 (neighbour of +48-006)")
     assert window._progress_states[(48, -6)][1] == shown
     assert shown in window.windowTitle()

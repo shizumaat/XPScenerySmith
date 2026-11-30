@@ -295,6 +295,11 @@ def read_inset_sources(tile) -> list:
 #: tile pane's "Elevation" row): one row ``{"name"}``, the source's display
 #: name -- the fallback's where the tile's own cell came from one.
 BASE_SOURCE_KEY = "base_elevation_source"
+#: The tile attribute the row is published on: NOT the sidecar key's name,
+#: which is a setting's (#2343: the row shadowed the app's
+#: ``base_elevation_source`` on the tile, the vector step's record held it,
+#: and every rebuild read "setting changed").
+_BASE_SOURCE_ATTR = "base_elevation_names"
 
 
 def record_base_source(tile, name: str) -> list:
@@ -303,8 +308,7 @@ def record_base_source(tile, name: str) -> list:
     :func:`record_substitutions`.  Never fatal."""
     rows = [{"name": str(name)}] if name else []
     try:
-        return _publish_rows(tile, "base_elevation_source", BASE_SOURCE_KEY,
-                             rows)
+        return _publish_rows(tile, _BASE_SOURCE_ATTR, BASE_SOURCE_KEY, rows)
     except (AttributeError, TypeError):        # a slotted stand-in tile
         return rows
 
@@ -312,7 +316,7 @@ def record_base_source(tile, name: str) -> list:
 def read_base_source(tile) -> str:
     """The base elevation's name of the tile on disk, ``""`` when the
     build recorded none (a tile built before #2033)."""
-    rows = _read_rows(tile, "base_elevation_source", BASE_SOURCE_KEY)
+    rows = _read_rows(tile, _BASE_SOURCE_ATTR, BASE_SOURCE_KEY)
     return str(rows[0].get("name") or "") if rows and isinstance(
         rows[0], dict) else ""
 
