@@ -31,8 +31,9 @@ Seats in the block: 76 of 192 bodies (165 underside units) at 52.14 (`fu:1:8`, 2
 ## 3. Mechanisms
 
 - **M1 (fixed here).** The 22o group of the terminal was read as a LONG DECK by `deck_profile` (its roofs, glass and upper walls are
-  "elevated") and bent like a guideway, 0 m at the SE to +3.2 m at the NW end, 921 wall feet stretched. Intervention: a 22o group with no body
-  of class `deck` and with a footed, walled one is a building → every body straight at 52.14. Owner's "floating" at the NW half.
+  "elevated") and bent like a guideway, 0 m at the SE to +3.2 m at the NW end, 921 wall feet stretched. Intervention: a 22o group whose own
+  standing buildings cover more plan than its elevated pieces (4,014 m2 against 3,051; HECA's guideway 2,908 against 27,902) is a building →
+  every body straight at 52.14. Owner's "floating" at the NW half. Alone it trades the float for a 1.85 m burial: land it with M3/M4.
 - **M2. No pad, so no datum.** The map is derived (316 units) but none has a D: the pad gates read one file's cluster at a time
   (`min_tall_base_fill` 4e-5, `building_evidence`) and no file holds a whole building. So 25m (4)'s one seat, the kerb row (C12: verdict `held`,
   rise 3.1, 249 band vertices, `block: null`) and the pad's own ground never run.

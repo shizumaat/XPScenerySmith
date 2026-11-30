@@ -63,17 +63,18 @@ def test_the_crossing_holds_the_zero_over_the_road_stations():
     assert geom.bounds[3] - geom.bounds[1] >= 11.0      # the two stations, 11 m apart
 
 
-def test_a_building_of_roofs_and_glass_is_no_deck_and_a_deck_takes_its_group():
-    """#2349 (RULINGS 2026-11-18h (1)/(3)): a connected group whose elevated
-    pieces are a building's roofs, glass and standing walls seats straight; one
-    of class ``deck`` among them, or no standing wall, keeps it a deck."""
-    reason = "one connected group fu:1:8 at 52.14 (RULINGS 2026-10-22o/q); was: x"
-    roofs = [_piece(reason, cls="other", key=(0, k), name=f"roof{k}.obj") for k in range(2)]
-    for p in roofs:
-        p.body.elevated = True
-        p.walled = False
-    assert DP._groups(roofs, walled_m=2.0) == {"unit:1|fu:1:8": [0, 1]}
-    roofs[0].walled = True
-    assert DP._groups(roofs, walled_m=2.0) == {}
-    deck = _piece(reason, cls="deck", key=(0, 2), name="deck.obj")
-    assert DP._groups([*roofs, deck], walled_m=2.0) == {"unit:1|fu:1:8": [0, 1, 2]}
+def test_a_group_its_standing_buildings_outweigh_is_a_building_and_no_deck():
+    """#2349 (RULINGS 2026-11-18h (1)/(3)): the footed, walled bodies of the
+    unit touching the elevated pieces cover more plan than they do -- the
+    pieces are a building's roofs and glass; a guideway's two stations are
+    not."""
+    from shapely.geometry import box
+
+    def piece(w, walled):
+        p = _piece("", cls="other")
+        p.walled, p.polys = walled, [(box(0, 0, w, 10), None)]
+        return p
+    ps = [piece(40, False), piece(30, True), piece(30, True), piece(30, False)]
+    xy = lambda la, lo: (lo, la)  # noqa: E731
+    assert DP._is_building(ps, [0], [1, 2], xy)
+    assert not DP._is_building(ps, [0], [1, 3], xy)

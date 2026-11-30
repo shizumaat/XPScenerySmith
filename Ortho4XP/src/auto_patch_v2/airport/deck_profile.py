@@ -14,13 +14,15 @@ of their sampled plan (``geom_pts``) at least ``walled_m`` over their zero --
 a deck on piers -- with what rides them (``merged_into``), when their
 sampled plan together is LONG: at least :data:`DECK_MIN_LENGTH_M` along its
 principal axis and :data:`DECK_ELONGATION` times its spread across it (a
-raised door or a sign on a wall is no deck) -- and no BUILDING: elevated
-pieces with none of class ``deck`` among them and a footed, walled one are a
-building's roofs, glass and walls, which seat straight (RULINGS 2026-11-18h
-(1)/(3); MEASURED GEML, #2349: the terminal, 80 bodies of one file per
-material, bent 0 to +3.2 m along its length between a ticket booth and a
-car-park canopy, 921 wall feet stretched).  Refused whole,
-and counted: a deck holding a class-A airside hard deck (22n: flush, banded
+raised door or a sign on a wall is no deck).  A group that is a BUILDING --
+the buildings of its own unit standing under and beside the elevated pieces
+cover more plan than those pieces (:func:`_is_building`) -- is left alone
+and counted (``warp_building``): those pieces are its roofs, glass and upper
+walls, and a building seats straight (RULINGS 2026-11-18h (1)/(3); MEASURED
+GEML, #2349: the terminal, 80 bodies, one file per material, bent 0 to
++3.2 m along its length between a ticket booth and a car-park canopy, 921
+wall feet stretched; 4,014 m2 standing against 3,051; HECA's guideway 2,908
+against 27,902).  Refused whole, and counted: a deck holding a class-A airside hard deck (22n: flush, banded
 by #2112), a deck-plate band or a basin.  A member whose seat tilt is baked
 or whose file holds an ``ANIM`` block is left out of the warp (counted).
 
@@ -305,11 +307,6 @@ def _groups(pieces: _t.Sequence[_Piece], walled_m: float) -> dict[str, list[int]
             groups.setdefault(f"{pc.frame}|{r}", []).append(k)
         elif _is_overpass(pc):
             groups.setdefault(f"{pc.frame}|overpass:{pc.key[0]}", []).append(k)
-    # RULINGS 2026-11-18h (1)/(3): a building seats straight -- roofs, glass
-    # and standing walls with no DECK among them are its storeys (#2349)
-    groups = {g: ks for g, ks in groups.items()
-              if any(pieces[k].body.body_class == "deck" for k in ks)
-              or not any(pieces[k].footed and pieces[k].walled for k in ks)}
     by_file = {(pc.frame, pc.name): k for k, pc in enumerate(pieces)}
     owner = {k: g for g, ks in groups.items() for k in ks}
     grew = True
@@ -339,6 +336,18 @@ def _is_long(pieces: _t.Sequence[_Piece], ks: _t.Sequence[int], xy: _t.Callable)
     length = float(along.max() - along.min())
     spread = float(across.max() - across.min())
     return length >= DECK_MIN_LENGTH_M and length >= DECK_ELONGATION * spread
+
+
+def _is_building(pieces: _t.Sequence[_Piece], ks: _t.Sequence[int],
+                 riders: _t.Sequence[int], xy: _t.Callable) -> bool:
+    """Whether the group is a building and no deck (module doc): the footed,
+    walled bodies of its own unit touching it cover more plan than it does."""
+    from shapely.ops import unary_union
+
+    def plan(idx: _t.Iterable[int]) -> float:
+        return float(sum(unary_union([g for g, _p in _polys_of(pieces[k], xy)]).area
+                         for k in idx))
+    return plan(k for k in riders if pieces[k].footed and pieces[k].walled) > plan(ks)
 
 
 def _refusal(pieces: _t.Sequence[_Piece], ks: _t.Sequence[int]) -> str:
@@ -763,6 +772,9 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
             continue
         z0 = float(np.median([pieces[k].zero for k in ks]))
         nodes, riders = _nodes(pieces, ks, xy, law)
+        if _is_building(pieces, ks, riders, xy):
+            counts["warp_building"] = counts.get("warp_building", 0) + 1
+            continue
         nodes = nodes + _crossing_nodes(pieces, ks, xy)
         feet = (_end_nodes(pieces, ks, xy, surface, z0, law.walled_m)
                 if surface is not None else [])
