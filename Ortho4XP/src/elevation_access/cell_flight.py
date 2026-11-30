@@ -34,6 +34,7 @@ from elevation_access.base import TransientFetchError
 from elevation_access.downloads import _write_refused_by_armed_guard
 from elevation_access.gdal_support import gdal, has_gdal
 from elevation_access.needed_area import needing
+from elevation_access.provider_fill import carry_base_witness
 from elevation_access.warp import warp_vsicurl_sources_to_geotiff
 
 __all__ = ["AREA_ITEM", "CONSTANT", "NO_DATA", "OK", "RAISED", "finer_held",
@@ -231,6 +232,7 @@ def _derive(finer, box, resolution_m, destination):
     if not warp_vsicurl_sources_to_geotiff(
             [finer], box, resolution_m, destination, value_floor_m=-12000.0):
         return None
+    carry_base_witness(finer, destination)
     UI.vprint(2, "   Elevation cell", os.path.basename(destination),
               "cut from the held", os.path.basename(finer))
     return {"derived_from": os.path.basename(finer),
@@ -271,6 +273,8 @@ def _merge(base, fresh, destination, area):
         written.SetMetadataItem(AREA_ITEM, None)
     written.FlushCache()
     written = None
+    if fresh is not None:
+        carry_base_witness(fresh, destination + ".merged")
     os.replace(destination + ".merged", destination)
     if area is not None and known is not None:
         _stamp(destination, known.union(area))

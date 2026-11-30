@@ -2955,12 +2955,15 @@ def ensure_approach_rings(tile, dico_airports, refresh=False):
 
 def _ring_raster_plausible(path, source):
     """A cached ring raster's plausibility: the provider-fill mask
-    (#1340) applied, then not one constant value everywhere."""
+    (#1340) applied, then neither emptied by it nor one constant value
+    everywhere."""
     import O4_Airport_Elevation_Insets as INSETS
 
-    INSETS.mask_fetched_provider_fill(
+    masked = INSETS.mask_fetched_provider_fill(
         path, INSETS.elevation_providers_dict.get(source["provider"]),
         label=source["stem"])
+    if masked is not None and _cell_too_sparse(path, None):
+        return False            # it was fill alone (#2337)
     return not INSETS.geotiff_is_constant_value(path)
 
 

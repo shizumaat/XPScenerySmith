@@ -9,6 +9,9 @@ calls ocean-only is sea without a read.  Answers ``True`` (a post above
 sea level lies inside), ``False`` (every post inside is at or below sea
 level), or ``None`` (a cell's elevation is not on disk or unreadable):
 callers treat ``None`` as "may hold land".
+
+:func:`base_heights` reads the same files as heights: the provider-fill
+mask's base witness (#2337).
 """
 
 import math
@@ -31,11 +34,26 @@ def _land_posts(lat: int, lon: int):
     for an ocean-only cell; ``None`` when no elevation is on disk."""
     if not DEM.tile_is_land(lat, lon):
         return (numpy.empty(0), numpy.empty(0))
+    posts = _read_base_posts(lat, lon)
+    if posts is None:
+        return None
+    (x0, y0, x1, y1, alt) = posts
+    (ny, nx) = alt.shape
+    sub = alt[::_STRIDE, ::_STRIDE]
+    rows, cols = numpy.nonzero(sub > 0)
+    lons = x0 + cols * _STRIDE * (x1 - x0) / (nx - 1)
+    lats = y1 - rows * _STRIDE * (y1 - y0) / (ny - 1)
+    return (lons, lats)
+
+
+def _read_base_posts(lat: int, lon: int):
+    """``(x0, y0, x1, y1, heights)`` of a cell's base elevation on disk
+    (voids NaN), ``None`` when there is none or it is unreadable."""
     for path in _elevation_paths(lat, lon):
         if not path or not os.path.isfile(path):
             continue
         try:
-            (epsg, x0, y0, x1, y1, nodata, nx, ny, alt) = \
+            (epsg, x0, y0, x1, y1, nodata, _nx, _ny, alt) = \
                 DEM.read_elevation_from_file(path, lat, lon)
         except Exception:
             return None
@@ -43,12 +61,55 @@ def _land_posts(lat: int, lon: int):
             return None
         if x0 == 0 and y0 == 0 and x1 <= 1 and y1 <= 1:   # .hgt: relative
             (x0, x1, y0, y1) = (x0 + lon, x1 + lon, y0 + lat, y1 + lat)
-        sub = alt[::_STRIDE, ::_STRIDE]
-        rows, cols = numpy.nonzero((sub > 0) & (sub != nodata))
-        lons = x0 + cols * _STRIDE * (x1 - x0) / (nx - 1)
-        lats = y1 - rows * _STRIDE * (y1 - y0) / (ny - 1)
-        return (lons, lats)
+        alt[alt == nodata] = numpy.nan
+        return (x0, y0, x1, y1, alt)
     return None
+
+
+_base_posts = lru_cache(maxsize=2)(_read_base_posts)
+
+
+def base_heights(lons, lats, fetch=False):
+    """The base DEM (bilinear) over the grid ``lats`` x ``lons`` as
+    float32, NaN where it is void, not on disk or the cell is ocean-only;
+    ``None`` when it reads nothing.  ``fetch``: download the base file of
+    a cell that has none (:func:`fetch_elevation`)."""
+    (lons, lats) = (numpy.asarray(lons), numpy.asarray(lats))
+    if not lons.size or not lats.size:
+        return None
+    box = (float(lats.min()), float(lons.min()),
+           float(lats.max()), float(lons.max()))
+    out = numpy.full((lats.size, lons.size), numpy.nan, numpy.float32)
+    for (lat, lon) in _cells(box):
+        if not DEM.tile_is_land(lat, lon):
+            continue
+        posts = _base_posts(lat, lon)
+        if posts is None and fetch and fetch_elevation(
+                (lat, lon, lat + 1, lon + 1)):
+            _base_posts.cache_clear()
+            posts = _base_posts(lat, lon)
+        if posts is None:
+            continue
+        (x0, y0, x1, y1, alt) = posts
+        rows = numpy.flatnonzero((lats >= lat) & (lats <= lat + 1))
+        columns = numpy.flatnonzero((lons >= lon) & (lons <= lon + 1))
+        if not rows.size or not columns.size:
+            continue
+        (ny, nx) = alt.shape
+        fx = numpy.clip((lons[columns] - x0) * (nx - 1) / (x1 - x0),
+                        0, nx - 1)
+        fy = numpy.clip((y1 - lats[rows]) * (ny - 1) / (y1 - y0), 0, ny - 1)
+        ix = numpy.minimum(fx.astype(int), nx - 2)
+        iy = numpy.minimum(fy.astype(int), ny - 2)
+        rx = (fx - ix).astype(numpy.float32)[None, :]
+        ry = (fy - iy).astype(numpy.float32)[:, None]
+        block = alt[iy.min():iy.max() + 2, ix.min():ix.max() + 2]
+        (iy, ix) = (iy - iy.min(), ix - ix.min())
+        (top, bottom) = (block[iy], block[iy + 1])
+        out[numpy.ix_(rows, columns)] = (
+            (1 - ry) * ((1 - rx) * top[:, ix] + rx * top[:, ix + 1])
+            + ry * ((1 - rx) * bottom[:, ix] + rx * bottom[:, ix + 1]))
+    return out if numpy.isfinite(out).any() else None
 
 
 def _base_cache_path(lat: int, lon: int) -> Optional[str]:

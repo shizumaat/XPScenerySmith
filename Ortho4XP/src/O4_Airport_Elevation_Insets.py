@@ -1321,7 +1321,8 @@ def _fetch_masking_provider_fill(strategy, definition, bounding_box_wgs84,
         provenance = strategy.fetch(definition, bounding_box_wgs84,
                                     target_resolution_m, destination_path)
     if provenance is not None:
-        record = mask_fetched_provider_fill(destination_path, definition)
+        record = mask_fetched_provider_fill(destination_path, definition,
+                                            fetch_base=True)
         if record is not None:
             provenance["provider_fill"] = record
         # Ellipsoidal sources (geoid_shift=, elevation_access.geoid_shift)
@@ -1332,10 +1333,17 @@ def _fetch_masking_provider_fill(strategy, definition, bounding_box_wgs84,
     return provenance
 
 
-def mask_fetched_provider_fill(raster_path, definition, label=None):
+def mask_fetched_provider_fill(raster_path, definition, label=None,
+                               fetch_base=False):
     """Mask ``definition``'s fill in ``raster_path`` (fresh or CACHED)
     and say so in one line; the masked record, or ``None`` when there was
     no fill.  Bathymetry is not judged: its 0 m is the waterline.
+
+    EVERY raster is also read against the base land on disk
+    (``O4_Land_Witness.base_heights``, #2337), whoever asks: the inset,
+    ring, band and overlay cell callers all pass here, so none can leave
+    the base out.  ``fetch_base`` (a fresh fetch, already online): the base
+    file the tile build reads next is fetched first where it is missing.
 
     The same pass masks the SENTINEL SMEAR (#1956,
     :mod:`elevation_access.sentinel_smear`): the rim an undeclared fill
@@ -1346,8 +1354,12 @@ def mask_fetched_provider_fill(raster_path, definition, label=None):
     if not os.path.isfile(raster_path):
         return None
     _mask_fetched_sentinel_smear(raster_path, definition, label)
+    import O4_Land_Witness as LAND
+
     record = mask_provider_fill(
         raster_path, declared_provider_fills(definition),
+        base_at=lambda lons, lats: LAND.base_heights(
+            lons, lats, fetch=fetch_base),
         before_write=lambda path: EXTWRITE.declare_external_write(
             path, writer="the provider-fill mask"))
     if record is not None:

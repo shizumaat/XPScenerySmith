@@ -39,6 +39,20 @@ hydro-flattened lake is constant at its surface height, which is neither
 within ``PROVIDER_FILL_STEP_M`` of it (a survey edge on a low coast) is
 not caught unless the provider declares its fill.
 
+THE BASE WITNESS (#2337).  A large coastal region can be true sea AND
+fill at once (SPAIN5M serves 0 for the sea off Melilla and for Morocco
+behind it): its border is then mostly shore, and condition 5 is silent
+over 600 m mountains.  So where condition 5 does not fire, the region is
+also read against the BASE DEM: ground the base reads, more than
+``PROVIDER_FILL_SMEAR_PX`` pixels and two base postings deep, at least
+``PROVIDER_FILL_STEP_M`` above the value is fill there, together with the
+land connected to it; the part over the base's sea stays, for the lidar
+shoreline.  (A strip narrower than four postings is the base's own
+smeared shore, not land.)  Without a base the witness is silent.  It
+leaves nothing it would take again; the sea it leaves would border the
+new nodata, where condition 5 could fire on the next build, so the
+raster carries ``_WITNESSED_ITEM`` and condition 5 asks it no more.
+
 A masked pixel is rewritten as the raster's nodata (``-32768`` when it
 declares none) so EVERY reader -- the valid-fraction rule, the bake, the
 flat-site and smoothing coverage, the probes -- sees the masked raster;
@@ -57,6 +71,7 @@ __all__ = [
     "PROVIDER_FILL_DECLARATION_KEY",
     "PROVIDER_FILL_MIN_REGION_FRAC",
     "PROVIDER_FILL_STEP_M",
+    "carry_base_witness",
     "declared_provider_fills",
     "mask_provider_fill",
     "provider_fill_region",
@@ -79,6 +94,12 @@ PROVIDER_FILL_WITNESS_PX = 3
 
 #: Nodata written into a raster that declares none.
 PROVIDER_FILL_NODATA = -32768.0
+
+#: The base witness's unit: the coarsest base posting (3 arc-seconds).
+BASE_POSTING_DEG = 1.0 / 1200.0
+
+#: The metadata item of a raster the base witness has cleaned.
+_WITNESSED_ITEM = "PROVIDER_FILL_BASE_WITNESSED"
 
 _EIGHT = numpy.ones((3, 3), dtype=bool)
 
@@ -139,37 +160,129 @@ def _border_step_m(values, valid, region, fill_value):
     return abs(float(numpy.median(values[ring])) - float(fill_value))
 
 
-def provider_fill_region(values, valid, declared_fills=()):
+def _square(mask, radius, erode=False):
+    """``mask`` dilated (or eroded) by a ``(rows, columns)`` half-width
+    box; the raster's edge neither adds to it nor takes from it."""
+    from scipy import ndimage
+
+    out = mask.astype(numpy.uint8)
+    run = ndimage.minimum_filter1d if erode else ndimage.maximum_filter1d
+    for axis in (0, 1):
+        out = run(out, 2 * int(radius[axis]) + 1, axis=axis, mode="nearest")
+    return out.astype(bool)
+
+
+def _fill_over_base_land(region, fill_value, base_heights, radius):
+    """The pixels of ``region`` that lie over the base's land (THE BASE
+    WITNESS), or ``None``.  ``base_heights(rows, columns)`` gives the base
+    over two pixel slices (NaN where unknown) or ``None``; ``radius`` is
+    two base postings in (row, column) pixels."""
+    from scipy import ndimage
+
+    rows = numpy.flatnonzero(region.any(axis=1))
+    columns = numpy.flatnonzero(region.any(axis=0))
+    # a window reaching past the region, so only the raster's edge is one
+    window = tuple(
+        slice(max(int(span[0]) - reach, 0),
+              min(int(span[-1]) + reach + 1, size))
+        for (span, reach, size) in zip((rows, columns), radius, region.shape))
+    base = base_heights(*window)
+    if base is None:
+        return None
+    above = numpy.nan_to_num(base - numpy.float32(fill_value), nan=0.0)
+    inside = region[window]
+    clear = inside & (above >= PROVIDER_FILL_STEP_M)
+    if not clear.any():
+        return None
+    core = _square(clear, radius, erode=True)
+    if not core.any():
+        return None
+    # opened by the core's own radius: the base's smeared shore is no land
+    land = _square(_square(inside & (above > 0.0), radius, erode=True),
+                   radius) & inside & (above > 0.0)
+    (labels, _count) = ndimage.label(land, structure=_EIGHT)
+    kept = numpy.unique(labels[core])
+    out = numpy.zeros_like(region)
+    out[window] = numpy.isin(labels, kept[kept > 0])
+    return out
+
+
+def provider_fill_region(values, valid, declared_fills=(),
+                         base_heights=None, base_radius=(0, 0),
+                         witnessed=False):
     """The pixels of ``values`` that are a provider's fill (the module
-    rule), as ``(mask, fill_value)``; ``(None, None)`` when none is.
+    rule), as ``(mask, fill_value, over_base)``; ``mask`` is ``None`` when
+    none is.  ``over_base``: the base witness took part of a region.
 
     ``valid`` is the boolean mask of pixels holding data.  ``mask`` covers
     the qualifying regions plus their ``PROVIDER_FILL_SMEAR_PX`` rim,
-    restricted to valid pixels."""
+    restricted to valid pixels.  ``base_heights`` / ``base_radius`` are
+    :func:`_fill_over_base_land`'s (``None``: no base to ask);
+    ``witnessed``: the raster was cleaned by it before."""
     total_valid = int(valid.sum())
     if total_valid == 0:
-        return (None, None)
+        return (None, None, False)
     min_cells = max(1, int(PROVIDER_FILL_MIN_REGION_FRAC * values.size))
     declared = {float(value) for value in declared_fills}
     mask = numpy.zeros(values.shape, dtype=bool)
     found = None
+    over_base = False
     for fill_value in sorted({0.0} | declared):
         for region in _candidate_regions(values, valid, fill_value,
                                          min_cells):
             if int(region.sum()) >= total_valid:
                 continue                    # condition 4: flat-fill rule's
             if fill_value not in declared:
-                step = _border_step_m(values, valid, region, fill_value)
+                step = (None if witnessed else
+                        _border_step_m(values, valid, region, fill_value))
                 if step is None or step < PROVIDER_FILL_STEP_M:
+                    over_land = base_heights and _fill_over_base_land(
+                        region, fill_value, base_heights, base_radius)
+                    if not isinstance(over_land, numpy.ndarray):
+                        continue
+                    over_base = True
+                    mask |= over_land
+                    # the smear is ground beside the fill, never the sea
+                    mask |= (_grow(over_land, PROVIDER_FILL_SMEAR_PX)
+                             & valid & ~region)
+                    found = fill_value if found is None else found
                     continue
             mask |= _grow(region, PROVIDER_FILL_SMEAR_PX) & valid
             found = fill_value if found is None else found
     if found is None:
-        return (None, None)
-    return (mask, found)
+        return (None, None, False)
+    return (mask, found, over_base)
 
 
-def mask_provider_fill(raster_path, declared_fills=(), before_write=None):
+def _base_reader(dataset, base_at):
+    """``(base_heights, radius)`` for :func:`provider_fill_region` over an
+    EPSG:4326 raster; ``(None, (0, 0))`` for any other."""
+    (west, dx, skew_x, north, skew_y, dy) = dataset.GetGeoTransform()
+    if base_at is None or skew_x or skew_y or not 0 < dx < 1 or not -1 < dy < 0:
+        return (None, (0, 0))
+
+    def read(rows, columns):
+        return base_at(
+            west + (numpy.arange(columns.start, columns.stop) + 0.5) * dx,
+            north + (numpy.arange(rows.start, rows.stop) + 0.5) * dy)
+
+    return (read, tuple(
+        max(PROVIDER_FILL_SMEAR_PX, int(numpy.ceil(2 * BASE_POSTING_DEG / d)))
+        for d in (-dy, dx)))
+
+
+def carry_base_witness(source_path, raster_path):
+    """Mark ``raster_path``, made from ``source_path``, as cleaned by the
+    base witness when its source was."""
+    if source_path and raster_path and gdal.Open(
+            source_path).GetMetadataItem(_WITNESSED_ITEM):
+        dataset = gdal.Open(raster_path, gdal.GA_Update)
+        dataset.SetMetadataItem(_WITNESSED_ITEM, "1")
+        dataset = None
+
+
+def mask_provider_fill(raster_path, declared_fills=(), before_write=None,
+                       base_at=None):
     """Rewrite the provider fill in ``raster_path`` as nodata, in place.
 
     Returns the record of what was masked -- ``{"fill_value",
@@ -178,7 +291,9 @@ def mask_provider_fill(raster_path, declared_fills=(), before_write=None):
     ``None`` when the raster holds no fill (or cannot be read).
     Idempotent: a masked raster holds no fill, so a second call is a
     read and ``None``.  ``before_write(raster_path)`` is called only when
-    the raster IS rewritten (the caller's write declaration)."""
+    the raster IS rewritten (the caller's write declaration).
+    ``base_at(longitudes, latitudes)`` reads the base DEM for THE BASE
+    WITNESS (:func:`O4_Land_Witness.base_heights`)."""
     if not has_gdal or not os.path.isfile(raster_path):
         return None
     try:
@@ -186,6 +301,8 @@ def mask_provider_fill(raster_path, declared_fills=(), before_write=None):
         band = dataset.GetRasterBand(1)
         nodata = band.GetNoDataValue()
         values = band.ReadAsArray()
+        witnessed = bool(dataset.GetMetadataItem(_WITNESSED_ITEM))
+        (base_heights, radius) = _base_reader(dataset, base_at)
     except Exception:
         return None
     if values is None or values.size == 0:
@@ -194,8 +311,8 @@ def mask_provider_fill(raster_path, declared_fills=(), before_write=None):
     if nodata is not None:
         valid &= values != nodata
     try:
-        (mask, fill_value) = provider_fill_region(values, valid,
-                                                  declared_fills)
+        (mask, fill_value, over_base) = provider_fill_region(
+            values, valid, declared_fills, base_heights, radius, witnessed)
     except ImportError:                                  # pragma: no cover
         return None
     if mask is None:
@@ -206,6 +323,10 @@ def mask_provider_fill(raster_path, declared_fills=(), before_write=None):
     values = values.astype(numpy.float32)
     values[mask] = nodata
     scratch = _write_masked_copy(dataset, raster_path, values, nodata)
+    if over_base:
+        copy = gdal.Open(scratch, gdal.GA_Update)
+        copy.SetMetadataItem(_WITNESSED_ITEM, "1")
+        copy = None          # flushed before the swap
     band = None
     dataset = None           # release the source before the swap (Windows)
     os.replace(scratch, raster_path)
