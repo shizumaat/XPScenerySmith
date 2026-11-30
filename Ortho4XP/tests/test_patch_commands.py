@@ -190,10 +190,10 @@ def test_staleness_compares_the_recorded_stamps(heca, patches, monkeypatch):
 
     monkeypatch.setattr(driver, "auto_patch_stale_inputs", stale)
     base = PC.patch_load(TILE, "HECA")
-    assert base["stale"] is True and base["stale_inputs"] == ["o4_cfg", "o4_dem"]
+    assert base["stale"] is True and base["stale_inputs"] == ["o4_cfg"]  # #2312
     PC.patch_save(TILE, "HECA", base["path"], base["nodes"], base["ways"])
     edited = PC.patch_load(TILE, "HECA")
-    assert edited["source"] == "manual" and edited["stale_inputs"] == ["o4_cfg", "o4_dem"]
+    assert edited["source"] == "manual" and edited["stale_inputs"] == ["o4_cfg"]
     assert seen == {"meta": BS.read_patch_source(heca), "xp_root": "/xp",
                     "cifp": "/cifp/HECA.dat"}
 

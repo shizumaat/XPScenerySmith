@@ -1035,6 +1035,8 @@ def test_the_patch_draws_before_its_staleness_check(qapp, patches, tmp_path, mon
     assert checks == [os.path.join(patches, "ZZZZ_auto.patch.osm")]
     assert ed.model.patch.stale is True and ed.model.patch.stale_inputs == ["o4_dem"]
     assert not ed.panel.stale_note.isHidden()
+    # #2312: an automatic shape is never called edited
+    assert "edited" not in ed.panel.stale_note.text()
     view.deleteLater()
 
 

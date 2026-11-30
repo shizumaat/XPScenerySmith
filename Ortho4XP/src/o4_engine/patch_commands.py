@@ -127,6 +127,10 @@ def _staleness(tile: str, icao: str, doc: PF.PatchFile, source: str
         cifp_file=discover_cifp_airports(cifp_dir).get(icao),
         # #1359: the airport's photos the build stamped, as cached today
         imagery_paths=PREFETCH.cached_airport_imagery(t, icao))
+    # #2312: this tile has loaded no elevation, so its elevation stamp can
+    # only read "nodem": never what a build stamped.  Not comparable here;
+    # the next build's own check, with the elevation loaded, decides it.
+    stale = [row for row in stale if row[0] != "o4_dem"]
     return bool(stale), [key for key, _was, _now in stale]
 
 

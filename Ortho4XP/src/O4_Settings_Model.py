@@ -30,6 +30,17 @@ import O4_Config_Names as CN
 import O4_File_Names as FNAMES
 import O4_Text_Files as TEXT
 
+#: The settings read only under "Auto + coastline band", and the words a row
+#: shows when one is set and that level is not chosen (#2311; Mac twin
+#: ``SettingsLayout.coastlineBandOnly`` / ``coastlineBandUnused``).
+COASTLINE_BAND_ONLY = (
+    "coastline_detail_near_m", "coastline_detail_mid_m",
+    "coastline_detail_far_m", "elevation_coastline_band_km",
+    "coastline_elevation_level")
+COASTLINE_BAND_UNUSED = (
+    "Not used now: choose Auto + coastline band under "
+    "“How detailed should the elevation be?” to use it.")
+
 
 @dataclass(frozen=True)
 class Setting:
@@ -82,6 +93,14 @@ class Setting:
             if raw == value:
                 return warning
         return ""
+
+    def unused_note(self, value: str, elevation_level: str) -> str:
+        """Why *value* has no effect under *elevation_level* (``""``: it
+        has one, or it is the default and asks for nothing)."""
+        if (self.name not in COASTLINE_BAND_ONLY or value == self.default
+                or str(elevation_level).strip().lower() == "coastline"):
+            return ""
+        return COASTLINE_BAND_UNUSED
 
     def recommended(self) -> str:
         """The recommended value as the row's control shows it.
