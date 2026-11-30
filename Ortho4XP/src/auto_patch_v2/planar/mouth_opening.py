@@ -24,7 +24,7 @@ import typing as _t
 
 from ..model.frame import XY
 
-__all__ = ["axis_left_normal", "group_opening", "opening_halves"]
+__all__ = ["axis_left_normal", "group_opening", "halves_with_road", "opening_halves"]
 
 
 def axis_left_normal(axis) -> XY:
@@ -50,6 +50,23 @@ def opening_halves(axis, edges: _t.Sequence[XY]) -> "tuple[float, float] | None"
     if left <= 0.0 or right <= 0.0:
         return None
     return float(left), float(right)
+
+
+def halves_with_road(axis, edges: _t.Sequence[XY], half: float
+                     ) -> "tuple[float, float] | None":
+    """:func:`opening_halves`, or where the mapped road runs OUTSIDE the
+    opening the ramp spans both: the opening to its far edge, the road by
+    its own ``half`` width (RULINGS 2026-11-30h (4): a hung mouth's legs
+    stand on its own floor.  MEASURED GEML bore -319, north mouth: the mapped
+    end 0.4 m beside the arch's jamb; centred on the road the ramp stood 5 m
+    off the arch, moved on to it it ran into the cutting's bank)."""
+    got = opening_halves(axis, edges)
+    if got is not None or len(edges) != 2 or len(axis.coords) < 2:
+        return got
+    m = axis.coords[0]
+    nv = axis_left_normal(axis)
+    offs = [(e[0] - m[0]) * nv[0] + (e[1] - m[1]) * nv[1] for e in edges]
+    return max(half, *offs), max(half, *(-o for o in offs))
 
 
 def group_opening(pins: _t.Sequence[_t.Any], axis) -> "tuple[float, tuple[XY, XY]]":

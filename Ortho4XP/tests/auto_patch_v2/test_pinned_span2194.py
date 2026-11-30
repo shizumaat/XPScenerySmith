@@ -6,8 +6,8 @@ from __future__ import annotations
 import types
 
 import pytest
-from shapely.geometry import box
 from auto_patch_v2.planar.pinned_span import pinned_spans
+from shapely.geometry import box
 
 
 def _t(cap, portal="dsf:obj1", floor=True, ways=(-1, -2), half=18.0):

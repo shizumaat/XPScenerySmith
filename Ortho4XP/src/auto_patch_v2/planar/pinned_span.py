@@ -35,11 +35,9 @@ import typing as _t
 
 from shapely.geometry import LineString, Polygon
 
+from ..airport.trench_objects import DECKED_SHARE
+
 __all__ = ["pinned_spans"]
-
-
-#: the least share of a decked span the pack's solids stand over
-_DECKED_SHARE = 0.5
 
 
 def pinned_spans(tunnels: _t.Iterable[_t.Any], over: _t.Callable[[Polygon], _t.Any]
@@ -63,6 +61,6 @@ def pinned_spans(tunnels: _t.Iterable[_t.Any], over: _t.Callable[[Polygon], _t.A
             continue
         half = max(float(a.half_width_m), float(b.half_width_m))
         g = line.buffer(half, cap_style="flat")
-        if not g.is_empty and over(g).area >= _DECKED_SHARE * g.area:
+        if not g.is_empty and over(g).area >= DECKED_SHARE * g.area:
             out.append(g)
     return out
