@@ -2,15 +2,8 @@
 country's mountains.  The border is mostly shore, so the border step is
 silent; the base land tells the two apart."""
 
-import os
-import sys
-
 import numpy
 import pytest
-
-SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SRC not in sys.path:
-    sys.path.insert(0, SRC)
 
 import O4_DEM_Utils as DEM
 import O4_Land_Witness as LAND

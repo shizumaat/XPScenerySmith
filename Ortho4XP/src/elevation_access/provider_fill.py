@@ -185,7 +185,8 @@ def _fill_over_base_land(region, fill_value, base_heights, radius):
     window = tuple(
         slice(max(int(span[0]) - reach, 0),
               min(int(span[-1]) + reach + 1, size))
-        for (span, reach, size) in zip((rows, columns), radius, region.shape))
+        for (span, reach, size) in zip(
+            (rows, columns), radius, region.shape, strict=True))
     base = base_heights(*window)
     if base is None:
         return None
