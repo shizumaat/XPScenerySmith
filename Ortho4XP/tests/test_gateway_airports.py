@@ -231,6 +231,78 @@ def test_a_newer_gateway_version_is_offered_and_updates_in_place(xp):
     assert ini.count("KEUG Gateway Airport") == 1
 
 
+def test_one_bad_update_check_never_hides_another_airports_row(xp):
+    """The Gateway down, or a sidecar whose id is not a number."""
+    gw = Gateway()
+    GW._install(xp.root, "KEUG", gw)
+    pack = os.path.join(xp.custom, "KEUG Gateway Airport")
+    GW._LATEST.clear()
+
+    def down(url):
+        raise API.GatewayError("HTTP 502")
+    codes = ["KEUG", "KXXX"]
+    rows = GW.gateway_stage(44, -124, xp.root, codes, fetch=down)
+    assert rows == [] and xp.events == []
+    assert "KEUG" not in GW._LATEST, "a failure is no answer: asked again"
+    with open(os.path.join(pack, GW.SIDECAR), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({"icao": "KEUG", "scenery_id": "not a number"}, fh)
+    [row] = GW.gateway_stage(44, -124, xp.root, codes, fetch=gw)
+    assert (row["reason"], row["installed_id"], row["latest_id"]) == (
+        "update", 0, 110181)
+
+
+def test_the_gateway_answers_once_an_hour_and_names_no_version(xp):
+    gw = Gateway()
+    GW._install(xp.root, "KEUG", gw)
+    gw.calls.clear()
+    GW._LATEST.clear()
+    for _ in range(3):
+        assert GW._offers(xp.root, ["KEUG"], check_updates=True, fetch=gw) == []
+    assert len(gw.calls) == 1
+    GW._LATEST.clear()
+    gw.recommended = 0              # the Gateway recommends nothing
+    assert GW._offers(xp.root, ["KEUG"], check_updates=True, fetch=gw) == []
+
+
+def test_an_update_is_asked_once_per_run_and_again_the_next(xp):
+    gw = Gateway()
+    GW._install(xp.root, "KEUG", gw)
+    gw.recommended = 120000
+    GW._LATEST.clear()
+    assert GW.gateway_stage(44, -124, xp.root, ["KEUG"], fetch=gw)
+    assert GW.gateway_stage(44, -123, xp.root, ["KEUG"], fetch=gw) == []
+    GW.begin_run()
+    assert GW.gateway_stage(44, -124, xp.root, ["KEUG"], fetch=gw)
+
+
+@pytest.mark.parametrize("fails", ["fetch", "swap"])
+def test_a_failed_update_leaves_the_installed_pack(xp, monkeypatch, fails):
+    gw = Gateway()
+    GW._install(xp.root, "KEUG", gw)
+    pack = os.path.join(xp.custom, "KEUG Gateway Airport")
+    real, gw.recommended = os.replace, 120000
+    if fails == "fetch":
+        gw.recommended = 1
+
+        def fetch(url):
+            if "/scenery/" in url:
+                raise API.GatewayError("HTTP 502")
+            return gw(url)
+    else:
+        fetch = gw
+
+        def replace(src, dst):
+            if str(src).endswith(".o4new"):
+                raise PermissionError("a file of the pack is open")
+            real(src, dst)
+        monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises((API.GatewayError, OSError)):
+        GW._install(xp.root, "KEUG", fetch)
+    assert GW._read_sidecar(pack)["scenery_id"] == 110181
+    assert not AF.carries_flatten(open(AF.apt_dat_of(pack), "rb").read())
+    assert not [n for n in os.listdir(xp.custom) if n.endswith((".o4new", ".o4old"))]
+
+
 def test_the_lane_build_never_reads_the_gateway(xp, monkeypatch):
     gw = Gateway()
     GW._install(xp.root, "KEUG", gw)

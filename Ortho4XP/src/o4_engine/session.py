@@ -905,6 +905,8 @@ class EngineSession:
     """One engine, many views: commands in, typed events out."""
 
     def __init__(self, version: str = ""):
+        from .lane_home import require_private_home
+        require_private_home()
         self._subscribers: list = []
         self._lock = threading.Lock()
         self._seq = 0

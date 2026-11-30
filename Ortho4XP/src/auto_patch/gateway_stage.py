@@ -250,7 +250,10 @@ def _update_row(xplane_root: str, icao: str, fetch) -> dict | None:
     pack = _installed_pack(xplane_root, icao)
     if not pack:
         return None
-    have = int(_read_sidecar(pack).get("scenery_id") or 0)
+    try:
+        have = int(_read_sidecar(pack).get("scenery_id") or 0)
+    except (TypeError, ValueError):     # a hand-edited sidecar: unknown version
+        have = 0
     try:
         latest = _latest_id(icao, fetch)
     except _api.GatewayError as exc:
@@ -464,7 +467,12 @@ def _install(xplane_root: str, icao: str,
                       fh, indent=1)
         if os.path.exists(dest):
             os.replace(dest, old)
-        os.replace(fresh, dest)
+        try:
+            os.replace(fresh, dest)
+        except OSError:
+            if os.path.exists(old):     # the pack it replaces stays installed
+                os.replace(old, dest)
+            raise
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
         shutil.rmtree(old, ignore_errors=True)
