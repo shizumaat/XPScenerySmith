@@ -32,7 +32,7 @@ Seats in the block: 76 of 192 bodies (165 underside units) at 52.14 (`fu:1:8`, 2
 
 - **M1 (fixed here).** The 22o group of the terminal was read as a LONG DECK by `deck_profile` (its roofs, glass and upper walls are
   "elevated") and bent like a guideway, 0 m at the SE to +3.2 m at the NW end, 921 wall feet stretched. Intervention: a 22o group with no body
-  of class `deck` is no deck → every body straight at 52.14. Owner's "floating" at the NW half.
+  of class `deck` and with a footed, walled one is a building → every body straight at 52.14. Owner's "floating" at the NW half.
 - **M2. No pad, so no datum.** The map is derived (316 units) but none has a D: the pad gates read one file's cluster at a time
   (`min_tall_base_fill` 4e-5, `building_evidence`) and no file holds a whole building. So 25m (4)'s one seat, the kerb row (C12: verdict `held`,
   rise 3.1, 249 band vertices, `block: null`) and the pad's own ground never run.

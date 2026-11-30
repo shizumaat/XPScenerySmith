@@ -14,9 +14,9 @@ of their sampled plan (``geom_pts``) at least ``walled_m`` over their zero --
 a deck on piers -- with what rides them (``merged_into``), when their
 sampled plan together is LONG: at least :data:`DECK_MIN_LENGTH_M` along its
 principal axis and :data:`DECK_ELONGATION` times its spread across it (a
-raised door or a sign on a wall is no deck) -- and when one of them IS of
-class ``deck``: a group whose elevated pieces are only roofs, glass and
-upper walls is a BUILDING, which seats straight (RULINGS 2026-11-18h
+raised door or a sign on a wall is no deck) -- and no BUILDING: elevated
+pieces with none of class ``deck`` among them and a footed, walled one are a
+building's roofs, glass and walls, which seat straight (RULINGS 2026-11-18h
 (1)/(3); MEASURED GEML, #2349: the terminal, 80 bodies of one file per
 material, bent 0 to +3.2 m along its length between a ticket booth and a
 car-park canopy, 921 wall feet stretched).  Refused whole,
@@ -306,9 +306,10 @@ def _groups(pieces: _t.Sequence[_Piece], walled_m: float) -> dict[str, list[int]
         elif _is_overpass(pc):
             groups.setdefault(f"{pc.frame}|overpass:{pc.key[0]}", []).append(k)
     # RULINGS 2026-11-18h (1)/(3): a building seats straight -- roofs, glass
-    # and upper walls with no DECK among them are its storeys (#2349)
+    # and standing walls with no DECK among them are its storeys (#2349)
     groups = {g: ks for g, ks in groups.items()
-              if any(pieces[k].body.body_class == "deck" for k in ks)}
+              if any(pieces[k].body.body_class == "deck" for k in ks)
+              or not any(pieces[k].footed and pieces[k].walled for k in ks)}
     by_file = {(pc.frame, pc.name): k for k, pc in enumerate(pieces)}
     owner = {k: g for g, ks in groups.items() for k in ks}
     grew = True
