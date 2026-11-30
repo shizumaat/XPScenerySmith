@@ -23,8 +23,7 @@ the ordinary no-step rows across that edge.
 """
 from __future__ import annotations
 
-import math
-
+from ..geom.exact import dist
 from ..law import Law
 from ..model.airport import Airport
 from ..model.constraints import Diff, Row, Source
@@ -65,7 +64,7 @@ def pad_plane_rows(xy, group: tuple[int, ...], tilt: float, src: Source) -> list
     if basis is None:                       # collinear: a chord at the cap
         a = group[0]
         return [Diff(a, b, tilt, d, src) for b in group[1:]
-                if (d := float(math.dist(xy[a], xy[b]))) > 0.0]
+                if (d := dist(xy[a], xy[b])) > 0.0]
     return [*(coplanar_rows(xy, group, src, basis) or ()),
             *plane_rows(basis, xy, tilt, src)]
 

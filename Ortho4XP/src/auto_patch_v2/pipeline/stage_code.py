@@ -4054,3 +4054,131 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.airport.pack_partition" in _have:
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
                                              *_mods("airport.part_readings")}))
+# #2324 (RULINGS 2026-11-29a/c): the helicopter apron (constraints/helipad_apron)
+# is read by the airside frames, so every stage that reaches them keys on it and
+# on what it brings in
+for _stages, _names in (
+    ("""
+        channels constraints.runway_mean_slope
+        constraints.runway_crossing_pin constraints.deck_anchor
+        constraints.eat_anchor_rect
+     """, """
+        constraints.helipad_apron model.helipad
+     """),
+    ("""
+        shapes constraints.assembly solve late_cut late_solve emit
+        verify
+     """, """
+        constraints.helipad_apron
+     """),
+    ("""
+        constraints.taxi_chain constraints.taxi_centerlines
+        constraints.triangle_planes constraints.taxi_box
+        constraints.junction_mesh constraints.apron_within_shape
+        constraints.steep_apron_plane constraints.apron_edge_portions
+        constraints.pad_flats constraints.pad_frontage_level
+        constraints.pad_sunk_level constraints.pad_fronting_level
+        constraints.pad_slope_ceiling constraints.platform_collar
+        constraints.block_strip constraints.platform_plane
+        constraints.landing_level constraints.platform_level
+        constraints.frontage_hold constraints.frontage_near_miss
+        constraints.groundside_frontage_level
+     """, """
+        constraints.deck_anchor constraints.deck_lines
+        constraints.edge_floor constraints.helipad_apron
+        constraints.runway_chord constraints.runway_junctions
+        constraints.runway_profile constraints.runway_yield
+        constraints.shoulder_crossing constraints.threshold_seam
+        geom.deck_plan geom.plate_bands geom.runway_contact geom.trend
+        geom.wall_lines geom.walled_trench law.inset_class model.helipad
+        model.stage_one
+     """),
+    ("""
+        constraints.helipad_level
+     """, """
+        airport airport.frame_entry airport.pool airport.pool_memory
+        airport.pool_slots constraints.apron constraints.cluster_pad
+        constraints.deck_anchor constraints.deck_lines
+        constraints.edge_floor constraints.face_index
+        constraints.geometry constraints.group_level
+        constraints.helipad_apron constraints.pad_relief
+        constraints.pad_warning constraints.pads constraints.platform
+        constraints.precedence constraints.route_work constraints.routes
+        constraints.runway_chord constraints.runway_junctions
+        constraints.runway_profile constraints.runway_yield
+        constraints.shoulder_crossing constraints.stretches
+        constraints.taxi constraints.taxi_route_yield
+        constraints.threshold_seam geom.base_slab geom.cluster_outline
+        geom.containment geom.deck_plan geom.exact geom.pad_base_slope
+        geom.pad_evidence geom.place_matrix geom.plate_bands
+        geom.route_over_pad geom.runway_contact geom.slope_pad
+        geom.sunk_cluster geom.trend geom.triangulate geom.union_find
+        geom.wall_lines geom.walled_trench law.inset_class model.islands
+        model.map_memo model.platform model.pulse model.stage_one
+     """),
+    ("""
+        constraints.door_pad_level
+     """, """
+        constraints.deck_anchor constraints.deck_lines
+        constraints.edge_floor constraints.helipad_apron
+        constraints.runway_chord constraints.runway_junctions
+        constraints.runway_profile constraints.runway_yield
+        constraints.shoulder_crossing constraints.threshold_seam
+        geom.deck_plan geom.plate_bands geom.runway_contact geom.trend
+        geom.wall_lines geom.walled_trench law.inset_class model.helipad
+     """),
+    ("""
+        constraints.road_ramp constraints.road_contact
+        constraints.road_coverage_join constraints.wall_terrace
+        constraints.landing_runout constraints.kerb_frontage_level
+     """, """
+        constraints.deck_anchor constraints.helipad_apron
+        constraints.runway_chord constraints.runway_junctions
+        constraints.runway_profile constraints.runway_yield
+        constraints.shoulder_crossing constraints.threshold_seam
+        geom.runway_contact geom.trend model.helipad model.stage_one
+     """),
+    ("""
+        constraints.transverse constraints.junction_raw_transverse
+     """, """
+        constraints.deck_anchor constraints.deck_lines
+        constraints.edge_floor constraints.helipad_apron
+        constraints.runway_chord constraints.runway_junctions
+        constraints.runway_profile constraints.runway_yield
+        constraints.shoulder_crossing constraints.threshold_seam
+        geom.deck_plan geom.plate_bands geom.runway_contact geom.trend
+        geom.wall_lines geom.walled_trench model.helipad model.stage_one
+     """),
+    ("""
+        constraints.no_step_pairs constraints.no_step_rate
+        constraints.reach_bands
+     """, """
+        constraints.deck_anchor constraints.deck_lines
+        constraints.edge_floor constraints.helipad_apron
+        constraints.runway_chord constraints.runway_junctions
+        constraints.runway_yield geom.deck_plan geom.plate_bands
+        geom.wall_lines geom.walled_trench model.helipad model.stage_one
+     """),
+    ("""
+        constraints.shell_datum constraints.foot_rows
+        constraints.structures constraints.rim_level constraints.basins
+     """, """
+        constraints.deck_anchor constraints.helipad_apron
+        constraints.runway_chord constraints.runway_junctions
+        constraints.runway_profile constraints.runway_yield
+        constraints.shoulder_crossing constraints.threshold_seam
+        geom.runway_contact geom.trend law.inset_class model.helipad
+        model.stage_one
+     """),
+    ("""
+        jetway_strip
+     """, """
+        constraints.deck_anchor constraints.deck_lines
+        constraints.edge_floor constraints.helipad_apron
+        constraints.runway_chord constraints.runway_junctions
+        constraints.runway_yield geom.deck_plan geom.wall_lines
+        geom.walled_trench model.helipad model.stage_one
+     """),
+):
+    for _stage in _stages.split():
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))

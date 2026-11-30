@@ -60,6 +60,7 @@ def test_lidar_hd_is_a_windowed_getmap(shipped, code):
 
 
 def test_a_1m_ask_requests_1m_pixels_not_native(shipped):
+    pytest.importorskip("osgeo.osr")   # the request grid reprojects
     strategy = ea_registry.ACCESS_STRATEGIES["wcs_kvp"]()
     box = (1.435, 43.605, 1.441, 43.609)  # ~480 x 440 m
     (x0, _y0, x1, _y1, pixel_m, width, _h) = strategy._request_grid(
