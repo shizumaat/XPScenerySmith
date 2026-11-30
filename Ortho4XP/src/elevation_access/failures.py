@@ -82,6 +82,11 @@ _TRANSIENT_NETWORK_ERROR_FRAGMENTS = (
     "empty reply from server",
     # Server-side conditions worth retrying; GDAL formats these as
     # "HTTP error code : 503".
+    # libcurl never got an answer (GDAL formats the status as 0), and a
+    # zip member read over such a connection: FABDEM, 2026-11-30.
+    "http error code : 0",
+    "http error code: 0",
+    "cpl_unzopencurrentfile",
     "http error code : 5",
     "http error code: 5",
     "service unavailable",

@@ -12,6 +12,7 @@ import os
 
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import (
     _coverage_bbox_intersects,
@@ -451,8 +452,6 @@ class TileGridHttpStrategy:
         file (or the GeoTIFF member inside the local zip).  Returns
         ``(warp_inputs, scratch_paths)``.
         """
-        import requests
-
         headers = self._http_headers(definition)
         verify = requests_verify(definition)
         zip_inner_suffix = definition.get("zip_inner_suffix")
@@ -467,15 +466,13 @@ class TileGridHttpStrategy:
             )
             scratch_path = destination_path + ".tile%d%s" % (number, suffix)
             try:
-                response = requests.get(
-                    entry["url"], timeout=300, headers=headers,
-                    verify=verify,
-                )
-                if response.status_code != 200:
+                if not native_store.fetch_url(
+                        entry["url"], scratch_path, timeout=300,
+                        headers=headers, verify=verify):
                     continue
-                with open(scratch_path, "wb") as handle:
-                    handle.write(response.content)
             except Exception as error:
+                if UI.red_flag:
+                    raise
                 UI.vprint(
                     1,
                     "   WARNING: could not download elevation tile",
@@ -553,6 +550,8 @@ class TileGridHttpStrategy:
             except OSError:
                 pass
         if not warped:
+            for entry in sources if scratch_paths else ():
+                native_store.forget(entry["url"])
             return None
         if not _geotiff_has_valid_data(destination_path):
             try:

@@ -13,6 +13,7 @@ import math
 import numpy
 import os
 
+import O4_Download_Manager as DOWNLOADS
 import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
@@ -1216,6 +1217,20 @@ class LasTileIndexStrategy:
                 label = "%s %s tile %d/%d %s" % (
                     airport, code, order, len(wanted),
                     os.path.basename(source["download_url"]))
+                # one download per raw tile across processes (#2258): the
+                # airport of the next tile reads the same county tile
+                with DOWNLOADS.hold_flight(las_path + ".lock",
+                                           lambda: UI.red_flag) as mine:
+                    if not mine:
+                        raise TransientFetchError(
+                            "%s tile download stopped with the build" % code)
+                    if os.path.isfile(las_path) or _las_dtm_record_if_current(
+                            os.path.join(cache_directory, source["source_id"]
+                                         + "_dtm.tif"), definition):
+                        return True
+                    return _transfer(number, source, las_path, label)
+
+            def _transfer(number, source, las_path, label):
                 with _held_provider_fetch_slot(code, slots):
                     if zipped:
                         return self._download_zip_member(

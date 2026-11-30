@@ -28,6 +28,7 @@ from tests.inset_code import patch_inset_code
 from elevation_access import base as ea_base
 from elevation_access import definitions as ea_definitions
 from elevation_access import las_tiles as ea_las_tiles
+from elevation_access import native_store as ea_native_store
 from elevation_access.strategies import cwcb_lidar_api as ea_cwcb_lidar_api
 
 gdal = pytest.importorskip("osgeo.gdal")
@@ -452,6 +453,8 @@ def test_missing_tiles_are_recorded_and_all_missing_is_unavailable(
         str(tmp_path / "KHDN_cwcbtest.tif"))
     assert provenance["tiles_missing"] == ["LDT2"]
     server["files"].clear()
+    # k1 was downloaded above and is kept for every reader (#2258)
+    ea_native_store.forget("https://cwcb.test/api/lidar/files/k1/" + FORMAT)
     with pytest.raises(ea_base.ProviderUnavailable) as caught:
         ea_cwcb_lidar_api.CwcbLidarApiStrategy().fetch(
             _definition(), _box_inside([0, SIZE]), 1.0,

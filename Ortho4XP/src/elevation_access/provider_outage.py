@@ -68,7 +68,8 @@ class ProviderOutage(TransientFetchError):
 
 
 def is_outage(error) -> bool:
-    """A 5xx answer or a timed-out request (never a 429, never a skip)."""
+    """A 5xx answer, a timed-out request, or a remote archive that cannot
+    be read (``unreadable``); never a 429, never a skip."""
     if not isinstance(error, TransientFetchError) or isinstance(
             error, ProviderOutage):
         return False
@@ -76,7 +77,9 @@ def is_outage(error) -> bool:
         status = int(getattr(error, "http_status", None) or 0)
     except (TypeError, ValueError):
         status = 0
-    return 500 <= status <= 599 or bool(getattr(error, "timed_out", False))
+    return (500 <= status <= 599
+            or bool(getattr(error, "timed_out", False))
+            or bool(getattr(error, "unreadable", False)))
 
 
 def outage_recorded(code, now=None) -> bool:

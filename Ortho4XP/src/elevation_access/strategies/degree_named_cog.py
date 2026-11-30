@@ -6,6 +6,7 @@ Everything used by this strategy alone lives in this file; what it
 shares with other strategies is imported from ``elevation_access``.
 """
 
+import contextlib
 import datetime
 import os
 import re
@@ -178,6 +179,11 @@ class DegreeNamedCogStrategy:
             "existence probe for %s returned status %s - transient, NOT "
             "recorded as no-coverage" % (url, response.status_code)
         )
+
+    def remote_reads(self):
+        """Around every remote read of this strategy's cells (nothing
+        here; an archive reader hears an unreadable archive)."""
+        return contextlib.nullcontext()
 
     def cell_source(self, definition, cell_latitude, cell_longitude):
         """The GDAL path of one cell's raster, or ``None`` when the

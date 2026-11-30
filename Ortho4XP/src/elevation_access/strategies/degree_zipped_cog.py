@@ -12,7 +12,13 @@ Everything used by this strategy alone lives in this file; what it
 shares with other strategies is imported from ``elevation_access``.
 """
 
+import contextlib
+import re
+
+import O4_UI_Utils as UI
+
 from elevation_access.base import TransientFetchError
+from elevation_access.failures import warp_failure_is_transient
 from elevation_access.gdal_support import gdal, has_gdal
 from elevation_access.registry import register_access_strategy
 from elevation_access.strategies.degree_named_cog import DegreeNamedCogStrategy
@@ -88,6 +94,26 @@ class DegreeZippedCogStrategy(DegreeNamedCogStrategy):
         members = frozenset(str(name) for name in listing)
         memo[archive_url] = members
         return members
+
+    @contextlib.contextmanager
+    def remote_reads(self):
+        """An archive the server lists but cannot deliver is an OUTAGE of
+        the provider (``provider_outage``): the warp fails with "HTTP
+        error code: 0" or "cpl_unzOpenCurrentFile() failed", which carry
+        neither a status nor a timeout.  A 429 and a Stop are not."""
+        with warp_failure_is_transient():
+            try:
+                yield
+            except TransientFetchError as error:
+                error.unreadable = not (
+                    UI.red_flag or re.search(r"\b429\b", str(error)))
+                raise
+
+    def fetch(self, definition, bounding_box_wgs84, target_resolution_m,
+              destination_path):
+        with self.remote_reads():
+            return super().fetch(definition, bounding_box_wgs84,
+                                 target_resolution_m, destination_path)
 
     def cell_source(self, definition, cell_latitude, cell_longitude):
         """``/vsizip//vsicurl/<archive>/<member>``, or ``None`` when the

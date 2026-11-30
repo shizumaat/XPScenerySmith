@@ -155,6 +155,9 @@ RUN_ENVIRONMENT: dict[str, str] = {
         "whether the object stage writes the scenery pack after the mesh; "
         "the patch is on disk before it runs",
     # ── where scratch, masks and ledgers are kept ───────────────────────
+    "O4_NATIVE_STORE_DIR":
+        "where provider native files are kept between their readers: the "
+        "bytes are the provider's, wherever they lie",
     "O4_INSET_SCRATCH_DIR":
         "where an elevation download is staged before it reaches the "
         "cache; the cached raster is stamped by ``o4_dem``",

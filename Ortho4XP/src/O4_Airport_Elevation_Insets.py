@@ -169,6 +169,7 @@ from elevation_access.definitions import (
     provider_serves_country,
     providers_share_country,
 )
+from elevation_access import native_store
 from elevation_access.downloads import _write_refused_by_armed_guard
 from elevation_access.geoid_shift import apply_geoid_shift
 from elevation_access import fetch_scratch as FETCH_SCRATCH
@@ -5058,6 +5059,8 @@ def ensure_airport_insets(
 
     if not airport_bounding_boxes:
         return run()
+    if refresh:
+        native_store.refresh_from_now()
     with DOWNLOADS.hold_flight(_inset_pass_lock(lat, lon),
                                lambda: UI.red_flag) as held:
         return run() if held else _read_index(lat, lon)

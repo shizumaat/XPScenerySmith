@@ -1836,7 +1836,8 @@ def _ring_run(tmp_path, monkeypatch, workers):
         )
         with open(sidecar, "rb") as handle:
             sidecars[os.path.relpath(sidecar, str(tmp_path))] = handle.read()
-    cells = sorted(os.path.relpath(r["path"], str(tmp_path)) for r in records)
+    # each cell is fetched in a private scratch folder and installed whole
+    cells = sorted(os.path.basename(r["path"]) for r in records)
     return fetched, stamp, sidecars, in_flight[1], cells
 
 
@@ -2050,7 +2051,7 @@ def test_ensure_probes_the_footprint_before_the_plan(tmp_path, monkeypatch):
     monkeypatch.setattr(ea_footprints, "ensure_tile_footprints", _ensure)
     fetched = []
 
-    def _fetch(lat, lon, jobs):
+    def _fetch(lat, lon, jobs, refresh):
         fetched.extend(cell["provider"] for (cell, _walk) in jobs)
         return [(None, None, None, []) for _job in jobs]
 

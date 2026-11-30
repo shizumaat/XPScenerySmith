@@ -15,6 +15,7 @@ import os
 
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import (
     _coverage_bbox_intersects,
@@ -570,8 +571,6 @@ class ArcgisFeatureTileStrategy:
     def _downloaded_members(self, definition, sources, destination_path,
                             scratch_paths):
         """Download each listed archive whole; its raster members."""
-        import requests
-
         members_out = []
         total_bytes = 0
         by_archive = {}
@@ -580,27 +579,13 @@ class ArcgisFeatureTileStrategy:
         for (number, (url, entries)) in enumerate(by_archive.items()):
             suffix = os.path.splitext(url.split("?")[0])[1] or ".zip"
             scratch_path = destination_path + ".arch%d%s" % (number, suffix)
-            try:
-                response = requests.get(url, timeout=600)
-            except Exception as error:
-                # A listed archive that did not arrive leaves the mosaic
-                # partial: never delivered as the whole (spec §7).
-                raise TransientFetchError(
-                    "%s: archive %s: %s"
-                    % (definition.get("code"), url, error))
-            if response.status_code != 200:
-                if discovery_status_is_transient(response.status_code):
-                    raise TransientFetchError(
-                        "%s: archive %s: status %d"
-                        % (definition.get("code"), url,
-                           response.status_code))
+            # A listed archive that did not arrive leaves the mosaic
+            # partial: never delivered as the whole (spec section 7).
+            if not native_store.fetch_url(url, scratch_path, timeout=600):
                 raise ProviderUnavailable(
-                    "%s: listed archive %s answered status %d - refused, "
-                    "never a partial mosaic"
-                    % (definition.get("code"), url, response.status_code))
-            with open(scratch_path, "wb") as handle:
-                handle.write(response.content)
-            total_bytes += len(response.content)
+                    "%s: listed archive %s answered status 404 - refused, "
+                    "never a partial mosaic" % (definition.get("code"), url))
+            total_bytes += os.path.getsize(scratch_path)
             scratch_paths.append(scratch_path)
             handler = "/vsi7z/" if suffix.lower() == ".7z" else "/vsizip/"
             members = list(self._raster_members(handler + scratch_path))

@@ -3085,7 +3085,8 @@ class _FakeTileSession:
 
         for (token, (status, body)) in self._responses.items():
             if token in url:
-                return types.SimpleNamespace(status_code=status, text=body)
+                return types.SimpleNamespace(
+                    status_code=status, content=body.encode("utf-8"))
         return types.SimpleNamespace(status_code=404, text="")
 
 
@@ -3136,6 +3137,8 @@ def test_xyz_tiles_primary_layer_serves(tmp_path, monkeypatch):
 def test_xyz_tiles_fall_back_to_composite(tmp_path, monkeypatch):
     import requests
 
+    # every ask reaches the fake server: nothing is kept between them
+    monkeypatch.setenv("O4_NATIVE_STORE_DIR", "")
     patch_inset_code(monkeypatch, "has_gdal", True)
     # The 5 m layer has no tiles here; the nationwide composite does.
     monkeypatch.setattr(

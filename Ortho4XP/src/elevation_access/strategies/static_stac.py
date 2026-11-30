@@ -13,7 +13,12 @@ import os
 import numpy
 import O4_UI_Utils as UI
 
-from elevation_access.base import ProviderQueryError, ProviderUnavailable
+from elevation_access import native_store
+from elevation_access.base import (
+    ProviderQueryError,
+    ProviderUnavailable,
+    TransientFetchError,
+)
 from elevation_access.capabilities import (
     lerc_decode_available,
     lerc_worker_argv,
@@ -316,7 +321,6 @@ class StaticStacCatalogStrategy:
         import subprocess
 
         import O4_Console_Encoding
-        import requests
 
         if not lerc_decode_available():
             # THE 1.0.324 CONDITION, honestly named (owner RULINGS
@@ -339,16 +343,9 @@ class StaticStacCatalogStrategy:
             tiff_path = destination_path + ".lerc%d.download" % number
             npy_path = destination_path + ".lerc%d.npy" % number
             try:
-                response = requests.get(entry["href"], timeout=300)
-                if response.status_code != 200:
-                    if int(response.status_code) != 404:
-                        non_durable_failure = (
-                            "asset download returned status %s"
-                            % response.status_code
-                        )
+                if not native_store.fetch_url(entry["href"], tiff_path,
+                                              timeout=300):
                     continue
-                with open(tiff_path, "wb") as handle:
-                    handle.write(response.content)
                 completed = subprocess.run(
                     lerc_worker_argv(tiff_path, npy_path),
                     capture_output=True,
@@ -372,7 +369,11 @@ class StaticStacCatalogStrategy:
                 scale = tags["scale"]
                 tiepoint = tags["tiepoint"]
                 values = numpy.load(npy_path)
+            except (TransientFetchError, ProviderUnavailable) as error:
+                non_durable_failure = str(error)
+                continue
             except Exception as error:
+                native_store.forget(entry["href"])
                 non_durable_failure = "could not decode an asset: %s" % error
                 UI.vprint(
                     1,
