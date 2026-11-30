@@ -303,6 +303,15 @@ def test_unequal_tiles_that_share_no_whole_edge_are_no_grid(pack):
     assert _found(pack, _cut_photo(shift=0.001)) == ()
 
 
+def test_unequal_sheets_not_named_as_a_cut_are_no_grid(pack):
+    _cut_files(pack)
+    dump = _cut_photo()
+    for k, n in reversed(list(enumerate(_CUT))):
+        (pack / f"Ortho/sheet_{k}.pol").write_bytes((pack / f"Ortho/{n}.pol").read_bytes())
+        dump = dump.replace(f"Ortho/{n}.pol", f"Ortho/sheet_{k}.pol")
+    assert _found(pack, dump) == (), "side-by-side ground sheets (water, detail)"
+
+
 def test_a_cut_photo_far_from_the_airport_is_kept(pack):
     _cut_files(pack)
     assert _found(pack, _cut_photo(at=(51.5, 25.5))) == ()
