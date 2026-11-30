@@ -4199,3 +4199,12 @@ for _stages, _names in (
 ):
     for _stage in _stages.split():
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))
+
+#: #2206, cuts A-D: the kill switches' readers, and the interior point's
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    _more = [_name for _reader, _name in (
+        ("airport.pool", "model.speed_cuts"), ("airport.pack_local", "model.speed_cuts"),
+        ("classify.taxi_shoulder", "model.speed_cuts"), ("solve.project", "solve.small_ipm"),
+    ) if "auto_patch_v2." + _reader in _mods_of]
+    if _more:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))

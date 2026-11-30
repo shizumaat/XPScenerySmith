@@ -12,7 +12,32 @@ from __future__ import annotations
 import os
 import typing as _t
 
-__all__ = ["ships_objects", "admitted", "tile_candidates"]
+from ..geom.memo_scope import MemoScope
+from ..model import speed_cuts as _cuts
+
+__all__ = ["per_build", "ships_objects", "admitted", "tile_candidates"]
+
+#: ``(root, def_path) -> a file the pack ships inside its own folder``, for
+#: the build's life (:meth:`MemoScope.open`; outside one, for one call of
+#: :func:`admitted`)
+_OWNED = MemoScope()
+
+
+def per_build() -> _t.ContextManager[None]:
+    """Ask the disk once per resource until the block exits: the build opens
+    it, so the next build sees a pack changed since (#2206, cut C)."""
+    return _OWNED.open()
+
+
+def _owned(root: str, def_path: str, memo: dict | None) -> bool:
+    """Is ``def_path`` a file ``root`` ships, resolved inside its folder?"""
+    if memo is None:
+        path = os.path.join(root, def_path)
+        return os.path.isfile(path) and _inside(path, root)
+    key = (root, def_path)
+    if key not in memo:
+        memo[key] = _owned(root, def_path, None)
+    return memo[key]
 
 
 def _inside(path: str, root: str) -> bool:
@@ -44,12 +69,14 @@ def admitted(dump, root: str, inside: _t.Callable[[float, float], bool],
     ``inside`` the airport — or, failing that, for which ``also(path, row)``
     holds (#2063: a body authored far from its anchor)."""
     rows = []
+    memo = ((_OWNED.memo if _OWNED.memo is not None else {})
+            if _cuts.on(_cuts.PACK_MEMO) else None)
     for i, pl in enumerate(dump.placements):
         if not pl.def_path.lower().endswith(".obj"):
             continue
-        path = os.path.join(root, pl.def_path)
-        if not (os.path.isfile(path) and _inside(path, root)):
+        if not _owned(root, pl.def_path, memo):
             continue
+        path = os.path.join(root, pl.def_path)
         if inside(pl.lon, pl.lat) or (also is not None and also(path, pl)):
             rows.append((i, pl))
     return rows
