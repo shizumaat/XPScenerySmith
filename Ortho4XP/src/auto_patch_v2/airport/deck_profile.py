@@ -22,7 +22,8 @@ walls, and a building seats straight (RULINGS 2026-11-18h (1)/(3); MEASURED
 GEML, #2349: the terminal, 80 bodies, one file per material, bent 0 to
 +3.2 m along its length between a ticket booth and a car-park canopy, 921
 wall feet stretched; 4,014 m2 standing against 3,051; HECA's guideway 2,908
-against 27,902).  Refused whole, and counted: a deck holding a class-A airside hard deck (22n: flush, banded
+against 27,902).  Refused whole, and counted:
+a deck holding a class-A airside hard deck (22n: flush, banded
 by #2112), a deck-plate band or a basin.  A member whose seat tilt is baked
 or whose file holds an ``ANIM`` block is left out of the warp (counted).
 
