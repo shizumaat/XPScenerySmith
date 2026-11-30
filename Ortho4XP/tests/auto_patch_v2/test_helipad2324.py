@@ -134,9 +134,9 @@ def _solve_pad(ground_grade: float):
     # the ground falls along x, with a 0.3 m bump at the pad's centre
     ground = np.array([100.0 - ground_grade * xy[v][0] + 0.3 * (v == 5) for v in vs])
     res = minimize(lambda z: float(((z - ground) ** 2).sum()), ground,
-                   jac=lambda z: 2 * (z - ground), method="trust-constr",
+                   jac=lambda z: 2 * (z - ground), method="SLSQP",
                    constraints=[LinearConstraint(np.array(A), lo, hi)],
-                   options={"gtol": 1e-12, "xtol": 1e-12, "maxiter": 5000})
+                   options={"ftol": 1e-16, "maxiter": 5000})
     z = dict(zip(vs, res.x, strict=True))
     P = np.array([[xy[v][0], xy[v][1], 1.0] for v in vs])
     coef, *_ = np.linalg.lstsq(P, res.x, rcond=None)
