@@ -61,3 +61,16 @@ def test_the_crossing_holds_the_zero_over_the_road_stations():
     assert d == 0.0 and c == -1
     assert geom.contains(geom.centroid)
     assert geom.bounds[3] - geom.bounds[1] >= 11.0      # the two stations, 11 m apart
+
+
+def test_a_building_of_roofs_and_glass_is_no_deck_and_a_deck_takes_its_group():
+    """#2349 (RULINGS 2026-11-18h (1)/(3)): a connected group whose elevated
+    pieces are a building's roofs, glass and upper walls seats straight; one
+    of class ``deck`` among them makes the group a deck, roofs included."""
+    reason = "one connected group fu:1:8 at 52.14 (RULINGS 2026-10-22o/q); was: x"
+    roofs = [_piece(reason, cls="other", key=(0, k), name=f"roof{k}.obj") for k in range(2)]
+    for p in roofs:
+        p.body.elevated = True
+    assert DP._groups(roofs, walled_m=2.0) == {}
+    deck = _piece(reason, cls="deck", key=(0, 2), name="deck.obj")
+    assert DP._groups([*roofs, deck], walled_m=2.0) == {"unit:1|fu:1:8": [0, 1, 2]}
