@@ -11,7 +11,9 @@ forest_mix_full.for``.  Neither had an X-Plane 12 3D equivalent in the
   texture name has a tree word (:data:`.pack_trees_map.TREE_WORDS`), that
   is made ONLY of quads (every pair of triangles has four vertices;
   nothing draped, nothing animated), nearly all of them upright
-  (:data:`UPRIGHT_MIN`).  Its trees are
+  (:data:`UPRIGHT_MIN`) — or, with a few stray triangles or flat pieces
+  (:func:`_billboards_but_strays`, issue #2300), nearly all of whose area
+  above its ground is crossed full-height billboards.  Its trees are
   read from the file: the quads whose plan centres lie within
   :data:`TREE_RADIUS_M` are one tree (a crossed billboard), its height
   the quads' vertical extent.  The species is the name's
@@ -53,6 +55,7 @@ import re
 import typing as _t
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from .dsf_additions import def_insert_at
 from .obj8 import _to_frame, parse_obj8, resolve_resource
@@ -79,6 +82,18 @@ TREE_RADIUS_M = 1.0
 UPRIGHT_SHARE = 0.25
 #: the share of a flat tree object's quads that must stand up
 UPRIGHT_MIN = 0.95
+#: with strays: the share of its billboards that span their tree (stand
+#: on its foot, at least half its height) — a 3D tree's fronds and a
+#: building's windows do not (issue #2300)
+FULL_MIN = 0.9
+#: ... a billboard's foot is within this share of its tree's height
+FOOT_SHARE = 0.15
+#: ... and its centre within this share of its width of the tree's (a
+#: pole's or a plank's faces stand around their centre)
+CENTRE_SHARE = 0.12
+#: ... and a tree's quads cross at this sine or more (a window's panes and
+#: a sign's two faces are parallel)
+CROSS_MIN = 0.3
 #: billboard width / height under which an unnamed tree is a conifer
 CONIFER_ASPECT = 0.55
 #: an unnamed broadleaf whose median tree is lower than this is shrubs
@@ -143,33 +158,88 @@ def _texture(path: str) -> str:
     return ""
 
 
-def _quads(path: str) -> np.ndarray | None:
-    """Per quad ``(cx, cz, ymin, ymax, width)``; ``None`` unless the
-    file is ONLY quads (no drape, no animation)."""
+def _quads(path: str) -> tuple[np.ndarray, bool, float] | None:
+    """Per quad ``(cx, cz, ymin, ymax, width, area, x0, z0,
+    x1, z1)`` (its two plan ends), whether the file is
+    ONLY quads, and the area of all it draws above its ground (y 0);
+    ``None`` with a drape or an animation."""
     try:
         g = parse_obj8(path)
     except Exception:
         return None
     m = g.solid.shape[0]
-    if (not m or m % 2 or g.draped.shape[0]
+    if (not m or g.draped.shape[0]
             or (g.animated.shape[0] and g.animated.any())):
         return None
-    s = np.sort(g.solid.reshape(-1, 6), axis=1)
-    if not np.all(1 + (np.diff(s, axis=1) != 0).sum(axis=1) == 4):
+    v = g.vertices[g.solid]
+    area = np.linalg.norm(np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]), axis=1) / 2
+    drawn = float(area[v[:, :, 1].max(axis=1) > 0.0].sum())
+    tris = g.solid.tolist()
+    first = []
+    k = 0
+    while k + 1 < m:                # a stray shifts no later pair
+        quad = len(set(tris[k] + tris[k + 1])) == 4
+        if quad:
+            first.append(k)
+        k += 2 if quad else 1
+    if not first:
         return None
-    p = g.vertices[s]                                  # (q, 6, 3)
+    at = np.asarray(first)
+    p = np.concatenate([v[at], v[at + 1]], axis=1)      # (q, 6, 3)
     lo, hi = p.min(axis=1), p.max(axis=1)
     width = np.maximum(hi[:, 0] - lo[:, 0], hi[:, 2] - lo[:, 2])
-    return np.column_stack([(lo[:, 0] + hi[:, 0]) / 2, (lo[:, 2] + hi[:, 2]) / 2,
-                            lo[:, 1], hi[:, 1], width])
+    along = np.where(hi[:, 0] - lo[:, 0] >= hi[:, 2] - lo[:, 2], 0, 2)
+    row = np.arange(len(at))
+    run = p[row, :, along]
+    ends = [p[row, k][:, [0, 2]] for k in (run.argmin(axis=1), run.argmax(axis=1))]
+    q = np.column_stack([(lo[:, 0] + hi[:, 0]) / 2, (lo[:, 2] + hi[:, 2]) / 2,
+                         lo[:, 1], hi[:, 1], width, area[at] + area[at + 1], *ends])
+    return q, 2 * len(first) == m, drawn
 
 
-def _cluster(q: np.ndarray) -> list[list[float]]:
-    """Trees ``[x, z, ymin, ymax]`` from upright quads."""
+def _halves_at_their_axis(q: np.ndarray) -> np.ndarray:
+    """``q`` with each HALF billboard's centre (one ending at a wider one's
+    centre, within a quarter of its width: 3S7's bushes are a whole quad
+    crossed by two halves) moved to that centre: one tree, not three."""
+    tree, out = cKDTree(q[:, :2]), q.copy()
+    for k, r in enumerate(q):
+        for end in (r[6:8], r[8:10]):
+            d, j = tree.query(end)
+            if j != k and d <= min(TREE_RADIUS_M, 0.25 * r[4]) and q[j, 4] > r[4]:
+                out[k, :2] = q[j, :2]
+    return out
+
+
+def _billboards_but_strays(q: np.ndarray, drawn: float, trees: list[list[float]],
+                           of: list[int]) -> bool:
+    """Whether upright quads ``q``, read as ``trees`` (``of``: each quad's),
+    are a billboard object but for strays (issue #2300; owner 2026-11-28:
+    replace the whole object): :data:`UPRIGHT_MIN` of the area ``drawn``
+    above ground is theirs, :data:`FULL_MIN` of them crossed (through the
+    tree's centre, two or more a tree) and spanning their tree."""
+    if len(q) < 2 * len(trees) * FULL_MIN or q[:, 5].sum() < UPRIGHT_MIN * drawn:
+        return False
+    t = np.asarray(trees)[of]
+    h = t[:, 3] - t[:, 2]
+    count = np.bincount(of)
+    off = np.hypot(*(q[:, k] - (np.bincount(of, q[:, k]) / count)[of] for k in (0, 1)))
+    full = (off <= CENTRE_SHARE * q[:, 4]) & (q[:, 2] - t[:, 2] <= FOOT_SHARE * h) & (
+        q[:, 3] - q[:, 2] >= h / 2)
+    ux, uz = ((q[:, 8:10] - q[:, 6:8]) / np.maximum(q[:, 4:5], 1e-6)).T
+    lead = np.unique(of, return_index=True)[1][of]
+    turn = np.zeros(len(trees))             # its quads' widest crossing
+    np.maximum.at(turn, of, np.abs(ux * uz[lead] - uz * ux[lead]))
+    return bool((full & (turn[of] >= CROSS_MIN)).mean() >= FULL_MIN)
+
+
+def _cluster(q: np.ndarray) -> tuple[list[list[float]], list[int]]:
+    """Trees ``[x, z, ymin, ymax]`` from upright quads, and the tree of
+    each quad."""
+    of: list[int] = []
     cells: dict[tuple[int, int], list[int]] = {}
     trees: list[list[float]] = []
     r2 = TREE_RADIUS_M ** 2
-    for cx, cz, y0, y1, _w in q.tolist():
+    for cx, cz, y0, y1 in q[:, :4].tolist():
         i, j = math.floor(cx / TREE_RADIUS_M), math.floor(cz / TREE_RADIUS_M)
         hit = None
         for di in (-1, 0, 1):
@@ -185,11 +255,13 @@ def _cluster(q: np.ndarray) -> list[list[float]]:
                 break
         if hit is None:
             cells.setdefault((i, j), []).append(len(trees))
+            hit = len(trees)
             trees.append([cx, cz, y0, y1])
         else:
             t = trees[hit]
             t[2], t[3] = min(t[2], y0), max(t[3], y1)
-    return trees
+        of.append(hit)
+    return trees, of
 
 
 def _family(words: _t.Iterable[str], q: np.ndarray, heights: list[float]
@@ -233,15 +305,15 @@ def _read_trees(path: str) -> FlatTrees | None:
     tex = _texture(path)
     if not (words | name_words(tex)) & TREE_WORDS:
         return None
-    q = _quads(path)
-    if q is None:
+    read = _quads(path)
+    if read is None:
         return None
+    q, only, drawn = read
     upright = q[:, 3] - q[:, 2] >= np.maximum(UPRIGHT_SHARE * q[:, 4], 0.05)
-    if upright.mean() < UPRIGHT_MIN:
-        return None
-    q = q[upright]
-    trees = _cluster(q)
-    if not trees:
+    only = only and upright.mean() >= UPRIGHT_MIN
+    q = q[upright] if only else _halves_at_their_axis(q[upright])
+    trees, of = _cluster(q)
+    if not trees or not (only or _billboards_but_strays(q, drawn, trees, of)):
         return None
     heights = [t[3] - t[2] for t in trees]
     fam, cls = _family(sorted(words) + sorted(name_words(tex)), q, heights)
