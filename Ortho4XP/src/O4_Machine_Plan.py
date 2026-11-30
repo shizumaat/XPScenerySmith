@@ -19,7 +19,10 @@ only beside one.
 Pure: no clock, no ledger, standard library only.  A build is a dict:
 ``id``, ``est`` (work seconds), ``points`` (``[[work seconds, GB], …]``,
 empty with no record), ``gb`` (the flat booking); a running one also ``w``
-(work seconds done), ``held`` (GB) and ``rate`` (GB/s)."""
+(work seconds done), ``held`` (GB), ``rate`` (GB/s; it counts while the
+build runs: a parked one grows by nothing and learns it anew), ``reserve``
+(GB a build with no record may jump to, ``O4_Machine_Builds``) and
+``booked`` (GB its pool's workers booked and have not grown into)."""
 from __future__ import annotations
 
 __all__ = ["CELLS", "MIN_CELL_S", "cell_seconds", "curve", "expected", "left",
@@ -31,6 +34,17 @@ MIN_CELL_S = 10.0
 #: a build above its record scales the rest of it by at most this (a small
 #: early phase read 2 GB over says little about a solve an hour away)
 MAX_FACTOR = 1.5
+#: A JUMP: a record that gains this many GB within this many seconds is
+#: counted before it is reached (2026-11-30: 4 GB to 22 in six seconds, two
+#: polls).  A slower growth is seen as it happens.
+JUMP_GB = 4.0
+JUMP_S = 12.0
+#: a build with no record jumps (its ``reserve``) within this many work
+#: seconds of its start, and keeps this much of it after (22 GB, then 14.7)
+JUMPS_WITHIN_S = 60.0
+AFTER_JUMP = 0.67
+#: what a parked build with no record must have room for to go on
+RESUME_GB = 2.0
 #: a build with no record: how much of its growth so far it may grow again
 COLD_GROWTH = 0.5
 
@@ -67,17 +81,26 @@ def _factor(row) -> float:
 
 
 def _cold(row) -> float:
-    """A running build with no record: flat, its booking or its growth."""
-    return max(row["gb"], row["held"] + COLD_GROWTH * row["rate"] * row["w"])
+    """A running build with no record: flat, its booking, what it may jump
+    to, or its growth."""
+    rate = 0.0 if row.get("parked") else row["rate"]
+    return max(row["gb"], row.get("reserve", 0.0),
+               row["held"] + COLD_GROWTH * rate * row["w"])
 
 
 def expected(row, ahead_s: float) -> float:
     """What running ``row`` is expected to hold ``ahead_s`` from now."""
-    grows = row["held"] + row["rate"] * ahead_s
+    held, parked = row["held"], bool(row.get("parked"))
+    grows = held + (0.0 if parked else row["rate"] * ahead_s)
     if not row["points"]:
-        return grows
-    return max(grows, _factor(row) * _between(
-        row["points"], row["w"], row["w"] + ahead_s))
+        if parked:
+            grows = max(grows, held + RESUME_GB)
+        return max(grows, row.get("reserve", 0.0))
+    f, w = _factor(row), row["w"]
+    jump = f * _between(row["points"], w, w + JUMP_S)
+    if jump < held + JUMP_GB:
+        jump = f * _between(row["points"], w, w + ahead_s)
+    return max(grows, jump)
 
 
 def left(row) -> float:
@@ -106,17 +129,24 @@ def curve(row, dt: float, scale: float = 1.0) -> list:
     running = "held" in row
     w = row["w"] if running else 0.0
     f = _factor(row) if running else scale
-    flat = None
+    flat = burst = None
     if not row["points"]:
         flat = _cold(row) if running else row["gb"]
+        if not running and row.get("reserve", 0.0) > flat:
+            burst = row["reserve"]         # at its start, most of it after
+            flat = max(flat, AFTER_JUMP * burst)
     over = running and w >= row["est"]
     out = []
     for k in range(CELLS):
         if not over and k and w + k * dt >= row["est"]:
             break
-        gb = flat if flat is not None else f * _between(
+        gb = burst if burst and k * dt < JUMPS_WITHIN_S else flat \
+            if flat is not None else f * _between(
             row["points"], w + k * dt, w + (k + 1) * dt)
-        out.append(max(gb, row["held"]) if running else gb)
+        if running:                        # its pool's workers grow first
+            soon = row.get("booked", 0.0) if k * dt < JUMPS_WITHIN_S else 0.0
+            gb = max(gb, row["held"] + soon)
+        out.append(gb)
     return out
 
 

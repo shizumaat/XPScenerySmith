@@ -696,8 +696,8 @@ _PAUSE_EXPLAINS = ("no_progress", "lock_wait")
 
 
 def _silent_while_paused(event_name, payload):
-    """Is this event of a tile, all of whose airport builds are paused for
-    memory (RULINGS 2026-11-30g), one the pause makes untrue: progress, its
+    """Is this event of a tile, all of whose airport builds are paused or
+    wait for memory (RULINGS 2026-11-30g), one the pause makes untrue: progress, its
     estimate, or an alert that nothing moves?  The row says the pause; a
     stop, an end, a log line and every other alert pass."""
     if event_name in ("RunEta", "StepProgress"):
@@ -1878,6 +1878,10 @@ class ParallelBuildRun:
                 if child.running_step and child.tile in self._governor.tiles:
                     now[(child.tile, child.running_step)] = _Wait(
                         0.0, 0.0, REASON_PAUSED)
+                elif child.running_step and child.tile in self._governor.waiting:
+                    need, room = self._governor.waiting[child.tile]
+                    now[(child.tile, child.running_step)] = _Wait(
+                        need, room, REASON_RUN)
             sent = self._memory_wait_sent
             changes = []
             for key, wait in now.items():
@@ -2528,7 +2532,8 @@ class ParallelBuildRun:
         if event_name == "RunDone":
             self._child_step_done(child)
             return
-        if (child.tile in self._governor.tiles
+        if ((child.tile in self._governor.tiles
+             or child.tile in self._governor.waiting)
                 and _silent_while_paused(event_name, payload)):
             return
         if event_name == "RunEta":
@@ -2841,7 +2846,8 @@ class ParallelBuildRun:
         """A tile whose airport builds are all paused (RULINGS 2026-11-30g)
         gets no nearer its end: its worker's last estimate stands."""
         for child in self._children:
-            if (child.tile in self._governor.tiles
+            if ((child.tile in self._governor.tiles
+                 or child.tile in self._governor.waiting)
                     and child.live_remaining is not None):
                 step_key, seconds, _at = child.live_remaining
                 child.live_remaining = (step_key, seconds, time.time())

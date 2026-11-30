@@ -39,18 +39,11 @@ STATE_S = 2.0
 ANSWER_S = 1.0
 
 _SERIAL = itertools.count(1)
+#: the phases (``engine_v2.V2_PHASE_KEYS``) after the ones seen to jump
+_PAST_THE_JUMP = ("constraints", "solve", "emit")
 
 
 # -- waiting ----------------------------------------------------------------
-
-def _queued() -> list:
-    """The jobs every queue of this session would start next."""
-    now, mine = time.time(), _MEM.session_id()
-    return [job for body in _MEM._live_records("q")
-            if body.get("session") == mine
-            and now - float(body.get("since", 0.0)) <= _MEM.BUDGET["want_ttl_s"]
-            for job in body.get("jobs") or ()]
-
 
 def _may_start(snap: "_MEM.Snapshot", queued: list) -> list:
     """The ids of ``queued`` that may start now, longest first
@@ -116,7 +109,7 @@ class Gate:
         with _MEM.admission():             # plan and reserve as one
             snap = _MEM.snapshot()
             begun = {r["id"] for r in snap.builds}     # still in its queue's
-            queued = [j for j in _queued() if j["id"] not in begun]  # record
+            queued = [j for j in _MEM.waiting_builds() if j["id"] not in begun]  # record
             ids = _may_start(snap, queued)
             self._answer = (time.monotonic(), ids)
             if job["id"] in ids:
@@ -138,6 +131,11 @@ class Gate:
             held._reservation = _MEM.reserve(job["gb"], what, build={
                 k: v for k, v in job.items() if k != "starts"})
         return held
+
+    def parked(self, name: str) -> bool:
+        """Is the build ``name`` of this queue paused now?"""
+        job = self.jobs.get(name) or {}
+        return bool(_MEM._builds_stated().get(job.get("id"), {}).get("parked"))
 
     @staticmethod
     def ended(held: "_SLOTS.Held") -> None:
@@ -191,7 +189,7 @@ class Running:
         self.job, self._on_park, self._on_resume = job, on_park, on_resume
         self.sampler = _PEAKS.Peaks(pids, on_sample=self._tick)
         self._record = self._asked = None
-        self._at = 0.0
+        self._at = self._seen = 0.0
         self._lock = threading.Lock()      # the sampler and the build state
 
     def __enter__(self) -> "Running":
@@ -226,6 +224,7 @@ class Running:
             self._on_park()
 
     def _resumes(self, seconds: float) -> None:
+        self.sampler.relearn()
         self._state()
         if self._on_resume is not None:
             self._on_resume(seconds)
@@ -237,16 +236,31 @@ class Running:
 
     def _state_locked(self) -> None:
         now = self.sampler.now()
+        parked = _PAUSE.parked()
+        self._seen = max(self._seen, now["held"])
+        # a parked build grows by nothing, whatever it was stopped at
         fields = dict(w=round(self._place(now), 2), at=time.time(),
-                      rate=round(now["rate"], 4), held=round(now["held"], 3),
-                      parked=_PAUSE.parked())
+                      rate=0.0 if parked else round(now["rate"], 4),
+                      held=round(now["held"], 3), parked=parked,
+                      reserve=self._reserve(now))
         self._at = time.monotonic()
         if self._record is not None and self._record.restate(**fields):
             return
         body = {k: v for k, v in self.job.items() if k != "starts"}
         self._record = _MEM._write_record("b", _MEM._body(
             self.job["gb"], pid=os.getpid(),
-            **{k: v for k, v in body.items() if k != "gb"}, **fields))
+            **{k: v for k, v in body.items() if k not in ("gb", "reserve")},
+            **fields))
+
+    def _reserve(self, now: dict) -> float:
+        """What this build, if nothing is recorded of it, may still jump to
+        (``airport_time_model.job``): until it has held it, or is past the
+        phases that jump."""
+        reserve = float(self.job.get("reserve", 0.0))
+        done = (self._seen >= 0.9 * reserve
+                or now["total"] > 2.0 * _PLAN.JUMPS_WITHIN_S
+                or now["phase"] in _PAST_THE_JUMP)
+        return 0.0 if done else reserve
 
     def _place(self, now: dict) -> float:
         """The work second of its record this build stands at: the start

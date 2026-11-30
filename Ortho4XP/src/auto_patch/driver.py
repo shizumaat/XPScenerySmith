@@ -1406,6 +1406,12 @@ def _swallow(fn) -> None:
         pass
 
 
+def _terrain_gigabytes(dem) -> float:
+    """What the tile's raster holds in memory, in every build's process."""
+    raster = getattr(dem, "alt_dem", None)
+    return float(getattr(raster, "nbytes", 0) or 0) / (1 << 30)
+
+
 def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
     """Build every airport of the tile — in parallel, one slot-granted
     worker each, or serially — and return their status records."""
@@ -1414,8 +1420,8 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
     from o4_engine import airport_time_model as _times
     import time as _time
     results: list[dict] = []
-    gate = _BUILDS.Gate({"airport %s" % t["icao"]: _times.job(t["icao"])
-                         for t in tasks},
+    gate = _BUILDS.Gate({"airport %s" % t["icao"]: _times.job(
+        t["icao"], terrain_gb=_terrain_gigabytes(dem)) for t in tasks},
                         [tasks[0].get("tile_lat", 0), tasks[0].get("tile_lon", 0)])
     # a lone airport runs in a worker too while the app may pause builds
     # (#2307): only a worker's build waits in the plan and can be paused
@@ -1490,6 +1496,8 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
                 except Exception as _e:         # a worker died hard
                     r = {"icao": t["icao"], "ok": False,
                          "stage": "worker", "error": str(_e)}
+                if UI.red_flag and not r.get("ok"):
+                    return                      # stopped: no airport failed
                 results.append(r)
                 _report_terminal(r)
 
@@ -1501,6 +1509,7 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
             _GATED.run(_times.longest_first(tasks), width=n, start=_start, on_done=_done,
                        label=lambda t: "airport %s" % t["icao"],
                        gb=lambda t: needs[t["icao"]], defer=_flight_is_held, gate=gate,
+                       stop=lambda: bool(UI.red_flag),
                        teardown=_teardown, on_tick=_drain_progress,
                        on_wait=lambda: UI.lvprint(
                            0, "   Auto-patch: waiting for a machine slot "
@@ -1598,6 +1607,8 @@ def _run_build_tasks(tasks: list, tile, auto_patched: list,
     # airport workers it starts — each holds its own (issue #1225).
     with _SLOTS.lend():
         results = _run_airport_builds(tasks, dem, _report_terminal)
+    if UI.red_flag and len(results) < len(tasks):
+        return                    # stopped: what did not run is no failure
 
     # Process results in TASK order (stable logs / auto_patched ordering).
     by_icao = {r.get("icao"): r for r in results if r.get("icao")}

@@ -113,7 +113,7 @@ __all__ = ["BUDGET", "ENV_DIR", "ENV_LABEL", "ENV_ROLE", "ENV_SESSION",
            "ENV_STEP_RESERVED", "XPLANE_NAMES", "Reservation", "Snapshot",
            "Verdict", "admission", "admits", "ask_pause", "claim", "held_tiles", "hold_tile",
            "holders_text", "ledger_dir", "lent_step", "note_wait", "paused_builds",
-           "pressure_refuses", "process_table", "yields_to_app",
+           "pressure_refuses", "process_table", "waiting_builds", "yields_to_app",
            "reserve", "role", "session_id", "snapshot"]
 
 #: the ledger directory (default: :func:`ledger_dir`'s per-user path)
@@ -806,6 +806,15 @@ def _builds_inside(pid: int, builds: dict, table, roots: set) -> float:
     return total
 
 
+def waiting_builds() -> list:
+    """What every queue of this session would start next
+    (``O4_Machine_Builds.Gate``'s ``q`` records, stamped lately)."""
+    now, mine = time.time(), session_id()
+    return [job for body in _live_records("q") if body.get("session") == mine
+            and now - float(body.get("since", 0.0)) <= BUDGET["want_ttl_s"]
+            for job in body.get("jobs") or ()]
+
+
 def _build_rows(records: list, builds: dict, table) -> list:
     """The plan's rows: the running builds as they state themselves and as
     the process table reads them, and the started ones that do not yet."""
@@ -816,13 +825,15 @@ def _build_rows(records: list, builds: dict, table) -> list:
         since = max(0.0, min(30.0, now - float(b.get("at", now))))
         rows.append(_build_row(
             b, begun=True, held=held or float(b.get("held", 0.0)),
-            rate=float(b.get("rate", 0.0)), parked=parked,
+            rate=0.0 if parked else float(b.get("rate", 0.0)), parked=parked,
+            reserve=float(b.get("reserve", 0.0)),
             w=float(b.get("w", 0.0)) + (0.0 if parked else since)))
     for r in records:
         b = r.get("build") or {}
         if b and b.get("id") not in builds and r.get("session") == session_id():
             rows.append(_build_row(b, begun=False, held=0.0, rate=0.0,
-                                   parked=False, w=0.0))
+                                   parked=False, w=0.0,
+                                   reserve=float(b.get("reserve", 0.0))))
     return rows
 
 
@@ -858,8 +869,11 @@ def _planned(records: list, groups: list, table) -> dict:
                         and not (pid in lent and r.get("step")))
             unplanned += max(0.0, plain - max(
                 0.0, grown - _builds_inside(pid, builds, table, roots)))
+    rows = _build_rows(records, builds, table)
+    for row in rows:
+        row["booked"] = nested.get(row["id"], 0.0)
     return dict(governed=True, hold=any(r.get("hold") for r in requests),
-                builds=_build_rows(records, builds, table),
+                builds=rows,
                 unplanned_gb=unplanned, nested_gb=nested)
 
 

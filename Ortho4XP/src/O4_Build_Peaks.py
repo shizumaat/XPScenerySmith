@@ -89,6 +89,11 @@ class Peaks:
                             if 0.0 < at - t <= RATE_S] + [(at, held)]
         return held
 
+    def relearn(self) -> None:
+        """The build goes on after a pause: its growth rate is learned anew."""
+        with self._lock:
+            self._recent = []
+
     def phase(self, stage: str) -> None:
         """``stage`` begins; the one before it is filed."""
         with self._lock:

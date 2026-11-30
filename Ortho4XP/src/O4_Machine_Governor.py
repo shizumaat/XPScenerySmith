@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import time
 
 import O4_Machine_Memory as _MEM
 import O4_Machine_Plan as _PLAN
@@ -43,13 +44,18 @@ __all__ = ["EPS_GB", "Governor", "LOOK_S"]
 LOOK_S = 4.0
 #: growth under this over ``LOOK_S`` is none
 EPS_GB = 0.05
+#: a build parked this long that has reached all it was expected to hold
+#: may be tried (:func:`_decide`)
+SPENT_S = 30.0
+#: … while no more than this stands over the room
+SPENT_GB = 1.0
 
 
 def _decide(rows, free_gb: float, pressed: bool, alone: str = "") -> tuple:
     """``(ids to pause, alone, hold)`` for the running builds ``rows``
     (``O4_Machine_Plan``'s rows, with ``parked``) and ``free_gb`` the room
     none of them holds.  ``alone``: the one that went on alone so far."""
-    paused, free = [], max(0.0, free_gb)
+    paused, free, growing = [], max(0.0, free_gb), False
     for row in sorted(rows, key=_PLAN._order):
         grows = max(0.0, _PLAN.expected(row, LOOK_S) - row["held"])
         if grows > EPS_GB and (pressed or grows > free + 1e-9):
@@ -57,7 +63,17 @@ def _decide(rows, free_gb: float, pressed: bool, alone: str = "") -> tuple:
             if not row.get("parked"):      # it grows until its safe point
                 free = max(0.0, free - grows)
         else:
+            growing = growing or grows > EPS_GB
             free = max(0.0, free - grows)
+    # a parked build that has reached all it was expected to hold waits for
+    # nothing but room it may not need: while nobody grows, one at a time
+    # goes on (it is paused again if it grows), or it holds its memory until
+    # the builds that run have ended
+    spent = [row for row in paused if row.get("parked") and not pressed
+             and row.get("parked_s", 0.0) >= SPENT_S
+             and _PLAN.left(row) <= EPS_GB]
+    if spent and not growing and free_gb > -SPENT_GB and len(paused) < len(rows):
+        paused.remove(spent[0])
     ids = {row["id"] for row in paused}
     if rows and len(paused) == len(rows):
         if alone not in ids:
@@ -82,6 +98,10 @@ class Governor:
         self._request = None               # the ledger record, held
         self._turn = None                  # the session's governor lock
         self._alone = ""
+        self._since: dict = {}             # parked since (monotonic)
+        #: what each tile waits for that has no build running, and why
+        #: (``{tile: (needed GB, free GB)}``)
+        self.waiting: dict = {}
         #: what the builds that are parked now are: ``{id: row}``
         self.parked: dict = {}
         #: tiles every running build of which is parked
@@ -92,16 +112,39 @@ class Governor:
         if not _governs():
             return
         if not self._my_turn():
-            self._show([r for r in _MEM.snapshot().builds if r["begun"]], False)
+            snap = _MEM.snapshot()
+            self._show([r for r in snap.builds if r["begun"]], False)
+            self._show_waits(snap)
             return
         with _MEM.admission():             # one reading, nothing between
             snap = _MEM.snapshot()
             rows = [r for r in snap.builds if r["begun"]]
+            now = time.monotonic()
+            for row in rows:
+                since = self._since.get(row["id"], now)
+                row["parked_s"] = now - since if row["parked"] else 0.0
+            self._since = {r["id"]: self._since.get(r["id"], now)
+                           for r in rows if r["parked"]}
             pressed = snap.pressure in ("warn", "critical")
             asked, self._alone, hold = _decide(
                 rows, _free_room(snap), pressed, self._alone)
             self._request = _MEM.ask_pause(self._request, asked, hold)
         self._show(rows, hold)
+        self._show_waits(snap)
+
+    def _show_waits(self, snap) -> None:
+        """The tiles whose airports all wait in the plan, none running: the
+        row says what the first of them needs."""
+        running = {r["tile"] for r in snap.builds}
+        begun = {r["id"] for r in snap.builds}
+        waits: dict = {}
+        for job in _MEM.waiting_builds():
+            tile = tuple(job.get("tile") or ())
+            if tile and tile not in running and job["id"] not in begun:
+                need = max(float(job.get("gb", 0.0)), float(job.get("reserve", 0.0)),
+                           max([gb for _t, gb in job.get("points") or ()] or [0.0]))
+                waits.setdefault(tile, (need, snap.free_gb))
+        self.waiting = waits
 
     def _my_turn(self) -> bool:
         """ONE governor a session (a second run in it, a flight's): two
@@ -110,6 +153,8 @@ class Governor:
             try:
                 os.makedirs(_MEM.ledger_dir(), exist_ok=True)
                 self._turn = _SLOTS.try_os_lock(self._lock_path())
+                if self._turn is not None:
+                    _sweep_locks(self._lock_path())
             except OSError:
                 self._turn = None
         return self._turn is not None
@@ -148,7 +193,25 @@ class Governor:
             with contextlib.suppress(OSError):   # Windows: an open file
                 os.remove(self._lock_path())
             _SLOTS.release_os_lock(turn)
-        self.parked, self.tiles = {}, frozenset()
+        self.parked, self.tiles, self.waiting = {}, frozenset(), {}
+
+
+def _sweep_locks(mine: str) -> None:
+    """Remove the governor locks nobody holds: a session that was shut
+    down, quit or killed ended its process before it could close its own."""
+    folder = _MEM.ledger_dir()
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        if not name.startswith("governor-") or path == mine:
+            continue
+        with contextlib.suppress(OSError):
+            fd = _SLOTS.try_os_lock(path)
+            if fd is not None:
+                if os.name == "posix":
+                    os.remove(path)
+                _SLOTS.release_os_lock(fd)
+                if os.name != "posix":     # an open file cannot be removed
+                    os.remove(path)
 
 
 def _free_room(snap: "_MEM.Snapshot") -> float:

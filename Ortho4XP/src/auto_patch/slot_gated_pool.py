@@ -26,7 +26,7 @@ __all__ = ["run"]
 
 def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
         on_wait=None, poll_s: float = 0.5, label=None, drop=None,
-        gb=None, defer=None, gate=None) -> None:
+        gb=None, defer=None, gate=None, stop=None) -> None:
     """Run every task in its own worker, at most ``width`` at once and
     never more than the session's free slots.
 
@@ -43,6 +43,8 @@ def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
     ``gate``: these tasks' queue in the machine's memory plan
     (``O4_Machine_Builds.Gate``, by ``label(task)``) — while that answers, a
     task starts when the plan starts it, whatever it books;
+    ``stop()`` true: nothing more starts, and a build of ``gate`` that is
+    paused ends now (it would wait for room nobody needs any more);
     ``drop(task)`` true leaves a task not yet started out (its caller
     no longer wants it, #412 2b), asked each poll."""
     queue = list(tasks)
@@ -52,6 +54,9 @@ def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
         while queue or running:
             if drop is not None:
                 queue = [t for t in queue if not drop(t)]
+            if stop is not None and stop():
+                queue.clear()
+                _end_parked(running, gate, label)
             refused = None                      # the least that had no room
             planned = gate is not None and gate.open()
             if gate is not None:
@@ -118,3 +123,15 @@ def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
                 teardown(executor, future, task)
             finally:
                 held.release()
+
+
+def _end_parked(running: dict, gate, label) -> None:
+    """End the worker process of every paused build (Stop)."""
+    for executor, _held, task in running.values():
+        if gate is None or label is None or not gate.parked(label(task)):
+            continue
+        for proc in list((getattr(executor, "_processes", None) or {}).values()):
+            try:
+                proc.terminate()
+            except Exception:
+                pass                       # gone already

@@ -310,7 +310,7 @@ def small_room(ledger, monkeypatch):
     return state
 
 
-def _queue(ledger, jobs, on_tick=lambda: None):
+def _queue(ledger, jobs, on_tick=lambda: None, stop=None):
     """Run ``jobs`` (``{name: (peak MB, seconds)}``) as a tile's airport
     queue does: the gate, one worker process each, the driver's teardown."""
     import concurrent.futures as futures
@@ -331,13 +331,16 @@ def _queue(ledger, jobs, on_tick=lambda: None):
         procs.extend((ex._processes or {}).values())
         return ex, fut
 
+    def done(name, future):
+        results.append((name, future.exception() or future.result()))
+
     def teardown(ex, fut, name):
         driver._teardown_pool(ex, [], {fut: name},
                               set() if fut.done() else {fut}, deadline_s=1.0)
     try:
         slot_gated_pool.run(
             sorted(jobs, key=lambda n: -jobs[n][1]), width=4, start=start,
-            on_done=lambda n, f: results.append((n, f.result())), label=str,
+            on_done=done, label=str, stop=stop,
             gb=lambda n: jobs[n][0] / 1024.0, gate=gate, poll_s=0.05,
             teardown=teardown, on_tick=on_tick)
     finally:
@@ -391,7 +394,7 @@ def test_a_tiles_queue_under_the_plan_and_the_governor(ledger, small_room,
     assert began[0] == "a"                 # the longest first
     assert {r["bytes"] for r in results.values()} == {40 * (4 << 20)}
     assert polling.seen, "nothing was paused"
-    assert MEMORY._builds_stated() == {} and BUILDS._queued() == []
+    assert MEMORY._builds_stated() == {} and MEMORY.waiting_builds() == []
     assert not [n for n in os.listdir(MEMORY.ledger_dir())
                 if n.startswith(("r-", "b-", "q-", "pause-"))]
     assert SLOTS.try_take(8, gb=0.0).count == 8   # every slot came back
@@ -432,6 +435,51 @@ def test_memory_back_resumes_every_build(ledger, small_room, launcher):
     assert len(results) == 3 and polling.seen
     assert all(r["events"] == ["park", "resume"] * (len(r["events"]) // 2)
                for r in results.values())
+
+
+@footprints
+def test_a_parked_build_states_no_growth_and_learns_it_anew(ledger, start):
+    """D1 of the 2026-11-30 run: 1.9 GB/s, the rate it was stopped at, was
+    still its growth 905 s later."""
+    hog = start("hog", ledger / "out", 80, 6.0, "d1")
+    _until(lambda: MEMORY._builds_stated().get("d1", {}).get("rate", 0.0) > 0.0)
+    request = MEMORY.ask_pause(None, ["d1"], False)
+    _until(lambda: _parked("d1"))
+    for _ in range(5):
+        stated = MEMORY._builds_stated()["d1"]
+        assert stated["parked"] and stated["rate"] == 0.0
+        time.sleep(0.15)
+    held = stated["held"]
+    request.release()
+    _until(lambda: MEMORY._builds_stated().get("d1", {}).get("rate", 0.0) > 0.0)
+    assert MEMORY._builds_stated()["d1"]["held"] >= held - 0.02
+    assert hog.wait(timeout=60) == 0
+
+
+@footprints
+def test_a_parked_build_sees_stop_within_two_seconds(ledger, small_room, launcher):
+    """Stop pressed (the tile's red flag) while its builds are parked: their
+    processes end and the queue returns, with no error and nothing held."""
+    pressed = []
+
+    def tick():
+        if len(MEMORY._builds_stated()) == 2:
+            small_room["room"] = 0.05
+        if len(polling.seen) and not pressed:
+            pressed.append(time.monotonic())
+    with _Polling() as polling:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(GOVERNOR, "_decide", lambda rows, *a: (
+                {r["id"] for r in rows} if len(rows) == 2 or pressed else set(),
+                "", False))
+            began, results, left = _queue(
+                ledger, {"a": (60, 30.0), "b": (60, 28.0)}, on_tick=tick,
+                stop=lambda: bool(pressed))
+    ended = time.monotonic() - pressed[0]
+    assert sorted(began) == ["a", "b"] and not left
+    assert all(isinstance(r, BaseException) for r in results.values())
+    assert ended < 4.0    # both, the teardowns too
+    assert MEMORY._builds_stated() == {} and SLOTS.try_take(8, gb=0.0).count == 8
 
 
 def _pool_task(_state, k):
@@ -667,6 +715,83 @@ def test_two_builds_of_one_queue_start_in_one_poll(governed):
     gate.close()
 
 
+def test_the_locks_dead_governors_left_are_swept(ledger, monkeypatch):
+    """D3: shutdown, quit and kill -9 end the process before its run could
+    close its governor; a live session's lock stays."""
+    monkeypatch.setattr(PU, "process_footprint_gigabytes", lambda pid, **kw: 1.0)
+    folder = Path(MEMORY.ledger_dir())
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("s51895-1", "s57668-2", "s58839-3"):
+        (folder / ("governor-%s.lock" % name)).write_bytes(b"")
+    alive = SLOTS.try_os_lock(str(folder / "governor-other.lock"))
+    governor = GOVERNOR.Governor()
+    governor.poll()
+    assert sorted(p.name for p in folder.glob("governor-*")) \
+        == ["governor-G.lock", "governor-other.lock"]
+    governor.close()
+    SLOTS.release_os_lock(alive)
+    assert [p.name for p in folder.glob("governor-*")] == ["governor-other.lock"]
+
+
+def test_a_cold_tile_starts_what_its_terrain_may_jump_to(governed):
+    """D2: nine airports over a 4.24 GB raster, 78.8 GB of room: each may
+    jump to 21.6, so three start, not all nine by their seconds (3.0 each)."""
+    gate = BUILDS.Gate({str(k): dict(_job(str(k), 100 - k, 3.0, []), points=[],
+                                     reserve=5.1 * 4.24) for k in range(9)})
+    gate.wait([str(k) for k in range(9)])
+    held = [gate.take(str(k)) for k in range(9)]
+    assert sum(h.count for h in held) == 3
+    for h in held:
+        h.release()
+    gate.close()
+
+
+def test_a_planned_wait_says_so_on_its_tiles_row(governed, monkeypatch):
+    """D5: a tile all of whose airports wait, none running, showed "auto-patch
+    1/9" for minutes."""
+    from o4_engine import events as EVENTS
+    from o4_engine import parallel
+    monkeypatch.setattr(GOVERNOR, "_governs", lambda: True)
+    gate = BUILDS.Gate({"a": _job("A", 100, 90.0)}, (49, 2))
+    gate.wait(["a"])
+    sent = []
+    run = parallel.ParallelBuildRun(
+        SimpleNamespace(_emit=sent.append, _run_finished=lambda: None),
+        [(49, 2)], "P", 16, "", (True, False, False), 2)
+    run._children = [SimpleNamespace(
+        tile=(49, 2), running_step="vector", retired=False, cancelling=False,
+        live_remaining=None, step_class="compute", process=None)]
+    governed.request.release()
+    run._governor.poll()
+    assert run._governor.waiting == {(49, 2): (90.0, pytest.approx(100.0))}
+    run._announce_memory_waits()
+    (wait,) = [e for e in sent if isinstance(e, EVENTS.MemoryWait)]
+    assert (wait.lat, wait.step_key, wait.resolved) == (49, "vector", False)
+    assert wait.message.startswith("Waiting for memory: needs about 90 GB")
+    held = gate._got(SLOTS.try_take(1, gb=0.0, what="a"), gate.jobs["a"], "a")
+    run._governor.poll()
+    run._announce_memory_waits()
+    assert sent[-1].resolved and run._governor.waiting == {}
+    held.release()
+    gate.close()
+    run._governor.close()
+
+
+def test_what_pool_workers_booked_is_in_every_other_builds_way(governed):
+    """Six workers of 3 GB a build has just started: another build's start
+    counts them at once, not when they have grown."""
+    job = dict(_job("A", 100, 5.0, []), points=[], id="a")
+    record = MEMORY._write_record("b", MEMORY._body(
+        5.0, pid=901, **{k: v for k, v in job.items() if k != "gb"}, w=10.0,
+        at=time.time(), rate=0.0, held=4.0, parked=False))
+    governed.rss[901] = 4.0
+    before = MEMORY._counted_outstanding(MEMORY.snapshot())
+    pool = MEMORY.reserve(18.0, "airport A pool", pid=901)
+    assert MEMORY._counted_outstanding(MEMORY.snapshot()) >= before + 16.0
+    pool.release()
+    record.release()
+
+
 def test_a_build_being_torn_down_is_no_plans(governed):
     gate = BUILDS.Gate({"a": _job("A", 100, 30.0)})
     gate.wait(["a"])
@@ -825,7 +950,7 @@ def test_the_queue_of_a_tile_starts_what_the_plan_starts(governed, monkeypatch):
                         gb=lambda t: 60.0, on_done=lambda *a: None,
                         teardown=lambda *a: None, poll_s=0.01)
     assert began == ["y", "x"]             # the longest, then the one after
-    assert BUILDS._queued() == []
+    assert MEMORY.waiting_builds() == []
 
 
 # -- the records and the rows -----------------------------------------------
@@ -849,6 +974,26 @@ def test_the_phase_peaks_become_the_plans_profile(tmp_path, monkeypatch):
     assert job["points"] == [[0.0, 1.0], [5.0, 1.0], [5.0, 2.0], [10.0, 2.0],
                              [10.0, 9.5], [40.0, 9.5]]
     assert job["gb"] == pytest.approx(9.0 * ATM.PEAK_MARGIN)
+
+
+def test_the_jump_ratio_is_the_populations(tmp_path, monkeypatch):
+    from o4_engine import airport_time_model as ATM
+    monkeypatch.setattr(PU, "machine_memory_gigabytes", lambda: 128.0)
+    monkeypatch.setattr(ATM, "size_km", lambda icao: None)
+    store = str(tmp_path)
+    for name, top in (("AAAA", 8.0), ("BBBB", 12.0)):
+        ATM.note_phases(name, {"phase_peak_gb": [["load", 8.0, [2.0]],
+                                                 ["planar", 9.0, [top]]]})
+        ATM.record(name, 60.0, store=store)
+    assert ATM._load_ratio(store) == ATM.COLD_LOAD_RATIO   # two say nothing
+    ATM._RATIO.clear()
+    ATM.note_phases("CCCC", {"phase_peak_gb": [["load", 8.0, [2.0]],
+                                               ["planar", 9.0, [6.0]]]})
+    ATM.record("CCCC", 60.0, store=store)
+    assert ATM._load_ratio(store) == pytest.approx(4.0)
+    assert ATM.job("ZZZZ", store, terrain_gb=4.24)["reserve"] == pytest.approx(16.96)
+    assert ATM.job("AAAA", store, terrain_gb=4.24)["reserve"] == 0.0
+    ATM._RATIO.clear()
 
 
 def test_a_builds_place_is_its_phases(ledger):

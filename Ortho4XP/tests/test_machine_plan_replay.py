@@ -39,6 +39,14 @@ class _Build:
         self.begun = self.end = None
         self.work, self.parked, self.asked = 0.0, False, False
         self.past: list = []
+        self.waits, self.rests, self.longest = False, 0, 0
+
+    def states(self):
+        """Does the build state something and wait for an answer now?"""
+        return False
+
+    def idle(self, seconds):
+        """A pause of ``seconds`` passes."""
 
     def holds(self):
         return 0.3 + (self.peak - 0.3) * min(1.0, 2.0 * self.work / self.seconds)
@@ -49,15 +57,16 @@ class _Build:
         if len(back) > 1 and back[-1][0] > back[0][0]:
             rate = (back[-1][1] - back[0][1]) / (back[-1][0] - back[0][0])
         return dict(self.job, w=self.work, held=self.holds(), rate=rate,
-                    parked=self.parked, tile=self.tile, begun=True)
+                    parked=self.parked, tile=self.tile, begun=True,
+                    parked_s=float(self.rests))
 
 
 def replay(run=RUN, error=1.0, known=True, room=ROOM, safe_s=SAFE_S,
-           governor=True, squeeze=lambda now: 0.0):
+           governor=True, squeeze=lambda now: 0.0, make=_Build):
     jobs = []
     for tile, (at, builds) in enumerate(run):
         for seconds, peak in builds:
-            jobs.append(_Build(len(jobs), tile, at, seconds, peak, error, known))
+            jobs.append(make(len(jobs), tile, at, seconds, peak, error, known))
     now, worst, alone, stalled, live = 0, 0.0, "", 0, []
     guard, polls, alone_s = MEMORY.BUDGET["guard_gb"], 0, 0
     hold = False
@@ -89,18 +98,26 @@ def replay(run=RUN, error=1.0, known=True, room=ROOM, safe_s=SAFE_S,
         for b in live:
             if b.parked and not b.asked:
                 b.parked = False
-            elif b.asked and not b.parked and b.work % safe_s < STEP_S:
+            elif b.asked and not b.parked and (b.work % safe_s < STEP_S
+                                               or b.waits):
                 b.parked = True
+            elif b.states():               # it waits for the next decision
+                b.parked = b.waits = True
             if b.parked:
                 stalled += STEP_S
+                b.rests += STEP_S
+                b.longest = max(b.longest, b.rests)
+                b.idle(STEP_S)
                 continue
+            b.waits, b.rests = False, 0
             b.past.append((b.work, b.holds()))
             b.work += STEP_S
         now += STEP_S
         polls += 1
     waits = [b.begun - b.at for b in jobs]
     return {"held": round(worst, 1), "wall": now, "stalled": stalled,
-            "alone": alone_s, "longest wait": max(waits)}
+            "alone": alone_s, "longest wait": max(waits),
+            "longest pause": max(b.longest for b in jobs)}
 
 
 AT_ZERO = [(0, builds) for _at, builds in RUN]

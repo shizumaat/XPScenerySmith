@@ -123,6 +123,11 @@ PEAK_MARGIN = 1.15
 #: 2026-11-30 (43 s - 5507 s, 0.6 - 16.8 GB); an airport's extent predicts
 #: its peak far worse (0.25 - 8.5 times)
 COLD_GB, COLD_POWER = 0.5, 0.4
+#: a build with no record may JUMP to this many times what its load phase
+#: held: the median of the six measured on 2026-11-30 (LFFE 7.7, LFAY 5.2,
+#: LFPT 5.1, LFOB 4.6, HECA 4.5, LFAR 5.2), until three airports' own records
+#: say (:func:`_load_ratio`)
+COLD_LOAD_RATIO = 5.1
 #: and its process's peak footprint (``{ICAO: GB}``), what its tree held
 #: in each phase (``O4_Build_Peaks``) and the seconds it was paused
 _PENDING_PEAK: dict = {}
@@ -349,19 +354,50 @@ def _profile(icao, store=None):
     return points, starts, at
 
 
-def job(icao, store=None):
+_RATIO: dict = {}
+
+
+def _load_ratio(store=None):
+    """How many times what its load phase held a build holds at most: the
+    median over every recorded airport's phases (read once per process),
+    :data:`COLD_LOAD_RATIO` until three have any."""
+    folder = store or STORE_DIRECTORY
+    if folder not in _RATIO:
+        ratios = []
+        try:
+            names = [n[:-5] for n in os.listdir(folder) if n.endswith(".json")]
+        except OSError:
+            names = []
+        for name in names:
+            for r in _load(name, store):
+                try:
+                    rows = [(str(s), max(gbs)) for s, _sec, gbs
+                            in r.get("phase_peak_gb") or ()]
+                    load = max(gb for stage, gb in rows if stage == "load")
+                    ratios.append(max(gb for _stage, gb in rows) / load)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    continue
+        _RATIO[folder] = (statistics.median(ratios) if len(ratios) >= 3
+                          else COLD_LOAD_RATIO)
+    return _RATIO[folder]
+
+
+def job(icao, store=None, terrain_gb=0.0):
     """What the machine's memory plan (``O4_Machine_Plan``) knows of one
     build before it starts: ``est`` its work seconds, ``gb`` the flat
     booking (:func:`booking_gigabytes`), and the recorded ``points`` and
-    ``starts`` (:func:`_profile`), empty with none.  Never raises."""
+    ``starts`` (:func:`_profile`), empty with none — and then ``reserve``,
+    what it may jump to: ``terrain_gb`` (the tile's raster, what its load
+    phase holds) times :func:`_load_ratio`.  Never raises."""
     try:
         gb = booking_gigabytes(icao, store)
         if gb is None:
             return None
         profile = _profile(icao, store)
         points, starts, est = profile or ([], {}, 0.0)
+        reserve = 0.0 if points else _load_ratio(store) * float(terrain_gb)
         return {"icao": str(icao), "gb": round(float(gb), 2), "points": points,
-                "starts": starts, "est": round(est or _predict(
+                "starts": starts, "reserve": round(reserve, 2), "est": round(est or _predict(
                     icao, size_km(icao), store=store), 1)}
     except Exception:
         return None
