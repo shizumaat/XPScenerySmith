@@ -47,6 +47,8 @@ and the rows, never a name:
   conversion would (owner 2026-11-30: the lights stay as the author
   placed them on the gantry; #2243, BGGH's end bar, 0.2 m off the beam).
   It never votes: the rows over the surfaces put the zero.
+* The rows of a SEATED GANTRY (``gantry_rows``) take its posts' one lift
+  on top (``gantry_posts``, RULINGS 2026-11-30f).
 * A family whose rows stand at no zero near the build's moves nobody, and
   a row over nothing converts as before.
 
@@ -217,11 +219,31 @@ def _family_zero(ref: float, rows_hits: _t.Sequence[tuple[float, "float | None",
     return None if best is None else best[2]
 
 
+def _post_lifts(rows: _t.Sequence[_t.Any], fams: _t.Mapping[tuple, tuple],
+                best: _t.Mapping[int, tuple], gantry_zero: _t.Mapping[tuple, float],
+                has_leg: "_t.Callable[[str], bool] | None", contact_m: float,
+                law: Law) -> dict[tuple, float]:
+    """``family key -> the lift its riders take`` of every seated gantry
+    (``gantry_posts.post_lift``) over the highest plane a rider stands on."""
+    from .gantry_posts import post_lift
+    out: dict[tuple, float] = {}
+    for key, zf in gantry_zero.items() if has_leg is not None else ():
+        mine = [(i, h - zf) for i, (h, _mv, k) in best.items() if k == key]
+        if mine:
+            out[key] = post_lift(
+                fams[key][1], max(y for _i, y in mine),
+                [(rows[i], float(rows[i].elevation) - zf) for i, _y in mine],
+                has_leg, contact_m=contact_m, fit_m=law.fit_m)
+    return out
+
+
 def ground_rider_seats(rows: _t.Sequence[_t.Any], candidates: _t.Iterable[int],
                        pack_root: str, zeros: _t.Mapping[int, tuple[float, dict]],
                        surface: _t.Callable, contact_m: float, law: Law,
                        authored: _t.Sequence[tuple] = (),
-                       counts: "dict | None" = None) -> tuple:
+                       counts: "dict | None" = None,
+                       gantry_rows: _t.AbstractSet[int] = frozenset(),
+                       has_leg: "_t.Callable[[str], bool] | None" = None) -> tuple:
     """The ``MslSeat`` of every ``OBJECT_MSL`` row of ``candidates`` that
     stands on (or hangs enclosed in) an ``OBJECT`` / ``OBJECT_AGL`` frame of
     the pack at that frame's authored zero, moved by the frame's seat
@@ -251,7 +273,8 @@ def ground_rider_seats(rows: _t.Sequence[_t.Any], candidates: _t.Iterable[int],
         g = surface(la, lo) if near else None      # its conversion's ground
         for key, hits in near:
             over.setdefault(key, []).append((i, float(rows[i].elevation), g, hits))
-    best: dict[int, tuple[float, float]] = {}        # row -> (height, move)
+    best: dict[int, tuple[float, float, tuple]] = {}        # row -> (height, move, family)
+    gantry_zero: dict[tuple, float] = {}
     n_fams = 0
     for key, members in over.items():
         ref = fams[key][0]
@@ -265,9 +288,11 @@ def ground_rider_seats(rows: _t.Sequence[_t.Any], candidates: _t.Iterable[int],
             if s is None:
                 continue
             y, f, tri = s
+            if any(m.index in gantry_rows for m in fams[key][1]):
+                gantry_zero[key] = zf
             move = f.move_of(tri) - zf      # the written zero under it
             if i not in best or zf + y > best[i][0]:
-                best[i] = (zf + y, move)
+                best[i] = (zf + y, move, key)
         for i in off.get(key, ()):
             la, lo, e = float(rows[i].lat), float(rows[i].lon), float(rows[i].elevation)
             s = _beside(fams[key][1], la, lo, e - zf, contact_m, law.fit_m)
@@ -276,14 +301,16 @@ def ground_rider_seats(rows: _t.Sequence[_t.Any], candidates: _t.Iterable[int],
                 continue
             move = s[1].move_of(s[2]) - zf
             if abs(move) < abs(float(g) - e):
-                best[i] = (zf + s[0], move)
+                best[i] = (zf + s[0], move, key)
+    lift = _post_lifts(rows, fams, best, gantry_zero, has_leg, contact_m, law)
     out = tuple(MslSeat(i, str(rows[i].def_path), float(rows[i].lon),
                         float(rows[i].lat), float(getattr(rows[i], "heading_deg", 0.0)),
-                        float(rows[i].elevation) + mv, GROUND_RIDER)
-                for i, (_h, mv) in sorted(best.items()))
+                        float(rows[i].elevation) + mv + lift.get(key, 0.0), GROUND_RIDER)
+                for i, (_h, mv, key) in sorted(best.items()))
     if counts is not None:
         counts["ground_riders_moved"] = len(out)
         counts["ground_rider_families"] = n_fams
-        counts["ground_riders_still"] = sum(1 for _h, mv in best.values()
-                                            if abs(mv) <= MOVE_MIN_M)
+        counts["ground_riders_still"] = sum(
+            1 for _h, mv, key in best.values()
+            if abs(mv + lift.get(key, 0.0)) <= MOVE_MIN_M)
     return out

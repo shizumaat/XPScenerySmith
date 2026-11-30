@@ -239,6 +239,78 @@ def test_a_row_not_sunk_a_building_and_a_bare_frame_are_left(tmp_path):
     assert _gseats(_pack(path, heading=-43.0), tmp_path, ends=()) == ()
 
 
+# ── RULINGS 2026-11-30f (#2243): its lights stand on its posts ──
+
+def _post(x, z, top, half=0.2):
+    """Two crossing vertical panels from the beams (y 94) to ``top``, welded
+    (a solid square post's plan box)."""
+    return [(x - half, 94.0, z), (x + half, 94.0, z), (x - half, top, z), (x + half, top, z)], \
+        [(x, 94.0, z - half), (x - half, top, z), (x, top, z + half), (x - half, 94.0, z)]
+
+
+def _post_seats(tmp_path, monkeypatch, posts, leg=-9.0, gantry=None):
+    """``z`` of every row of the gantry with posts at its 1C lights; the
+    lights' file (a lamp 1 m over a leg to ``leg``) is in the install's
+    library, the pack carrying no file of that name."""
+    from auto_patch_v2.airport import buried_sink as BS
+    path = _structure(tmp_path, "gantry.obj", _slab(0, 240, -1, 1, 90.0),
+                      _slab(20, 22, -20, 20, 94.0), _slab(200, 202, -20, 20, 94.0),
+                      *(s for x, z, top in posts for s in _post(x, z, top)))
+    lib = tmp_path / "library"
+    lib.mkdir()
+    _structure(lib, "l.obj", [(0, leg, 0), (0.1, leg, 0), (0, 1.1, 0.1), (0.1, 1.1, 0.1)])
+    asked = []
+    monkeypatch.setattr(BS, "_library_index", lambda root: asked.append(root) or {
+        "lib/lights/l.obj": str(lib / "objects" / "l.obj")})
+    dump = _pack(path, heading=-43.0)
+    seats = _gseats(dump, tmp_path) if gantry is None else gantry
+    plan = types.SimpleNamespace(units=(), contacts=(), flat=None, authored_seats=(),
+                                 pack_root="installed")
+    _c, msl, _r, _n = PW.dump_rows(
+        dump, plan, types.SimpleNamespace(unit_seats=()), (), _ground, str(tmp_path),
+        tol_m=0.02, elevated_m=1.0, ground_rider_law=_LAW, gantry=seats)
+    assert set(asked) <= {"installed"}          # never a pack copy's own (empty) library
+    return {m.index: m.elevation for m in msl}
+
+
+_AT_LIGHTS = [(21.0, 10.0), (201.0, -10.0)]
+
+
+def test_lights_with_legs_stand_on_the_gantry_s_posts(tmp_path, monkeypatch):
+    """One lift for every rider, the 5C at no post included; the structure
+    stays."""
+    z = _post_seats(tmp_path, monkeypatch, [(x, zz, 101.66) for x, zz in _AT_LIGHTS])
+    assert abs(z[0] + 94.0 - END_Z) < 1e-6
+    assert abs(z[1] - END_Z - 7.66) < 1e-3 and abs(z[2] - END_Z - 7.66) < 1e-3
+    assert abs(z[3] - (END_Z - 4.0) - 7.66) < 1e-3
+
+
+def _unlifted(z):
+    return abs(z[1] - END_Z) < 1e-6 and abs(z[2] - END_Z) < 1e-6
+
+
+def test_no_post_at_a_light_lifts_none(tmp_path, monkeypatch):
+    assert _unlifted(_post_seats(tmp_path, monkeypatch, [(21.0, -15.0, 101.66)]))
+
+
+def test_a_light_without_a_leg_stays_on_the_beam(tmp_path, monkeypatch):
+    assert _unlifted(_post_seats(tmp_path, monkeypatch, leg=-0.1,
+                                 posts=[(x, zz, 101.66) for x, zz in _AT_LIGHTS]))
+
+
+def test_posts_that_disagree_lift_none(tmp_path, monkeypatch, capsys):
+    (x0, z0), (x1, z1) = _AT_LIGHTS
+    assert _unlifted(_post_seats(tmp_path, monkeypatch,
+                                 [(x0, z0, 101.66), (x1, z1, 99.0)]))
+    assert "disagree" in capsys.readouterr().out
+
+
+def test_a_frame_that_is_no_seated_gantry_lifts_none(tmp_path, monkeypatch):
+    z = _post_seats(tmp_path, monkeypatch, [(x, zz, 101.66) for x, zz in _AT_LIGHTS],
+                    gantry=())
+    assert all(abs(z[i] - (67.0 - 80.0 + 94.0)) < 1e-6 for i in (1, 2))
+
+
 def test_the_seated_row_leaves_the_split_set():
     from auto_patch_v2.airport.placement_record import SplitSet
     sp = types.SimpleNamespace(index=3)
