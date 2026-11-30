@@ -16,6 +16,17 @@ from __future__ import annotations
 
 import typing as _t
 
+#: A SAFE POINT of the build, called wherever the pulse is recorded: the
+#: engine may pause the build there (``at_safe_point``); a no-op unset.
+_safe: list = [lambda: None]
+
+
+def at_safe_point(fn: _t.Callable[[], _t.Any]) -> None:
+    """``fn()`` runs at every safe point of this process's build: where no
+    lock is held that another process waits for."""
+    _safe[0] = fn
+
+
 #: ``(what, i, n, unit)`` of the innermost live activity, or ``None``.
 _state: list = [None]
 _listeners: list[_t.Callable[[str], None]] = []
@@ -26,6 +37,7 @@ def tick(what: str | None, i: int | None = None, n: int | None = None,
     """Record the current activity (``what`` alone for a step with no
     count; ``None`` clears it)."""
     _state[0] = None if what is None else (what, i, n, unit)
+    _safe[0]()
 
 
 def current() -> tuple | None:
@@ -46,6 +58,7 @@ def each(items: _t.Iterable, what: str, unit: str = "") -> _t.Iterator:
     try:
         for i, x in enumerate(seq):
             _state[0] = (what, i, n, unit)
+            _safe[0]()
             yield x
     finally:
         _state[0] = prev

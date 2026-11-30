@@ -23,6 +23,9 @@ given back is a core given back, never an oversubscribed one.  The
   application needs the memory) the pool gives back its slots as its
   tasks finish, down to :func:`_yield_floor`, and takes none (owner
   2026-11-25T18:12Z: "scale back if other apps start");
+* **a pause feeds nothing** — while the app has paused this build for
+  memory (``O4_Machine_Pause``) no task is submitted and every slot goes
+  back: its workers wait too, or end what they run;
 * **slots come back** — with queued tasks and no waiter the pool takes
   free slots again, never waiting and never above its worker count;
 * **the build's own slot** — while the build's process only waits in a
@@ -38,6 +41,7 @@ import threading
 import time
 import typing as _t
 
+import O4_Machine_Pause as _pause
 import O4_Machine_Slots as _slots
 
 __all__ = ["SlotBook", "Feeder", "Job", "LOOK_S"]
@@ -197,6 +201,10 @@ class Feeder:
             busy = self.busy()
             self._jobs = [j for j in self._jobs if j.queue or j.running]
             queued = sum(len(j.queue) for j in self._jobs if j.error is None)
+            if _pause.parked():            # the build is paused for memory:
+                if self.book is not None:  # no task starts, its slots go back
+                    self.book.fit(0, 0)
+                return
             if self.book is None:
                 room = queued
             else:

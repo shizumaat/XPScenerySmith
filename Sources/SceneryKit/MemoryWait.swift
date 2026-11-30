@@ -13,7 +13,8 @@ public struct O4MemoryWait: Sendable, Equatable {
     public let freeGB: Double
     /// "machine" (another application holds the memory), "run", or
     /// "disk" (#2103: held for the disk's free-space floor; `freeGB` is the
-    /// disk's free space and `neededGB` the floor).
+    /// disk's free space and `neededGB` the floor), or "paused" (#2307:
+    /// the step's airport builds are paused for memory).
     public let reason: String
     public let message: String
     public let resolved: Bool

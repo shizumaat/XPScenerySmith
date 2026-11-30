@@ -70,6 +70,7 @@ from typing import Optional
 import O4_Console_Encoding
 import O4_Edit_Cache as EDITCACHE
 import O4_File_Names as FNAMES
+import O4_Machine_Governor as GOVERNOR
 import O4_Machine_Memory as MEMORY
 import O4_Machine_Slots
 import O4_Tile_Failures as FAIL
@@ -82,7 +83,7 @@ from . import osm_warm_process as OSM_WARM
 from . import step_memory
 from . import step_parking
 from . import storage_floor as FLOOR
-from .memory_waits import (REASON_MACHINE, REASON_RUN, MemoryWaits,
+from .memory_waits import (REASON_MACHINE, REASON_PAUSED, REASON_RUN, MemoryWaits,
                            _Wait, wait_message)
 from . import tile_time_model
 from .plan_estimate import TIME_SPREAD_KNOWN
@@ -690,6 +691,23 @@ _FORWARDED_EVENT_TYPES = (
     "Log",
 )
 
+#: the slow-step rules a pause explains by itself (``o4_engine.slow_step``)
+_PAUSE_EXPLAINS = ("no_progress", "lock_wait")
+
+
+def _silent_while_paused(event_name, payload):
+    """Is this event of a tile, all of whose airport builds are paused for
+    memory (RULINGS 2026-11-30g), one the pause makes untrue: progress, its
+    estimate, or an alert that nothing moves?  The row says the pause; a
+    stop, an end, a log line and every other alert pass."""
+    if event_name in ("RunEta", "StepProgress"):
+        return True
+    if event_name == "TileState":
+        return payload.get("state") in ("active", "indeterminate")
+    return (event_name == "SlowStep" and not payload.get("resolved")
+            and payload.get("reason") in _PAUSE_EXPLAINS)
+
+
 _EVENT_CLASSES = {
     name: value
     for name, value in vars(EVENTS).items()
@@ -1078,6 +1096,8 @@ class ParallelBuildRun:
         self._disk_waits: dict = {}
         self._disk_checked = (0.0, (True, 0, 0))
         self._memory_sampled_at = 0.0
+        # pauses this run's airport builds while memory is short (#2307)
+        self._governor = GOVERNOR.Governor()
         # Cache-aware fetch admission (spec §A.2): the per-subsystem
         # predicates' verdict per (tile, step), memoised because a tile's
         # first step is re-evaluated on every dispatch sweep and the
@@ -1854,6 +1874,10 @@ class ParallelBuildRun:
                     del self._disk_waits[key]
                     continue
                 now[key] = _Wait(floor / 1e9, free / 1e9, FLOOR.REASON_DISK)
+            for child in self._children:
+                if child.running_step and child.tile in self._governor.tiles:
+                    now[(child.tile, child.running_step)] = _Wait(
+                        0.0, 0.0, REASON_PAUSED)
             sent = self._memory_wait_sent
             changes = []
             for key, wait in now.items():
@@ -2504,6 +2528,9 @@ class ParallelBuildRun:
         if event_name == "RunDone":
             self._child_step_done(child)
             return
+        if (child.tile in self._governor.tiles
+                and _silent_while_paused(event_name, payload)):
+            return
         if event_name == "RunEta":
             # Harvest the child's live in-step estimate for the parent
             # run clock (tagged with the step so a report racing a step
@@ -2804,9 +2831,20 @@ class ParallelBuildRun:
                 if step_key is not None and child.running_step == step_key:
                     child.step_peak_gb = max(child.step_peak_gb, gigabytes)
             leases = list(self._ledger_holds.items())
+            self._hold_paused_estimates_locked()
             self._refresh_memory_budget_locked()
             self._dispatch_locked()
         self._top_up_leases(leases)
+        self._governor.poll()
+
+    def _hold_paused_estimates_locked(self):
+        """A tile whose airport builds are all paused (RULINGS 2026-11-30g)
+        gets no nearer its end: its worker's last estimate stands."""
+        for child in self._children:
+            if (child.tile in self._governor.tiles
+                    and child.live_remaining is not None):
+                step_key, seconds, _at = child.live_remaining
+                child.live_remaining = (step_key, seconds, time.time())
 
     def _top_up_leases(self, leases):
         """#2307: a running step that has grown to its ledger lease asks
@@ -3210,6 +3248,13 @@ class ParallelBuildRun:
                 child.terminate()
 
     def _ticker(self):
+        """:meth:`_tick` until the run ends; no build stays paused after."""
+        try:
+            self._tick()
+        finally:
+            self._governor.close()
+
+    def _tick(self):
         """Run-level clock: elapsed + the learned remaining estimate
         (spec §3.3; a dash only when the time model has no basis)."""
         while True:

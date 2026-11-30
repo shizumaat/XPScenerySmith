@@ -47,6 +47,8 @@ import tempfile
 import time
 import typing as _t
 
+import O4_Machine_Pause as _pause
+
 from ..airport import pool as _pool
 from ..airport import stage_cache as _store
 from . import derive_ahead as _ahead
@@ -177,6 +179,7 @@ class _LazyFull:
                 if os.path.exists(os.path.join(self.folder, "abort")) or time.monotonic() > end:
                     raise RuntimeError(f"the build handed no {name}")
                 time.sleep(0.02)
+                end += _pause.checkpoint()         # the build is paused too
             with open(path, "rb") as f:
                 got = pickle.load(f)
             if name == "decks" and self.on_decks is not None:

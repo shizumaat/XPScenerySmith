@@ -115,6 +115,8 @@ import numpy as np
 from multiprocessing import connection as _mpc
 from multiprocessing import shared_memory as _shm
 
+import O4_Machine_Builds as _builds
+import O4_Machine_Pause as _pause
 import O4_Machine_Slots as _slots
 
 from . import frame_entry as _fe
@@ -431,6 +433,8 @@ def _boot(setup, setup_args, dump_dir: str = "") -> None:
     build the state once."""
     exit_with_parent()
     _explicit[0] = 1
+    _builds.follow()                       # paused with its build (#2307)
+    _pulse.at_safe_point(_pause.checkpoint)
     _fe.set_offender_dump_dir(dump_dir)
     _STATE[0] = setup(*setup_args) if setup is not None else None
 
@@ -440,7 +444,11 @@ def _run(fn, chunk):
     the union fallback rungs this worker took doing it (module doc)."""
     state = _STATE[0]
     _fe.reset_rung_counts()
-    return [fn(state, t) for t in chunk], _fe.rung_counts()
+    out = []
+    for t in chunk:
+        _pause.checkpoint()
+        out.append(fn(state, t))
+    return out, _fe.rung_counts()
 
 
 class WorkPool:
@@ -679,8 +687,10 @@ class WorkPool:
             live: set = set()
             done_n, last = 0, time.monotonic()
             looked = last
+            rested = _pause.paused_seconds()
             job.collecting = True                  # this process's slot is free
             while True:
+                _pause.checkpoint()                # its workers pause too
                 queued = self._unseen(job, live)
                 if not live and not queued:
                     break
@@ -693,6 +703,9 @@ class WorkPool:
                     done, _ = _cf.wait(live, timeout=TICK_S,
                                        return_when=_cf.FIRST_COMPLETED)
                 if not done:
+                    # paused seconds are no stall (``O4_Machine_Pause``)
+                    last += _pause.paused_seconds() - rested
+                    rested = _pause.paused_seconds()
                     if time.monotonic() - last > self._stall:
                         self._give_up(f"{what or 'map'}: no task finished in "
                                       f"{self._stall:.0f} s")
@@ -700,7 +713,7 @@ class WorkPool:
                     if not live:
                         self._pump()               # the floor: one on our slot
                     continue
-                last = time.monotonic()
+                last, rested = time.monotonic(), _pause.paused_seconds()
                 live -= done
                 for f in done:
                     a, b = job.futs[f]

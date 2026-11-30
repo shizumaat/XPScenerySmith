@@ -10,7 +10,8 @@ This module is the run's book of those waits, in the order each step was
 FIRST refused.  The scheduler (``o4_engine.parallel``) reads the oldest
 pending one as a RESERVATION: while it waits, no other step with a memory
 projection starts unless the memory left over still holds the waiter
-(FIFO).  Running steps are never paused; they finish, the run's committed
+(FIFO).  Running steps finish (an airport build may be paused and goes
+on, RULINGS 2026-11-30g: ``O4_Machine_Governor``), the run's committed
 memory drains, and the waiter is admitted — at the latest when nothing
 else holds memory (the scheduler's one-step rule), so a wait is bounded
 by the steps already running.
@@ -30,13 +31,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["REASON_MACHINE", "REASON_RUN", "MemoryWaits",
+__all__ = ["REASON_MACHINE", "REASON_PAUSED", "REASON_RUN", "MemoryWaits",
            "wait_message"]
 
 #: the step waits for memory the MACHINE does not have free (live check)
 REASON_MACHINE = "machine"
 #: the step waits for the run's own other steps to give memory back
 REASON_RUN = "run"
+#: every running airport build of the tile is paused for memory (owner
+#: RULINGS 2026-11-30g; ``O4_Machine_Governor``)
+REASON_PAUSED = "paused"
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,8 @@ def wait_message(needed_gb: float, free_gb: float, reason: str,
                  behind: str = "", booked_gb: float = 0.0,
                  kept_gb: float = 0.0) -> str:
     """The sentence a tile's row shows while its step waits."""
+    if reason == REASON_PAUSED:
+        return "Paused: memory"
     if reason == REASON_RUN and behind:
         return ("Waiting behind %s, which needs its memory first (this"
                 " step needs about %s GB, %s GB free)."
