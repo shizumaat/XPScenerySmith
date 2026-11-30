@@ -291,7 +291,8 @@ def test_a_surface_model_band_leaves_the_osm_coast(tmp_path, monkeypatch):
     written, the coastline is returned untouched."""
     from shapely import geometry
 
-    (tmp_path / LS.PRODUCT_NAME).write_text("{}", encoding="utf-8")
+    (tmp_path / LS.PRODUCT_NAME).write_text(
+        "{}", encoding="utf-8", newline="\n")
     monkeypatch.setattr(LS, "_band_key", lambda tile: ("band.vrt", "k"))
     monkeypatch.setattr(LS, "_derive", lambda tile, vrt: None)
     tile = types.SimpleNamespace(lat=10, lon=20, build_dir=str(tmp_path))
