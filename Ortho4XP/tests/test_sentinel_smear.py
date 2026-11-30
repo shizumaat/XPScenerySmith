@@ -119,6 +119,18 @@ def test_a_raster_the_rule_could_not_clear_is_masked_once(tmp_path):
     assert not (tmp_path / "XRGH_rough.tif.aux.xml").exists()
 
 
+def test_a_raster_the_geoid_shift_stamped_was_judged_at_its_fetch(tmp_path):
+    from elevation_access import geoid_shift as GEOID
+    path = _smeared_inset(tmp_path)
+    dataset = gdal.Open(path, gdal.GA_Update)
+    dataset.SetMetadataItem(SS._SHIFTED_ITEM, "egm2008")
+    dataset = None
+    before = _read(path)[0]
+    assert SS.mask_sentinel_smear(path) is None
+    assert numpy.array_equal(_read(path)[0], before)
+    assert SS._SHIFTED_ITEM in open(GEOID.__file__, encoding="utf-8").read()
+
+
 def test_a_declared_fill_leaves_no_smear(tmp_path):
     (land, ground) = _coast()
     source = _write(tmp_path / "source.tif", numpy.where(land, ground, FILL),

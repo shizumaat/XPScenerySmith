@@ -68,6 +68,10 @@ SMEAR_MAX_RINGS = 3
 
 #: The metadata item of a raster this rule has cleaned.
 _DONE_ITEM = "SENTINEL_SMEAR_MASKED"
+#: The geoid shift's own mark (:mod:`elevation_access.geoid_shift`): it is
+#: applied after this rule at every fetch, so a raster that carries it was
+#: judged then -- one cached before :data:`_DONE_ITEM` loses no more ground.
+_SHIFTED_ITEM = "O4_GEOID_SHIFT_APPLIED"
 
 _EIGHT = numpy.ones((3, 3), dtype=bool)
 
@@ -128,7 +132,8 @@ def mask_sentinel_smear(raster_path, before_write=None):
         return None
     try:
         dataset = gdal.Open(raster_path)
-        if dataset.GetMetadataItem(_DONE_ITEM):
+        if any(dataset.GetMetadataItem(item)
+               for item in (_DONE_ITEM, _SHIFTED_ITEM)):
             return None
         band = dataset.GetRasterBand(1)
         nodata = band.GetNoDataValue()
