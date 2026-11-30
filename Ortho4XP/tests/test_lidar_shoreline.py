@@ -248,6 +248,7 @@ def _band_of(tmp_path, monkeypatch, names):
     0.10): 5 m land reaching 16 m past an OSM shore along lat 0.975."""
     import O4_Airport_Elevation_Insets as INSETS
     import O4_Vector_Map as VMAP
+    pytest.importorskip("osgeo")
     from osgeo import gdal, osr
     from shapely import geometry
 
