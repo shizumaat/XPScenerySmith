@@ -281,7 +281,7 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     # RULINGS 2026-11-30c (#2243): a sunk approach gantry is seated whole, by
     # its top beam plane, before anything reads where its frame stands
     from .adapted_riders import authored_zeros
-    from .centreline_seat import gantry_seats, without_rows
+    from .gantry_seat import gantry_seats, without_rows
     _auth = getattr(rebake_plan, "authored_seats", ()) or ()
     gantry = gantry_seats(
         dump, surface, pack_root, runway_ends, reach_m=approach_reach_m,
@@ -411,7 +411,7 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
       runway end (``centreline_seat.centreline_seats``; no ``runway_ends``
       or a 0 reach disarms);
     * RULINGS 2026-11-30c (#2243): the sunk approach gantries ``gantry``
-      (``centreline_seat.gantry_seats``) are settled by those seats;
+      (``gantry_seat.gantry_seats``) are settled by those seats;
     * #2293: an unsettled ``OBJECT_AGL`` SINK that buries its building on
       every side, with the hill it was sunk for beside it, converts like a
       §18 re-seated row (``buried_sink.buried_rows``; ``sink_buried_m`` 0

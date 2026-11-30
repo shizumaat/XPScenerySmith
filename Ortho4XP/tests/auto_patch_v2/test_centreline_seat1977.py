@@ -9,6 +9,7 @@ import math
 import types
 
 from auto_patch_v2.airport import centreline_seat as CS
+from auto_patch_v2.airport import gantry_seat as GS
 from auto_patch_v2.airport import placement_write as PW
 from auto_patch_v2.airport.ground_frame_riders import Law
 
@@ -194,7 +195,7 @@ def _ground(la, lo):
 
 
 def _gseats(dump, tmp_path, ends=(END,)):
-    return CS.gantry_seats(dump, _ground, str(tmp_path), ends, reach_m=900.0,
+    return GS.gantry_seats(dump, _ground, str(tmp_path), ends, reach_m=900.0,
                            heading_tol_deg=5.0, contact_m=1.0, law=_LAW)
 
 
@@ -242,6 +243,6 @@ def test_the_seated_row_leaves_the_split_set():
     from auto_patch_v2.airport.placement_record import SplitSet
     sp = types.SimpleNamespace(index=3)
     ss = SplitSet((sp,), (types.SimpleNamespace(index=4),), {}, whole=(sp,))
-    out = CS.without_rows(ss, frozenset({3}))
+    out = GS.without_rows(ss, frozenset({3}))
     assert not out.splits and not out.whole and len(out.kept) == 1
-    assert CS.without_rows(ss, frozenset()) is ss
+    assert GS.without_rows(ss, frozenset()) is ss
