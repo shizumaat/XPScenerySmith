@@ -451,8 +451,8 @@ def test_a_parked_build_starts_no_pool_task_and_goes_on(ledger, monkeypatch,
         time.sleep(0.6)
         request[0] = MEMORY.ask_pause(None, ["pooled"], False)
         _until(PAUSE.parked)
-        time.sleep(0.5)                    # running tasks end
         job = pool._feeder._jobs[0]
+        _until(lambda: pool._held.count == 0)  # the feeder's next looks
         seen["held"] = pool._held.count
         seen["queued"] = len(job.queue)
         seen["parked"] = PAUSE.parked()
