@@ -41,7 +41,8 @@ its own record counts there, never twice).  Admission (:func:`admits`)::
   the pressure rule below is then what stops the lanes' next work.
 * **pressure**: at the kernel's ``warn`` level lane and command-line
   sessions start nothing new; at ``critical`` no session does.  Running
-  steps are never stopped; they finish and give their memory back.
+  steps are never stopped; they finish and give their memory back (the
+  app's own airport builds may be paused, below).
 * **progress**: a caller holding nothing (``idle``) still starts one step
   when no other session holds a reservation and the pressure is not
   critical — a lane only when no X-Plane and no pressure warning either.
