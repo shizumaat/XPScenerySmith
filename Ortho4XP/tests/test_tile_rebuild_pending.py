@@ -59,7 +59,7 @@ def test_a_mark_is_pending_until_a_build_matches(store):
     note = TRP.note(paid)
     assert note["what"] == ("Tile -23-044 was rebuilt with terrain objects "
                             "hidden in “Pack”."), "no plan read: no claim"
-    assert note["severity"] == "info"
+    assert note["severity"] == "info" and note["problem"] is False
 
 
 @pytest.mark.parametrize("rec, hides, clear", [

@@ -611,7 +611,7 @@ def test_stand_in_elevation_is_a_note_from_the_sidecar(monkeypatch,
     is never silent.  The DEM load published it beside the tile; the
     session that ends the tile — another process under the parallel
     orchestrator — reports it as a NOTE, folded per source pair, and the
-    tile reads built: a note is no warning (owner 2026-11-30)."""
+    tile reads "built with warnings"."""
     import O4_Unpatched_Airports as UNPATCHED
 
     class _DemProcessTile:
@@ -645,7 +645,7 @@ def test_stand_in_elevation_is_a_note_from_the_sidecar(monkeypatch,
     assert note["remedy"] == "Build the tile again later to replace it."
     states = [e for e in _tile_events(events, 10, 20)
               if isinstance(e, EV.TileState) and e.state == "done"]
-    assert [e.label for e in states] == [""], "a note is no warning"
+    assert [e.label for e in states] == [SESSION.BUILT_WITH_WARNINGS]
     assert "NOTE: Tile +10+020 was built with stand-in" in \
         capsys.readouterr().out
 

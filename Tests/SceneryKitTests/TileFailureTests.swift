@@ -104,8 +104,7 @@ struct TileFailureTests {
         #expect(issues.detail == "A.\nd1")
         let noted = O4TileIssues(
             tileKey: "+10+020", built: true, failures: [], warnings: [],
-            notes: [O4TileFailure(code: "n", what: "N.", why: "", remedy: "",
-                                  severity: "info")])
+            notes: O4TileFailure.parseList([["what": "N.", "problem": false]]))
         let built = try #require(O4RunIssues(id: 3, tiles: [noted]))
         #expect(built.title == "Every tile was built" && !built.hasProblem)
         #expect(issues.hasProblem)
@@ -169,12 +168,16 @@ struct RunIssueLogTests {
             tileKey: "+11+021", built: true, failures: [],
             warnings: [O4TileFailure(code: "w", what: "W", why: "", remedy: "")]))
         #expect(log.warnedCount == 1)
-        // a tile with only a NOTE is in the sheet, and is no warning
+        // a tile with only a NOTE (stand-in elevation) is in the sheet too
         log.add(O4TileIssues(
             tileKey: "+12+022", built: true, failures: [], warnings: [],
             notes: [O4TileFailure(code: "n", what: "N", why: "", remedy: "",
                                   severity: "info")]))
-        #expect(log.warnedCount == 1)
+        #expect(log.warnedCount == 2)
+        log.add(O4TileIssues(
+            tileKey: "+13+023", built: true, failures: [], warnings: [],
+            notes: O4TileFailure.parseList([["what": "N", "problem": false]])))
+        #expect(log.warnedCount == 2)
         let thirdReport = log.finish()
         let third = try #require(thirdReport)
         #expect(third.id != first.id)               // a new sheet, not the old one

@@ -1031,7 +1031,8 @@ class EngineSession:
         try:
             if isinstance(event, BuildDone):
                 if event.ok:
-                    outcome = "warnings" if event.warnings else "ok"
+                    outcome = ("warnings" if event.warnings or any(
+                        n.get("problem", True) for n in event.notes) else "ok")
                     closing = ()
                 else:
                     outcome = "failed"
@@ -2195,7 +2196,9 @@ class EngineSession:
                     self._emit(TileState(
                         lat=lat, lon=lon, state="done", percent=100.0,
                         label=(BUILT_WITH_WARNINGS
-                               if built.warnings else "")))
+                               if built.warnings or any(
+                                   n.get("problem", True)
+                                   for n in built.notes) else "")))
                     if not self._stepwise_run:
                         # The LAST thing in the tile's log (a per-step
                         # child leaves it to the parent orchestrator).

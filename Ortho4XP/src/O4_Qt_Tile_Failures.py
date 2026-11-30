@@ -70,11 +70,11 @@ def _entries(event) -> list:
 
 
 def has_problem(event) -> bool:
-    """The tile was not built, or was built with a warning: a note alone
-    (severity ``info``) is neither -- no warning icon, count or report
-    buttons (the mac app's ``O4TileIssues.hasProblem``)."""
-    return any(severity_label(kind, entry) != SEVERITY_LABELS["info"]
-               for kind, entry in _entries(event))
+    """The tile was not built, or was built with warnings: a message whose
+    ``problem`` key is False (``tile_rebuild_pending.note``) is neither
+    -- no warning icon, count or report buttons (the mac app's
+    ``O4TileIssues.hasProblem``)."""
+    return any(entry.get("problem", True) for _kind, entry in _entries(event))
 
 
 def severity_label(is_warning, entry) -> str:

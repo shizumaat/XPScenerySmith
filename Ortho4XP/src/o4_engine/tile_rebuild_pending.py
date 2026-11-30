@@ -161,7 +161,9 @@ def _unshaped(tile, pack_root: str) -> bool:
 
 def note(row: _t.Mapping[str, _t.Any]) -> dict:
     """A paid debt as a ``BuildDone.notes`` entry (the folded shape of
-    ``O4_Tile_Failures.fold``, severity ``info``)."""
+    ``O4_Tile_Failures.fold``, severity ``info``); ``problem`` False: the
+    tile is not "built with warnings" for it (both apps read the key;
+    absent = a problem)."""
     tile, pack = row.get("tile", ""), row.get("pack", "")
     if row.get("change", "hidden") != "hidden":
         what = "Tile %s: the terrain objects in “%s” shape the ground again."
@@ -175,7 +177,7 @@ def note(row: _t.Mapping[str, _t.Any]) -> dict:
     else:
         what = "Tile %s was rebuilt with terrain objects hidden in “%s”."
         why = "They were hidden after the tile was last built."
-    return {"code": "rebuilt_to_match", "severity": "info",
+    return {"code": "rebuilt_to_match", "severity": "info", "problem": False,
             "what": what % (tile, pack), "why": why,
             "remedy": "Nothing to do.", "cells": [], "airports": [],
             "link": "", "detail": "", "log_path": ""}
