@@ -1377,7 +1377,8 @@ class ProductionDem:
         self._out(f"  [dem] production frame {stem}: {self.provenance[f'tile:{stem}']}")
         overlay = getattr(dem, "tile_overlay_provenance", None)
         # a host's raster is copied: the host may still write to its own
-        return _BakedTile(lat, lon, arr if tile is not None else arr.copy(), dem.x0, dem.x1, dem.y0, dem.y1,
+        arr = arr if tile is not None else arr.copy()
+        return _BakedTile(lat, lon, arr, dem.x0, dem.x1, dem.y0, dem.y1,
                           inset_provenance=baked,
                           flat_site_provenance=list(
                               getattr(dem, "synthetic_flat_site_provenance", None) or []),

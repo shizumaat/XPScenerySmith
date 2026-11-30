@@ -4,10 +4,9 @@ of its float64 copy; a layer is baked only over the columns it can cover."""
 from __future__ import annotations
 
 import numpy as np
-from pyproj import Transformer
-
 from auto_patch_v2.airport import dem_shared
 from auto_patch_v2.airport.dem_production import ProductionDem, _BakedTile
+from pyproj import Transformer
 
 
 class _Frame:

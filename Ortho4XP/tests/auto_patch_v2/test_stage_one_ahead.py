@@ -225,7 +225,7 @@ def test_the_lazy_full_map_waits_for_its_hand_over_and_stops_on_abort(tmp_path):
     lz.on_decks = got.append
     (tmp_path / SA._hand_name("decks")).write_bytes(pickle.dumps({"decks": ("d",), "placed": {"k": 1}}))
     assert lz.decks == ("d",) and lz.decks == ("d",)
-    assert got == [{"k": 1}]                       # the readings once, before the decks
+    assert [g["placed"] for g in got] == [{"k": 1}]    # the readings once, before the decks
     (tmp_path / "abort").write_bytes(b"")
     with pytest.raises(RuntimeError, match="handed no anchors"):
         _ = lz.deck_anchors
