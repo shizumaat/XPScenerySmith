@@ -40,6 +40,12 @@ public struct InstallationScanner {
             self.makePack(url: url, installed: installed, probe: probe, iniOrder: iniOrder)
         }
 
+        // The biggest packs first (by last session's tiles), so none of them
+        // starts last and leaves the scan waiting for it alone (#2301).
+        let weight = entries.map { cache[$0.url.path]?.tiles.count ?? 0 }
+        let order = entries.indices.sorted {
+            weight[$0] != weight[$1] ? weight[$0] > weight[$1] : $0 < $1
+        }
         var probes = [PackProbe?](repeating: nil, count: entries.count)
         var newCache: [String: SceneryIndexCache.CachedProbe] = [:]
         let lock = NSLock()
@@ -48,7 +54,8 @@ public struct InstallationScanner {
         var lastPartial = Date.distantPast
         probes.withUnsafeMutableBufferPointer { buffer in
             let buf = UnsafeSendableBuffer(buffer)
-            DispatchQueue.concurrentPerform(iterations: entries.count) { i in
+            DispatchQueue.concurrentPerform(iterations: entries.count) { turn in
+                let i = order[turn]
                 let url = entries[i].url
                 // PROBE through the resolved root: enumerator and
                 // contentsOfDirectory do not resolve a symlinked ROOT, so
@@ -447,36 +454,86 @@ public struct InstallationScanner {
     func collectDSFTiles(_ packURL: URL, into hash: inout FNV1a,
                          stats: inout ProbeStats) -> (tiles: Set<String>, sample: URL?) {
         let earthNav = packURL.appendingPathComponent("Earth nav data")
-        guard let enumerator = fm.enumerator(
-            at: earthNav,
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else { return ([], nil) }
         var tiles = Set<String>()
         var sample: URL? = nil
-        for case let file as URL in enumerator {
-            let ext = file.pathExtension.lowercased()
-            let isDSF = ext == "dsf"
-            // apt.dat must feed the signature too: the walk skips this
-            // subtree, and a replaced apt.dat has to invalidate the cached
-            // airport probe.
-            let isApt = file.lastPathComponent.lowercased() == "apt.dat"
-            guard isDSF || isApt else { continue }
-            let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            hash.combine(file.lastPathComponent)
-            hash.combine(values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0)
-            hash.combine(Double(values?.fileSize ?? 0))
-            stats.record(size: values?.fileSize, modified: values?.contentModificationDate)
-            // A World-pack placeholder is NOT a tile (World spec §18): it
-            // would read the whole region as built. Small files only are
-            // read; the engine's scan (`O4_Custom_Scenery.pack_tiles`)
-            // applies the same rule.
-            if isDSF, !O4WorldPack.isPlaceholder(file, size: values?.fileSize) {
-                tiles.insert(file.deletingPathExtension().lastPathComponent)
-                if sample == nil { sample = file }
+        for file in navFiles(earthNav) {
+            hash.combine(file.url.lastPathComponent)
+            hash.combine(file.modified?.timeIntervalSinceReferenceDate ?? 0)
+            hash.combine(Double(file.size ?? 0))
+            stats.record(size: file.size, modified: file.modified)
+            if file.isTile {
+                tiles.insert(file.url.deletingPathExtension().lastPathComponent)
+                if sample == nil { sample = file.url }
             }
         }
         return (tiles, sample)
+    }
+
+    /// One apt.dat or DSF below a pack's Earth nav data. `isTile`: a DSF
+    /// that is not a World-pack placeholder — one is NOT a tile (World spec
+    /// §18): it would read the whole region as built. Small files only are
+    /// read; the engine's scan (`O4_Custom_Scenery.pack_tiles`) applies the
+    /// same rule.
+    struct NavFile {
+        let url: URL
+        let modified: Date?
+        let size: Int?
+        let isTile: Bool
+    }
+
+    /// A pack with at least this many 10° folders is walked on several
+    /// threads: one thread per pack left the few huge overlay packs as a
+    /// ~10 s tail of every scan (#2301).
+    static let parallelWalkFolders = 4
+
+    /// Every apt.dat and DSF below `earthNav`, in one walk's own order
+    /// (the signature depends on it), however many threads walked it.
+    func navFiles(_ earthNav: URL) -> [NavFile] {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isDirectoryKey]
+        guard let top = fm.enumerator(
+            at: earthNav, includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
+        )?.allObjects as? [URL] else { return [] }
+        let folders = top.filter {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        }
+        guard folders.count >= Self.parallelWalkFolders else {
+            return top.flatMap { walkNav($0) }
+        }
+        var parts = [[NavFile]](repeating: [], count: top.count)
+        parts.withUnsafeMutableBufferPointer { buffer in
+            let buf = UnsafeSendableBuffer(buffer)
+            DispatchQueue.concurrentPerform(iterations: top.count) { i in
+                // Each walk drains its own enumerator (see `scan`: fds).
+                buf.buffer[i] = autoreleasepool { walkNav(top[i]) }
+            }
+        }
+        return parts.flatMap { $0 }
+    }
+
+    /// `entry` itself when it is an apt.dat or a DSF, then everything below.
+    private func walkNav(_ entry: URL) -> [NavFile] {
+        var found: [NavFile] = []
+        func take(_ file: URL) {
+            let isDSF = file.pathExtension.lowercased() == "dsf"
+            // apt.dat must feed the signature too: the walk skips this
+            // subtree, and a replaced apt.dat has to invalidate the cached
+            // airport probe.
+            guard isDSF || file.lastPathComponent.lowercased() == "apt.dat" else { return }
+            let values = try? file.resourceValues(
+                forKeys: [.contentModificationDateKey, .fileSizeKey])
+            found.append(NavFile(
+                url: file, modified: values?.contentModificationDate, size: values?.fileSize,
+                isTile: isDSF && !O4WorldPack.isPlaceholder(file, size: values?.fileSize)))
+        }
+        take(entry)
+        guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
+              let enumerator = fm.enumerator(
+                at: entry,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]) else { return found }
+        for case let file as URL in enumerator { take(file) }
+        return found
     }
 
     /// Cheap content probe for pack-kind classification: does the pack carry

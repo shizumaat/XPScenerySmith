@@ -135,6 +135,16 @@ def node_lat_lon(lat, lon):
     """A position in the node format: ``lat, lon``, 9 decimals each."""
     return "%s, %s" % (node_coord(lat), node_coord(lon))
 
+
+#: the §1.4 note of an edited ground shape, and of an automatic one, which
+#: nobody edited (#2312; Mac twin ``PatchInspector.loaded``)
+STALE_EDITED = ("The engine, elevation or airport data has changed since this "
+                "ground shape was edited. The automatic shape would now be "
+                "different, but your edited shape is still used.")
+STALE_AUTO = ("The engine or airport data has changed since this ground shape "
+              "was built. The next build of this tile builds it again.")
+
+
 class PatchPanel(QGroupBox):
     """The Patch box; hidden while the layer is hidden."""
 
@@ -151,9 +161,7 @@ class PatchPanel(QGroupBox):
         v.addWidget(self.source_row)
         v.addWidget(self.shapes_row)
         self.mesh_note = _note()
-        self.stale_note = _note("The engine, elevation or airport data has changed since this "
-                                "ground shape was edited. The automatic shape would now be "
-                                "different, but your edited shape is still used.", STALE_COLOR)
+        self.stale_note = _note(STALE_EDITED, STALE_COLOR)
         v.addWidget(self.mesh_note)
         v.addWidget(self.stale_note)
         self.inspector = self._make_inspector()
@@ -371,6 +379,7 @@ class PatchPanel(QGroupBox):
         mesh = sum(1 for n in doc.nodes.values() if n[3] is None)
         self.mesh_note.setText("%s nodes: elevation from the mesh." % format(mesh, ","))
         self.mesh_note.setVisible(mesh > 0)
+        self.stale_note.setText(STALE_AUTO if p.source == "auto" else STALE_EDITED)
         self.stale_note.setVisible(p.stale)
         self.stale_note.setToolTip(", ".join(p.stale_inputs))
         editing = m.mode == "Edit"

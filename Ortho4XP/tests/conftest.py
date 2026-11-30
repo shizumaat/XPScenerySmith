@@ -2295,7 +2295,7 @@ def median_wall(run, runs):
 
 
 @pytest.fixture(autouse=True)
-def _no_background_storage_scan(monkeypatch):
+def _no_background_storage_scan(monkeypatch, tmp_path_factory):
     """#2029: the engine session's background storage scan (it walks the
     whole data folder, the shared corpus through its links) never starts
     by itself in a test; a test of it drives ``storage_shared._work``."""
@@ -2305,6 +2305,9 @@ def _no_background_storage_scan(monkeypatch):
         yield
         return
     monkeypatch.setattr(SHARED, "refresh", lambda *args, **kwargs: False)
+    # #2161: nor is a test's scan kept for the next run of the app
+    monkeypatch.setattr(SHARED, "_kept_path", lambda: os.path.join(
+        str(tmp_path_factory.getbasetemp()), "no-kept-scan", str(os.getpid())))
     yield
 
 

@@ -268,6 +268,7 @@ if _HARNESS_DIR not in sys.path:
 # so the request is read off argv here — as ``__main__`` only, never when a
 # twin imports this module.
 import corpus_snapshot as CS                             # noqa: E402
+import code_trace as CT                                  # noqa: E402
 _SNAPSHOT_DIR = (CS.arm_snapshot_env(sys.argv[1:])
                  if __name__ == "__main__" else None)
 import artifact_ledger as AL                             # noqa: E402
@@ -5169,6 +5170,10 @@ def main(argv=None) -> int:
                     help="record every corpus/install file this build OPENS "
                          "(audit hook) into FILE — the read set "
                          "corpus_snapshot.py cut derives a snapshot from")
+    ap.add_argument("--trace-code", default=None, metavar="DIR",
+                    help="record every code object under src this build "
+                         "runs, workers included (code_trace.py), one file "
+                         "per process in DIR")
     ap.add_argument("--allow-private-data", action="store_true",
                     help="build against a PRIVATE data corpus instead of "
                          "the shared repo, KNOWINGLY (recorded); its "
@@ -5379,6 +5384,8 @@ def main(argv=None) -> int:
             CS.SHARED_DATA_REPO_DEFAULT,
             (man.get("source_corpus") or {}).get("install_root")]).start()
     trace = CS.ReadTrace().start() if args.trace_reads else None
+    if args.trace_code:
+        CT.start(args.trace_code, str(root / "src"))
     if trace is not None:
         CS.ACTIVE_TRACE.append(trace)
 
@@ -6193,6 +6200,9 @@ def main_releasing_refused_tags(argv=None, *, run=None) -> int:
         _release_claimed_tags()
         raise
 
+
+if __name__ == "__mp_main__":       # a spawned worker of a traced build
+    CT.start_from_env(str(Path(__file__).resolve().parents[2] / "src"))
 
 if __name__ == "__main__":
     sys.exit(main_releasing_refused_tags())

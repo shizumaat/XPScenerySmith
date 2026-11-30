@@ -775,7 +775,7 @@ private struct ConfigItemRow: View {
                 }
                 // The engine's words for a costly value (Qt: the row's
                 // warning label, Setting.warning_for).
-                if let warning = variable.warning(
+                if let warning = unusedNote(variable) ?? variable.warning(
                     forValue: current?.cfgLiteral ?? variable.default.cfgLiteral) {
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.caption)
@@ -788,6 +788,19 @@ private struct ConfigItemRow: View {
     }
 
     private var current: O4Value? { buildModel.effectiveValue(for: item) }
+
+    /// #2311: the selection's elevation level decides whether this row's
+    /// value is read; tiles that disagree about it say nothing.
+    private func unusedNote(_ variable: OrthoConfigSchema.Variable) -> String? {
+        guard SettingsLayout.coastlineBandOnly.contains(item.name),
+              buildModel.overrideState(for: "elevation_level") != .mixed,
+              let level = buildModel.schema.vars["elevation_level"] else { return nil }
+        let chosen = buildModel.effectiveValue(for: SettingItem("elevation_level", "", .tile))
+        return SettingsLayout.unusedNote(
+            item.name, value: (current ?? variable.default).cfgLiteral,
+            default: variable.default.cfgLiteral,
+            elevationLevel: (chosen ?? level.default).cfgLiteral)
+    }
 
     /// Settings that are filesystem paths get a Choose… button (Qt parity:
     /// its browse buttons). custom_dem picks a FILE; the rest are folders.

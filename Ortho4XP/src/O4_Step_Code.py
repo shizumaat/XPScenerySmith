@@ -115,7 +115,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 def _sources(src_root: str, step: str):
     """``(name, path)`` of every module and data table ``step`` keys on."""
-    for name in CODE_MODULES[step]:
+    for name in _CLOSURE["keyed"](CODE_MODULES[step]):
         yield name, _CLOSURE["source_path"](src_root, name)
     for rel in DATA_FILES:
         yield rel, os.path.join(src_root, *rel.split("/"))
@@ -1184,6 +1184,7 @@ _SHARED: tuple[str, ...] = (
     "elevation_access.footprints",
     "elevation_access.gdal_support",
     "elevation_access.geoid_shift",
+    "elevation_access.image_catalog",
     "elevation_access.inset_trim",
     "elevation_access.las_tiles",
     "elevation_access.layered_warp",
@@ -1282,6 +1283,7 @@ _BEYOND_SHARED: dict[str, tuple[str, ...]] = {
         "O4_Coastal_Foam_Edge",
         "O4_Color_Harmonization",
         "O4_DDS_Cache",
+        "O4_DDS_Code",
         "O4_DDS_Tiers",
         # the water triangles' mask squares, by array (#2269)
         "O4_Geo_Arrays",

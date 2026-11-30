@@ -107,6 +107,7 @@ class _SettingRow(QWidget):
     a hover revert button, and immediate-apply commit signalling."""
 
     committed = Signal(object)               # row (value already validated)
+    shown = Signal()                         # the shown value was refreshed
     reset_requested = Signal(object, str)    # setting, "inherit"|"default"|"copy"
 
     def __init__(self, setting, parent=None):
@@ -328,14 +329,21 @@ class _SettingRow(QWidget):
             return self._any_override
         return self.value() != self._baseline
 
+    @staticmethod
+    def elevation_level():
+        """The elevation level the window shows (it installs its own)."""
+        return "coastline"
+
     def refresh_dot(self):
         modified = self.is_modified()
         self.dot.setVisible(modified)
         self.revert_button.setEnabled(modified)
-        warning = "" if self._mixed else self.setting.warning_for(
-            str(self.value()))
+        warning = "" if self._mixed else (
+            self.setting.unused_note(str(self.value()), self.elevation_level())
+            or self.setting.warning_for(str(self.value())))
         self.warning_label.setText(warning)
         self.warning_label.setVisible(bool(warning))
+        self.shown.emit()
 
     def mark_invalid(self, message):
         self.control.setStyleSheet(INVALID_STYLE)
@@ -1151,6 +1159,9 @@ class SettingsWindow(SelectionEdits, QDialog):
                 row = _SettingRow(setting)
                 row.committed.connect(self._row_committed)
                 row.reset_requested.connect(self._row_reset)
+                row.elevation_level = self._elevation_level
+                if setting.name in SM.COASTLINE_BAND_ONLY:
+                    self.rows["elevation_level"].shown.connect(row.refresh_dot)
                 self.content_layout.addWidget(row)
                 self.rows[setting.name] = row
                 if setting.advanced:
@@ -1276,6 +1287,11 @@ class SettingsWindow(SelectionEdits, QDialog):
         self._show_selection_zoom()
         self._refresh_customized_chip()
         self._refresh_presets()
+
+    def _elevation_level(self):
+        """The elevation level shown now (a mixed selection: none said)."""
+        row = self.rows.get("elevation_level")
+        return "coastline" if row is None or row.is_mixed() else row.value()
 
     def _show_tile_row(self, name):
         """A tile row shows the selection's value, or the conflict."""

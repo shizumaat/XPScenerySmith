@@ -215,4 +215,32 @@ import Foundation
         #expect(SceneryIndexCache.load(
             for: root.appendingPathComponent("elsewhere")).isEmpty)
     }
+
+    /// #2301: a pack walked on several threads keeps the order one plain
+    /// walk gives, so its signature (and every kept cache entry) stands.
+    @Test func parallelWalkKeepsTheSerialOrder() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nav-walk-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nav = root.appendingPathComponent("Earth nav data")
+        for lon in 0..<12 {
+            let folder = nav.appendingPathComponent(String(format: "+40+%03d", lon * 10))
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for tile in 0..<20 {
+                try Data("DSF \(tile)".utf8).write(to: folder.appendingPathComponent(
+                    String(format: "+4%d+%03d.dsf", tile % 10, lon * 10 + tile % 7)))
+            }
+        }
+        try Data("99".utf8).write(to: nav.appendingPathComponent("apt.dat"))
+        var serial: [String] = []
+        let walk = try #require(FileManager.default.enumerator(
+            at: nav, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))
+        for case let file as URL in walk
+        where file.pathExtension == "dsf" || file.lastPathComponent == "apt.dat" {
+            serial.append(file.lastPathComponent)
+        }
+        let scanner = InstallationScanner(root: root)
+        #expect(scanner.navFiles(nav).map(\.url.lastPathComponent) == serial)
+        #expect(serial.count > 100)
+    }
 }

@@ -19,6 +19,9 @@
 # not a choice of source.
 
 role=base
+
+# One service, one outage record (#2306): COPERNICUSGLO30 reads the same archive.
+outage_code=COPERNICUSGLO30
 access_strategy=degree_cog_base_tile
 display_name=Copernicus GLO-30
 

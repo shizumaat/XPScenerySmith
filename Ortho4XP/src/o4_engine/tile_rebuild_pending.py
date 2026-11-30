@@ -102,7 +102,9 @@ def _mesh_matches(tile) -> bool:
         return False
     live = sorted(str(r.get("id")) for r in _TC.cut_records(
         FNAMES.patch_dir(tile.lat, tile.lon)))
-    return recorded["terrain_cut"] == live
+    # The record holds ``id:content`` rows; the ANSWERS are the ids (an
+    # object stage that re-seated a model since changed no answer).
+    return SR.terrain_cut_ids(recorded["terrain_cut"]) == live
 
 
 def resolve(tile) -> list[dict]:
