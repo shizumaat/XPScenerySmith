@@ -371,13 +371,22 @@ class _Polling:
 def test_a_tiles_queue_under_the_plan_and_the_governor(ledger, small_room,
                                                        launcher):
     """S1 to S3 with real processes: four builds that book 40 MB and grow to
-    160 each, in a room that cannot hold them all: the plan starts them by
-    their guesses, the governor pauses, and all four end with their work."""
+    160 each, in a room that cannot hold them all, and that is gone once two
+    run (a test that waited for a loaded machine to collide would pass or
+    fail by its load): the plan starts them by their guesses, the governor
+    pauses, and all four end with their work."""
     small_room["room"] = 0.65
+
+    def tick():
+        if polling.seen:
+            small_room["room"] = 0.65
+        elif len(MEMORY._builds_stated()) >= 2:
+            small_room["room"] = 0.05
     with _Polling() as polling:
         began, results, left = _queue(
             ledger, {n: (160, s) for n, s in
-                     (("a", 4.0), ("b", 3.5), ("c", 3.0), ("d", 2.5))})
+                     (("a", 4.0), ("b", 3.5), ("c", 3.0), ("d", 2.5))},
+            on_tick=tick)
     assert sorted(results) == ["a", "b", "c", "d"] and not left
     assert began[0] == "a"                 # the longest first
     assert {r["bytes"] for r in results.values()} == {40 * (4 << 20)}
