@@ -21,6 +21,10 @@ access_strategy=tnm_cog
 # airport bounding box in EPSG:4326 (degrees) at discovery time.
 discovery_url_template=https://tnmaccess.nationalmap.gov/api/v1/products?datasets=Digital Elevation Model (DEM) 1 meter&bbox={west},{south},{east},{north}&outputFormat=JSON
 
+# The 3DEP ImageServer's catalog lists the same rasters by URL: it is asked
+# once when the TNM search above is in an outage (#2325), never otherwise.
+catalog_query_url=https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/query
+
 # Native ground resolution of the source rasters, in metres.
 native_resolution_m=1
 

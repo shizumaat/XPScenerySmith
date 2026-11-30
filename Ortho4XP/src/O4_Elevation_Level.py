@@ -1056,6 +1056,18 @@ def ensure_coastline_band(tile, dico_airports):
             1, "   INFO: %d of %d coastline band cell(s) got no data from"
             " any rung of the elevation ladder; the base elevation source"
             " stands there." % (unanswered, len(cells)))
+    coarse = [cell for cell in existing_cells
+              if band_levels[cell["tier"]] is not None and
+              cell["source_rung"].native_resolution_m > max(
+                  band_levels[cell["tier"]],
+                  cell["sources"][0]["source_rung"].native_resolution_m)]
+    if coarse:
+        UI.vprint(
+            1, "   INFO: no source at the detail asked holds data in these"
+            " coastline band cells; a coarser one stands there:",
+            ", ".join("%02d_%02d (%s, %g m)" % (
+                cell["column"], cell["row"], cell["code"],
+                cell["resolution_m"]) for cell in coarse))
     if existing_cells:
         code = _band_provider_code(existing_cells)
     if not existing_cells:
@@ -1208,6 +1220,12 @@ def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
             discard(path, stem)
             return False
         _complete_held_cell(source, cell, box, label)
+        if _cell_too_sparse(path, cell.get("needed_area")):
+            # recorded "ok" by an older engine: no coverage, asked no more
+            UI.vprint(1, "   INFO:", label.lower(), stem, "holds (almost) no"
+                      " data; it falls through to the next source.")
+            cell_outcomes[stem] = INSETS.NO_COVERAGE
+            return False
         cell_outcomes[stem] = "ok"
         return True
     if cell_outcomes.get(stem) == INSETS.NO_COVERAGE:
@@ -1231,6 +1249,24 @@ def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
         return False
     cell_outcomes[stem] = _CELL_OK
     return True
+
+
+def _cell_too_sparse(path, needed_area):
+    """Does a cell raster hold too little to answer its cell (#2315)?  No
+    valid sample at all; or, where the shore strip is known, under the
+    airport inset's own minimum share (``INSET_MIN_VALID_FRAC``) of it --
+    the rest of the cell is sea nobody asked for."""
+    import O4_Airport_Elevation_Insets as INSETS
+    from elevation_access import warp
+
+    if not has_gdal or not os.path.isfile(path):
+        return False
+    if not warp._geotiff_has_valid_data(path):
+        return True
+    if needed_area is None or needed_area.is_empty:
+        return False
+    return warp.valid_fraction_within(
+        path, needed_area) < INSETS.INSET_MIN_VALID_FRAC
 
 
 def _complete_held_cell(source, cell, box, label):
@@ -1285,7 +1321,8 @@ def _fetch_cell(definition, box, resolution_m, path, needed_area=None,
         path, lambda written: INSETS.fetch_inset(definition, box,
                                                  resolution_m, written),
         box, resolution_m, INSETS.geotiff_is_constant_value,
-        needed=needed_area, refresh=refresh, partial=partial)
+        needed=needed_area, refresh=refresh, partial=partial,
+        sparse=lambda written: _cell_too_sparse(written, needed_area))
     if outcome == cell_flight.OK:
         return _CELL_OK, detail
     if outcome == cell_flight.CONSTANT:

@@ -33,6 +33,7 @@ __all__ = [
     "_source_holds_data_over_bbox",
     "inset_carries_no_relief",
     "inset_valid_fraction",
+    "valid_fraction_within",
     "warp_vsicurl_sources_to_geotiff",
 ]
 
@@ -490,6 +491,31 @@ def inset_valid_fraction(inset_path):
             fraction = 1.0
     _inset_valid_fraction_cache[key] = fraction
     return fraction
+
+
+def valid_fraction_within(path, area_wgs84):
+    """Fraction of an EPSG:4326 raster's samples inside ``area_wgs84`` that
+    hold data, on a decimated read; ``1.0`` when the read holds no sample
+    of the area (nothing is said about it)."""
+    import shapely
+
+    dataset = gdal.Open(path)
+    (x0, dx, _rx, y0, _ry, dy) = dataset.GetGeoTransform()
+    band = dataset.GetRasterBand(1)
+    (width, height) = (dataset.RasterXSize, dataset.RasterYSize)
+    columns = min(_INSET_VALID_SAMPLES_PER_AXIS, width)
+    rows = min(_INSET_VALID_SAMPLES_PER_AXIS, height)
+    values = band.ReadAsArray(buf_xsize=columns, buf_ysize=rows)
+    nodata = band.GetNoDataValue()
+    longitudes = x0 + (numpy.arange(columns) + 0.5) * dx * width / columns
+    latitudes = y0 + (numpy.arange(rows) + 0.5) * dy * height / rows
+    shapely.prepare(area_wgs84)
+    inside = shapely.contains_xy(
+        area_wgs84, *numpy.meshgrid(longitudes, latitudes))
+    if not inside.any():
+        return 1.0
+    valid = numpy.isfinite(values) & (values != nodata)
+    return float(valid[inside].mean())
 
 
 #: THE FLAT-FILL RULE (#1171).  Valid samples spanning less than this

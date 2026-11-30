@@ -1180,6 +1180,7 @@ _SHARED: tuple[str, ...] = (
     "elevation_access.footprints",
     "elevation_access.gdal_support",
     "elevation_access.geoid_shift",
+    "elevation_access.image_catalog",
     "elevation_access.inset_trim",
     "elevation_access.las_tiles",
     "elevation_access.layered_warp",
