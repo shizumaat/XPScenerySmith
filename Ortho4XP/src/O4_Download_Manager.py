@@ -53,6 +53,7 @@ from typing import Callable, Optional
 import O4_File_Lock as FILE_LOCK
 import O4_File_Names as FNAMES
 import O4_Held_File as HELD
+import O4_Machine_Pause as PAUSE
 import O4_Machine_Slots as SLOTS
 import O4_Step_Wait as STEP_WAIT
 import requests
@@ -304,7 +305,8 @@ def _wait_for_flight(lock_path: str, stop, ready=None, on_join=None,
 @contextlib.contextmanager
 def hold_flight(lock_path: str,
                 should_stop: Optional[Callable[[], bool]] = None,
-                on_join: Optional[Callable[[], None]] = None):
+                on_join: Optional[Callable[[], None]] = None,
+                pausable: bool = False):
     """Run the block as the one flight of ``lock_path`` across every
     process: yields True once this caller holds it, False when Stop came
     first (the block must then do nothing).  A holder that dies releases
@@ -316,7 +318,9 @@ def hold_flight(lock_path: str,
     locked a file removed meanwhile locks the new one instead.  A lock
     file that cannot be opened at all runs the block unlocked (True), as
     an advisory lock must.  ``on_join()`` is called once if the lock is
-    held elsewhere when this caller arrives (it is about to wait)."""
+    held elsewhere when this caller arrives (it is about to wait);
+    ``pausable``: the app may pause an airport build inside the block
+    (``O4_Machine_Pause``)."""
     stop = should_stop or _never
     try:
         os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
@@ -328,7 +332,10 @@ def hold_flight(lock_path: str,
         yield False
         return
     try:
-        yield True
+        # others wait for this flight: its holder is not paused in it,
+        # unless the caller says that those hold nothing it needs
+        with (contextlib.nullcontext() if pausable else PAUSE.holding()):
+            yield True
     finally:
         _release_flight(lock_path, flight)
 
@@ -403,8 +410,9 @@ def _join_or_lead(resource, refresh, stop, watch, move) -> Result:
     if isinstance(flight, str):
         return Result(flight, joined=True)
     try:
-        return _fly(resource, stem, refresh, asked_at, bool(joined), stop,
-                    watch, move)
+        with PAUSE.holding():
+            return _fly(resource, stem, refresh, asked_at, bool(joined),
+                        stop, watch, move)
     finally:
         SLOTS.release_os_lock(flight)
 

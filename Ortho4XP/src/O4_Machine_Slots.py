@@ -97,6 +97,7 @@ import time
 from urllib.parse import urlsplit
 
 import O4_Machine_Memory as _MEM
+import O4_Machine_Pause as _PAUSE
 import O4_Parallel_Utils as _PU
 
 if sys.platform == "win32":                # module level: a freezer sees it
@@ -877,7 +878,8 @@ def hold_class(name: str, limit: int, n: int = 1, **wait):
     the bounded wait ran out or was given up)."""
     held = take_class(name, n, limit, **wait)
     try:
-        yield held
+        with _PAUSE.holding():             # a server's slot is never parked
+            yield held
     finally:
         held.release()
 

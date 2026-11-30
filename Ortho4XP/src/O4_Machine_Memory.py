@@ -71,6 +71,14 @@ stopped).  A holder that cannot wait therefore leases its whole PREDICTED
 peak up front (its recorded history, :mod:`O4_Machine_Jobs` /
 ``o4_engine.step_memory``); only the holders that can wait start small.
 
+AIRPORT BUILDS OF A GOVERNED APP RUN (#2307, RULINGS 2026-11-30g).  While
+a governor (``O4_Machine_Governor``) stamps its PAUSE record, the run's
+airport builds are planned over time (``O4_Machine_Plan``, ``O4_Machine_
+Builds``): each running one states itself in a ``b`` record, and the app
+counts what those are expected to GROW at the worst moment from now
+(:attr:`Snapshot.builds`) instead of their flat bookings.  A lane or
+command-line session still counts every flat booking.
+
 Dead records go on read: an unlocked record older than ``fresh_s``, or one
 whose holder process is gone (a lock a forked child inherited), is removed
 by any reader; every ``sweep_s`` a reading also sweeps the tile holds
@@ -91,6 +99,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+import O4_Machine_Pause as _PAUSE
+import O4_Machine_Plan as _PLAN
 import O4_Parallel_Utils as _PU
 
 if sys.platform == "win32":                # module level: a freezer sees it
@@ -100,9 +110,9 @@ else:
 
 __all__ = ["BUDGET", "ENV_DIR", "ENV_LABEL", "ENV_ROLE", "ENV_SESSION",
            "ENV_STEP_RESERVED", "XPLANE_NAMES", "Reservation", "Snapshot",
-           "Verdict", "admission", "admits", "claim", "held_tiles", "hold_tile",
-           "holders_text", "ledger_dir", "lent_step", "note_wait", "pressure_refuses",
-           "process_table", "yields_to_app",
+           "Verdict", "admission", "admits", "ask_pause", "claim", "held_tiles", "hold_tile",
+           "holders_text", "ledger_dir", "lent_step", "note_wait", "paused_builds",
+           "pressure_refuses", "process_table", "yields_to_app",
            "reserve", "role", "session_id", "snapshot"]
 
 #: the ledger directory (default: :func:`ledger_dir`'s per-user path)
@@ -112,6 +122,8 @@ ENV_SESSION = "O4_MEMORY_SESSION"
 #: ``app`` | ``lane`` | ``cli``, and the words the logs name the session by
 ENV_ROLE = "O4_MEMORY_ROLE"
 ENV_LABEL = "O4_MEMORY_LABEL"
+#: the build (``O4_Machine_Builds``) this process tree belongs to
+ENV_BUILD = "O4_MACHINE_BUILD"
 #: set in a parallel run's worker: its parent reserves each step it runs
 ENV_STEP_RESERVED = "O4_MEMORY_STEP_RESERVED"
 
@@ -136,8 +148,10 @@ XPLANE_NAMES = frozenset({"X-Plane", "X-Plane-x86_64", "X-Plane-arm64"})
 #: read from it is at most that old).  ``lease_step_gb`` — what one top-up
 #: adds past what a lease's tree has grown into, asked once the tree is
 #: within ``lease_margin_gb`` of its lease (a holder samples every 2-5 s;
-#: an ESTIMATE — no growth rate is recorded yet).  ``sweep_s`` — how often a reading also removes
-#: dead tile holds and WANT marks.
+#: an ESTIMATE — no growth rate is recorded yet).  ``guard_gb`` — what the
+#: plan and the governor leave of the room.  ``pause_ttl_s`` — how long a
+#: governor's PAUSE record stands after its last stamp.  ``sweep_s`` — how
+#: often a reading also removes dead tile holds and WANT marks.
 BUDGET = {
     "xplane_expected_gb": 32.0,
     "xplane_margin_gb": 4.0,
@@ -148,6 +162,8 @@ BUDGET = {
     "lease_step_gb": 2.0,
     "lease_margin_gb": 0.5,
     "sweep_s": 30.0,
+    "guard_gb": 2.0,
+    "pause_ttl_s": 30.0,
 }
 
 _KIB_PER_GIB = 1024.0 * 1024.0
@@ -384,20 +400,26 @@ class Reservation:
         self._rewrite(gigabytes)
 
     def _rewrite(self, gigabytes: float) -> bool:
-        """The record's lease set to ``gigabytes`` in place: the record's
-        lock is its life, so it is rewritten under the same descriptor,
-        padded to its old length so no reader sees it cut short."""
-        try:
-            with open(self.path, "r", encoding="utf-8") as handle:
-                old = handle.read()
-            body = json.loads(old)
-            body["gb"] = round(gigabytes, 3)
-            new = json.dumps(body)
-            os.lseek(self._fd, 0, os.SEEK_SET)
-            os.write(self._fd, new.ljust(len(old)).encode("utf-8"))
-        except (OSError, ValueError):
+        """The record's lease set to ``gigabytes`` (:meth:`restate`)."""
+        if not self.restate(gb=round(gigabytes, 3)):
             return False
         self.gigabytes = gigabytes
+        return True
+
+    def restate(self, **fields) -> bool:
+        """Set the record's ``fields`` in place: the record's lock is its
+        life, so it is rewritten under the same descriptor, padded to its
+        old length so no reader sees it cut short."""
+        if self._fd is None:
+            return False
+        try:
+            with open(self.path, "rb") as handle:
+                old = handle.read()
+            new = json.dumps(dict(json.loads(old), **fields)).encode("utf-8")
+            os.lseek(self._fd, 0, os.SEEK_SET)
+            os.write(self._fd, new.ljust(len(old)))
+        except (OSError, ValueError):
+            return False
         _forget_snapshot()
         return True
 
@@ -411,13 +433,17 @@ class Reservation:
             return None
         table = _table() if table is None else table
         records = _live_records("r")
+        builds = _builds_stated()
         mine = [r for r in records if int(r.get("pid", 0)) == self.pid
-                and r.get("session") == session_id()]
-        stop = {int(r.get("pid", 0)) for r in records} - {self.pid}
-        now = _tree_gigabytes(self.pid, table, stop)
+                and r.get("session") == session_id()
+                and (r.get("build") or {}).get("id") not in builds]
+        roots = {int(r.get("pid", 0)) for r in records}
+        now = _tree_gigabytes(self.pid, table, roots - {self.pid})
         if now is None or not mine:
             return None
         base = min(float(r.get("base_gb", 0.0)) for r in mine)
+        # a planned build is its own lease: neither booked nor grown here
+        now -= _builds_inside(self.pid, builds, table, roots)
         return (sum(float(r.get("gb", 0.0)) for r in mine),
                 max(0.0, now - base))
 
@@ -493,12 +519,14 @@ def _body(gigabytes: float, **extra) -> dict:
 
 
 def reserve(gigabytes: float, what: str, pid: "int | None" = None,
-            table=None, step: bool = False) -> Reservation:
+            table=None, step: bool = False,
+            build: "dict | None" = None) -> Reservation:
     """Reserve ``gigabytes`` for ``what`` on the machine ledger: the memory
     process ``pid`` (default: this one) and its tree grow into from now.
     Held until released, or until the holding process exits.  ``step``: a
     tile step's own lease, which is not counted while the step only waits
-    on airport builds that book their own (:func:`lent_step`)."""
+    on airport builds that book their own (:func:`lent_step`).  ``build``:
+    the planned airport build this slot is for (``O4_Machine_Builds``)."""
     gigabytes = max(0.0, float(gigabytes))
     if gigabytes <= 0.0:
         return Reservation()
@@ -507,7 +535,8 @@ def reserve(gigabytes: float, what: str, pid: "int | None" = None,
     stop = {int(r.get("pid", 0)) for r in _live_records("r")} - {pid}
     base = _tree_gigabytes(pid, table, stop)
     held = _write_record("r", _body(gigabytes, what=str(what), pid=pid,
-                                    base_gb=base or 0.0, step=bool(step)))
+                                    base_gb=base or 0.0, step=bool(step),
+                                    **({"build": build} if build else {})))
     if held.gigabytes > 0.0 and not os.environ.get(_ENV_ANNOUNCED):
         os.environ[_ENV_ANNOUNCED] = "1"   # once per process tree
         _say("Machine memory ledger %s: %s reserves %s GB for %s; holding "
@@ -521,6 +550,32 @@ def lent_step() -> Reservation:
     (``O4_Machine_Slots.lend``): until released, what its step's lease has
     not grown into is nobody's and is not counted."""
     return _write_record("l", _body(0.0, pid=os.getpid()))
+
+
+def ask_pause(request: "Reservation | None", builds, hold: bool
+              ) -> Reservation:
+    """THE GOVERNOR'S REQUEST, stamped now: ``builds`` (their ids) pause at
+    their next safe point, and nothing new starts while ``hold``.  It
+    stands while this process holds its record and stamps it at least
+    every ``pause_ttl_s``.  ``request``: the record of the last call."""
+    fields = {"paused": sorted(builds), "hold": bool(hold),
+              "since": time.time()}
+    if request is not None and request.restate(**fields):
+        return request
+    return _write_record("pause", _body(0.0, **fields))
+
+
+def _requests() -> list:
+    """This session's live governor requests (:func:`ask_pause`)."""
+    now, mine = time.time(), session_id()
+    return [r for r in _live_records("pause") if r.get("session") == mine
+            and now - float(r.get("since", 0.0)) <= BUDGET["pause_ttl_s"]]
+
+
+def paused_builds() -> set:
+    """The ids of the builds a live governor of this session asks to
+    pause now."""
+    return {i for r in _requests() for i in r.get("paused") or ()}
 
 
 def hold_tile(lat: int, lon: int) -> Reservation:
@@ -625,12 +680,16 @@ def _sweep() -> None:
 
 
 def _read_body(path: str) -> "dict | None":
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            body = json.load(handle)
-        return body if isinstance(body, dict) else None
-    except (OSError, ValueError):
-        return None
+    for _attempt in range(3):              # a record being restated: again
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                body = json.load(handle)
+            return body if isinstance(body, dict) else None
+        except ValueError:
+            time.sleep(0.001)
+        except OSError:
+            return None
+    return None
 
 
 def _age(path: str, now: float) -> float:
@@ -660,15 +719,16 @@ def admission():
         finally:
             _ADMITTING.depth -= 1
         return
-    fd = _open_admit_lock()
-    _ADMITTING.depth = 1
-    try:
-        _forget_snapshot()
-        yield
-    finally:
-        _ADMITTING.depth = 0
-        if fd is not None:
-            _unlock_fd(fd)
+    with _PAUSE.holding():
+        fd = _open_admit_lock()
+        _ADMITTING.depth = 1
+        try:
+            _forget_snapshot()
+            yield
+        finally:
+            _ADMITTING.depth = 0
+            if fd is not None:
+                _unlock_fd(fd)
 
 
 def _open_admit_lock():
@@ -705,6 +765,118 @@ class Snapshot:
     #: the part of ``outstanding_gb`` lane and command-line sessions booked
     #: (the app does not count it: the module doc's app-first rule)
     dev_outstanding_gb: float = 0.0
+    #: a governor of this session stamps its request, and it admits nothing
+    governed: bool = False
+    hold: bool = False
+    #: this session's planned builds (``O4_Machine_Plan``'s rows), what the
+    #: app booked and not grown into beside them, and what each build's own
+    #: pool workers booked and not grown into (``{id: GB}``)
+    builds: list = field(default_factory=list)
+    unplanned_gb: float = 0.0
+    nested_gb: dict = field(default_factory=dict)
+
+
+# -- the planned builds of this session -------------------------------------
+
+def _builds_stated() -> dict:
+    """``{id: body}`` of this session's running builds (their ``b``
+    records, ``O4_Machine_Builds``)."""
+    mine = session_id()
+    return {str(b.get("id")): b for b in _live_records("b")
+            if b.get("session") == mine}
+
+
+def _builds_inside(pid: int, builds: dict, table, roots: set) -> float:
+    """What the process tree of record root ``pid`` holds in ``builds``
+    (a build that is a root itself counts there with its own process
+    only: :func:`_tree_gigabytes`)."""
+    parent = {p: pp for p, pp, _, _ in table}
+    rss = {p: kib / _KIB_PER_GIB for p, _, kib, _ in table}
+    total = 0.0
+    for body in builds.values():
+        own = int(body.get("pid", 0))
+        up, seen = parent.get(own), {own}
+        while up is not None and up not in seen and up not in roots and up > 1:
+            seen.add(up)
+            up = parent.get(up)
+        if own in rss and up == pid:
+            total += (rss[own] if own in roots
+                      else _tree_gigabytes(own, table, set()) or 0.0)
+    return total
+
+
+def _build_rows(records: list, builds: dict, table) -> list:
+    """The plan's rows: the running builds as they state themselves and as
+    the process table reads them, and the started ones that do not yet."""
+    rows, now = [], time.time()
+    for b in builds.values():
+        held = _tree_gigabytes(int(b.get("pid", 0)), table, set())
+        parked = bool(b.get("parked"))
+        since = max(0.0, min(30.0, now - float(b.get("at", now))))
+        rows.append(_build_row(
+            b, begun=True, held=held or float(b.get("held", 0.0)),
+            rate=float(b.get("rate", 0.0)), parked=parked,
+            w=float(b.get("w", 0.0)) + (0.0 if parked else since)))
+    for r in records:
+        b = r.get("build") or {}
+        if b and b.get("id") not in builds and r.get("session") == session_id():
+            rows.append(_build_row(b, begun=False, held=0.0, rate=0.0,
+                                   parked=False, w=0.0))
+    return rows
+
+
+def _build_row(b: dict, **more) -> dict:
+    return dict({"id": str(b.get("id")), "icao": str(b.get("icao", "")),
+                 "tile": tuple(b.get("tile") or ()), "gb": float(b.get("gb", 0.0)),
+                 "est": float(b.get("est", 0.0)),
+                 "points": b.get("points") or []}, **more)
+
+
+def _planned(records: list, groups: list, table) -> dict:
+    """The snapshot's planned half (``builds``, ``unplanned_gb``,
+    ``nested_gb``, ``governed``, ``hold``)."""
+    requests = _requests()
+    if not requests:
+        return {}
+    builds = _builds_stated()
+    by_pid = {int(b.get("pid", 0)): i for i, b in builds.items()}
+    roots = {int(r.get("pid", 0)) for r in records}
+    lent = {int(r.get("pid", 0)) for r in _live_records("l")}
+    unplanned, nested = 0.0, {}
+    for rows, outstanding, grown, _held in groups:
+        head, pid = rows[0], int(rows[0].get("pid", 0))
+        if head.get("role", "cli") != "app":
+            continue                       # the app's dev rule (module doc)
+        if head.get("session") != session_id():
+            unplanned += outstanding
+        elif pid in by_pid:
+            nested[by_pid[pid]] = outstanding
+        else:
+            plain = sum(float(r.get("gb", 0.0)) for r in rows
+                        if not r.get("build")
+                        and not (pid in lent and r.get("step")))
+            unplanned += max(0.0, plain - max(
+                0.0, grown - _builds_inside(pid, builds, table, roots)))
+    return dict(governed=True, hold=any(r.get("hold") for r in requests),
+                builds=_build_rows(records, builds, table),
+                unplanned_gb=unplanned, nested_gb=nested)
+
+
+def _planned_growth(snap: "Snapshot") -> float:
+    """What the planned builds grow at the worst moment from now — less
+    the caller's own build, which counts what its pool workers booked."""
+    own = os.environ.get(ENV_BUILD, "")
+    rows = [r for r in snap.builds if r["id"] != own]
+    worst = 0.0
+    if rows:
+        total = [0.0] * _PLAN.CELLS
+        dt = _PLAN.cell_seconds(rows)
+        for row in rows:
+            grown = [gb - row["held"] for gb in _PLAN.curve(row, dt)]
+            grown += [-row["held"]] * (_PLAN.CELLS - len(grown))
+            total = [a + b for a, b in zip(total, grown, strict=True)]
+        worst = max(0.0, max(total))
+    return worst + snap.nested_gb.get(own, 0.0)
 
 
 def _groups(records: list, table) -> list:
@@ -763,7 +935,8 @@ def snapshot() -> Snapshot:
     if not hit or time.monotonic() - hit[0] >= BUDGET["snapshot_s"]:
         table = _table()
         _sweep()
-        groups = _groups(_live_records("r"), table)
+        records = _live_records("r")
+        groups = _groups(records, table)
         xplane = _xplane_gigabytes(table)
         held = sum(g[3] for g in groups) + (xplane or 0.0)
         hit = (time.monotonic(), held, dict(
@@ -771,7 +944,8 @@ def snapshot() -> Snapshot:
             dev_outstanding_gb=sum(g[1] for g in groups
                                    if g[0][0].get("role", "cli") != "app"),
             sessions=_sessions(groups), xplane_gb=xplane,
-            wants=[w for w in _live_records("want") if _want_live(w)]))
+            wants=[w for w in _live_records("want") if _want_live(w)],
+            **_planned(records, groups, table)))
         with _CACHE_LOCK:
             _CACHE[key] = hit
     free = _PU.machine_available_memory_gigabytes()
@@ -865,9 +1039,11 @@ def _counted_outstanding(snap: Snapshot) -> float:
     """What this caller counts as booked and not yet in use: everything,
     except that the app does not count the lanes' and command-line runs'
     idle headroom (the module doc's app-first rule)."""
-    if role() == "app":
-        return max(0.0, snap.outstanding_gb - snap.dev_outstanding_gb)
-    return snap.outstanding_gb
+    if role() != "app":
+        return snap.outstanding_gb
+    if snap.governed:                      # its builds by the plan
+        return snap.unplanned_gb + _planned_growth(snap)
+    return max(0.0, snap.outstanding_gb - snap.dev_outstanding_gb)
 
 
 def pressure_refuses(snap: "Snapshot | None" = None) -> bool:
@@ -901,9 +1077,11 @@ def admits(need_gb: float, headroom_gb: float, *, idle: bool = False,
     ok = spare >= 0.0 and not _pressure_refuses(snap) and not yields
     if not ok and idle:
         ok = _idle_may_run(snap)
+    holds = snap.hold and role() == "app"  # RULINGS 2026-11-30g
+    ok = ok and not holds
     mine = session_id()
     others = (room > 0.0 or snap.xplane_gb is not None
-              or _pressure_refuses(snap) or yields
+              or _pressure_refuses(snap) or yields or holds
               or any(sid != mine for sid in snap.sessions))
     # The reason, as it is (owner 2026-11-18: "listing the memory need
     # which is far lower than the available memory"): what builds have
@@ -915,7 +1093,8 @@ def admits(need_gb: float, headroom_gb: float, *, idle: bool = False,
                _gb(booked), holders_text(snap),
                "; memory pressure %s" % snap.pressure
                if _pressure_refuses(snap) else "",
-               "; the app goes first" if yields else ""))
+               "; the app goes first" if yields else
+               "; running builds are paused for memory" if holds else ""))
     return Verdict(ok=ok, spare_gb=spare,
                    contended=not ok and (alone >= 0.0 or others), text=text)
 

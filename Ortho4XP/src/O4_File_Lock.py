@@ -43,6 +43,7 @@ import threading
 import time
 from typing import Iterator
 
+import O4_Machine_Pause as PAUSE
 import O4_Step_Wait as STEP_WAIT
 import O4_UI_Utils as UI
 
@@ -243,7 +244,8 @@ def hold_file_lock(
     finally:
         _note_wait(lock_path, False)
     try:
-        yield acquired
+        with PAUSE.holding():              # never paused with a cache lock
+            yield acquired
     finally:
         if acquired:
             _release(lock_path)

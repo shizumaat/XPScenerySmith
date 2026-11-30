@@ -80,6 +80,9 @@ RUN_ENVIRONMENT: dict[str, str] = {
     "O4_JOB_PEAKS_PATH":
         "where a lane job's measured memory peaks are kept (O4_Machine_Jobs, "
         "owner 2026-11-25) — scheduling only",
+    "O4_MACHINE_BUILD":
+        "which planned airport build a process tree belongs to "
+        "(O4_Machine_Builds, #2307): whom the app may pause — scheduling only",
     "O4_MEMORY_STEP_RESERVED":
         "a parallel run's worker: its parent reserved the step's memory — "
         "scheduling only",
