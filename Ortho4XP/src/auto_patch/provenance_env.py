@@ -46,6 +46,7 @@ __all__ = [
 
 #: Never digested.  ``name -> why it cannot change an emitted patch``.
 RUN_ENVIRONMENT: dict[str, str] = {
+    "O4_TRACE_CODE_DIR": "where the harness writes its executed-code trace",
     # ── who is running the build ────────────────────────────────────────
     "O4_PARENT_PROCESS_ID":
         "the pid the parent-death watchdog probes (the app's, or the "

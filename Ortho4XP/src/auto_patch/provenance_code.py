@@ -189,8 +189,9 @@ def _closure_module() -> dict:
 
 def _patch_sources(src_root: str):
     """``(name, path)`` of every module and data table the patch keys on."""
-    source_path = _closure_module()["source_path"]
-    for name in PATCH_CODE_MODULES:
+    closure = _closure_module()
+    source_path = closure["source_path"]
+    for name in closure["keyed"](PATCH_CODE_MODULES):
         yield name, source_path(src_root, name)
     for rel in PATCH_DATA_FILES:
         yield rel, os.path.join(src_root, *rel.split("/"))

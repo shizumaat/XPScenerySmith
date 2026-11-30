@@ -19,6 +19,7 @@ import shutil
 
 import numpy
 import O4_DDS_Cache as CACHE
+import O4_DDS_Code as DDSCODE
 import O4_DDS_Encode as DDSENC
 import O4_DDS_File as DDS
 import O4_File_Names as FNAMES
@@ -202,7 +203,7 @@ def test_the_encoder_identity_follows_its_code_and_mip_filter(
     src = os.path.dirname(os.path.abspath(CACHE.__file__))
     copy = tmp_path / "src"
     copy.mkdir()
-    for name in CACHE._ENCODER_MODULES:
+    for name in DDSCODE.ENCODER_MODULES:
         shutil.copy(os.path.join(src, name + ".py"), copy / (name + ".py"))
     monkeypatch.setattr(CACHE, "_HERE", str(copy))
     monkeypatch.setattr(CACHE, "_identities", {})
@@ -220,6 +221,19 @@ def test_the_encoder_identity_follows_its_code_and_mip_filter(
     monkeypatch.setattr(DDSENC, "DEFAULT_MIP_MODE", "srgb")
     monkeypatch.setattr(CACHE, "_identities", {})
     assert CACHE.converter_identity("inproc") != changed_code
+
+
+def test_a_frozen_engine_keys_the_encoder_alone(tmp_path, monkeypatch):
+    """A frozen engine has no sources: it reads the freeze's digest of the
+    encoder's modules (not of the whole tree); without the file, no key."""
+    src = os.path.dirname(os.path.abspath(DDSENC.__file__))
+    live = CACHE._inproc_identity()
+    monkeypatch.setattr(CACHE, "_HERE", str(tmp_path))
+    assert CACHE._inproc_identity() is None
+    DDSCODE.write_freeze_digest(src, str(tmp_path))
+    assert CACHE._inproc_identity() == live
+    with pytest.raises(SystemExit):
+        DDSCODE.write_freeze_digest(str(tmp_path), str(tmp_path))
 
 
 def test_the_tool_identity_follows_its_binary_flags_and_libraries(tmp_path):

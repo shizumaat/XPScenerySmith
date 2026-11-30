@@ -78,9 +78,6 @@ DEFAULT_MAX_GB = 20.0
 #: Bumped when the key's recipe changes, so an old store is never read
 #: under a new meaning.
 _KEY_VERSION = b"o4-dds-cache 1"
-#: The in-process encoder's modules: its code half of the key.
-_ENCODER_MODULES = ("O4_DDS_Encode", "O4_DDS_Mips", "O4_DDS_Refine",
-                    "O4_DDS_File")
 #: Libraries a subprocess converter loads from beside its binary.
 _LIBRARY_ENDINGS = (".dll", ".dylib", ".so")
 #: A sweep runs on a process's first store and every this many after.
@@ -168,14 +165,11 @@ def _versions() -> str:
 
 
 def _inproc_identity() -> "str | None":
-    import O4_Code_Closure as CLOSURE
+    import O4_DDS_Code as DDSCODE
     import O4_DDS_Encode as DDSENC
-    code = CLOSURE.modules_digest(_HERE, _ENCODER_MODULES)
-    if code is None:            # a frozen engine has no sources
-        from auto_patch import provenance_code
-        code = provenance_code.code_digest()
-        if code == "absent":
-            return None
+    code = DDSCODE.runtime_digest(_HERE)
+    if code is None:
+        return None
     return (f"inproc {code} mips {DDSENC.DEFAULT_MIP_MODE} "
             f"{_versions()}")
 
