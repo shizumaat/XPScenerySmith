@@ -956,8 +956,8 @@ class PackAdjust(EngineEvent):
       tiles a pack answer still owes a rebuild, one ``{"tile", "lat",
       "lon", "pack", "change", "id"}`` each; both apps rebuild them once
       per ``id``.  The rebuild's ``BuildDone.notes`` carries
-      ``rebuilt_to_match`` ("Tile X was built to match: terrain objects
-      hidden in …").
+      ``rebuilt_to_match`` (``tile_rebuild_pending.note``, severity
+      ``info``).
 
     Additive to the protocol; ``Sources/SceneryKit/OrthoEngineClient.swift``
     matches this class name as a STRING LITERAL (renaming it breaks the

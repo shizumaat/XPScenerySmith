@@ -12,11 +12,7 @@ from __future__ import annotations
 import os
 import sys
 
-__all__ = ["LaneHomeRefused", "require_private_home"]
-
-
-class LaneHomeRefused(RuntimeError):
-    """A lane's engine session over the user's own ``~/.ortho4xp``."""
+__all__ = ["require_private_home"]
 
 
 def _account_home() -> str:
@@ -42,7 +38,7 @@ def _linked_worktree(start: str) -> str:
 
 
 def require_private_home() -> None:
-    """Raise :class:`LaneHomeRefused` in a lane's checkout whose answers
+    """Raise ``RuntimeError`` in a lane's checkout whose answers
     stores are the user's own."""
     if getattr(sys, "frozen", False):
         return
@@ -54,7 +50,7 @@ def require_private_home() -> None:
     users = os.path.join(_account_home(), ".ortho4xp")
     if os.path.realpath(stores) != os.path.realpath(users):
         return
-    raise LaneHomeRefused(
+    raise RuntimeError(
         f"REFUSED: an EngineSession in the lane checkout {tree} would read and "
         f"write the user's own answers in {users}.  Run it with a HOME of its "
         f"own (HOME=<scratch folder>, ORTHO4XP_DATA_ROOT=<its data folder>).")

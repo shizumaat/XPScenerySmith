@@ -19,8 +19,10 @@ state:
   vector step was last run on the answers as they are now (its step
   record's ``terrain_cut`` input, ``O4_Step_Reuse``, equals the live
   ``terrain_cut_stage.cut_records``), the debt is paid and the tile's
-  ``BuildDone.notes`` says so (:func:`note`, "Tile X was built to
-  match: terrain objects hidden in …").
+  ``BuildDone.notes`` says so (:func:`note`: the hidden objects no longer
+  shape the ground, the shown ones do again).
+* :func:`settle` — before a run: a tile whose last mesh was already built
+  on the answers as they are owes nothing, and no note is raised for it.
 
 One JSON file beside the remembered data-root choice
 (``auto_patch_v2.airport.pack_choice.store_path``), keyed by tile and pack.  Never
@@ -35,7 +37,8 @@ import typing as _t
 
 import O4_File_Names as _FN
 
-__all__ = ["FILE", "mark", "resolve", "note", "announcement"]
+__all__ = ["FILE", "mark", "resolve", "settle", "note",
+           "announcement"]
 
 #: the debts file
 FILE = "tile_rebuild_pending.json"
@@ -114,25 +117,66 @@ def resolve(tile) -> list[dict]:
         key = _tile_key(tile.lat, tile.lon)
         if not doc.get(key) or not _mesh_matches(tile):
             return []
-        rows = [dict(r, tile=key) for r in doc.pop(key).values()
-                if isinstance(r, dict)]
+        rows = [dict(r, tile=key, unshaped=_unshaped(tile, root))
+                for root, r in doc.pop(key).items() if isinstance(r, dict)]
         _write(doc)
         return rows
     except Exception:
         return []
 
 
+def settle(tiles: _t.Iterable[_t.Any]) -> None:
+    """Before a run: the debts of ``tiles`` the last build has already paid
+    are dropped, so the run raises no note for them."""
+    for tile in tiles:
+        resolve(tile)
+
+
+def _unshaped(tile, pack_root: str) -> bool:
+    """No object the pack hides shapes the tile's ground: in the tile's
+    object plans each is left out (``HIDDEN_SEAT``) or states no cut or
+    fill.  ``False`` where no plan of the pack can be read."""
+    import glob
+
+    import O4_File_Names as FNAMES
+    from auto_patch import terrain_cut_stage as _TC
+    from auto_patch_v2.airport.terrain_shaped import HIDDEN_SEAT
+    from auto_patch_v2.model.rebake import PLAN_FILENAME
+    read = False
+    for path in glob.glob(os.path.join(FNAMES.patch_dir(tile.lat, tile.lon),
+                                       PLAN_FILENAME.format(icao="*"))):
+        plan = _FN.read_json_dict(path)
+        root = str(plan.get("pack_root") or "")
+        if os.path.normcase(os.path.abspath(root)) != pack_root:
+            continue
+        read = True
+        for rec in plan.get("authored_seats") or ():
+            if (isinstance(rec, dict) and rec.get("seat") != HIDDEN_SEAT
+                    and (isinstance(rec.get("cut"), dict)
+                         or rec.get("fill_z0") is not None)
+                    and _TC._hidden(rec, root)):
+                return False
+    return read
+
+
 def note(row: _t.Mapping[str, _t.Any]) -> dict:
     """A paid debt as a ``BuildDone.notes`` entry (the folded shape of
     ``O4_Tile_Failures.fold``, severity ``info``)."""
-    change = row.get("change", "hidden")
-    pack = row.get("pack", "")
+    tile, pack = row.get("tile", ""), row.get("pack", "")
+    if row.get("change", "hidden") != "hidden":
+        what = "Tile %s: the terrain objects in “%s” shape the ground again."
+        why = ("They are shown again, so the ground there is cut and filled "
+               "to them.")
+    elif row.get("unshaped"):
+        what = ("Tile %s: the hidden terrain objects in “%s” no longer shape "
+                "the ground.")
+        why = ("The ground there is now the plain elevation data, with no "
+               "cut or fill for those objects.")
+    else:
+        what = "Tile %s was rebuilt with terrain objects hidden in “%s”."
+        why = "They were hidden after the tile was last built."
     return {"code": "rebuilt_to_match", "severity": "info",
-            "what": "Tile %s was built to match: terrain objects %s in “%s”."
-                    % (row.get("tile", ""), change, pack),
-            "why": ("Its terrain objects were %s in the package’s "
-                    "adjustments after the tile was last built; the ground "
-                    "under them now matches." % change),
+            "what": what % (tile, pack), "why": why,
             "remedy": "Nothing to do.", "cells": [], "airports": [],
             "link": "", "detail": "", "log_path": ""}
 

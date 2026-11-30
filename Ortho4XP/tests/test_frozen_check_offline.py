@@ -68,7 +68,8 @@ def _audited_env(tmp_path):
     log = tmp_path / "network.log"
     path = os.pathsep.join(filter(None, [str(guard),
                                          os.environ.get("PYTHONPATH")]))
-    return dict(os.environ, PYTHONPATH=path, O4_NET_AUDIT_LOG=str(log)), log
+    return dict(os.environ, PYTHONPATH=path, HOME=str(tmp_path),
+                O4_NET_AUDIT_LOG=str(log)), log
 
 
 def test_the_audit_sees_a_lookup(tmp_path):

@@ -127,6 +127,11 @@ public struct O4TileIssues: Sendable, Equatable {
 
     public var entries: [O4TileFailure] { failures + warnings + notes }
 
+    /// The tile was not built, or was built with a warning: a note alone
+    /// (severity `info`) is neither — no warning icon, count or report
+    /// buttons (Qt's `has_problem`).
+    public var hasProblem: Bool { entries.contains { $0.severity != "info" } }
+
     /// The link to offer to remove — the tile was not built because its
     /// Custom Scenery folder is a link to a drive that is not mounted
     /// (#668) — or nil.
@@ -168,7 +173,7 @@ public struct O4RunIssues: Sendable, Equatable, Identifiable {
         // #1624: a re-queued failure is not counted — its retry is the
         // tile's last attempt and reports itself.
         let failed = tiles.filter { !$0.built && !$0.requeued }.count
-        let warned = tiles.filter { $0.built }.count
+        let warned = tiles.filter { $0.built && $0.hasProblem }.count
         var parts: [String] = []
         if failed > 0 {
             parts.append("\(failed) tile\(failed == 1 ? " was" : "s were") not built")
@@ -180,6 +185,8 @@ public struct O4RunIssues: Sendable, Equatable, Identifiable {
     }
 
     public var entries: [O4TileFailure] { tiles.flatMap(\.entries) }
+
+    public var hasProblem: Bool { tiles.contains(where: \.hasProblem) }
 
     /// The technical detail of every message, for the disclosure and the
     /// pasteboard.
@@ -211,7 +218,7 @@ public struct O4RunIssueLog: Sendable, Equatable {
 
     /// Tiles built with warnings so far in this run.
     public var warnedCount: Int {
-        tiles.filter { $0.built && !$0.entries.isEmpty }.count
+        tiles.filter { $0.built && $0.hasProblem }.count
     }
 
     /// The run's report (nil when there is nothing to say); the log is

@@ -23,7 +23,7 @@ def home(tmp_path, monkeypatch):
 
 def test_a_lane_session_over_the_users_home_is_refused(home, monkeypatch):
     monkeypatch.setattr(LH, "_linked_worktree", lambda start: "/lane")
-    with pytest.raises(LH.LaneHomeRefused, match="HOME of its own"):
+    with pytest.raises(RuntimeError, match="HOME of its own"):
         EngineSession()
     assert not os.path.exists(home / "home")
 

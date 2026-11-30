@@ -21,7 +21,8 @@ struct RunIssuesSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(issues.title, systemImage: "exclamationmark.triangle.fill")
+            Label(issues.title, systemImage: issues.hasProblem
+                  ? "exclamationmark.triangle.fill" : "info.circle.fill")
                 .font(.headline)
                 .symbolRenderingMode(.multicolor)
             if let preview {
@@ -73,7 +74,7 @@ struct RunIssuesSheet: View {
                         if let link = tile.removableLink {
                             linkButtons(tile, link: link)
                         }
-                        if buildModel.canReportFailures {
+                        if buildModel.canReportFailures, tile.hasProblem {
                             HStack {
                                 Button(O4TileFailureCopy.reportButton) { report(tile) }
                                 Button(O4TileFailureCopy.saveReportButton) { save(tile) }
