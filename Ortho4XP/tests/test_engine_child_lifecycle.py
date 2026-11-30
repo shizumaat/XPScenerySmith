@@ -101,7 +101,7 @@ class _ProtocolReader:
 
 def _spawn_engine_child(tmp_path, extra_environment=None):
     environment = dict(
-        os.environ,
+        os.environ, HOME=str(tmp_path),
         O4_ENGINE_SHUTDOWN_GRACE_SECONDS="8.0",
         SLOW_STEP_SECONDS=str(SLOW_STEP_SECONDS),
     )
@@ -224,7 +224,7 @@ def test_parent_death_watchdog_exits_even_with_stdin_held_open(tmp_path):
         # is still open (the holder keeps the write end alive).
     """)
     environment = dict(
-        os.environ,
+        os.environ, HOME=str(tmp_path),
         ENGINE_CHILD_RUNNER=CHILD_RUNNER,
         O4_ENGINE_SHUTDOWN_GRACE_SECONDS="2.0",
         SLOW_STEP_SECONDS=str(SLOW_STEP_SECONDS),

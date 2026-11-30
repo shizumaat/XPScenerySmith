@@ -1244,13 +1244,13 @@ final class BuildModel: ObservableObject {
             if !ok { linkFixes.offer(issues) }
             if ok {
                 let airports = unpatched.flatMap(\.airports)
-                console.append(warnings.isEmpty && notes.isEmpty
+                console.append(!issues.hasProblem
                     ? "Tile \(coord.key) finished."
                     : "Tile \(coord.key) finished with warnings"
                         + (airports.isEmpty ? "."
                            : " — no airport patch for \(airports.joined(separator: ", "))."),
                     tile: coord.key)
-                if !(warnings.isEmpty && notes.isEmpty), var row = activity.tiles[coord] {
+                if issues.hasProblem, var row = activity.tiles[coord] {
                     row.label = O4TileFailureCopy.builtWithWarnings
                     activity.tiles[coord] = row
                 }

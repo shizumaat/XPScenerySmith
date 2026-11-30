@@ -5340,9 +5340,10 @@ class MainWindow(QMainWindow):
             detail.setVisible(bool(text))
         finished = ACTORDER.is_finished(state, label)
         has_issues = finished and tile in self._row_issues
+        warned = has_issues and QTFAIL.has_problem(self._row_issues[tile])
         if state == "done":
             bar.setValue(100)
-            status.setText(QTFAIL.BUILT_WITH_WARNINGS if has_issues
+            status.setText(QTFAIL.BUILT_WITH_WARNINGS if warned
                            else "done ✓")
         elif state == "error":
             status.setText("failed")
@@ -5358,7 +5359,7 @@ class MainWindow(QMainWindow):
             bar.setValue(int(pct))
             status.setText(label or "queued")
         status.setStyleSheet("color: %s;" % TONE_COLORS[
-            ACTORDER.status_tone(state, label, has_issues)])
+            ACTORDER.status_tone(state, label, warned)])
         status.set_clickable(has_issues, QTFAIL.REOPEN_TOOLTIP)
         title = row_widget.findChild(QLabel, "tile_title")
         compact = ACTORDER.section(state) == ACTORDER.COMPLETED

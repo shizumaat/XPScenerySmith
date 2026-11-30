@@ -905,6 +905,8 @@ class EngineSession:
     """One engine, many views: commands in, typed events out."""
 
     def __init__(self, version: str = ""):
+        from .lane_home import require_private_home
+        require_private_home()
         self._subscribers: list = []
         self._lock = threading.Lock()
         self._seq = 0
@@ -1029,8 +1031,8 @@ class EngineSession:
         try:
             if isinstance(event, BuildDone):
                 if event.ok:
-                    outcome = ("warnings" if event.warnings or event.notes
-                               else "ok")
+                    outcome = ("warnings" if event.warnings or any(
+                        n.get("problem", True) for n in event.notes) else "ok")
                     closing = ()
                 else:
                     outcome = "failed"
@@ -1301,6 +1303,8 @@ class EngineSession:
         self._note_overrides(tiles, overrides)
         self._note_priority(tiles, priority)
         self._note_build_dirs(tiles, custom_build_dir)
+        if steps is None:               # a run, not a step of one
+            self._settle_rebuilds(tiles)
         self._stepwise_run = steps is not None
         self._prefetch_imagery = (bool(prefetch) if prefetch is not None
                                   else not self._stepwise_run)
@@ -2192,7 +2196,9 @@ class EngineSession:
                     self._emit(TileState(
                         lat=lat, lon=lon, state="done", percent=100.0,
                         label=(BUILT_WITH_WARNINGS
-                               if built.warnings or built.notes else "")))
+                               if built.warnings or any(
+                                   n.get("problem", True)
+                                   for n in built.notes) else "")))
                     if not self._stepwise_run:
                         # The LAST thing in the tile's log (a per-step
                         # child leaves it to the parent orchestrator).
@@ -2716,7 +2722,7 @@ class EngineSession:
     def with_paid_rebuilds(self, built):
         """A built tile's ``BuildDone`` with a note per pack answer the
         build caught the tile up with (``tile_rebuild_pending.resolve``:
-        "Tile X was built to match: terrain objects hidden in …")."""
+        ``note``)."""
         import types
 
         from . import tile_rebuild_pending as _TRP
@@ -2727,6 +2733,19 @@ class EngineSession:
             return built
         return dataclasses.replace(
             built, notes=list(built.notes) + [_TRP.note(r) for r in paid])
+
+    def _settle_rebuilds(self, tiles):
+        """Before a run: what its tiles no longer owe is dropped
+        (``tile_rebuild_pending.settle``)."""
+        import types
+
+        from . import tile_rebuild_pending as _TRP
+        try:
+            _TRP.settle([types.SimpleNamespace(
+                lat=int(la), lon=int(lo), build_dir=self.tile_build_dir(la, lo))
+                for la, lo in tiles])
+        except Exception:
+            pass
 
     def _announce_rebuild_pending(self, cancelled):
         """After a run that was not cancelled: the tiles a pack answer

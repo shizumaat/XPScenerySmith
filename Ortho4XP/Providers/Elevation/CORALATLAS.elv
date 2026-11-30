@@ -31,6 +31,11 @@ native_resolution_m=10.0
 # world's photic reef belt.
 coverage_bbox=-180.0,-35.0,180.0,35.0
 
+# A reef atlas: inside coverage_bbox a coarse source's post at or above sea
+# level over mapped sea is taken for a reef flat and keeps its photo
+# (src/O4_Bathymetry_Coarse.py).
+maps_reefs=True
+
 # Satellite-derived depth below the sea surface at acquisition time.
 # Source rasters carry POSITIVE CENTIMETERS (16-bit integers); the
 # strategy converts to the pipeline's negative metres. Never used for

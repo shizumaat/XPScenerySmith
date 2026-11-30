@@ -32,6 +32,10 @@ public struct O4TileFailure: Sendable, Equatable, Identifiable {
 
     public var id: String { code + "|" + what }
 
+    /// False: a note the tile is not "built with warnings" for (the wire's
+    /// `problem` key; an absent key is true).
+    public var isProblem = true
+
     /// The severity as both apps label it.
     public var severityLabel: String { O4TileFailureCopy.severityLabel(severity) }
 
@@ -59,7 +63,7 @@ public struct O4TileFailure: Sendable, Equatable, Identifiable {
         (value as? [[String: Any]] ?? []).compactMap { entry in
             guard let what = entry["what"] as? String, !what.isEmpty else { return nil }
             let severity = entry["severity"] as? String ?? ""
-            return O4TileFailure(
+            var failure = O4TileFailure(
                 code: entry["code"] as? String ?? "",
                 what: what,
                 why: entry["why"] as? String ?? "",
@@ -69,6 +73,8 @@ public struct O4TileFailure: Sendable, Equatable, Identifiable {
                 logPath: entry["log_path"] as? String ?? "",
                 link: entry["link"] as? String ?? "",
                 severity: severity.isEmpty ? defaultSeverity : severity)
+            failure.isProblem = entry["problem"] as? Bool ?? true
+            return failure
         }
     }
 
@@ -127,6 +133,11 @@ public struct O4TileIssues: Sendable, Equatable {
 
     public var entries: [O4TileFailure] { failures + warnings + notes }
 
+    /// The tile was not built, or was built with warnings: a message that
+    /// is no problem is neither — no warning icon, count or report buttons
+    /// (Qt's `has_problem`).
+    public var hasProblem: Bool { entries.contains(where: \.isProblem) }
+
     /// The link to offer to remove — the tile was not built because its
     /// Custom Scenery folder is a link to a drive that is not mounted
     /// (#668) — or nil.
@@ -168,7 +179,7 @@ public struct O4RunIssues: Sendable, Equatable, Identifiable {
         // #1624: a re-queued failure is not counted — its retry is the
         // tile's last attempt and reports itself.
         let failed = tiles.filter { !$0.built && !$0.requeued }.count
-        let warned = tiles.filter { $0.built }.count
+        let warned = tiles.filter { $0.built && $0.hasProblem }.count
         var parts: [String] = []
         if failed > 0 {
             parts.append("\(failed) tile\(failed == 1 ? " was" : "s were") not built")
@@ -180,6 +191,8 @@ public struct O4RunIssues: Sendable, Equatable, Identifiable {
     }
 
     public var entries: [O4TileFailure] { tiles.flatMap(\.entries) }
+
+    public var hasProblem: Bool { tiles.contains(where: \.hasProblem) }
 
     /// The technical detail of every message, for the disclosure and the
     /// pasteboard.
@@ -211,7 +224,7 @@ public struct O4RunIssueLog: Sendable, Equatable {
 
     /// Tiles built with warnings so far in this run.
     public var warnedCount: Int {
-        tiles.filter { $0.built && !$0.entries.isEmpty }.count
+        tiles.filter { $0.built && $0.hasProblem }.count
     }
 
     /// The run's report (nil when there is nothing to say); the log is

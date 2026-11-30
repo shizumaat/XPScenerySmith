@@ -99,12 +99,24 @@ def test_the_button_copy_matches_the_mac_app():
         assert '"%s"' % text in source, text
 
 
+def _noted():
+    return SESSION.build_done(47, -123, True, [], notes=[FAIL.record(
+        "elevation_substituted", "d", cell="+47-124", source="Source A",
+        fallback="Source B")])
+
+
+def _matched():
+    import dataclasses
+
+    from o4_engine import tile_rebuild_pending as TRP
+    return dataclasses.replace(SESSION.build_done(47, -123, True, []), notes=[
+        TRP.note({"tile": "+47-123", "pack": "Pack", "change": "hidden"})])
+
+
 def test_notes_sit_under_the_warnings_and_count_as_built_with_warnings():
     """Owner RULINGS 2026-10-12e: stand-in elevation is shown in the same
     box, under the warnings; a tile with only a note is "with warnings"."""
-    noted = SESSION.build_done(47, -123, True, [], notes=[FAIL.record(
-        "elevation_substituted", "d", cell="+47-124", source="Source A",
-        fallback="Source B")])
+    noted = _noted()
     lines = QTFAIL.console_lines(noted)
     assert lines[0] == ("Note: Tile +47-123 was built with stand-in "
                         "elevation for cell +47-124.")
@@ -112,6 +124,36 @@ def test_notes_sit_under_the_warnings_and_count_as_built_with_warnings():
     (title, body, _detail) = QTFAIL.box_texts([_warned(), noted])
     assert title == "2 built with warnings"
     assert body.index("was built, but") < body.index("stand-in elevation")
+
+
+def test_a_rebuilt_to_match_note_is_no_warning():
+    """Owner 2026-11-30T20:40Z: the note's own key says so, not its
+    severity; both apps read it."""
+    matched = _matched()
+    assert QTFAIL.console_lines(matched)[0].startswith("Note: ")
+    assert QTFAIL.report_phrase(matched) == ""
+    assert QTFAIL.box_texts([matched])[0] == "Every tile was built"
+    assert QTFAIL.box_texts([_noted(), matched])[0] == "1 built with warnings"
+    swift = os.path.join(os.path.dirname(__file__), "..", "..", "Sources",
+                         "SceneryKit", "TileFailure.swift")
+    if os.path.exists(swift):
+        with open(swift, encoding="utf-8") as handle:
+            assert 'entry["problem"] as? Bool ?? true' in handle.read()
+
+
+def test_the_box_of_a_rebuilt_to_match_note_offers_no_report():
+    import pytest
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    _app = QApplication.instance() or QApplication([])
+    for (events, icon, reports) in (([_matched()], QMessageBox.Information, False),
+                                    ([_noted()], QMessageBox.Warning, True)):
+        box = QTFAIL.issues_box(events)
+        texts = [b.text() for b in box.buttons()]
+        assert box.icon() == icon
+        assert (QTFAIL.REPORT_BUTTON in texts) == reports
+        assert (QTFAIL.SAVE_REPORT_BUTTON in texts) == reports
+        box.deleteLater()
 
 
 def test_a_tile_behind_an_unmounted_drive_offers_the_link_removal():

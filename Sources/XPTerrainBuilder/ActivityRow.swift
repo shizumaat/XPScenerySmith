@@ -31,7 +31,8 @@ struct ActivityRow: View {
             clock: activity.tileClocks[coord])
         let hasIssues = activity.issues[coord] != nil && BuildActivityModel.isFinished(progress)
         let tone = ActivityOrder.tone(state: progress.state.rawValue, label: progress.label,
-                                      hasIssues: hasIssues)
+                                      hasIssues: hasIssues
+                                          && activity.issues[coord]?.hasProblem == true)
         VStack(alignment: .leading) {
             TileProgressRowLines(
                 text: text, statusColor: SelectedRowStyle.tint(Self.color(tone), prominence),

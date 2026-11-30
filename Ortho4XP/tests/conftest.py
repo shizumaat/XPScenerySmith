@@ -625,6 +625,18 @@ def _airport_solve_times_are_per_test(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _user_answers_are_per_test(monkeypatch, tmp_path_factory):
+    """No test reads or writes the user's answers (``~/.ortho4xp``, beside
+    the remembered data-root choice: ``pack_choice.store_path``).  A rebuild
+    the owner's pack answer still owed (``tile_rebuild_pending.json``) was
+    announced at the end of every stubbed run: an extra ``PackAdjust``."""
+    import O4_File_Names as FNAMES
+    monkeypatch.setattr(FNAMES, "data_root_pointer_file", str(
+        tmp_path_factory.mktemp("user_home") / ".ortho4xp" / "data_root.txt"))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _tile_build_times_are_per_test(monkeypatch, tmp_path_factory):
     """No test reads the user's ``~/.ortho4xp/tile_build_times`` (the
     scheduler projects each step's memory from its recorded peaks, #2083)
