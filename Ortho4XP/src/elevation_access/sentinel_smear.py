@@ -67,7 +67,7 @@ SMEAR_MIN_CELLS = 3
 SMEAR_MAX_RINGS = 3
 
 #: The metadata item of a raster this rule has cleaned.
-_DONE_ITEM = "O4_SENTINEL_SMEAR_MASKED"
+_DONE_ITEM = "SENTINEL_SMEAR_MASKED"
 
 _EIGHT = numpy.ones((3, 3), dtype=bool)
 
