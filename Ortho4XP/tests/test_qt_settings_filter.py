@@ -385,8 +385,6 @@ def test_a_row_shows_the_engines_warning_while_a_fine_level_is_chosen(window):
 
 def test_a_band_detail_the_elevation_level_ignores_says_so(window):
     """#2311 (Mac twin ``SettingsLayout.unusedNote``)."""
-    import O4_Settings_Model as SM
-
     level = window.rows["elevation_level"]
     level.set_value("auto")
     row = window.rows["coastline_elevation_level"]
@@ -402,7 +400,6 @@ def test_a_band_detail_the_elevation_level_ignores_says_so(window):
 def test_the_band_rule_is_the_macs():
     import re
 
-    import O4_Settings_Model as SM
     path = os.path.join(os.path.dirname(__file__), "..", "..", "Sources",
                         "XPTerrainBuilder", "SettingsLayout.swift")
     with open(path, encoding="utf-8") as handle:

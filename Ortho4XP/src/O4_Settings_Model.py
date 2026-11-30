@@ -30,7 +30,6 @@ import O4_Config_Names as CN
 import O4_File_Names as FNAMES
 import O4_Text_Files as TEXT
 
-
 #: The settings read only under "Auto + coastline band", and the words a row
 #: shows when one is set and that level is not chosen (#2311; Mac twin
 #: ``SettingsLayout.coastlineBandOnly`` / ``coastlineBandUnused``).

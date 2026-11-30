@@ -5,9 +5,8 @@ import os
 import subprocess
 import sys
 
-import pytest
-
 import O4_Process_Environment as PE
+import pytest
 
 ENGINE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -104,7 +103,7 @@ def _in_a_fork_hostile_process(body):
 def test_worker_pool_survives_a_fatal_fork_handler(tmp_path):
     script = tmp_path / "main.py"
     script.write_text(_in_a_fork_hostile_process(
-        "P.spawn_workers_without_fork()"), encoding="utf-8")
+        "P.spawn_workers_without_fork()"), encoding="utf-8", newline="\n")
     done = subprocess.run([sys.executable, str(script)], capture_output=True,
                           text=True, encoding="utf-8", errors="replace",
                           timeout=120, check=False)
