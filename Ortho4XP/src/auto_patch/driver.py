@@ -207,6 +207,7 @@ def describe_auto_patch_failures(failures: list) -> str:
 import O4_UI_Utils as UI
 import O4_File_Names as FNAMES
 import O4_Tile_Failures as _FAIL
+import O4_Machine_Builds as _BUILDS
 import O4_Machine_Slots as _SLOTS
 # The ONE derivation site for pack enablement (RULINGS 2026-09-17b).
 import O4_Scenery_Packs as _scenery_packs
@@ -1138,7 +1139,7 @@ def _one_flight_build(task: dict) -> dict:
     import time as _time
     path = _airport_flight_path(task)
     if path is None:
-        return _engine_v2.build_write_verify_one_v2(task, _WORKER_DEM)
+        return _running_build(task)
     import O4_Download_Manager as _DM
     from . import progress as _progress
     beat = []
@@ -1150,11 +1151,13 @@ def _one_flight_build(task: dict) -> dict:
         beat.append(_progress.Heartbeat(bp.heartbeat, bp.running_step).start())
     t0 = _time.time()
     try:
-        with _DM.hold_flight(path, on_join=_joined):
+        # a build paused for memory keeps its flight (``O4_Machine_Pause``):
+        # who waits for it holds nothing a paused build needs
+        with _DM.hold_flight(path, on_join=_joined, pausable=True):
             for hb in beat:
                 hb.stop()
             waited = _time.time() - t0
-            result = _engine_v2.build_write_verify_one_v2(task, _WORKER_DEM)
+            result = _running_build(task)
     finally:
         for hb in beat:
             hb.stop()
@@ -1167,6 +1170,19 @@ def _one_flight_build(task: dict) -> dict:
             "(one build per airport across tiles; this build reads its "
             "stage records)" % (task["icao"], waited)))
     return result
+
+
+def _running_build(task: dict) -> dict:
+    """``build_write_verify_one_v2`` as a running build of the machine's
+    memory plan (``O4_Machine_Builds``, #2307): its peaks are recorded, and
+    the app may pause it at its safe points."""
+    from auto_patch_v2.airport import pool_memory as _mem
+
+    from . import progress as _progress
+    with _BUILDS.Running(task.get("job"), _mem.worker_pids,
+                         on_park=_progress.paused,
+                         on_resume=_progress.resumed):
+        return _engine_v2.build_write_verify_one_v2(task, _WORKER_DEM)
 
 
 def _build_write_verify_one(task: dict) -> dict:
@@ -1395,10 +1411,15 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
     worker each, or serially — and return their status records."""
     from . import config as _cfg
     from . import slot_gated_pool as _GATED
-    from o4_engine.airport_time_model import booking_gigabytes, longest_first
+    from o4_engine import airport_time_model as _times
     import time as _time
     results: list[dict] = []
-    if _cfg.PARALLEL_AIRPORTS and len(tasks) > 1:
+    gate = _BUILDS.Gate({"airport %s" % t["icao"]: _times.job(t["icao"])
+                         for t in tasks},
+                        [tasks[0].get("tile_lat", 0), tasks[0].get("tile_lon", 0)])
+    # a lone airport runs in a worker too while the app may pause builds
+    # (#2307): only a worker's build waits in the plan and can be paused
+    if _cfg.PARALLEL_AIRPORTS and (len(tasks) > 1 or gate.open()):
         import concurrent.futures as _cf
         import multiprocessing as _mp
         import queue as _queue
@@ -1455,7 +1476,8 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
                     initargs=(dem, pq, n, True, live))
                 # the slot wait and the worker's start, in its phase clocks
                 return ex, ex.submit(_build_write_verify_one, {
-                    **t, "queued_at": _queued_at, "granted_at": _time.time()})
+                    **t, "job": gate.jobs.get("airport %s" % t["icao"]),
+                    "queued_at": _queued_at, "granted_at": _time.time()})
 
             def _done(t, fut):
                 with live.get_lock():
@@ -1475,10 +1497,10 @@ def _run_airport_builds(tasks: list, dem, _report_terminal) -> list:
                 _teardown_pool(ex, results, {fut: t["icao"]},
                                set() if fut.done() else {fut})
 
-            needs = {t["icao"]: booking_gigabytes(t["icao"]) for t in tasks}
-            _GATED.run(longest_first(tasks), width=n, start=_start, on_done=_done,
+            needs = {t["icao"]: _times.booking_gigabytes(t["icao"]) for t in tasks}
+            _GATED.run(_times.longest_first(tasks), width=n, start=_start, on_done=_done,
                        label=lambda t: "airport %s" % t["icao"],
-                       gb=lambda t: needs[t["icao"]], defer=_flight_is_held,
+                       gb=lambda t: needs[t["icao"]], defer=_flight_is_held, gate=gate,
                        teardown=_teardown, on_tick=_drain_progress,
                        on_wait=lambda: UI.lvprint(
                            0, "   Auto-patch: waiting for a machine slot "

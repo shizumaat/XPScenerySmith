@@ -91,6 +91,7 @@ class BuildProgress:
         self._done = 0
         self._pct = 0          # last reported percent (monotonic guard)
         self._started_at = _time.time()
+        self._paused_s = 0.0   # paused for memory: shown, never estimated
         self._phase_started_at = None   # wall time the current phase began
         self._phase_seconds = {}        # finished phases: label → seconds
         self._predicted_total_s = None      # from build_time_model
@@ -195,10 +196,10 @@ class BuildProgress:
                 floor = elapsed + (0.02 * predicted_total
                                    if self._done < self.total
                                    or frac_in_phase < 1.0 else 0.0)
-                self._estimate_total_s = max(
+                self._estimate_total_s = self._paused_s + max(
                     elapsed + ratio * predicted_rest, floor)
             elif self._predicted_total_s:
-                self._estimate_total_s = max(
+                self._estimate_total_s = self._paused_s + max(
                     self._predicted_total_s, elapsed)
         except Exception:
             pass
@@ -273,6 +274,21 @@ class BuildProgress:
         base = sum(self.weights[: self._done - 1])
         pct = 100.0 * (base + frac * self.weights[self._done - 1])
         self._report(pct, detail or self.labels[self._done - 1])
+
+    def waited(self, seconds):
+        """The build was paused for ``seconds`` (its row said so): they are
+        no phase's, and the time estimate moves by them."""
+        self._paused_s += seconds
+        self._started_at += seconds
+        if self._phase_started_at is not None:
+            self._phase_started_at += seconds
+        if self._estimate_total_s is not None:
+            self._estimate_total_s += seconds
+
+    def say(self, label):
+        """Show ``label`` on the build's row at the current percent."""
+        if self.enabled and self._done:
+            self._report(self._pct, label)
 
     def running_step(self):
         """``(index, label)`` of the step running now (``(0, None)`` before
@@ -356,6 +372,25 @@ def substep(frac, detail=None):
         bp.substep(frac, detail)
     except Exception:
         pass
+
+
+#: what a build's row says while it is paused (RULINGS 2026-11-30g; the
+#: tile's row: ``o4_engine.memory_waits``)
+PAUSED_LABEL = "Paused: memory"
+
+
+def paused() -> None:
+    """The current build waits at a safe point (``O4_Machine_Pause``)."""
+    if _current is not None:
+        _current.say(PAUSED_LABEL)
+
+
+def resumed(seconds) -> None:
+    """It goes on after ``seconds``."""
+    bp = _current
+    if bp is not None:
+        bp.waited(seconds)
+        bp.say(bp.running_step()[1])
 
 
 #: THE HEARTBEAT CADENCE (issue #136, RULINGS 2026-09-30ai): a step running

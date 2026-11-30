@@ -33,6 +33,8 @@ import time
 import traceback
 import urllib.parse
 
+import O4_Machine_Builds as _builds
+import O4_Machine_Pause as _pause
 import O4_Parallel_Utils as _parallel
 import O4_Tile_Failures as _FAIL
 
@@ -93,6 +95,9 @@ V2_PHASE_LABELS = [
     "Emitting the patch & verifying",
 ]
 V2_PHASE_WEIGHTS = [7, 14, 18, 10, 20, 13, 18]
+#: the same phases as the memory records name them (``O4_Build_Peaks``)
+V2_PHASE_KEYS = ("load", "pack", "structures", "planar", "constraints", "solve",
+                 "emit")
 
 #: The ``[ICAO] <stage> …`` line that marks a stage FINISHED -> the 1-based
 #: phase that begins (``pack`` is ``[ICAO] pack partition``); ``structures``
@@ -109,7 +114,8 @@ def _activity() -> str:
     step that grows shows it on the "still working" line the app prints."""
     from auto_patch_v2.airport import pool_memory as _mem
     from auto_patch_v2.model import pulse as _pulse
-    return " — ".join(t for t in (_pulse.describe(), _mem.describe()) if t)
+    paused = "paused: memory" if _pause.parked() else ""
+    return " — ".join(t for t in (paused, _pulse.describe(), _mem.describe()) if t)
 
 
 class V2Progress:
@@ -134,6 +140,7 @@ class V2Progress:
         k = _STAGE_DONE_TO_PHASE.get(stage)
         while k is not None and self.bp._done < min(k, self.bp.total):
             self.bp.step()
+            _builds.phase(V2_PHASE_KEYS[self.bp._done - 1])
 
     def line(self, line: str) -> None:
         head = line.split("] ", 1)[1] if line.startswith("[") else ""
@@ -141,7 +148,9 @@ class V2Progress:
 
     def __enter__(self):
         self._pulse.clear()
+        self._pulse.at_safe_point(_pause.checkpoint)
         self.bp.step()
+        _builds.phase(V2_PHASE_KEYS[0])
         self._unlisten = self._pulse.listen(self.advance)
         self.hb.start()
         return self
@@ -532,6 +541,11 @@ def _phase_seconds(report: dict, worker: dict | None = None) -> dict:
     peak = _parallel.process_footprint_gigabytes(os.getpid(), peak=True)
     if peak:                                   # a size, filed as peak_gb
         clocks["peak_gb"] = round(peak, 2)
+    phases = _builds.peaks()                   # its tree's, phase by phase
+    if phases:
+        clocks["phase_peak_gb"] = phases
+    if _pause.paused_seconds() > 0.0:
+        clocks["paused"] = round(_pause.paused_seconds(), 1)
     return clocks
 
 
@@ -806,7 +820,7 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
                 "error": f"[v2] {exc}", "auto_patch_file": task["auto_patch_file"],
                 **_FAIL.record_fields(exc),
                 "traceback": traceback.format_exc()}
-    build_s = time.time() - t0
+    build_s = time.time() - t0 - _pause.paused_seconds()
     place_s = time.time() - t_place
 
     # ── VERIFY: the v2 census rows into the per-airport log part ──────
