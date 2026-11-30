@@ -278,6 +278,17 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                           isolated_sheet_max_aspect=isolated_sheet_max_aspect,
                           touch_seat=touch_seat, deck_warp=deck_warp,
                           split_bar=split_bar)
+    # RULINGS 2026-11-30c (#2243): a sunk approach gantry is seated whole, by
+    # its top beam plane, before anything reads where its frame stands
+    from .adapted_riders import authored_zeros
+    from .centreline_seat import gantry_seats, without_rows
+    _auth = getattr(rebake_plan, "authored_seats", ()) or ()
+    gantry = gantry_seats(
+        dump, surface, pack_root, runway_ends, reach_m=approach_reach_m,
+        heading_tol_deg=approach_heading_deg, contact_m=elevated_base_m,
+        law=ground_rider_law, skip=_seat.kept_rows(_auth),
+        authored=authored_zeros(_auth))
+    ss = without_rows(ss, frozenset(m.index for m in gantry))
     splits, kept = _pp.to_placement_records(ss)
     conversions, msl, riders, counts_extra = dump_rows(
         dump, rebake_plan, ss, splits, surface, pack_root, tol_m=hard_tol_m,
@@ -288,7 +299,7 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
         approach_heading_deg=approach_heading_deg,
         ground_rider_law=ground_rider_law, floor_deck_ends=floor_deck_ends,
         shell_surface=shell_surface, sink_buried_m=sink_buried_m,
-        sink_surface=sink_surface)
+        sink_surface=sink_surface, gantry=gantry)
     # #2042: a graded facade's plane comes down onto its drawn ground
     fseats, ffiles, fcounts = _fs.plan_seats(
         dump, pack_root, surface if facade_surface is None else facade_surface)
@@ -366,7 +377,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
               floor_deck_ends: _t.Any = None,
               shell_surface: _t.Callable | None = None,
               sink_buried_m: float = 0.0,
-              sink_surface: _t.Callable | None = None) -> tuple[tuple, tuple, tuple, dict]:
+              sink_surface: _t.Callable | None = None,
+              gantry: _t.Sequence = ()) -> tuple[tuple, tuple, tuple, dict]:
     """THE ROW HALF of the plan — ``(conversions, msl seats, riders,
     counts)``: what becomes of every DSF row the SPLIT did not replace.
     ONE implementation, two callers (:func:`build_plan` and
@@ -398,6 +410,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
       a runway's extended centreline is seated with its origin at the
       runway end (``centreline_seat.centreline_seats``; no ``runway_ends``
       or a 0 reach disarms);
+    * RULINGS 2026-11-30c (#2243): the sunk approach gantries ``gantry``
+      (``centreline_seat.gantry_seats``) are settled by those seats;
     * #2293: an unsettled ``OBJECT_AGL`` SINK that buries its building on
       every side, with the hill it was sunk for beside it, converts like a
       §18 re-seated row (``buried_sink.buried_rows``; ``sink_buried_m`` 0
@@ -431,7 +445,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     terrain = (tuple(m for m in terrain if m.why != _ts.ADAPTED_WHY)
                + _agl_rows_kept(dump, _adapted, surface, keep_tol_m)[0])
     _terrain_ix = frozenset(m.index for m in terrain)
-    settled = (_split_ix | kept_idx | features | landed | _terrain_ix)
+    settled = (_split_ix | kept_idx | features | landed | _terrain_ix
+               | frozenset(m.index for m in gantry))
     _rows = list(getattr(dump, "placements", ()) or ())
     authored_rows = sum(1 for i in kept_idx | landed if 0 <= i < len(_rows)
                         and _rows[i].kind in _dw.CONVERTIBLE_KINDS)
@@ -474,7 +489,7 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     feet, conversions = _mf.feet_seats(dump, conversions, surface, pack_root,
                                        ss.unit_seats, tol_m=feet_tol_m,
                                        drape_tol_m=tol_m, counts=msl_counts)
-    msl = tuple(msl) + ends_seated + feet + terrain
+    msl = tuple(msl) + ends_seated + feet + terrain + tuple(gantry)
     # owner RULINGS 2026-10-22f (#1214): a lifted row inside a re-seated
     # frame moves with the frame (KMCI's 614 terminal seats)
     from .frame_riders import frame_rider_seats
@@ -505,6 +520,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
                               "agl_rows_kept_unchanged": agl_kept,
                               "terrain_feature_rows_kept": len(features),
                               "terrain_shaped_rows_seated": len(terrain)}
+    if gantry:
+        counts["centreline_gantry_rows_seated"] = len(gantry)
     if _deck_lifts:
         counts["floor_decks_seated_by_end_lines"] = len(_deck_lifts)
     counts.update(msl_counts)

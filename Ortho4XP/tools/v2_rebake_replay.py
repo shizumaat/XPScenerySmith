@@ -467,6 +467,10 @@ def cmd_plan(args: argparse.Namespace) -> int:
     _sb = _sinks_box(dump, float(getattr(law.tables.structures.placement,
                                          "sink_buried_m", 0.0) or 0.0),
                      plan_.pack_root)
+    # RULINGS 2026-11-10i / 11-30c: the approach seats read the runway ends
+    from auto_patch_v2.airport.centreline_seat import bounds_with_ends as _with_ends
+    _ends = tuple((_gdoc.get("provenance") or {}).get("runway_ends") or ())
+    _read_bounds = _with_ends(_read_bounds, _ends)
     if _sb is not None:
         _read_bounds = (min(_read_bounds[0], _sb[0]), min(_read_bounds[1], _sb[1]),
                         max(_read_bounds[2], _sb[2]), max(_read_bounds[3], _sb[3]))
@@ -679,6 +683,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
                                            "isolated_base_min_fraction", None),
         isolated_sheet_max_aspect=getattr(law.tables.structures.placement,
                                           "isolated_sheet_max_aspect", None),
+        runway_ends=_ends,
+        approach_reach_m=float(law.tables.runway_ends.approach_reach_m),
+        approach_heading_deg=float(law.tables.runway_ends.peer_parallel_deg),
         ground_rider_law=_ground_rider_law(law),
         touch_seat=_touch_law(law),
         deck_warp=_deck_warp_law(law),
