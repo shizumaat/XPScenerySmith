@@ -719,6 +719,7 @@ pad_flat_rulings = [
   "structures.building_pad platform_collar rim",          # unit-platform spec §1 (3) (lane unitplatform2): the pad's OWN (non-airside) rim stays on its platform at the plate's price — the plate held it before the collar existed (a courtyard hole ring: measured 0.26 m off the platform at the law's weight)
   "structures.wall_terrace lot level, follower pass",   # issue #359: the lot over a declared wall flat out from its pad, after stage 2 (pipeline/lot_follow) - at the pad's price: MEASURED HECA dsf:objpav394, at ``law`` the lot's bending to the roads beside it held the median follower 0.67 m off its pad
   "structures.building_pad groundside_frontage",         # 09-12r / spec §28: the SENIOR pad's edge level IS the level of the parking / service-road face fronting it ("grade frontages only"); the junior head below stays at ``law`` so the senior wins and the junior step is reported
+  "structures.building_pad landside_kerb",               # #2279 step 2 (spec 2279-kerb-frontage-spec.md): a unit's LANDSIDE lot meets the building at the kerb, the unit block's datum + the storey's rise, at §28's senior price; the lot grades away under its own cap
 ]
 # THE PAD IS ONE PLANE FITTED TO ITS FRONTAGE (owner RULINGS 2026-09-10l,
 # answering 10k-1 = (A): "Pad takes the apron edge level"; refined by 10y).
@@ -944,6 +945,7 @@ hard_rulings = [
   # RULINGS 2026-10-26n (Q162): an apron a steep runway joins is ONE plane
   # (constraints/steep_apron.py), its level the junction mouth's
   "rulesets.apron terrace plane at a steep runway",
+  "rulesets.common.helipad_max_tilt pad plane",          # owner RULINGS 2026-11-29c (#2324): a helipad is ONE plane tilting at most 1.5 % (constraints/helipad)
   "door airside give",                                   # #798 round 3 (owner RULINGS 2026-10-19ac): an airside vertex a door pad's hard rows reach is solved in stage 2 within door_airside_give_m of its stage-1 level (constraints/door_pad.blend_release)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
   "rulesets.runway.first_hold",                          # owner RULINGS 2026-11-02a (4) (#1742): each runway column within runway_first_slack_m of its stage-0 value (solve/runway_first) - the LAST conflict tier, so it yields to every airside hard law
@@ -987,7 +989,8 @@ hard_conflict_ranks = [
    "common.roles.apron on the shared edge portion",
    "apron body chord, stationed across the face", "plane_gradient", "apron body chord, strict",
    "door line keeps the apron cap",
-   "rulesets.apron terrace plane at a steep runway"],                                  # #798: the door line is an apron law
+   "rulesets.apron terrace plane at a steep runway",
+   "rulesets.common.helipad_max_tilt pad plane"],                                     # #798: the door line is an apron law; 29c: the helipad stands on its helicopter apron
   ["structures.building_pad pad_slope_max ceiling", "structures.building_pad platform plane",
    "structures.building_pad authored base plane ceiling",           # 19o (1): the pad's own tier
    "structures.building_pad frontage_hold", "structures.building_pad storey shell datum",
@@ -1178,6 +1181,7 @@ one_way_rulings = [
   "structures.structure_rim frontage_level",                # 09-10an: a structure RIM is flush with the pavement it sits in — the crest rises to the apron, it never pulls the apron down into the pit
   "structures.building_pad groundside_frontage",           # 09-12r / spec §28 (2): the LOT / SERVICE ROAD follows the pad's edge level and never pulls a pad — airside is king, and §20's apron frontage still sets the pad
   "structures.building_pad groundside_frontage junior",
+  "structures.building_pad landside_kerb",                  # #2279 step 2: the KERB follows the unit's block datum, never pulls it (a stage-2 row; D is stage 1's constant)
   "roads.road_ribbon airside follower",                     # §37 (10) (2) (coordinator round 2): a pair this lane newly prices ACROSS a ribbon may bind the MOUTH a road ring shares with its apron — the ROAD vertex follows, the airside column never feels it.  AIRSIDE IS KING
   "roads.groundside_road airside contact",                  # §37 (10) (1) (RULINGS 2026-09-13cs item 5): the road's END takes the level of the airside edge within `contact_reach_m` and ramps away at its own cap — one-way, because AIRSIDE IS KING and no airside vertex moves for a road (HECA `route0` ends 4.4 m from `pav74`, whose ring vertices carry NO published target and whose DEM is 1.4 m ABOVE the level the solve gives it: only the airside's own column knows that level)
   "rulesets.taxi.transverse raw pair",                      # §34 (13) (3) (RULINGS 2026-09-15y): a junction touching a RUNWAY takes the runway's edge level at the contact and carries its own transverse cap across its width — one-way, because AIRSIDE IS KING; the junction's far edge follows and no runway column moves for it

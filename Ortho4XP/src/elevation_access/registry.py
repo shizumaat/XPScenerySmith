@@ -37,6 +37,7 @@ EXPECTED_STRATEGIES: Dict[str, str] = {
     "direct_cog": "DirectCogStrategy",
     "geojson_tile_index": "GeojsonTileIndexStrategy",
     "hgt_archive_drop": "HgtArchiveDropStrategy",
+    "inegi_sheets": "InegiSheetsStrategy",
     "las_tile_index": "LasTileIndexStrategy",
     "manual_download": "ManualDownloadStrategy",
     "os_grid_bucket": "OsGridBucketStrategy",

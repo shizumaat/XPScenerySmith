@@ -136,20 +136,28 @@ DEFAULT_FETCH_S = {1: 0.3, 2: 1.9, 3: 5.0}
 
 _PAUSES = 0
 _PAUSES_GUARD = threading.Lock()
+#: what each holder of the global :func:`paused` is doing, oldest first
+_PAUSE_REASONS: list = []
 #: tile name -> holders of :func:`paused` for that tile alone.
 _TILE_PAUSES: dict = {}
+#: the paused reason while a build holds every tile (``busy()`` is True)
+BUILD_REASON = "A build is running; imagery waits for it"
 
 
 @contextlib.contextmanager
-def paused(_reason: str = "", tiles=None):
-    """While held, no follow job starts a new fetch (a Library command that
-    deletes or replaces tiles holds it); with ``tiles`` (names such as
-    ``+53-064``), none for those tiles only (a World-pack swap, S7)."""
+def paused(reason: str = "", tiles=None):
+    """While held, no follow job starts a new fetch (a Library command
+    that changes tiles holds it, only while it runs); ``reason`` (what
+    the holder is doing, "Deleting tiles") is the follow's paused reason.
+    With ``tiles`` (names such as ``+53-064``), none for those tiles only
+    (a World-pack swap, S7)."""
     global _PAUSES
     names = None if tiles is None else [str(t) for t in tiles]
+    text = str(reason or "") or "A Library command is changing tiles"
     with _PAUSES_GUARD:
         if names is None:
             _PAUSES += 1
+            _PAUSE_REASONS.append(text)
         for name in names or ():
             _TILE_PAUSES[name] = _TILE_PAUSES.get(name, 0) + 1
     try:
@@ -158,6 +166,7 @@ def paused(_reason: str = "", tiles=None):
         with _PAUSES_GUARD:
             if names is None:
                 _PAUSES -= 1
+                _PAUSE_REASONS.remove(text)
             for name in names or ():
                 _TILE_PAUSES[name] -= 1
                 if not _TILE_PAUSES[name]:
@@ -173,6 +182,14 @@ def held_tiles() -> "set[str]":
 def pause_count() -> int:
     """How many holders of :func:`paused` there are now."""
     return _PAUSES
+
+
+def pause_reason() -> str:
+    """The follow's paused reason now: the oldest global holder's
+    (``"Deleting tiles; imagery waits for it"``), "" when none holds."""
+    with _PAUSES_GUARD:
+        text = _PAUSE_REASONS[0] if _PAUSE_REASONS else ""
+    return "%s; imagery waits for it" % text if text else ""
 
 
 def _placeholder_root() -> str:
@@ -471,14 +488,15 @@ class FollowJob:
     def _run(self, fetches, now: float) -> None:
         """This tick's ``fetches`` to the slots: held tiles left out, no
         download while offline, none at all while a build holds every
-        tile; :attr:`state` says which."""
+        tile or a Library command holds :func:`paused`; :attr:`state`
+        and :attr:`reason` say which (the holder named)."""
         self.last_plan = fetches
         self._update_slots(fetches, now)
         offline = now < self._offline_until
         held = self._held()
-        if held is True or pause_count():
-            self.state = "paused"
-            self.reason = "A build is running; imagery waits for it"
+        holder = BUILD_REASON if held is True else pause_reason()
+        if holder:
+            self.state, self.reason = "paused", holder
             return
         self.state, self.reason = ("paused", OFFLINE_REASON) if offline \
             else ("following", "")

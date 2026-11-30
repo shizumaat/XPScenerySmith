@@ -87,6 +87,7 @@ def census(cache: str, scenery: str, src: str) -> dict:
                 "decal_named": sorted(ly.path for ly in wit
                                       if _DECAL.search(ly.path + " " + ly.texture)),
                 "hidden": len(hidden),
+                "hidden_paths": sorted(m.path for m in hidden),
                 "hidden_uses": sum(m.uses for m in hidden)}
     return rows
 
@@ -107,6 +108,10 @@ def diff(before: dict, after: dict) -> None:
             print(f"{k[:70]:70s} {wb:4d}→{wa:<5d} {hb:4d}→{ha:<5d} {db:4d}→{da:<5d}")
             for p in sorted(set(a.get("decal_named", ())) - set(b.get("decal_named", ()))):
                 print(f"    + decal-named witness: {p}")
+        hp, hq = set(b.get("hidden_paths", ())), set(a.get("hidden_paths", ()))
+        for sign, paths in (("+", hq - hp), ("-", hp - hq)):
+            for p in sorted(paths):
+                print(f"    {sign} hidden: {k}: {p}")
     print(f"TOTAL ({len(keys)} pack tiles): witness {tot['wb']}→{tot['wa']}, "
           f"offered {tot['hb']}→{tot['ha']}, decal-named witness "
           f"{tot['db']}→{tot['da']}")

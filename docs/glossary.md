@@ -18,7 +18,7 @@ primary label in either app.
 | DSF, "Imagery & DSF" (`BuildPane.swift:352`) | "Scenery file" / "Imagery and scenery file" |
 | "Triangulate 3D mesh" (`OrthoBuildRunner.swift:43`) | "Shape the ground" |
 | "Draw water masks" (`:44`) | "Blend coastlines and water" |
-| "Assemble vector data" (`:42`) | "Download map data (roads, water, airports)" |
+| "Assemble vector data" (`:42`) | "Map data, elevation and airports" |
 | "Auto-patch airports (runway slopes)" (`SettingsLayout.swift:96`) | "Grade airports to official standards (FAA / ICAO / EASA)" |
 | "Modify custom airports (reseat objects)" (`SettingsLayout.swift:100`) | "Fit custom airport buildings to the new ground" |
 | Patch, "Save Patch", "Revert to auto…" (`PatchSaveBar.swift`) | "Airport ground shape", "Save", "Undo" |

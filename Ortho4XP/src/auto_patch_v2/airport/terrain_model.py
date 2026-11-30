@@ -28,7 +28,10 @@ THE CANDIDATE (no DEM; one verdict per file version, :func:`shape_of`):
   so the plan-weighted 10th-90th percentile spread of log10(texture area
   / plan area) is at most :data:`MAX_PHOTO_SPREAD` (a factor of about
   2.2).  A building or a bridge packs facades, roofs and details into an
-  atlas at many densities.
+  atlas at many densities;
+* ONE SHEET -- its upward faces are one connected sheet
+  (``rock_witness``'s ``one_sheet``, #2250): a hillside town under one
+  photo atlas passes the density, never this.
 
 THE MATCH (the DEM under the placement, :func:`match`): the top surface
 sampled over its covered cells follows the ground --
@@ -86,6 +89,7 @@ __all__ = ["MIN_PLAN_M", "MIN_RELIEF_M", "MAX_PHOTO_SPREAD", "MIN_CORR", "MAX_PE
            "QUALITY_P90_SHARE", "WATER_RIM_SHARE", "SEAT",
            "Shape", "TerrainModel", "shape_of", "photo_spread", "match", "outer_rim",
            "placement_models", "set_members", "member_lift", "seat_records", "log_line",
+           "wet_cap", "model_paths",
            "hideable_paths", "plan_grid", "plan_solid", "rim_seat", "post_m", "quality"]
 
 MIN_PLAN_M = 500.0
@@ -125,6 +129,18 @@ class Shape:
     #: the shell's own post: the median plan edge of its upward triangles
     #: (m, at least ``_MIN_POST_M``; the hide offer's resolution test)
     post_m: float = _MIN_POST_M
+    #: a SMALL TERRAIN SHELL (``terrain_shell``, #2272): under
+    #: :data:`MIN_PLAN_M`, matched and seated by that module's law
+    small: bool = False
+    #: a ROCK (``terrain_rock``, RULINGS 2026-11-25j): natural relief the
+    #: author laid on the ground; matched at its row's datum, no correlation
+    rock: bool = False
+    #: a rock's witness values (``rock_witness.features``), sorted items
+    witness: tuple = ()
+    #: a rock and no small shell (``terrain_shell.small_shape`` refused
+    #: it): its ``OBJECT_MSL`` rows are matched as a small shell's at
+    #: their datum (:func:`match`, #2285), its other rows as a rock's
+    rock_only: bool = False
 
 
 @_dc.dataclass(frozen=True)
@@ -178,6 +194,12 @@ class TerrainModel:
     #: #2077 rule A: a RELIEF SKIN (``airport/relief_skin``): a cliff or
     #: slope modelled with the town on it, seated at its origin's ground
     skin: bool = False
+    #: #2272: a SMALL TERRAIN SHELL (``airport/terrain_shell``), seated at
+    #: its author's ``OBJECT_MSL`` datum
+    small: bool = False
+    #: a ROCK whose skirt runs out (``terrain_rock.fill_seat``): the frame
+    #: zero its seat takes, our ground raised to its rim at it; ``None``
+    fill_z0: "float | None" = None
 
 
 def _vt_rows(path: str) -> np.ndarray:
@@ -252,34 +274,71 @@ def _grid(g: _t.Any) -> "DeckGrid | None":
     return None if p is None else grid_of_triangles(p)
 
 
-def _plan_m(g: _t.Any) -> float:
+def _plan_m(g: _t.Any, min_relief_m: float = MIN_RELIEF_M) -> float:
     """The longer plan side of a geometry's static solid when its height
-    span reaches :data:`MIN_RELIEF_M`, else 0 (the cheap gates, on a
-    geometry the caller already parsed)."""
+    span reaches ``min_relief_m``, else 0 (the cheap gates, on a geometry
+    the caller already parsed)."""
     from .msl_feet import static_vertices
     v = static_vertices(g) if g is not None else None
-    if v is None or float(np.ptp(v[:, 1])) < MIN_RELIEF_M:
+    if v is None or float(np.ptp(v[:, 1])) < min_relief_m:
         return 0.0
     return float(max(np.ptp(v[:, 0]), np.ptp(v[:, 2])))
+
+
+def _may_be_candidate(g: _t.Any) -> bool:
+    """The cheap plan and height gates of any class (a terrain model, a
+    small terrain shell, ``terrain_shell``, or a rock, ``terrain_rock``,
+    whose lower relief gate covers the shell's) on a parsed geometry."""
+    from .terrain_rock import ROCK_MIN_RELIEF_M
+    from .terrain_shell import SHELL_MIN_PLAN_M
+    return (_plan_m(g) >= MIN_PLAN_M
+            or _plan_m(g, ROCK_MIN_RELIEF_M) >= SHELL_MIN_PLAN_M)
 
 
 def _shape(path: str) -> "Shape | None":
     from .obj8 import parse_obj8
     g = parse_obj8(path)
     plan = _plan_m(g)
-    if plan < MIN_PLAN_M:
-        return None
+    if plan >= MIN_PLAN_M:
+        return _one_sheet(path, g, _gated(path, g, plan, MAX_PHOTO_SPREAD, MIN_RELIEF_M))
+    from .terrain_rock import rock_shape
+    from .terrain_shell import small_shape
+    shell, rock = small_shape(path, g), rock_shape(path, g)
+    if shell is not None and rock is not None:
+        # a small shell on its OBJECT_MSL rows, a rock on its other rows
+        return _dc.replace(shell, rock=True, witness=rock.witness)
+    return shell or rock
+
+
+def _gated(path: str, g: _t.Any, plan: float, max_spread: float, min_relief: float,
+           small: bool = False) -> "Shape | None":
+    """The photo and top-relief gates of a geometry past its plan gate."""
     tris = g.solid[~g.animated] if g.animated.shape[0] else g.solid
     spread = photo_spread(g.vertices, _vt_rows(path), tris)
-    if spread > MAX_PHOTO_SPREAD:
+    if spread > max_spread:
         return None
     grid = _grid(g)
     if grid is None or not grid.covered.any():
         return None
     lo, hi = np.percentile(grid.top[grid.covered], [5.0, 95.0])
-    if hi - lo < MIN_RELIEF_M:
+    if hi - lo < min_relief:
         return None
-    return Shape(grid, plan, float(hi - lo), spread, post_m(g.vertices, tris))
+    return Shape(grid, plan, float(hi - lo), spread, post_m(g.vertices, tris), small)
+
+
+def _one_sheet(path: str, g: _t.Any, shape: "Shape | None") -> "Shape | None":
+    """THE ONE-SHEET GATE of a terrain model (#2250; the rock witness's
+    ``one_sheet``, ``rock_witness.ROCK_MIN_SHEET``): the top of a modelled
+    terrain is one connected sheet (SBRJ Sugarloaf, KHAF ``mesh01``, LOWS
+    ``land_lows``, TNCS's coast shells: 1.00), a roofscape is many (FlyTampa
+    LGKR's island building tiles 0.003-0.15, SBRJ's city groups 0.15) --
+    photo-textured roofs over a hillside town correlate with the ground, and
+    fitting their tops to it sank the town by its storeys."""
+    if shape is None:
+        return None
+    from . import rock_witness as _rw
+    f = _rw.features(g, _vt_rows(path), shape.grid)
+    return shape if f["sheet"] >= _rw.ROCK_MIN_SHEET else None
 
 
 def plan_grid(path: str) -> "DeckGrid | None":
@@ -314,18 +373,28 @@ def _file_shape(path: str, mtime_ns: int, size: int) -> "Shape | None":
         return None
 
 
-def shape_of(path: str, geometry: _t.Any = None) -> "Shape | None":
+def shape_of(path: str, geometry: _t.Any = None, files: _t.Any = None) -> "Shape | None":
     """THE CANDIDATE TEST on an OBJ8 file (module doc), or ``None``.
     ``geometry``: its parsed ``ObjGeometry`` when the caller holds it --
     the plan and height gates then read it and most files stop there
-    without a second parse."""
-    if geometry is not None and _plan_m(geometry) < MIN_PLAN_M:
+    without a second parse.  ``files``: the build's per-file store
+    (``airport/file_readings``) -- a shape a previous build read of the
+    same bytes is taken from it, and a shape read here is kept in it."""
+    if geometry is not None and not _may_be_candidate(geometry):
         return None
+    if files is not None:
+        from .file_readings import MISSING
+        got = files.get("terrain_shape", path)
+        if got is not MISSING:
+            return got
     try:
         st = os.stat(path)
     except OSError:
         return None
-    return _file_shape(path, st.st_mtime_ns, st.st_size)
+    got = _file_shape(path, st.st_mtime_ns, st.st_size)
+    if files is not None:
+        files.put("terrain_shape", path, got)
+    return got
 
 
 def outer_rim(covered: np.ndarray) -> np.ndarray:
@@ -350,13 +419,27 @@ def _world(grid: DeckGrid, ii: np.ndarray, jj: np.ndarray, xy: tuple[float, floa
 def match(shape: Shape, xy: tuple[float, float], heading: float,
           dem_many: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
           fine: "_t.Callable | None" = None, water: "_t.Callable | None" = None,
-          ) -> "dict[str, float] | None":
+          datum: "float | None" = None, rock: bool = False) -> "dict[str, float] | None":
     """THE MATCH and THE SEAT of one placement of ``shape`` (module doc):
     ``{"z0", "corr", "peak_err", "fit_m", "quality_cover", "hideable"}``
     when the top follows the DEM, else ``None``.  ``fine(xs, ys[,
     pixel_m])`` is True where quality elevation of that pixel or finer
     covers a point (``None``: nowhere); ``water(xs, ys)`` is
-    ``ProductionDem.water_many`` (``None``: no water)."""
+    ``ProductionDem.water_many`` (``None``: no water).  ``datum``: the
+    row's ``OBJECT_MSL`` elevation -- a small shell (``Shape.small``) is
+    matched and seated at it by ``terrain_shell.small_match``; ``rock``: a
+    plain or ``OBJECT_AGL`` row of a rock (``Shape.rock``), matched at
+    ``datum`` = ``terrain_rock.row_datum`` by ``terrain_rock.rock_match``.
+    A rock with no small shell (``Shape.rock_only``) on an ``OBJECT_MSL``
+    row is a small shell there (#2285, TNCS's hard tide-pool shell: left
+    unread, the 11d conversion lifted it onto our ground at its anchor)."""
+    if rock or (shape.rock_only and datum is None):
+        from .terrain_rock import rock_match
+        return (None if not rock or datum is None
+                else rock_match(shape, xy, heading, dem_many, float(datum), fine, water))
+    if shape.small:
+        from .terrain_shell import small_match
+        return small_match(shape, xy, heading, dem_many, datum, fine, water)
     grid = shape.grid
     ii, jj = np.nonzero(grid.covered)
     xs, ys = _world(grid, ii, jj, xy, heading)
@@ -391,7 +474,15 @@ def _fit_seat(grid: DeckGrid, xy: tuple[float, float], heading: float,
     got = fit(grid, xy, heading, dem_many)
     if got is None:
         return None
-    z0 = float(got[0])
+    return wet_cap(grid, xy, heading, dem_many, water, float(got[0]))
+
+
+def wet_cap(grid: DeckGrid, xy: tuple[float, float], heading: float,
+            dem_many: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
+            water: "_t.Callable | None", z0: float) -> float:
+    """``z0`` capped by the wet outer rim's ``min(ground - bottom)`` where
+    :data:`WATER_RIM_SHARE` or more of the rim lies over water (module
+    doc, THE SEAT): the skirt stays under the water."""
     if water is None:
         return z0
     ri, rj = np.nonzero(outer_rim(grid.covered))
@@ -472,13 +563,15 @@ def placement_models(placements: _t.Sequence[tuple],
                      geometry: _t.Callable[[str], _t.Any],
                      dem_many: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
                      fine: "_t.Callable | None" = None, water: "_t.Callable | None" = None,
-                     hidden: _t.AbstractSet[str] = frozenset()) -> dict[str, TerrainModel]:
+                     hidden: _t.AbstractSet[str] = frozenset(),
+                     files: _t.Any = None) -> dict[str, TerrainModel]:
     """The terrain models among ``placements`` -- ``(id, def path, xy,
     heading, elevation, kind)`` rows -- by id.  ``path_of(def path)`` is
     the resolved file or ``None``, ``geometry(def path)`` its parsed
     geometry (the reader's cache) or ``None``.  ``water``: the water
     witness (:func:`_fit_seat`).  ``hidden``: the def paths the user hid
-    (module doc, HIDING) -- such a model comes back with ``ground =
+    (module doc, HIDING; a ``pack_choice._TerrainHiding`` also hides the
+    offer, #2285, ``pack_choice.hides``) -- such a model comes back with ``ground =
     "hidden"`` (``ground_shell.HIDDEN``): its row is left out and its
     frame dissolves.
 
@@ -488,34 +581,53 @@ def placement_models(placements: _t.Sequence[tuple],
     Festungsberg shell, authored at 430 m, was converted to on-ground at
     its anchor on the hilltop and drawn 73-106 m over the hill.  Its datum
     is kept on the model (:attr:`TerrainModel.datum`) so the rows the
-    author stood on it keep their place (:func:`set_members`)."""
+    author stood on it keep their place (:func:`set_members`).  ``files``:
+    the build's per-file store (:func:`shape_of`)."""
     from .obj8 import is_stock_library_resource
+    from .pack_choice import hides
     out: dict[str, TerrainModel] = {}
     shapes: dict[str, "Shape | None"] = {}
+    frames: dict[tuple, list] = {}
+    for oid, dpath, xy, heading, elev, kind in placements:
+        frames.setdefault(_origin(xy, heading, elev, kind), []).append((str(oid), dpath))
     for oid, dpath, xy, heading, elev, kind in placements:
         if is_stock_library_resource(dpath):
             continue
         if dpath not in shapes:
             phys = path_of(dpath)
             g = None if phys is None else geometry(dpath)
-            shapes[dpath] = None if g is None else shape_of(phys, g)
+            shapes[dpath] = None if g is None else shape_of(phys, g, files)
         shape = shapes[dpath]
         if shape is None:
             continue
         xy2 = (float(xy[0]), float(xy[1]))
-        m = match(shape, xy2, float(heading), dem_many, fine, water)
+        datum = float(elev) if kind == "OBJECT_MSL" and elev is not None else None
+        fill_z0 = None
+        if shape.rock and kind != "OBJECT_MSL":
+            from .terrain_rock import fill_seat, own_frame, row_datum
+            sibs = [None if is_stock_library_resource(d) else geometry(d)
+                    for o, d in frames[_origin(xy, heading, elev, kind)] if o != str(oid)]
+            m = (match(shape, xy2, float(heading), dem_many, fine, water,
+                       row_datum(str(kind), elev, xy2, dem_many, shape), rock=True)
+                 if own_frame(shape, sibs) else None)
+            if m is not None:
+                fill_z0 = fill_seat(str(path_of(dpath)), xy2, float(heading), m["z0"],
+                                    dem_many)
+        else:
+            m = match(shape, xy2, float(heading), dem_many, fine, water, datum)
         if m is None:
             continue
+        gone = hides(hidden, str(dpath), m["hideable"])
         out[str(oid)] = TerrainModel(str(oid), str(dpath), xy2, float(heading), m["z0"],
                                      m["corr"], m["peak_err"], m["fit_m"],
                                      shape.grid.area_m2, shape.relief_m,
                                      m["quality_cover"],
-                                     m["hideable"] or str(dpath) in hidden,
+                                     m["hideable"] or gone,
                                      str(path_of(dpath) or ""),
-                                     datum=(float(elev) if kind == "OBJECT_MSL" and elev is not None
-                                            else None),
+                                     datum=datum,
                                      fill=True,
-                                     ground="hidden" if str(dpath) in hidden else "")
+                                     ground="hidden" if gone else "",
+                                     small=shape.small, fill_z0=fill_z0)
     return out
 
 
@@ -589,7 +701,11 @@ def seat_records(airport: _t.Any) -> list[dict[str, _t.Any]]:
     row, under quality elevation) travels to the pack adjustment.  The
     model's OWN row carries ``cut`` -- its file, anchor and heading, from
     which the tile build cuts the ground under it (owner RULINGS
-    2026-11-13k, ``airport/terrain_cut``) unless the user hides it."""
+    2026-11-13k, ``airport/terrain_cut``) unless the user hides it.  A
+    SMALL TERRAIN SHELL's own row carries the same plan as ``shell`` in
+    place of ``cut`` (no ground is cut) and every row of its set names it
+    as ``model``: the placement write seats the set by its skirt on the
+    drawn mesh (#2272 round 3, ``shell_seat``)."""
     out = []
     to_ll = None
     for oid, dpath, m, lift in sorted(getattr(airport, "terrain_models", ()) or (),
@@ -611,12 +727,24 @@ def seat_records(airport: _t.Any) -> list[dict[str, _t.Any]]:
                "corr": round(m.corr, 3), "quality_cover": round(m.quality_cover, 3)}
         if getattr(m, "seat_by", ""):
             rec["by"] = m.seat_by
+        if getattr(m, "small", False):
+            # #2272 round 3: one rigid body seated by its skirt on the drawn
+            # mesh (``terrain_shell``, THE SEAT); our ground is never cut
+            rec["model"] = m.id
         if oid == m.id and getattr(m, "file", ""):
             if to_ll is None:
                 to_ll = airport.frame.transformers()[1]
             lat, lon = to_ll(*m.xy)
-            rec["cut"] = {"file": m.file, "lat": round(float(lat), 9),
-                          "lon": round(float(lon), 9), "heading": round(m.heading, 6)}
+            plan = {"file": m.file, "lat": round(float(lat), 9),
+                    "lon": round(float(lon), 9), "heading": round(m.heading, 6)}
+            if getattr(m, "small", False):
+                rec["shell"] = plan
+                if getattr(m, "fill_z0", None) is not None:
+                    # a rock whose skirt runs out (``terrain_rock.fill_seat``)
+                    rec["fill_z0"] = round(float(m.fill_z0), 3)
+                out.append(rec)
+                continue
+            rec["cut"] = plan
             if getattr(m, "erode_m", None) is not None:
                 rec["cut"]["erode_m"] = float(m.erode_m)
             if getattr(m, "cut_floor_m", 0.0) > 0.0:
@@ -642,6 +770,17 @@ def hideable_paths(records: _t.Iterable[_t.Any]) -> tuple[str, ...]:
                          and r.get("hideable")}))
 
 
+def model_paths(records: _t.Iterable[_t.Any]) -> tuple[str, ...]:
+    """Every terrain object a build's seat records name (#2272: the
+    Adjust… row's per-object list): each model's own row (the one with a
+    ``cut``, not a ground object seated on its bridges) and every
+    resource offered for hiding (sorted)."""
+    own = {str(r.get("resource")) for r in records or ()
+           if hasattr(r, "get") and r.get("seat") == SEAT and ("cut" in r or "shell" in r)
+           and not r.get("by")}
+    return tuple(sorted(own | set(hideable_paths(records))))
+
+
 def log_line(icao: str, models: _t.Iterable[TerrainModel]) -> str:
     """The build log's one line on the terrain models (a ground object
     seated on its bridges has its own line, ``bridged_ground.log_line``;
@@ -655,7 +794,10 @@ def log_line(icao: str, models: _t.Iterable[TerrainModel]) -> str:
     return f"[{icao}] terrain-modelling objects: " + "; ".join(
         f"{m.path} ({m.id}) " + ("HIDDEN (the user's answer; its frame read as objects), "
                                  if m.ground else "")
-        + f"seated at {m.z0:.2f} m (its L1 fit, the rim filled), top follows "
+        + f"seated at {m.z0:.2f} m ("
+        + ("its author's datum, a small shell seated by its skirt on the drawn mesh"
+           if getattr(m, "small", False) else "its L1 fit, the rim filled")
+        + "), top follows "
         f"the DEM r={m.corr:.2f}, peak off {m.peak_err:.0%} of {m.relief_m:.0f} m, "
         f"{m.area_m2:,.0f} m2" + (f", hideable ({m.quality_cover:.0%} under quality "
                                   f"elevation)" if m.hideable else "")

@@ -53,6 +53,7 @@ from shapely.strtree import STRtree
 
 from ..airport.deck_signature import is_bridge_way
 from ..model.airport import Airport
+from ..model.helipad import helipad_rings, is_helipad_ref
 from .evidence import Evidence, apron_named, is_library_path, polygon_parts, taxi_name_match
 from .rules import Rules
 
@@ -91,7 +92,7 @@ class SourceRecord:
     road_reach: int         # road centrelines REACHING it: entering, or an end within on_tol_m of the boundary (04u)
     aisle_m: float          # OSM service=parking_aisle length inside
     taxi_m: float           # taxi centreline length on/inside it
-    startups: int           # 1300 startups inside
+    startups: int           # 1300 startups inside, plus row-102 helipads on or touching it (#2324)
     parking_cover: float    # fraction under OSM amenity=parking
     apron_cover: float      # fraction under OSM aeroway=apron
     cls: str                # strip | lot | open
@@ -102,6 +103,12 @@ class SourceRecord:
     network_strip: bool = False     # ...re-kinded a road strip by it: touches a pad (R1, §3)
     rail_m: float = 0.0     # #1548: at-grade mapped railway length inside
     path_taxi_name: str = ""  # #2134 Q5: a library PATH's taxiway word (the lowest rung)
+    #: a LOT witness on the page (``classify/lot_evidence``: E1 OSM car park,
+    #: E2 OSM parking aisle), ``""`` when none -- a ``lot`` page without one
+    #: is the DEFAULT ROAD (owner 2026-11-26T23:48Z)
+    lot_evidence: str = ""
+    #: #2324: row-102 helipads on or touching it — a HELICOPTER APRON
+    helipads: int = 0
 
     def as_evidence(self) -> dict[str, float | str]:
         out: dict[str, float | str] = {
@@ -115,6 +122,8 @@ class SourceRecord:
             out["source_taxi_name"] = self.taxi_name
         if self.path_taxi_name:
             out["source_path_taxi_name"] = self.path_taxi_name
+        if self.lot_evidence:
+            out["source_lot_evidence"] = self.lot_evidence
         return out
 
 
@@ -150,6 +159,8 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
     taxi_tree = STRtree(taxis) if taxis else None
     starts = [Point(s.xy) for s in airport.startups]
     start_tree = STRtree(starts) if starts else None
+    pads = _helipad_polys(airport)
+    pad_tree = STRtree(pads) if pads else None
     parking = unary_union([p for _i, p in ev.parking_polys]) if ev.parking_polys \
         else Polygon()
     apron_u = apron_union(airport)
@@ -176,6 +187,7 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
                       poly, road_tree, roads, osm_tree,
                       osm_roads, aisle_tree, aisles, taxi_tree, taxis, start_tree,
                       parking, apron_u, rules)
+        rec = _helipad_rung(rec, poly, pad_tree, rules)
         rec = _rail_rung(rec, poly, rail_tree, rails, rules)
         rec, candidate = _network_evidence(rec, poly, net_tree, network, rules)
         out.append(rec)
@@ -198,6 +210,30 @@ def _rail_lines(airport: Airport, rules: Rules) -> list[LineString]:
             if w.tags.get("railway") in admitted and len(w.points) >= 2
             and not is_bridge_way(w.tags)
             and w.tags.get("tunnel", "no") == "no"]
+
+
+def _helipad_polys(airport: Airport) -> list[Polygon]:
+    """#2324: the footprints of the row-102 helipads (``model/helipad``)."""
+    return [Polygon(r) for r in helipad_rings(airport)]
+
+
+def _helipad_rung(rec: SourceRecord, poly: Polygon, pad_tree,
+                  rules: Rules) -> SourceRecord:
+    """#2324 A HELIPAD IS A STAND: a pad on or touching the page counts as
+    a startup on it (a helicopter parks there as an aeroplane does at a
+    1300 startup) — so the pad's own page and the helicopter apron it
+    fronts are never a car park (``lot`` -> ``open``), and every face of
+    the page is apron (``open_default.apron_witness`` A1)."""
+    if pad_tree is None:
+        return rec
+    n = len(pad_tree.query(poly.buffer(rules.cells.on_tol_m), predicate="intersects"))
+    if n == 0:
+        return rec
+    rec = _dc.replace(rec, startups=rec.startups + n, helipads=n)
+    if rec.cls == "lot":
+        rec = _dc.replace(rec, cls="open", lot_evidence="",
+                          reason=f"{n} helipad(s) on or touching it (#2324)")
+    return rec
 
 
 def _rail_rung(rec: SourceRecord, poly: Polygon, rail_tree, rails,
@@ -399,6 +435,7 @@ def _record(sid: str, description: str, poly: Polygon, road_tree, roads,
     too_narrow_for_lot = (rules.service.road_width_m <= width
                           <= lot.min_lot_width_m)
     cls, reason = "open", "no road; or taxi/startup/apron evidence"
+    witness = ""
     if named is not None and taxi_m < rules.cells.min_shared_m:
         reason = (f"taxi by name {tok!r}" + (f" ({desig})" if desig else "")
                   + " (04z-1), no taxi centreline")
@@ -448,8 +485,10 @@ def _record(sid: str, description: str, poly: Polygon, road_tree, roads,
             acov < lot.apron_cover_fraction and not apron_named(description, rules):
         if pcov >= lot.parking_cover_fraction:
             cls, reason = "lot", f"amenity=parking covers {pcov:.0%}"
+            witness = f"E1: {reason}"
         elif aisle_m > 0.0 and carries_osm:
             cls, reason = "lot", f"OSM parking aisle {aisle_m:.0f} m inside"
+            witness = f"E2: {reason}"
         elif too_narrow_for_lot:
             # §37 (5): MAPPED parking evidence (the two rungs above — an
             # ``amenity=parking`` polygon, an OSM parking aisle) is a
@@ -466,7 +505,8 @@ def _record(sid: str, description: str, poly: Polygon, road_tree, roads,
                                   f"no startup, width {width:.1f} m")
     return SourceRecord(sid, description, poly.area, width, road_m, osm_m, through,
                         dead_ends, pieces, reach, aisle_m, taxi_m, starts, pcov, acov,
-                        cls, reason, tok, desig, path_taxi_name=path_name)
+                        cls, reason, tok, desig, path_taxi_name=path_name,
+                        lot_evidence=witness)
 
 
 def _road_reach(poly: Polygon, tree: STRtree | None, lines, tol: float) -> int:
@@ -484,6 +524,11 @@ def _road_reach(poly: Polygon, tree: STRtree | None, lines, tol: float) -> int:
                  for c in (ln.coords[0], ln.coords[-1])):
             n += 1
     return n
+
+
+def _is_body(sid: str) -> bool:
+    """A §42 object-pavement body or a row-102 helipad pad (#2324)."""
+    return sid.startswith(OBJECT_PAVEMENT_PREFIX) or is_helipad_ref(sid)
 
 
 def object_body_cuts(ev: Evidence, region) -> list[LineString]:
@@ -514,14 +559,15 @@ def object_body_cuts(ev: Evidence, region) -> list[LineString]:
     is no boundary between them for a step to stand on.  One constant, so
     the two halves of §41 (1) cannot drift apart.
     """
-    bodies = [(sid, g) for sid, g in ev.pavement_polys
-              if sid.startswith(OBJECT_PAVEMENT_PREFIX)]
+    # #2324: a row-102 HELIPAD is a body too — a pad cuts at its own
+    # boundary so it is its own face, graded flat (``constraints/helipad``)
+    bodies = [(sid, g) for sid, g in ev.pavement_polys if _is_body(sid)]
     if not bodies:
         return []
     # the MAPPED pages' exterior rings (apt.dat 110 polygons and `.pol`
     # pages), holes filled: §41 (1) reads the ring, never the solid
     frames = [Polygon(g.exterior) for sid, g in ev.pavement_polys
-              if not sid.startswith(OBJECT_PAVEMENT_PREFIX) and g.area > 0.0]
+              if not _is_body(sid) and g.area > 0.0]
     tree = STRtree(frames) if frames else None
     gate = region.buffer(0.01)
     out: list[LineString] = []

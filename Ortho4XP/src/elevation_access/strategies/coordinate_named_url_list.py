@@ -11,12 +11,12 @@ import json
 import os
 import re as _re
 
-import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
 from elevation_access.definitions import (
     _bounding_boxes_intersect,
     _coverage_bbox_intersects,
+    provider_cache_path,
 )
 from elevation_access.downloads import _write_refused_by_armed_guard
 from elevation_access.gdal_support import has_gdal
@@ -127,10 +127,7 @@ class CoordinateNamedUrlListStrategy:
         return [west, north - tile, west + tile, north]
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_url_list_index.json",
-        )
+        return provider_cache_path(definition, "_url_list_index.json")
 
     def _load_index(self, definition):
         try:

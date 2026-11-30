@@ -21,6 +21,7 @@ from elevation_access.base_tiles import (
     cached_elevation_file_is_valid,
 )
 from elevation_access.gdal_support import gdal, has_gdal
+from elevation_access.provider_outage import asking_provider
 from elevation_access.registry import (
     ACCESS_STRATEGIES,
     register_access_strategy,
@@ -124,6 +125,13 @@ class DegreeCogBaseTileStrategy:
             raise ProviderUnavailable(
                 "%s needs GDAL to cut a base tile, and this engine has "
                 "none" % definition.get("code"))
+        # A provider down for any build is not asked by this one (#2306).
+        with (asking_provider(definition.get("code")),
+              self._cell_reader(definition).remote_reads()):
+            return self._cut_tile(definition, lat, lon, cache_path)
+
+    def _cut_tile(self, definition, lat, lon, cache_path):
+        """Ask for the tile's cells and cut the base tile."""
         sources = self._sources(definition, lat, lon)
         if not sources:
             return 0

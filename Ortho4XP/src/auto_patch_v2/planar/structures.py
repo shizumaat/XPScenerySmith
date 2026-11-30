@@ -85,7 +85,9 @@ from shapely.strtree import STRtree
 
 from ..classify.pad_touch import without_pads
 from ..classify.roles import Cell, Classification, is_runway_shoulder
+from ..geom.deck_plan import wall_inset
 from ..law import Law
+from .deck_lone import lone_decks, lone_floor
 from ..law.reference_code import ref_status, status_by_ref
 from ..law.tables import role_family, role_side, rolled_on_roles, zone2_half_width_m
 from ..model.airport import Airport, OsmWay
@@ -162,7 +164,7 @@ from .underpass_mouth import (k_deck_ref, member_roads, place_mouth, ring_statio
 from .structure_underpass import (aeroway_decks, underpass_bores as _underpass_bores,
                                   approach_along, bore_roads, mouth_parent, UNDERPASS_TAG,
                                   UNDERPASS_NOTE)
-from .structure_geometry import (beyond_strip, collapse_for_ramp, corner_distance,
+from .structure_geometry import (beyond_strip, mouth_zone_of, collapse_for_ramp, corner_distance,
                                  pad_hit as _pad_hit, pad_knife,
                                  ramp_targets, reseat_expect as _reseat_expect,
                                  authored_crest as _authored_crest, seed_wall_stations)
@@ -198,6 +200,8 @@ def _generated_reach(db):
     polys = [deck_polygon(db)] + [Polygon(q).buffer(0.0) for q in getattr(db, "approach", ())
                                   or () if len(q) >= 3]
     return unary_union(polys)
+
+
 
 
 def build_structures(airport: Airport, classification: Classification, law: Law,
@@ -548,6 +552,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     spacing = law.tables.emit.chords.station_spacing_m
     credible = inset_class.lidar_credible(airport, law)    # #1280: lidar_road
     gap = tn.wall_gap_m
+    w_inset = wall_inset(law)       # #2239 R2: a walled deck's rim (``geom/deck_plan``)
     rim_off = tn.wall_gap_m + tn.wall_band_width_m      # an OSM bore's rim stand-off
     grid = law.tables.emit.identity.min_distinct_spacing_m
     tunnels: list[Tunnel] = []
@@ -565,8 +570,10 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     seen_ids: dict[str, int] = {}
     group_of: dict[str, Group] = {}      # 2026-11-16h: each built tunnel's group
     pad_ends: dict[tuple[int, int], str] = {}   # 2026-11-16h: bore ends refused at a pad
+    stop_ends: dict[tuple[int, int], tuple[str, str]] = {}   # 16h: refused by a stop
     osm_pts: dict[str, list] | None = None       # #1939 R1: the deck ways, by id
     under_decks: dict[str, tuple[Polygon, Polygon]] = {}   # #1939 R4: (band B, the K ramp)
+    lone = lone_decks(groups, deck_of, edge_of)     # #2239 (``planar/deck_lone``)
     for g in groups:
         members, mouth, inward, width, axis_path = g.members, g.mouth, g.inward, g.width, g.axis
         c = g.corridor
@@ -761,6 +768,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         decked_by = road_over_mouth([m.bore.line for m in members], g.mouth, cells, polys,
                                     half + 2.0 * rim_off + gap) \
             if c is None and pin is None and edge is None else ""
+        crossing = () if c is not None else crossing_roads(   # #1028 Q32: never through a road
+            axis_ln, roads_ix, law, [m.approach for m in members if hasattr(m, "approach")])
         clear = None if c is not None else _mouth_at_pavement(   # #971: stop AT the pavement
             g, axis_ln, cells, polys, pads, law, _cut_roles, half, rim_off, gap, spacing_g,
             grid, [d[3] for d in deck_intervals(
@@ -769,9 +778,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                 deck_witness_for(airport, law, [
                     w for m in members for w in m.bore.ways]), plates)]
             + [d[3] for d in object_deck_intervals(axis_ln, half + rim_off, odecks)],
-            airport=airport, crossing=crossing_roads(       # #1028 Q32: never through a road
-                axis_ln, roads_ix, law, [m.approach for m in members if hasattr(m, "approach")]),
-            pinned=pin is not None, road_floor=road_f,
+            airport=airport, crossing=crossing, pinned=pin is not None, road_floor=road_f,
             road_extra=0.0 if road_rd is None else road_rd.extra,
             cutting=cutting_of(airport, law, road_rd, width),      # #1939
             skew=k_sk, entrance=pin is not None and is_entrance_face(pin),
@@ -822,10 +829,10 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         # (#1028: where the axis leaves the mapped road, not its straight extension)
         # (a bore whose approach walked no mapped way at all follows its own line),
         # read from the MAPPED portal (#1337: a slid mouth stays on its road)
+        on_road = c is None and any(walked_m(m.approach, m.inward, reach) > 0.0
+                                    for m in members if hasattr(m, "approach"))
         road_end, past_end = road_end_after_slide(
-            portal_axis, axis_ln, roads_ix, half, spacing_g) if c is None and any(
-            walked_m(m.approach, m.inward, reach) > 0.0 for m in members
-            if hasattr(m, "approach")) else (None, "")
+            portal_axis, axis_ln, roads_ix, half, spacing_g) if on_road else (None, "")
         if past_end:
             stats.refused.append(f"{tid}: {past_end}")
             continue
@@ -1399,6 +1406,32 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             steepen_note = (f"#2072 A: {stop_kind} {dead_end[0]} stops the run-out and no "
                             f"ramp up to the cap tops out before it -- level at the floor to "
                             f"{s_top:.1f} m, a wall on its edge")
+        crossed = clipped_by in {ref for _p, ref in crossing}
+        if clipped_by and c is None and g.climbs and k_sk is None and not walled \
+                and deck is None and level_to is None and on_road \
+                and (crossed or clipped_by in air_refs) \
+                and (road_end is None or road_end > s_top + gap):
+            # l588 (LEMD tunnel -4927, #1028 Q32's other half): a ramp
+            # nothing frames that a ROAD CROSSING its approach or AIRSIDE
+            # PAVEMENT (#971: never cut) clips short of its top -- no grade
+            # up to the cap tops out before it (the fit above) -- while its
+            # mapped road runs on past the clip at grade would end free under
+            # that road: a wall across it.  The mouth is not opened.
+            # MEASURED: road -1510 clipped -4927 at 72 m, top 595.6 under the
+            # roads' 601-602, the drawn service road stepped 5.30 m; apron
+            # pav92 clipped -1501@0 at 72 m, top 596.4 under its own road
+            # -1503 at 602.0 running on 372 m, the drawn tertiary stepped
+            # 4.34 m (llemd2).  A groundside lot or a building pad beside the
+            # ramp keeps stopping it (RULINGS 2026-10-19o, ltrenchpad).
+            stats.refused.append(
+                f"{tid}: the ramp cannot top out before the "
+                f"{'crossing road' if crossed else 'airside pavement'} {clipped_by} stops it "
+                f"{s_top:.0f} m out, and its mapped road runs on past it -- no grade up to the "
+                f"cap {100.0 * cap_g:.0f} % reaches the ground short of the stop (#1028: a "
+                f"ramp never crosses a pavement edge or another road)")
+            stop_ends.update({bore_end(m): ("crossing road" if crossed else "airside pavement",
+                                            str(clipped_by)) for m in members})
+            continue
         if c is None and g.climbs and road_end is not None and level_to is None \
                 and dead_cut is None \
                 and s_top - spacing_g > road_end + gap:   # ramp_top's one station of slack
@@ -1460,10 +1493,14 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             parts_u = [q for q in (deck_uncut, dead_cut, d_edge, d_pads) if q is not None]
             d_uncut = unary_union(parts_u) if parts_u else None
             ramp, outer = deck_cut(deck, axis_ln, ramp, outer, gap, deck_next, d_band, d_run,
-                                   deck_roads, d_uncut, rim_off)
+                                   deck_roads, d_uncut, rim_off, rim_inset=w_inset,
+                                   lone=id(deck) in lone)
+            if id(deck) in lone:
+                ramp, outer = lone_floor(deck, axis_ln, inward, half, ramp, outer)
             # #2072 C: the banks are cleared (the knife) and left to the deck's ground
             banks = deck_banks(deck, axis_ln, gap, deck_next, d_band, d_run, d_uncut,
-                               deck_roads, unary_union([ramp, road_own]))
+                               deck_roads, unary_union([ramp, road_own]), rim_inset=w_inset,
+                               lone=id(deck) in lone)
         if rt is not None and c is None and level_to is not None and \
                 (deck is None or deck_next is None):
             # the half ends at its own side of the run line, open to its partner
@@ -1754,7 +1791,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                          trench_outside_max_m=outside, level_floor=g.level_floor,
                          footprint=tuple((float(x), float(y)) for x, y in
                                          c.footprint.exterior.coords[:-1])
-                         if c.footprint.geom_type == "Polygon" else ())
+                         if c.footprint.geom_type == "Polygon" else (),
+                         mouth_zone=mouth_zone_of(c))
         tunnels.append(Tunnel(tid, tuple(i for m in members for i in m.ways),
                               tuple(axis), half, mouth_dem, mouth_z, s_top, climb_from,
                               tuple(ramp_refs), wall_ref, tuple(wall_path), tuple(decks),
@@ -1835,7 +1873,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         # at the cap, and the road leaves that end at grade
         short = short_bore_refusal(t, group_of.get(t.id), law, airport.osm_ways, opened_ends,
                                    dropped, getattr(on_field, "no_portal", ()), stats.refused,
-                                   getattr(on_field, "under_ends", ()), pad_ends)
+                                   getattr(on_field, "under_ends", ()), pad_ends,
+                                   stop_ends=stop_ends)
         if short:
             keep[i] = False
             stats.refused.append(short)
@@ -1888,7 +1927,9 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     keepouts.extend(bank_cuts)
     # the channel's cells first: an object floor over a channel owns its
     # footprint and trims the channel back to its rim (#1903, LGAV)
-    channels_in = add_channel_cells(channels, law, new_cells, footprints, keepouts, stats)
+    channels_in = add_channel_cells(channels, law, new_cells, footprints, keepouts, stats,
+                                    [p for c, p in zip(cells, polys, strict=False)
+                                     if c.role == "building"])
     floors_in = add_object_floor_cells(object_floors, law, new_cells, footprints, hull_knives,
                                        keepouts, cells, polys, stats.object_floors)
     if not channels_in and not tunnels and not floors_in:
@@ -1950,8 +1991,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     # (``structure_service.decked_exclusion``, which holds the reading).
     cut_lines = _decked_exclusion(classification.cut_lines, tunnels, footprints,
                                   cells, polys, _cut_roles, grid, stats,
-                                  spans=walled_span_cuts(deck_bridges, law.tables.structures.
-                                                         tunnel.wall_gap_m))
+                                  spans=walled_span_cuts(deck_bridges, wall_inset(law)))
     cut_lines = knee_nodes(cut_lines, knee_chords, grid)   # §34 (7), #449
     by_ref = {c.ref: c for c in cells}
     for role, ref, part, _tid in new_cells:

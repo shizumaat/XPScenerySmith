@@ -169,6 +169,7 @@ from elevation_access.definitions import (
     provider_serves_country,
     providers_share_country,
 )
+from elevation_access import native_store
 from elevation_access.downloads import _write_refused_by_armed_guard
 from elevation_access.geoid_shift import apply_geoid_shift
 from elevation_access import fetch_scratch as FETCH_SCRATCH
@@ -177,6 +178,7 @@ from elevation_access import raster_same as ea_raster_same
 from elevation_access import inset_trim as INSET_TRIM
 from elevation_access.fetch_slots import held_inset_fetch_slot
 from elevation_access import recheck as ea_recheck
+from elevation_access import provider_outage as ea_provider_outage
 from elevation_access import refusal_rest as ea_refusal_rest
 from elevation_access import footprints as ea_footprints
 from elevation_access import mask_coverage as ea_mask_coverage
@@ -192,6 +194,8 @@ from elevation_access.warp import (
 from elevation_access.provider_fill import (
     declared_provider_fills, mask_provider_fill)
 from elevation_access.sentinel_smear import mask_sentinel_smear
+from elevation_access.partial_inset_coast import refuse_partial_coast
+from elevation_access.surface_model_refusal import refuse_surface_model_cells
 
 import O4_UI_Utils as UI
 import O4_File_Names as FNAMES
@@ -203,6 +207,7 @@ import O4_Geo_Utils as GEO
 import O4_DEM_Utils as DEM
 # The ONE derivation site for pack enablement (RULINGS 2026-09-17b).
 import O4_Scenery_Packs as _scenery_packs
+import O4_Inset_Terrain_Objects as _terrain_objects  # #2272
 
 # The .elv provider CODE is lower-cased in cache file names so the cache key
 # survives access-strategy refactors (spec section 3.2).
@@ -416,8 +421,10 @@ def elevation_providers_directory():
 #: ``resolution_ladder`` repeats the same way, one coarser rung per line
 #: (#130, see :func:`_parse_resolution_ladder`).  ``cog_source`` is one
 #: footprinted raster per line (#1926, ``strategies/direct_cog``).
+#: ``wms_layer`` is one native pyramid and its box per line
+#: (``strategies/wcs_kvp``).
 MULTI_VALUE_KEYS = frozenset(
-    ("coverage_bbox", "resolution_ladder", "cog_source"))
+    ("coverage_bbox", "resolution_ladder", "cog_source", "wms_layer"))
 
 
 #: The third field of a ``resolution_ladder`` line that names ANOTHER
@@ -661,6 +668,12 @@ def initialize_elevation_providers_dict(providers_directory=None):
         # masking pass (see mask_building_footprints_in_surface_model).
         definition[SURFACE_MODEL_BUILDING_MASKING] = _parse_boolean(
             definition.get(SURFACE_MODEL_BUILDING_MASKING, "False")
+        )
+        # #2280: a photogrammetric (stereo) surface model has no texture to
+        # match over water and blunders under cloud; its insets keep the
+        # base there (elevation_access.surface_model_refusal).
+        definition[STEREO_SURFACE_MODEL] = _parse_boolean(
+            definition.get(STEREO_SURFACE_MODEL, "False")
         )
         # A global model of fallback quality that needs no masking (the
         # bare-earth FABDEM, made from a radar DSM by machine learning):
@@ -1292,9 +1305,12 @@ def _fetch_masking_provider_fill(strategy, definition, bounding_box_wgs84,
     beyond its data becomes nodata before any reader sees the raster, and
     the provenance records it (``provider_fill``) with the TRUE coverage.
     Every fetch passes here -- the airport inset, each ladder rung, the
-    approach-ring and coastline-band cells -- so the rule is one."""
-    provenance = strategy.fetch(definition, bounding_box_wgs84,
-                                target_resolution_m, destination_path)
+    approach-ring and coastline-band cells -- so the rule is one.  So is
+    THE OUTAGE RECORD (#2306): a provider another build heard down is
+    not asked (:mod:`elevation_access.provider_outage`)."""
+    with ea_provider_outage.asking_provider(definition.get("code")):
+        provenance = strategy.fetch(definition, bounding_box_wgs84,
+                                    target_resolution_m, destination_path)
     if provenance is not None:
         record = mask_fetched_provider_fill(destination_path, definition)
         if record is not None:
@@ -2843,7 +2859,8 @@ def discover_inset(definition, bounding_box_wgs84):
     strategy_factory = ACCESS_STRATEGIES.get(definition.get("access_strategy"))
     if strategy_factory is None:
         return None
-    return strategy_factory().discover(definition, bounding_box_wgs84)
+    with ea_provider_outage.asking_provider(definition.get("code")):
+        return strategy_factory().discover(definition, bounding_box_wgs84)
 
 
 def geotiff_is_constant_value(geotiff_path):
@@ -2899,6 +2916,8 @@ def _polygon_mapping(geometry):
 # =====================================================================
 # Definition flag naming the pass; parsed to bool at registry load.
 SURFACE_MODEL_BUILDING_MASKING = "surface_model_building_masking"
+#: #2280: the provider is a photogrammetric (stereo) surface model.
+STEREO_SURFACE_MODEL = "stereo_surface_model"
 # Definition flag: a global model of FALLBACK quality whatever its grid
 # (FABDEM, #1942); parsed to bool at registry load.
 FALLBACK_QUALITY = "fallback_quality"
@@ -4500,7 +4519,9 @@ def ladder_recheck(lat, lon, icao, provider_code, bounding_box,
             transient = True
             continue
         try:
-            sources = factory().discover(rung_definition, bounding_box)
+            with ea_provider_outage.asking_provider(
+                    rung_definition.get("code")):
+                sources = factory().discover(rung_definition, bounding_box)
         except Exception as error:
             if ea_refusal_rest.is_refusal(error):
                 ea_refusal_rest.remember_refusal(
@@ -5038,6 +5059,8 @@ def ensure_airport_insets(
 
     if not airport_bounding_boxes:
         return run()
+    if refresh:
+        native_store.refresh_from_now()
     with DOWNLOADS.hold_flight(_inset_pass_lock(lat, lon),
                                lambda: UI.red_flag) as held:
         return run() if held else _read_index(lat, lon)
@@ -6491,8 +6514,9 @@ def airport_boundary_polygons(tile, dico_airports, only=None):
 AIRPORT_INSET_MIN_TARGET_RESOLUTION_M = 0.5
 
 
-def parse_airport_elevation_level(value):
-    """Parse an ``airport_elevation_level`` configuration value.
+def parse_airport_elevation_level(value, setting="airport_elevation_level"):
+    """Parse an ``airport_elevation_level`` configuration value (and its
+    twin ``coastline_elevation_level``; ``setting`` names it in the warning).
 
     Returns the target inset resolution in metres (a positive float) for
     a numeric level, or ``None`` for "auto" (the default), empty, or
@@ -6512,7 +6536,7 @@ def parse_airport_elevation_level(value):
     if resolution_m is None or resolution_m <= 0:
         UI.vprint(
             1,
-            "   WARNING: unrecognised airport_elevation_level",
+            "   WARNING: unrecognised " + setting,
             repr(value),
             "- using auto.",
         )
@@ -6641,6 +6665,10 @@ def ensure_insets_for_tile(tile, dico_airports, refresh=False,
                 "this tile are in the inset selection (airport lidar "
                 "insets = %s) - nothing to fetch." % (named, mode))
         return
+    # #2272: each box grows over the terrain objects its pack places near
+    # the aerodrome (rocks, cliffs, islets the hide offer reads quality
+    # elevation under); none admitted = the same request.
+    boxes = _terrain_objects.grow_boxes(tile, dico_airports, boxes)
     tile.inset_selection_mode = mode
     tile.inset_selection_keys = sorted(selected)
     # None = "auto": each provider warps at its own best available
@@ -6896,6 +6924,26 @@ def _write_inset_completion_stamp(tile):
         UI.vprint(2, "Could not stamp the airport-inset cache:", error)
 
 
+def _definitions_the_pass_reaches(lat, lon, icao, airport_record,
+                                  provider_definitions):
+    """The providers the fetch loop of ``ensure_airport_insets`` ASKS for
+    ``icao``: the ranking up to and including the best inset the airport
+    HAS (:func:`_best_cached_inset`).  The loop reuses that sound cached
+    raster and stops (its ``break``), so a negative ranked BELOW it is
+    never re-probed and is not a pending re-probe.
+
+    Measured 2026-11-26 (tile +49+006): a FRANCE1M negative stamped under
+    another provider version sat below the airport's cached
+    LUXEMBOURG50CM inset; the pre-flight named it as a re-probe, the
+    ``--refresh-data dem`` pass (the build's own loop) never reached it,
+    and every closing build was refused on a row nothing could clear."""
+    best = _best_cached_inset(lat, lon, icao, airport_record,
+                              provider_definitions)
+    if best is None:
+        return list(provider_definitions)
+    return list(provider_definitions[:best[0] + 1])
+
+
 def unverified_capability_negatives(lat, lon, provider_definitions=None):
     """Every UNVERIFIED no-coverage negative in a tile's inset index.
 
@@ -6913,16 +6961,15 @@ def unverified_capability_negatives(lat, lon, provider_definitions=None):
         provider_definitions = select_provider_definitions(
             "auto", role=ROLE_AIRPORT_INSET
         )
-    gated = [
-        definition
-        for definition in provider_definitions
-        if provider_required_capabilities(definition)
-    ]
-    if not gated:
+    if not any(provider_required_capabilities(definition)
+               for definition in provider_definitions):
         return []
     out = []
     for (icao, airport_record) in sorted(_read_index(lat, lon).items()):
-        for definition in gated:
+        for definition in _definitions_the_pass_reaches(
+                lat, lon, icao, airport_record, provider_definitions):
+            if not provider_required_capabilities(definition):
+                continue
             code = definition["code"]
             if negative_is_unverified(airport_record, code, definition):
                 out.append(
@@ -6953,16 +7000,15 @@ def version_stale_capability_free_negatives(lat, lon,
         provider_definitions = select_provider_definitions(
             "auto", role=ROLE_AIRPORT_INSET
         )
-    free = [
-        definition
-        for definition in provider_definitions
-        if not provider_required_capabilities(definition)
-    ]
-    if not free:
+    if all(provider_required_capabilities(definition)
+           for definition in provider_definitions):
         return []
     out = []
     for (icao, airport_record) in sorted(_read_index(lat, lon).items()):
-        for definition in free:
+        for definition in _definitions_the_pass_reaches(
+                lat, lon, icao, airport_record, provider_definitions):
+            if provider_required_capabilities(definition):
+                continue
             code = definition["code"]
             if negative_is_version_stale(airport_record, code, definition):
                 out.append(
@@ -7022,9 +7068,40 @@ def is_cached(tile) -> bool:
             # negative that a decoder-less run minted.  A tile carrying
             # one is not settled -- the pass must run and re-probe.
             return False
+        if _stamped_airports_left_unasked(tile, stamp):
+            # A PROVIDER ADDED SINCE THE STAMP (#2219): the stamp's key
+            # names the provider SELECTION ("auto"), not the registry, so
+            # a new provider covering a stamped airport left the stamp
+            # valid while the pass would ask it.  As a neighbour frame
+            # that read WARM and was baked without the new inset: TFFF's
+            # runway crossed the -61 seam on 1 m lidar one side and
+            # FABDEM the other (pins 1.86 / 0.92 m, 10 m apart) and the
+            # verify rejected the whole airport.
+            return False
         return True
     except Exception:
         return False
+
+
+def _stamped_airports_left_unasked(tile, stamp):
+    """True when an airport the stamp settled has a provider covering its
+    recorded box that ranks above its cached answer and was never asked
+    (:func:`unanswered_inset_providers`, the frame check's own reading).
+    Cheap: the tile's index is one JSON read."""
+    selected = {str(icao).upper() for icao in stamp.get("selected") or ()}
+    if not selected:
+        return False
+    providers = getattr(tile, "airport_elevation_providers", "auto")
+    for (icao, record) in _read_index(tile.lat, tile.lon).items():
+        if str(icao).upper() not in selected or not isinstance(record, dict):
+            continue
+        box = record.get("bounding_box")
+        if not box or len(box) != 4:
+            continue
+        if unanswered_inset_providers(tile.lat, tile.lon, icao, box,
+                                      providers):
+            return True
+    return False
 
 
 def assemble_inset_composite_source(tile, base_source):
@@ -7542,6 +7619,14 @@ def bake_airport_insets_into_alt_dem(tile):
                       or {}).get(inset_path)
         if correction:
             entry["threshold_correction"] = correction
+        coast = (getattr(tile.dem, "inset_coast_refusals", None)
+                 or {}).get(inset_path)
+        if coast:
+            entry["coast_refused"] = coast
+        surface = (getattr(tile.dem, "inset_surface_refusals", None)
+                   or {}).get(inset_path)
+        if surface:
+            entry["surface_refused"] = surface
         baked_provenance.append(entry)
     UNPATCHED.record_inset_sources(tile, baked_provenance)
     _warn_if_provider_offsets_systematic(provider_ring_offsets)
@@ -7603,6 +7688,11 @@ def _inset_bake_provenance_entry(inset_path):
                 stated if stated is not None else native)
         except Exception:
             pass
+    if not entry.get("provider") and "_" in stem:
+        # #2244: an inset with no sidecar still names its provider -- the
+        # code in its file name (``<icao>_<code>.tif``), as the sidecar
+        # spells it; otherwise every label reads ``ICAO:None``
+        entry["provider"] = stem.rsplit("_", 1)[-1].upper()
     klass = _provider_dem_class(entry.get("provider")
                                 or stem.rsplit("_", 1)[-1])
     if klass:
@@ -7610,17 +7700,23 @@ def _inset_bake_provenance_entry(inset_path):
     return entry
 
 
-def _provider_dem_class(provider_code):
-    """The ``dem_class=`` the provider's CURRENT definition declares
-    (#1929), or ``None``.  Read from the registry, never the inset's
-    sidecar: the class belongs to the source, so an inset fetched before
-    the declaration is classed by it too."""
+def _current_provider_definition(provider_code):
+    """The provider's CURRENT registry definition, or ``None``.  Read from
+    the registry, never the inset's sidecar: a declaration belongs to the
+    source, so an inset fetched before it is classed by it too."""
     if not provider_code:
         return None
     if not elevation_providers_dict:
         initialize_elevation_providers_dict()
     definition = elevation_providers_dict.get(str(provider_code).upper())
-    if not isinstance(definition, dict):
+    return definition if isinstance(definition, dict) else None
+
+
+def _provider_dem_class(provider_code):
+    """The ``dem_class=`` the provider's CURRENT definition declares
+    (#1929), or ``None``."""
+    definition = _current_provider_definition(provider_code)
+    if definition is None:
         return None
     return declared_dem_class(definition.get(DEM_CLASS_KEY))
 
@@ -7658,6 +7754,8 @@ def _bake_one_inset(tile, inset_path, feather_m, inset=None,
     from_file = inset is None
     if inset is None:
         inset = _bake_inset_raster(tile, inset_path)
+        _refuse_partial_coast(tile, inset_path, inset)
+        _refuse_surface_model_cells(tile, inset_path, inset)
     if inset.alt_dem is None:
         return
     bake_window = _bake_window(base_dem, inset)
@@ -7774,6 +7872,85 @@ def _bake_one_inset(tile, inset_path, feather_m, inset=None,
         row_min : row_max + 1, column_min : column_max + 1
     ] = blended.astype(base_dem.alt_dem.dtype)
     return ring_offset_m
+
+
+def _refuse_partial_coast(tile, inset_path, inset):
+    """#2271: a PARTIAL inset (masked provider fill, true coverage under
+    ``INSET_MIN_AIRPORT_COVER_FRAC``) keeps the base where its coastline
+    is untrustworthy (:mod:`elevation_access.partial_inset_coast`); one
+    line says what was refused, and the bake's provenance carries it."""
+    if getattr(inset, "alt_dem", None) is None:
+        return
+    already = hasattr(inset, "coast_refusal")
+    record = refuse_partial_coast(inset, tile.dem, inset_path,
+                                  INSET_MIN_AIRPORT_COVER_FRAC)
+    if record is None:
+        return
+    refusals = getattr(tile.dem, "inset_coast_refusals", None)
+    if refusals is None:
+        refusals = tile.dem.inset_coast_refusals = {}
+    refusals[inset_path] = record
+    if not already:
+        UI.vprint(
+            1,
+            "   [inset] %s covers %.0f %% of its box (< %.0f %%): %d coastline "
+            "pixel(s) refused (%d below sea level where the base reads land) "
+            "- the base DEM models them (#2271)."
+            % (os.path.basename(inset_path), 100.0 * record["cover"],
+               100.0 * INSET_MIN_AIRPORT_COVER_FRAC, record["refused"],
+               record["sub_sea"]),
+        )
+
+
+def _tile_inland_water(tile):
+    """The tile's inland water (``O4_Vector_Map.cached_water_multipolygon``,
+    the one reader, cache only), memoised on the tile; ``None`` unknown."""
+    cached = getattr(tile, "_inset_inland_water", "unset")
+    if cached != "unset":
+        return cached
+    try:
+        import O4_Vector_Map as VMAP  # lazy: the vector map imports us
+        water = VMAP.cached_water_multipolygon(tile)
+    except Exception as error:                             # pragma: no cover
+        UI.vprint(1, "   [inset] inland water unavailable (%s: %s) - "
+                     "surface-model insets keep their water pixels."
+                  % (type(error).__name__, error))
+        water = None
+    tile._inset_inland_water = water
+    return water
+
+
+def _refuse_surface_model_cells(tile, inset_path, inset):
+    """#2280: a STEREO SURFACE-MODEL inset (its provider declares
+    ``stereo_surface_model=True``) keeps the base under inland water and
+    at its blunders
+    (:mod:`elevation_access.surface_model_refusal`); one line says what
+    was refused, and the bake's provenance carries it."""
+    if getattr(inset, "alt_dem", None) is None or not inset_path:
+        return
+    definition = _current_provider_definition(
+        _inset_provider_code_from_path(inset_path))
+    if not (definition or {}).get(STEREO_SURFACE_MODEL):
+        return
+    already = hasattr(inset, "surface_refusal")
+    centre_latitude = tile.lat + (tile.dem.y0 + tile.dem.y1) / 2.0
+    record = refuse_surface_model_cells(
+        inset, tile.dem, _tile_inland_water(tile),
+        (GEO.lon_to_m(centre_latitude), GEO.lat_to_m))
+    if record is None:
+        return
+    refusals = getattr(tile.dem, "inset_surface_refusals", None)
+    if refusals is None:
+        refusals = tile.dem.inset_surface_refusals = {}
+    refusals[inset_path] = record
+    if not already:
+        UI.vprint(
+            1,
+            "   [inset] %s (stereo surface model): %d pixel(s) under inland water "
+            "and %d blunder pixel(s) (up to %.0f m off the base's local "
+            "envelope) refused - the base DEM models them (#2280)."
+            % (os.path.basename(inset_path), record["water"],
+               record["blunder"], record["blunder_max_m"]))
 
 
 def _bake_inset_raster(tile, inset_path):
@@ -10031,6 +10208,9 @@ def resolve_working_grid_factor(tile, base_dem):
     IDENTICAL to the historic decision (the byte-inert auto path).
     """
     historic = _historic_working_grid_factor(tile, base_dem)
+    # The data posting weights (O4_Curv_Data_Posting) read what the grid
+    # would have been without a layer raising it.
+    tile.historic_working_grid_factor = historic
     configured = parse_working_grid_arc_seconds(
         getattr(tile, "working_grid_arc_seconds", "auto")
     )

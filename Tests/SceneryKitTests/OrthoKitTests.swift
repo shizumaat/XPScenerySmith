@@ -147,6 +147,10 @@ import Foundation
         #expect(schema.vars["default_zl"]?.type == "int")
         #expect(schema.vars["default_zl"]?.default == .int(16))
         #expect(schema.vars["cover_airports_with_highres"]?.label == "high_zl_airports")
+        // The engine's words for a costly value (#2318), shown beside the row.
+        let near = schema.vars["coastline_detail_near_m"]
+        #expect(near?.warning(forValue: "1")?.isEmpty == false)
+        #expect(near?.warning(forValue: "auto") == nil)
         for (key, _) in OrthoConfigSchema.groupOrder {
             #expect(!schema.variables(inGroup: key).isEmpty, "group \(key) empty")
         }

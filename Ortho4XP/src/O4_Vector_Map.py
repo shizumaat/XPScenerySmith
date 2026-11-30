@@ -27,6 +27,7 @@ import O4_Airport_Elevation_Insets as INSETS
 import O4_Elevation_Level as ELEVATION_LEVEL
 import O4_Unpatched_Airports as UNPATCHED
 import O4_Coastline_Vetting as COAST_VET
+import O4_Lidar_Shoreline as LIDAR_SHORE
 from auto_patch import driver as AUTOPATCH
 from auto_patch import selection as _SELECTION
 from auto_patch import osm_aeroway as OSMAERO
@@ -914,7 +915,8 @@ def _airport_auto_roads_layer_at(lat, lon):
         # Overpass round per airport bbox even with the covering extract
         # already on disk.  Same accelerator-never-dependency discipline
         # as the tile-wide layers: any failure falls through to the
-        # historic Overpass loop.
+        # per-box loop (each box tries its own extract cover first;
+        # Overpass is the last resort, RULINGS 2026-11-24h).
         try:
             import O4_OSM_Extracts as EXTRACTS
 
@@ -929,7 +931,8 @@ def _airport_auto_roads_layer_at(lat, lon):
         for bbox in boxes:
             if OSM.OSM_query_to_OSM_layer(
                     queries, bbox, layer,
-                    tags_of_interest=ROADS_TAGS_OF_INTEREST):
+                    tags_of_interest=ROADS_TAGS_OF_INTEREST,
+                    request_description="airport_small_roads"):
                 got_any = True
             if UI.red_flag:
                 return False
@@ -1685,14 +1688,23 @@ def load_airports_and_prepare_dem(tile):
     # approach-visibility ladder). No-op -- and a byte-identical build --
     # on the default "auto".
     ELEVATION_LEVEL.ensure_tile_overlay(tile, dico_airports)
+    # #2328: the band's own shoreline, derived once, read by both
+    # coastline readers (docs/specs/lidar-shoreline-spec.md) -- airports
+    # included.  Every coastline consumer runs after this line (the
+    # patch selection above reads no coast; the patches, mesh and masks
+    # follow DEM prep), on a first build too.
+    LIDAR_SHORE.ensure_lidar_shoreline(tile)
     # Approach-graded elevation rings (docs/specs/approach-graded-
     # elevation-rings-spec.md §6 row 1): the ring cells around every
     # inset-holding aerodrome of this tile (and of a cached neighbour).
     # No-op -- and a byte-identical build -- when approach_rings is off,
     # no aerodrome on the tile holds an inset, or custom_dem is set.
-    ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
-    _record_coarsened_rings(tile)
-    compose_tile_dem_from_disk(tile, dico_airports)
+    # The ring plan is resolved three times here (the fetch twice, the
+    # bake once); its neighbour aerodromes are read once.
+    with ELEVATION_LEVEL.neighbour_boundaries_read_once():
+        ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
+        _record_coarsened_rings(tile)
+        compose_tile_dem_from_disk(tile, dico_airports)
     return (airport_layer, dico_airports)
 
 
@@ -2283,7 +2295,18 @@ def run_auto_patch_generation(tile, airport_layer, dico_airports):
         # fetch_airport_imagery``) — this step reads the photos, it does not
         # download (its code key stays the vector step's, #836); a build
         # without the hook reads no photos and every imagery vote abstains
+        # THE GATEWAY ANSWER BEFORE THE PATCH (#2212): the feeds are on
+        # disk now, so a first build asks here what the run-start question
+        # could not read, and the patches wait for the answer while the
+        # photos download (an Install in time: built once, on the pack).
+        # The session hands the question in (``tile.gateway_before_patches``,
+        # ``auto_patch.gateway_wait.before_patches``): a question changes
+        # no patch, so it stays out of this step's code key (#836).
+        ask_gateway = getattr(tile, "gateway_before_patches", None)
+        wait_gateway = ask_gateway(cifp_path) if ask_gateway else None
         airport_imagery = _airport_imagery(tile, dico_airports)
+        if wait_gateway is not None:
+            wait_gateway()
         AUTOPATCH.generate_auto_patches(
             tile, cifp_path,
             taxiway_data=_taxiway_provider,
@@ -2520,7 +2543,9 @@ def write_levelled_roads_sidecar(tile, levelled_roads):
         os.makedirs(build_dir, exist_ok=True)
         path = FNAMES.levelled_roads_file(build_dir, tile.lat, tile.lon)
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(levelled_roads.sidecar(tile.lat, tile.lon), handle)
+            # dumps, not dump: the same bytes through the C encoder
+            # (json.dump streams through the pure-Python one)
+            handle.write(json.dumps(levelled_roads.sidecar(tile.lat, tile.lon)))
     except (OSError, TypeError, ValueError) as e:
         UI.vprint(1, "      Could not write", path, ":", e)
         return None
@@ -3068,6 +3093,8 @@ def cached_coastline_multilinestring(tile):
         coastline, _dropped = COAST_VET.vet_coastline(
             coastline, tile.lat, tile.lon,
             lambda: COAST_VET.tile_sea_witness(tile))
+        # #2328: inside a 1 m band the lidar's shore is the water edge.
+        coastline = LIDAR_SHORE.apply_lidar_shoreline(coastline, tile)
     if coastline is None or coastline.is_empty:
         return (None, custom_source)
     return (coastline, custom_source)
@@ -3346,6 +3373,8 @@ def include_sea(vector_map, tile, patches_area=None, graded_area=None):
         # theirs and is never second-guessed).
         coastline, _dropped = COAST_VET.vet_coastline(
             coastline, tile.lat, tile.lon, lambda: witness)
+        # #2328: the one water edge every coastline reader shares.
+        coastline = LIDAR_SHORE.apply_lidar_shoreline(coastline, tile)
     if not coastline.is_empty:
         # 1) encoding the coastline
         UI.vprint(1, "    * Encoding coastline.")

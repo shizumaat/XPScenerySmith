@@ -54,6 +54,7 @@ span pair to its nearest seat (:func:`_deck_span`).
 """
 from __future__ import annotations
 
+import functools
 import typing as _t
 
 from ..geom.exact import dist, sq
@@ -63,6 +64,7 @@ from ..model.airport import Airport
 from ..model.constraints import Band, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
 from ..model.structures import DECK_GROUND_REF, deck_reach, is_generated
+from .deck_edge_weld import edge_vertices
 
 __all__ = ["edge_deck_rows", "release_governed", "deck_floor", "GEN", "RULING", "RIGID"]
 
@@ -139,10 +141,14 @@ def _deck_rows(planar: PlanarMap, law: Law, tunnels, air) -> list[Row]:
     """The pack decks' spans, station rows and rigid rows (module doc), per
     object of ``PlanarMap.decks`` (``constraints/deck_lines``) — a deck no
     corridor runs under included; ``tunnels``: the trenches under one."""
+    from ..law.tables import rolled_on_roles
     from ..model.deck_bank import bank_past_m
     from .deck_lines import end_lines, plate_of
     from .walled_floor import walled_floor_rows
+    air_roles = rolled_on_roles(law)
     flush = float(law.tables.structures.bridge.deck_flush_m)
+    # a vertex nearer a deck's edge than half the least ring separation is ON it
+    tol = 0.5 * float(law.tables.structures.cutout.ring_floor_m)
     lines = end_lines(planar, law)
     seats_of = {oid: {v for e in es for v, _w in e.terms} for oid, es in lines.items()}
     # a groundside road never takes a deck's level off its seats: a mapped
@@ -157,6 +163,8 @@ def _deck_rows(planar: PlanarMap, law: Law, tunnels, air) -> list[Row]:
                                    lambda v: v in air or v in all_seats, GEN)
     for oid, es in sorted(lines.items()):
         ends = [(e.terms, e.depth) for e in es]
+        # #2241: a slab falling along its end line: each seat its own top
+        vt = {v: d for e in es for v, d in getattr(e, "tops", ())}
         under = [t for t in tunnels if t.deck_bridge == oid]
         # THE TRENCH'S SEATS (deck redesign PR B, attributing PR A's LFPG
         # strip_seam_tear 27 -> 106): the open stretch a trench runs on to the
@@ -172,16 +180,25 @@ def _deck_rows(planar: PlanarMap, law: Law, tunnels, air) -> list[Row]:
         groups = sorted(set(plates))
         graded = {plates[i] for i, e in enumerate(es) if getattr(e.deck, "span_cut", ())}
         tops = None
-        if len(groups) > 1 or graded:
+        if len(groups) > 1 or graded or vt:
             tops = {}
             for g in groups:
                 idx = [i for i, q in enumerate(plates) if q == g]
                 # a GRADED span reads each end line from its own level
                 for part in ([[i] for i in idx] if g in graded else [idx]):
-                    tg = _station_tops([ends[i] for i in part])
+                    tg = _station_tops([ends[i] for i in part], vt)
                     tops.update({v: tg for v in tg})
+        # #2239 / #2241: every vertex on the deck's end EDGE, corner to
+        # corner, is a station of its end line (``constraints/deck_edge_weld``)
+        # owner 2026-11-26T23:48Z: a road meeting airside welds to it unless
+        # it enters a tunnel (its floor) -- roads are not skipped on the edge;
+        # #2239 R4: and the deck's apron is flush over its run-on band
+        welded = {} if graded or all(is_generated(e.deck) for e in es) else edge_vertices(
+            planar, es, tol, _FLOOR_ROLES | _RUNWAY_FAMILY, seats_of[oid],
+            apron=bank_past_m(law), keep=air_roles)
         rows.extend(_span_rows(planar, oid, es, under, air, ends, flush, sorted(pool), done,
-                               _FLOOR_ROLES | roads, tops, _bank_slope(law, es), bank_past_m(law)))
+                               _FLOOR_ROLES | roads, tops, _bank_slope(law, es), bank_past_m(law),
+                               welded=frozenset(welded)))
         if all(is_generated(e.deck) for e in es):
             # RULINGS 2026-11-19s (1): a generated deck's end lines are stage
             # 1's no-bridge pavement, constants of stage 2 -- no station or
@@ -194,13 +211,44 @@ def _deck_rows(planar: PlanarMap, law: Law, tunnels, air) -> list[Row]:
             name = oid if len(groups) == 1 else f"{oid} plate {g}"
             if g in graded:
                 for i in idx:
-                    rows.extend(_station_rows(oid, [ends[i]], flush, [held[i]]))
+                    rows.extend(_station_rows(oid, [ends[i]], flush, [held[i]], vt))
                 rows.extend(_graded_rows(name, eg, [es[i].line for i in idx],
                                          law.ruleset.taxi.longitudinal.value(None, None)))
                 continue
-            rows.extend(_station_rows(oid, eg, flush, [held[i] for i in idx]))
+            rows.extend(_station_rows(oid, eg, flush, [held[i] for i in idx], vt))
+            rows.extend(_edge_rows(oid, eg, flush, [held[i] for i in idx], vt,
+                                   {v: (idx.index(k), d) for v, (k, d) in welded.items()
+                                    if k in idx}))
             rows.extend(_rigid_rows(name, eg))
     return rows
+
+
+def _edge_rows(oid: str, ends: list, flush: float, level: list, vt,
+               welded: "dict[int, tuple[int, float]]") -> list[Row]:
+    """THE WELD SPANS THE FULL END EDGE (``constraints/deck_edge_weld``):
+    each vertex ``welded`` names stands flush with its end line as a
+    station does (:func:`_station_rows`) -- at the held level less the
+    line's depth plus its own, else from the deck's one zero.  The vertex
+    is each row's FIRST term under the span's head, never :data:`RIGID`, so
+    it is GOVERNED: it sheds the rim's DEM pin and any road ramp
+    (:func:`release_governed`; MEASURED CYYZ T, the shoulder's rim held at
+    its DEM by ``tunnel.object.plate_datum`` relaxed seven welds and
+    dropped the deck 3.6 m)."""
+    top_of = _station_tops(ends, vt)
+    n = len(top_of)
+    mean_top = sum(top_of.values()) / n if n else 0.0
+    out: list[Row] = []
+    for v, (k, depth) in sorted(welded.items()):
+        src = Source(GEN, RULING, (oid, f"edge v{v}"))
+        lv = level[k] if k < len(level) else None
+        if lv is not None:
+            zz = float(lv) + depth - float(ends[k][1])
+            out.append(Linear(((v, 1.0),), zz - flush, zz + flush, src))
+        elif n:
+            ts = ((v, 1.0), *((u, -1.0 / n) for u in sorted(top_of)))
+            rhs = depth - mean_top
+            out.append(Linear(ts, rhs - flush, rhs + flush, src))
+    return out
 
 
 def _floor_deck_rows(planar: PlanarMap, law: Law) -> list[Row]:
@@ -234,7 +282,8 @@ def _span_rows(planar: PlanarMap, oid: str, es, tunnels, air, ends, flush: float
                pool: "_t.Sequence[int] | None" = None, done: "set[int] | None" = None,
                skip: "_t.AbstractSet[str]" = _FLOOR_ROLES,
                plate_tops: "dict[int, dict[int, float]] | None" = None,
-               bank: "float | None" = None, past: float = 0.0) -> list[Row]:
+               bank: "float | None" = None, past: float = 0.0,
+               welded: _t.AbstractSet[int] = frozenset()) -> list[Row]:
     """The object's SPAN: every vertex inside its deck rings — or, on the
     bridge's own ground (:func:`_bridge_ground`), inside the reach of a
     trench under it (``model/structures.deck_reach``) — that is no seat and
@@ -254,7 +303,10 @@ def _span_rows(planar: PlanarMap, oid: str, es, tunnels, air, ends, flush: float
     vertex on the BANK instead of flush -- :func:`_bank_drop` under its
     seat -- and runs on ``past`` metres beyond the ring's edges on the
     bridge's own ground (owner sim read 2026-11-17T19:42Z: "that embankment
-    needs to extend about 1m past the bridge edges")."""
+    needs to extend about 1m past the bridge edges"); past that run-on the
+    blend is a one-sided ceiling (#2235), the ground's datum below it.
+    Past a PACK deck's end line, and over the run-on short of it, the
+    ground is flush (:func:`_past_end`)."""
     from shapely.geometry import MultiPoint, Point, Polygon
     from shapely.ops import unary_union
     from shapely.prepared import prep
@@ -309,7 +361,7 @@ def _span_rows(planar: PlanarMap, oid: str, es, tunnels, air, ends, flush: float
     blend = Source(GEN, RULING, (oid, oid, BLEND))
     under = Source(GEN, RIGID, (oid, oid, "under the deck"))
     top_of = _station_tops(ends)
-    seats = set(seat_vs) | set(near_vs)
+    seats = set(seat_vs) | set(near_vs) | set(welded)     # an edge vertex is a station
     rows: list[Row] = []
     for v, vx in planar.vertices.items():
         if v in seats or skip & set(planar.roles_at(v)):
@@ -341,11 +393,17 @@ def _span_rows(planar: PlanarMap, oid: str, es, tunnels, air, ends, flush: float
         # (:func:`_blend_drop`); a vertex of any other cell -- a building pad
         # under the ring (KJFK building39: its edge pulled 2 m down with the
         # bank) -- keeps the seat's level
-        drop = 0.0
+        drop, blended = 0.0, False
         if bank is not None and (_bridge_ground(planar, vx)
                                  or _open_ground(planar, vx, walls=gen)):
-            drop = _bank_drop(es, p, bank) if ring_in.contains(p) \
-                else _blend_drop(es, p, ring_past, bank, kerb, rim)
+            blended = not ring_in.contains(p) and not inside.contains(p)
+            drop = _blend_drop(es, p, ring_past, bank, kerb, rim) if blended \
+                else _bank_drop(es, p, bank)
+            if not gen and _past_end(es, p, past):
+                # a PACK deck's roof is flush with the route it carries past
+                # its end lines, corners and the rim there included (owner
+                # 2026-11-27T04:06Z, #2238 :func:`_past_end`)
+                drop, blended = 0.0, False
             if gen and kerb is not None and not kerb.is_empty:
                 # the bank keeps off the airside beside the deck everywhere,
                 # as the blend beyond the run-on does: one field, no step
@@ -355,7 +413,15 @@ def _span_rows(planar: PlanarMap, oid: str, es, tunnels, air, ends, flush: float
                 # bank 0.1 m inside the ring)
                 drop = min(drop, bank * kerb.distance(p))
         rows.append(Linear(((v, 1.0), (a, -1.0)), None, -drop, src))
-        rows.append(Linear(((v, -1.0), (a, 1.0)), None, drop, src))
+        # PAST THE RUN-ON THE BANK IS A CEILING (#2235): the blend is the cut
+        # taking ground away, never filling it (:func:`_blend_rows`).  Held
+        # two-sided, the deck's own ground in the open stretch between two
+        # decks over at-grade roads was filled toward the deck where the
+        # blend daylit (drop 0): the rows the roads beside could not bear
+        # were relaxed, the rest stood lone vertices 4-6 m over the ground
+        # (MEASURED KMCO o4gen_67d98f59, 28.422975,-81.306380)
+        if not blended:
+            rows.append(Linear(((v, -1.0), (a, 1.0)), None, drop, src))
     return rows
 
 
@@ -381,21 +447,71 @@ def _bank_slope(law: Law, es) -> "float | None":
     return deck_bank_slope(law)
 
 
+def _end_edge_line(ring: tuple, line: tuple):
+    """The end line's EDGE, corner to corner (``geom/deck_end_edge``), as a
+    LineString -- the line itself where the ring yields none."""
+    return _end_edge_cached(tuple(tuple(q) for q in ring), tuple(tuple(q) for q in line))
+
+
+@functools.lru_cache(maxsize=1024)
+def _end_edge_cached(ring: tuple, line: tuple):
+    from shapely.geometry import LineString
+
+    from ..geom.deck_end_edge import end_edge
+    edge = end_edge(ring, line)
+    return LineString(edge if len(edge) >= 2 else line)
+
+
 def _bank_drop(es, p, slope: float) -> float:
     """How far under its seat a span vertex at ``p`` stands on a banked
-    deck's bank: ``slope`` x its distance from the nearest end line, at
-    most that line's depth (its top over the frame's bottom, the floor) --
-    the bank's head on the end line, its toe on the floor and the floor
-    beyond."""
-    from shapely.geometry import LineString
+    deck's bank: ``slope`` x its distance from the nearest end line's EDGE,
+    at most that line's depth (its top over the frame's bottom, the floor)
+    -- the bank's head on the end edge, its toe on the floor and the floor
+    beyond.  The EDGE, corner to corner (``geom/deck_end_edge``; #2239 /
+    #2241, owner 2026-11-26: "the weld must span the deck's full width
+    including shoulders"): read from the stations alone, the ground at the
+    deck's edge past the pavement stood ``slope`` x its run along the edge
+    under the deck (CYYZ T's shoulder, 0.58-1.44 m drawn on 1.0.585)."""
     best = None
     for e in es:
         if len(e.line) < 2:
             continue
-        d = LineString(e.line).distance(p)
+        ring = getattr(getattr(e, "deck", None), "ring", ()) or ()
+        d = (_end_edge_line(ring, e.line) if len(ring) >= 3
+             else _end_edge_line((), e.line)).distance(p)
         if best is None or d < best[0]:
             best = (d, float(e.depth))
     return 0.0 if best is None else max(0.0, min(best[1], slope * best[0]))
+
+
+def _past_end(es, p, slack: float = 0.0) -> bool:
+    """Whether ``p`` stands PAST an end line of its deck: outside the ring,
+    on the far side of that end LINE prolonged, or within ``slack``
+    (the bank's run-on, ``bank_past_m``) short of it -- the corner squared, so the
+    ground beside the deck's corner never pulls the route's edge down.  The
+    route a pack HARD DECK carries runs on there at its roof's level, so the
+    bank under the deck never reaches it (owner 2026-11-27T04:06Z, #2238
+    CYYZ FA: "If you can confirm the tunnel roof/top has a hard deck, then
+    it should be raised to be flush with the taxiway surface" -- MEASURED
+    lcyyz8: the deck's ground at its four corners held 0.29-0.75 m down the
+    bank, the tunnel rim there with it)."""
+    from shapely.geometry import Polygon
+    for e in es:
+        ring = getattr(getattr(e, "deck", None), "ring", ()) or ()
+        if len(e.line) < 2 or len(ring) < 3:
+            continue
+        poly = Polygon(ring)
+        if poly.contains(p):
+            return False
+        # the end LINE's own run (its edge may turn a corner of the ring)
+        (ax, ay), (bx, by) = e.line[0], e.line[-1]
+        nx, ny = by - ay, ax - bx
+        c = poly.centroid
+        L = dist((0.0, 0.0), (nx, ny)) or 1.0
+        side = 1.0 if (c.x - ax) * nx + (c.y - ay) * ny >= 0.0 else -1.0
+        if -side * ((p.x - ax) * nx + (p.y - ay) * ny) / L > -slack:
+            return True
+    return False
 
 
 def _blend_drop(es, p, ring_past, slope: float, kerb=None, rim=None) -> float:
@@ -645,7 +761,8 @@ def _bridge_ground(planar: PlanarMap, vx) -> bool:
 
 
 def _station_rows(oid: str, ends: list, flush: float,
-                  level: "_t.Sequence[float | None]" = ()) -> list[Row]:
+                  level: "_t.Sequence[float | None]" = (),
+                  vt: "_t.Mapping[int, float] | None" = None) -> list[Row]:
     """EVERY STATION FLUSH (owner RULINGS 2026-10-30a (1), 30f (4); #1692),
     hard, under :data:`RIGID`.  Where its end line's anchor HOLDS a level
     (``level[k]``, :func:`_held_levels`), each station stands ABSOLUTELY
@@ -657,28 +774,36 @@ def _station_rows(oid: str, ends: list, flush: float,
     station, each once (``pipeline/rebake_inputs._deck_plate``) — so
     ``z[v] − mean z[S] ∈ top(v) − mean top[S] ± flush``.  The rigid row
     holds the end means; a taxiway's cross-fall left the stations of one
-    end line 0.76 m apart under a flat deck (KBNA round 4)."""
-    top_of = _station_tops(ends)
-    held: dict[int, "float | None"] = {}
-    for k, (terms, _top) in enumerate(ends):
+    end line 0.76 m apart under a flat deck (KBNA round 4).  ``vt`` (#2241):
+    each seat's own depth where the slab falls along its end line
+    (``EndLine.tops``) -- a held level is the line's mean, each station
+    offset from it by its own top."""
+    top_of = _station_tops(ends, vt)
+    held: dict[int, "tuple[float, float] | None"] = {}
+    for k, (terms, top) in enumerate(ends):
         for v, _w in terms:
-            held.setdefault(v, level[k] if k < len(level) else None)
+            lv = level[k] if k < len(level) else None
+            held.setdefault(v, None if lv is None else (float(lv), float(top)))
     out: list[Row] = []
     for v in sorted(top_of):
         src = Source(GEN, RIGID, (oid, f"station v{v}"))
-        z = held.get(v)
-        out.append(Band(v, z - flush, z + flush, src) if z is not None
-                   else _from_zero(v, top_of, top_of[v], -flush, flush, src))
+        h = held.get(v)
+        if h is not None:
+            z = h[0] + top_of[v] - h[1]
+            out.append(Band(v, z - flush, z + flush, src))
+        else:
+            out.append(_from_zero(v, top_of, top_of[v], -flush, flush, src))
     return out
 
 
-def _station_tops(ends: list) -> dict[int, float]:
+def _station_tops(ends: list, vt: "_t.Mapping[int, float] | None" = None) -> dict[int, float]:
     """Every station vertex of a deck's end lines, each once, with its end
-    line's top (the first end line naming it)."""
+    line's top (the first end line naming it) -- its own (``vt``, #2241)
+    where the slab falls along the line."""
     top_of: dict[int, float] = {}
     for terms, top in ends:
         for v, _w in terms:
-            top_of.setdefault(v, float(top))
+            top_of.setdefault(v, float(vt[v]) if vt and v in vt else float(top))
     return top_of
 
 
@@ -754,7 +879,8 @@ def release_governed(rows: list[Row], counts: dict[str, int] | None = None,
     #2141: taxiway 0.08 m) -- so a capped vertex is always open ground,
     whose own datum is the ground's (:func:`_open_ground`)."""
     gov = {r.terms[0][0] for r in rows
-           if isinstance(r, Linear) and r.source.generator == gen and r.terms[0][1] > 0.0
+           if isinstance(r, Linear) and r.source.generator == gen and r.terms
+           and r.terms[0][1] > 0.0
            and r.source.ruling != RIGID}
     if not gov:
         return rows

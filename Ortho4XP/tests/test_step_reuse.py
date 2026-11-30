@@ -922,3 +922,21 @@ def test_a_record_cut_before_content_keys_is_still_reused(tile, tmp_path):
     _rewrite(str(tmp_path / "osm" / "+25+051_airports.osm.bz2"), b"osm")
     assert REUSE.stale_reason(tile, "vector") == (
         "the OpenStreetMap data changed")
+
+
+def test_what_a_build_publishes_on_its_tile_is_no_setting(tile):
+    """#2343: the base elevation's name was published as
+    ``tile.base_elevation_source`` -- a setting's name -- so the vector
+    step's record held it and every rebuild read "setting changed"."""
+    import O4_Unpatched_Airports as UNPATCHED
+    before = REUSE.live_settings(tile, "vector")
+    attributes = set(vars(tile))
+    UNPATCHED.record_base_source(tile, "Viewfinderpanoramas")
+    UNPATCHED.record_substitutions(tile, [{"cell": "x"}])
+    UNPATCHED.record_inset_sources(tile, [{"icao": "OTHH", "path": ""}])
+    UNPATCHED.record_unmounted_packs(tile, [{"icao": "OTHH"}])
+    assert REUSE.live_settings(tile, "vector") == before
+    assert not (set(vars(tile)) - attributes) & set(CFGVARS.cfg_vars)
+    assert UNPATCHED.read_base_source(tile) == "Viewfinderpanoramas"
+    assert UNPATCHED.read_base_source(
+        _Tile(tile.build_dir)) == "Viewfinderpanoramas"

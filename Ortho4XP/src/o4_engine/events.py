@@ -256,6 +256,8 @@ CAPABILITIES: tuple = (
     "airport_fit",                  # 2026-11-19, #2182 fit_airports + set_airport_fit
     "pack_overlaps_default",        # 2026-11-20, #2190 PackOverlaps prefer/keep/default
     "custom_patch_use",             # 2026-11-23, #2179 custom_patch_use + pickers (airports rows)
+    "pack_terrain_objects",         # 2026-11-24, #2272 Adjust… terrain row objects
+    "pack_terrain_all",             # 2026-11-26, RULINGS 25l Adjust… row "terrain_all"
 )
 
 
@@ -934,7 +936,16 @@ class PackAdjust(EngineEvent):
       recipe carries it).  **Apply** sends ``pack_adjust`` with
       ``action="change"``, ``items`` the rows left checked, ``shown``
       every row shown and ``steps`` the steps left checked; only what
-      differs is written (``auto_patch.adjust_edit``).
+      differs is written (``auto_patch.adjust_edit``).  The ``terrain``
+      row carries ``objects`` (capability ``pack_terrain_objects``, #2272):
+      every terrain object the last build recognised, ``{"path",
+      "hideable", "hidden"}``; Apply also sends ``objects`` (path ->
+      hidden), the user's per-object override.  Beside it (capability
+      ``pack_terrain_all``, RULINGS 2026-11-25l) the row ``"terrain_all"``
+      (``count`` the objects listed, ``rebuild``): hide EVERY terrain
+      object the build recognised, matched by our elevation or not; its
+      tick also answers ``terrain`` (the app ticks that row with it, and
+      while it is ticked the per-object ticks are not the user's to move).
     * ``"applied"`` / ``"never"`` / ``"undone"`` / ``"none"`` /
       ``"failed"`` (``error`` says why) — a command's outcome; ``files``
       lists what was rewritten; ``rebuild`` says the answer changed what
@@ -1027,7 +1038,8 @@ class GatewayAirports(EngineEvent):
       checked: **Install** sends ``gateway_airports`` with
       ``action="install"``, ``items`` the ICAOs left checked and
       ``shown`` every ICAO shown; **Never for these airports**
-      ``action="never"`` with ``shown``; **Not now** sends nothing.
+      ``action="never"`` with ``shown``; **Not now** ``action="later"``
+      with ``shown`` (a patch waiting on the answer goes on, #2212).
     * ``"ask"`` — (command ``action="ask"``) the report: the same rows.
     * ``"installed"`` / ``"never"`` / ``"undone"`` / ``"none"`` /
       ``"failed"`` (``error`` says why) — a command's outcome; ``files``
@@ -1394,6 +1406,11 @@ class WorldTilesWaiting(EngineEvent):
     ``reload``: tile names swapped in over a version X-Plane loaded this
     session while the "tiles" reload offer stands
     (``o4_engine.reload_offer``); the tile pane offers "Reload scenery".
+    ``failed`` (#2226, additive): the built tiles that did NOT go into
+    the World pack (``o4_engine.world_publish_failed``), one
+    ``BuildDone.warnings``-shaped entry each plus ``tile`` and ``utc``,
+    until the tile's next publish succeeds; the tile pane shows it and
+    each app raises it once in a run report.
 
     ``Sources/SceneryKit/OrthoEngineClient.swift`` matches this class name
     as a STRING LITERAL (renaming it breaks the app silently).
@@ -1401,6 +1418,7 @@ class WorldTilesWaiting(EngineEvent):
 
     waiting: tuple = ()
     reload: tuple = ()
+    failed: tuple = ()
 
 
 @dataclass(frozen=True)

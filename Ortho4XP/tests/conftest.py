@@ -554,6 +554,17 @@ def _dds_cache_is_per_test(monkeypatch, tmp_path_factory, request):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _native_store_is_per_test(monkeypatch, tmp_path_factory, request):
+    """Each test has its OWN store of provider native files and cell
+    flights (``O4_NATIVE_STORE_DIR``, #2258): a file one test's fake server
+    served never answers the next.  The folder is only named here."""
+    slot = hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
+    monkeypatch.setenv("O4_NATIVE_STORE_DIR", os.path.join(
+        str(tmp_path_factory.getbasetemp()), "native_store", slot))
+    yield
+
+
 _LEDGER_BASE = None
 
 
@@ -630,11 +641,25 @@ def _provider_refusal_rest_is_per_test(monkeypatch):
     (``elevation_access.refusal_rest``): a refusal one test provokes would
     otherwise silence the same provider code for every later test."""
     import elevation_access.refusal_rest as REST
-    monkeypatch.setattr(REST, "_MEMORY", {})
-    monkeypatch.setattr(REST, "_LOADED_FROM", [None])
+    monkeypatch.setattr(REST, "_STORE", REST.RestFile(REST._FILE_NAME,
+                                                      REST.REST_S))
     monkeypatch.setattr(REST, "_NOTED", set())
     monkeypatch.setattr(REST, "_ANSWERED", set())
     monkeypatch.setattr(REST, "_GATES", {})
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _provider_outage_is_per_test(monkeypatch, tmp_path_factory):
+    """No test inherits another's outage record
+    (``elevation_access.provider_outage``, #2306), and none writes the real
+    ``Elevation_data/provider_outages.json``."""
+    import elevation_access.provider_outage as OUTAGE
+    store = OUTAGE.RestFile(OUTAGE._FILE_NAME, OUTAGE.OUTAGE_S)
+    scratch = str(tmp_path_factory.mktemp("outage") / OUTAGE._FILE_NAME)
+    monkeypatch.setattr(store, "path", lambda: scratch)
+    monkeypatch.setattr(OUTAGE, "_STORE", store)
+    monkeypatch.setattr(OUTAGE, "_NOTED", {})
     yield
 
 
@@ -1538,6 +1563,28 @@ def _suite_write_audit_out() -> str:
     """This worker's audit file.  ``master`` when xdist is not in play."""
     worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
     return f"{os.environ['O4_SUITE_WRITE_AUDIT_OUT']}.{worker}"
+
+
+#: what one xdist worker of this suite is budgeted (owner 2026-11-25: "~1.5 GB")
+XDIST_WORKER_GB = 1.5
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_xdist_auto_num_workers(config):
+    """``-n auto`` asks the machine, not the cores alone (owner 2026-11-25,
+    eight lanes' suites and replays at once met macOS's low-swap kills):
+    the workers of :data:`XDIST_WORKER_GB` the machine memory ledger admits
+    now (``O4_Machine_Jobs._admissible_workers``), at most the cores.  An
+    idle machine gets every core, as before.  A CI runner (``CI`` set: a
+    dedicated machine below the gate's headroom for good) and an explicit
+    ``PYTEST_XDIST_AUTO_NUM_WORKERS`` keep xdist's own answer."""
+    if os.environ.get("CI") or os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
+        return None
+    try:
+        import O4_Machine_Jobs as _jobs
+        return _jobs._admissible_workers(XDIST_WORKER_GB, os.cpu_count() or 1)
+    except Exception:                      # noqa: BLE001 — xdist decides
+        return None
 
 
 def pytest_configure(config):

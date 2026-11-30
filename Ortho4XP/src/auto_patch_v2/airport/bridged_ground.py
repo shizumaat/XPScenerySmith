@@ -67,6 +67,7 @@ import math
 import typing as _t
 
 import numpy as np
+import shapely
 
 from ..geom.terrain_deck import CELL_M
 from .msl_feet import static_triangles
@@ -148,19 +149,52 @@ def _tops(tris: np.ndarray, x: np.ndarray, z: np.ndarray) -> np.ndarray:
     p0, e1, e2, den = p0[live], e1[live], e2[live], den[live]
     lo = tris[live].min(axis=1)
     hi = tris[live].max(axis=1)
-    for k in range(x.shape[0]):
-        px, pz = float(x[k]), float(z[k])
-        m = (lo[:, 0] <= px) & (px <= hi[:, 0]) & (lo[:, 2] <= pz) & (pz <= hi[:, 2])
-        if not m.any():
-            continue
-        qx, qz = px - p0[m, 0], pz - p0[m, 2]
-        u = (qx * e2[m, 2] - e2[m, 0] * qz) / den[m]
-        v = (e1[m, 0] * qz - qx * e1[m, 2]) / den[m]
+    if not len(den) or not x.shape[0]:
+        return out
+    # #2206 step 4: the points in blocks against every triangle at once --
+    # each (point, triangle) pair's box test and barycentric arithmetic is
+    # the per-point loop's, element for element, and a max is order-free
+    xs, zs = np.asarray(x, dtype=float), np.asarray(z, dtype=float)
+    # a triangle whose box misses the (finite) points' box passes no
+    # point's box test, so it leaves before the pairs are formed (#2206)
+    fin = np.isfinite(xs) & np.isfinite(zs)
+    if not fin.any():
+        return out
+    fx, fz = xs[fin], zs[fin]
+    near = np.flatnonzero((hi[:, 0] >= fx.min()) & (lo[:, 0] <= fx.max())
+                          & (hi[:, 2] >= fz.min()) & (lo[:, 2] <= fz.max()))
+    if not len(near):
+        return out
+    p0, e1, e2, den, lo, hi = p0[near], e1[near], e2[near], den[near], lo[near], hi[near]
+    # #2176: the (point, triangle) pairs whose box test passes, found by an
+    # index of the triangles' boxes (its candidates re-tested as the block
+    # test reads them) and put in the blocks' point-major order -- the same
+    # pairs, the same arithmetic, the same max order
+    at = np.flatnonzero(fin)
+    tree = shapely.STRtree(shapely.box(lo[:, 0], lo[:, 2], hi[:, 0], hi[:, 2]))
+    pk, j = tree.query(shapely.points(xs[at], zs[at]))
+    k = at[pk]
+    box = (lo[j, 0] <= xs[k]) & (xs[k] <= hi[j, 0]) & (lo[j, 2] <= zs[k]) & (zs[k] <= hi[j, 2])
+    k, j = k[box], j[box]
+    order = np.lexsort((j, k))
+    k, j = k[order], j[order]
+    top = np.full(xs.shape[0], -np.inf)
+    for a in range(0, len(k), _PAIRS):
+        kk, jj = k[a:a + _PAIRS], j[a:a + _PAIRS]
+        qx, qz = xs[kk] - p0[jj, 0], zs[kk] - p0[jj, 2]
+        u = (qx * e2[jj, 2] - e2[jj, 0] * qz) / den[jj]
+        v = (e1[jj, 0] * qz - qx * e1[jj, 2]) / den[jj]
         ins = (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1.0 + 1e-6)
         if ins.any():
-            y = p0[m, 1] + u * e1[m, 1] + v * e2[m, 1]
-            out[k] = float(np.max(y[ins]))
+            y = p0[jj, 1] + u * e1[jj, 1] + v * e2[jj, 1]
+            np.maximum.at(top, kk[ins], y[ins])
+    hit = np.isfinite(top)
+    out[hit] = top[hit]
     return out
+
+
+#: (point, triangle) pairs :func:`_tops` weighs in one block
+_PAIRS = 1 << 21
 
 
 def _stations(pts: np.ndarray, before: float, after: float

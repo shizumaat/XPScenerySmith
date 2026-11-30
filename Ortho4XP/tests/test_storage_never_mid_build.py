@@ -14,18 +14,23 @@ from __future__ import annotations
 import os
 import sys
 import time
-from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import O4_Machine_Memory as MEMORY  # noqa: E402
 import pytest  # noqa: E402
+from o4_engine import storage as ST  # noqa: E402
 from o4_engine import storage_hold as HOLD  # noqa: E402
-from o4_engine import storage_offload as OFFLOAD  # noqa: E402
 from o4_engine import storage_priority as PRIORITY  # noqa: E402
 from test_storage_floor import disk  # noqa: E402,F401
 from test_storage_priority import BLOCK, _left, _tier, _tile, data, drive  # noqa: E402,F401
 from test_storage_settings import root  # noqa: E402,F401
+
+
+def _offload_all():
+    sweep = ST._Sweep(False, "t", None)
+    sweep.tier_only = True
+    PRIORITY.offload(1 << 62, sweep, time.time())
 
 
 @pytest.fixture
@@ -52,7 +57,7 @@ def test_a_file_rewritten_after_the_listing_is_never_moved(
             handle.write(b"\1" * (BLOCK + 1))
         return out
     monkeypatch.setattr(PRIORITY, "_survey", survey_then_rewrite)
-    OFFLOAD.offload_now()
+    _offload_all()
     assert "rebuild" in _left(tile)
     assert os.path.getsize(tile["rebuild"]) == BLOCK + 1
     assert "imagery" not in _left(tile)                  # the rest moved
@@ -64,13 +69,13 @@ def test_a_tile_a_live_build_holds_keeps_every_file(
     held, other = _tile(45, 7, 90), _tile(48, 7, 90)   # no neighbour
     hold = MEMORY.hold_tile(45, 7)
     assert MEMORY.held_tiles() == {(45, 7)}
-    OFFLOAD.offload_now()
+    _offload_all()
     assert _left(held) == set(held)
     assert _left(other) == set()
     hold.release()
     HOLD._forget()
     assert MEMORY.held_tiles() == set()
-    OFFLOAD.offload_now()
+    _offload_all()
     assert _left(held) == set()
 
 
@@ -84,18 +89,6 @@ def test_a_session_holds_the_tile_it_builds_until_the_run_ends(ledger):
     assert MEMORY.held_tiles() == {(46, 7)}
     session._hold_tile(None)                        # ``_run_finished``
     assert MEMORY.held_tiles() == set()
-
-
-def test_a_worker_child_never_offloads(ledger, monkeypatch):
-    """The cause: a child's ``RunDone`` is one tile of its parent's run."""
-    subscribed = []
-    session = SimpleNamespace(subscribe=subscribed.append, _building=False)
-    monkeypatch.setenv(MEMORY.ENV_STEP_RESERVED, "1")
-    OFFLOAD.watch(session)
-    assert subscribed == []
-    monkeypatch.delenv(MEMORY.ENV_STEP_RESERVED)
-    OFFLOAD.watch(session)
-    assert len(subscribed) == 1                     # the app's own engine
 
 
 def test_held_holds_are_read_from_the_ledger_once_per_window(

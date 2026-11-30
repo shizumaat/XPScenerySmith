@@ -25,6 +25,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 
+from ..classify.open_default import DEFAULT_ROAD_PLATE
 from ..classify.pad_sunk import sunk_levels
 from ..classify.roles import Classification
 from ..law import Law
@@ -44,7 +45,7 @@ from .overlay import Arrangement, build_arrangement
 from .shapes import ShapeStats, build_shapes
 from .weld import WeldStats
 from .basins import RUNWAY_FAMILY, BasinStats, build_basins, read_objects
-from .object_floor_cells import floor_mouths, not_floors, object_floor_stage
+from .object_floor_cells import floor_mouths, not_floors, object_floor_stage, pit_group
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
 from .structures import StructureStats, build_structures, ramp_targets
@@ -57,13 +58,14 @@ from .grade_separation import road_crossings
 from ..geom.parts import polygon_parts_with_area
 from .deck_carve import deck_carve
 from .deck_generated import carried_off
+from .deck_ring_cut import ring_cut
 from .deck_pack_cover import hidden_cells_off
 from .deck_takeover import (decide_crossings, full_hidden, roads_under, take_frames,
                              without_hidden)
 from .wing_cut import group_walled, wing_cuts
 from .level_depth import airport_level_b
-from .level_regions import level_seeds
-from .storey_pad import pit_skip, read_storey_shells, storey_pads
+from .level_regions import level_seeds, seeds_key
+from .storey_pad import pit_skip, read_storey_shells, shells_key, storey_pads
 from .free_bridge import admitted as free_admitted, plated as free_plated
 from .free_bridge import planar_stacks as free_planar_stacks
 from ..model.deck_stack import live_stacks
@@ -71,6 +73,7 @@ from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
+from ..airport.dem import dem_z_at
 from ..airport.road_bridge_ground import clearance_ground, clearance_ribbons
 from .road_yield import road_cut_ground, road_cut_outlines, road_yield_records
 from .structure_approach import wall_field
@@ -78,7 +81,7 @@ from .structure_road import mouth_pair_roads
 from ..airport.tunnel_objects import TunnelObjectStats
 from ..airport.door_wells import DoorStats
 from ..airport.sunken_roads import SunkenRoadStats
-from .pack_reads import pack_reads, ring_reads, wall_corridor_reads
+from .pack_reads import held_read, pack_reads, ring_reads, wall_corridor_reads
 from ..airport.below_grade_witness import ground_of
 from ..airport.wall_corridors import WallCorridorStats
 from .door_ramps import door_groups, sunken_groups
@@ -169,7 +172,7 @@ def level_counts(pad_airside: _t.Mapping[str, _t.Any]) -> dict:
 def channels_after_basins(airport, classification, law, objects, corridors, extra,
                          plates, cache, orep, claimed_ways, shell_claimed,
                          synth_ways=frozenset(), reads=None, cuts=(),
-                         skip_split=frozenset()):
+                         skip_split=frozenset(), floor_group=frozenset()):
     """§45 (13) (d) AMENDED — A MEMBER OF A *BUILT* BASIN, BASINS BEFORE
     CHANNELS (owner RULINGS 2026-09-15aw).  THE ONE ORDERING SITE; the
     ``--stage structures`` replay calls this same function.
@@ -197,9 +200,13 @@ def channels_after_basins(airport, classification, law, objects, corridors, extr
     witness at all, no pit test can change the outcome and the decision
     pair is not run (OTHH, KCLT, CYXY and SPJC identify no channel with
     a pack witness, and pay nothing for this ordering).
+
+    ``floor_group`` (``planar/object_floor_cells.pit_group``, RULINGS
+    2026-11-27f) are the placements of the pits the object floors own: the
+    same exclusion, known before either call.
     """
     ch0, st0 = identify_channels(airport, classification, law, objects, claimed_ways,
-                                 synth_ways=synth_ways, cuts=cuts)
+                                 frozenset(floor_group), synth_ways=synth_ways, cuts=cuts)
     if not any(c.witness_ids for c in ch0):
         st0.notes.append("§45 (13) (d): no channel took a pack wall/floor witness — "
                          "the BUILT-basin exclusion cannot change this airport's reading "
@@ -210,7 +217,7 @@ def channels_after_basins(airport, classification, law, objects, corridors, extr
     _cl_b, basins0, _b0 = build_basins(airport, cl_s, law, tun0, objects, cache,
                                        report=orep, claimed=shell_claimed, reads=reads,
                                        skip_split=skip_split)
-    pit = frozenset(str(i) for b in basins0 for i in (b.member_ids or ()))
+    pit = frozenset(str(i) for b in basins0 for i in (b.member_ids or ())) | floor_group
     channels, stats = identify_channels(airport, classification, law, objects,
                                         claimed_ways, pit, synth_ways, cuts=cuts)
     stats.notes.append(
@@ -369,14 +376,17 @@ def build(airport: Airport, classification: Classification, law: Law,
     # split-level buildings laid on storey pads (``planar/storey_pad``) -- no
     # basin pass cuts a pit under a scope-(i) one, and their pads are
     # minted after the pits (scope (ii) once the structures are cut)
-    shells, shell_notes = read_storey_shells(
-        airport, classification.cells,
-        [Polygon(c.ring, c.holes) for c in classification.cells], law, objects, cache)
+    # ... read once a build for equal inputs (#2206, ``pack_reads.held_read``)
+    _cells = classification.cells
+    shells, shell_notes = held_read(airport, objects, cache, law, shells_key(_cells, law),
+                                    lambda: read_storey_shells(airport, _cells, None, law,
+                                                               objects, cache))
+    shells, shell_notes = list(shells), list(shell_notes)
     shell_ids = pit_skip(shells)
     channels, chstats = channels_after_basins(
         airport, classification, law, objects, corridors, extra, plates, cache, orep,
         hard_claims, frozenset(tstats.shell_claimed), synth_claims, reads=rings, cuts=cuts,
-        skip_split=shell_ids)
+        skip_split=shell_ids, floor_group=pit_group(floors, objects))
     laps.lap("channels")
     # THE EDGE BRIDGES, read ONCE (owner RULINGS 2026-10-27l / 27r / 28d,
     # ``planar/bridge_span``): their backs pin the trench and their cover is
@@ -391,7 +401,11 @@ def build(airport: Airport, classification: Classification, law: Law,
     level_b, level_b_note = airport_level_b(airport, classification, law)
     # THE LEVEL SEEDS, read ONCE beside it (round 4, ``planar/level_regions``):
     # the units whose walls stand a storey under their zero
-    seeds, seed_notes = level_seeds(airport, classification, law, cache)
+    _cl_seeds = classification
+    seeds, seed_notes = held_read(airport, objects, cache, law,
+                                  seeds_key(airport, _cl_seeds, law),
+                                  lambda: level_seeds(airport, _cl_seeds, law, cache))
+    seed_notes = list(seed_notes)
     # ONE DERIVATION FOR BOTH MAPS (deck redesign §1): stage 1's map reads
     # the full map's decks (``deck_bridge.from_full``)
     full = full_map()
@@ -473,10 +487,16 @@ def build(airport: Airport, classification: Classification, law: Law,
     sstats.object_floors.extend(mouth_notes)
     sstats.object_floors.extend(n for c in cuts for n in c.notes)
     decks = with_cuts(decks, tunnels)
+    # #2239 (spec cyyz-decks-r3 R1): the ring of a pack deck with a cut under
+    # it is the deck's -- the airside pavement inside it is cut, ending on
+    # its end edges (``planar/deck_ring_cut``); deck_ground owns the rest
+    classification, ring_notes = ring_cut(classification, decks, tunnels, law)
+    sstats.hard_decks.extend(ring_notes)
     # the ground each hard deck rests on, once its corridors are cut
     # (RULINGS 2026-10-30b / 30f (4), ``deck_bridge.deck_ground``)
     classification, ground_notes = deck_ground(classification, tunnels, law,
-                                               region_union(survey_deck), decks)
+                                               region_union(survey_deck), decks,
+                                               lambda xy: dem_z_at(airport, xy))
     sstats.hard_decks.extend(ground_notes)
     # owner 2026-11-19T23:07Z: the cut is the GENERATED deck's own -- its
     # floor, banks and ramps back to the terrain along the road's path
@@ -641,13 +661,24 @@ def build(airport: Airport, classification: Classification, law: Law,
             pts.pop()
         return table.walk([vertex(p) for p in pts], fid)
 
+    from ..classify.rules import load_rules
+    road_role = load_rules().groundside.unclassified_role   # the default road
     for fid, (poly, region) in enumerate(arr.faces):
         poly = orient(poly, sign=1.0)
         ring = walk(poly.exterior.coords, fid)
         holes = tuple(walk(h.coords, fid) for h in poly.interiors)
-        faces[fid] = Face(fid, region.role, region.ref, ring, holes,
+        # A ROAD BY DEFAULT (``classify/lot_evidence``): the arrangement
+        # read it as the lot it was (``overlay.cell_region``); its map face
+        # takes the road's role.  Only a GROUNDSIDE lot region is one: a
+        # region a later pass re-roled (§27's edge flip, a pad) is not
+        # (MEASURED EKVG apron ``dsf:pol20``)
+        by_default = (bool(getattr(region, "default_road", False))
+                      and region.side == "groundside" and region.role == DEFAULT_ROAD_PLATE)
+        faces[fid] = Face(fid, road_role if by_default else region.role,
+                          region.ref, ring, holes,
                           region.code_number, region.code_letter, region.side,
-                          bool(getattr(region, "road_by_proportions", False)))
+                          bool(getattr(region, "road_by_proportions", False)),
+                          by_default)
         stats.faces_by_role[region.role] = stats.faces_by_role.get(region.role, 0) + 1
         stats.area_by_role_m2[region.role] = \
             stats.area_by_role_m2.get(region.role, 0.0) + poly.area

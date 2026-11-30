@@ -748,13 +748,20 @@ def imagery_identity(paths) -> str:
 #: Elevation / DEM knobs — folded into ``o4_dem`` (``dem_fingerprint``).
 DEM_TILE_SETTINGS = (
     "custom_dem", "fill_nodata", "elevation_level",
-    "elevation_coastline_band_km", "apt_smoothing_pix",
+    "elevation_coastline_band_km", "coastline_elevation_level",
+    "coastline_detail_near_m", "coastline_detail_mid_m",
+    "coastline_detail_far_m", "apt_smoothing_pix",
     "apt_smoothing_auto", "airport_elevation_insets",
     "airport_elevation_providers", "airport_elevation_level",
     "airport_elevation_inset_margin_m",
     "airport_elevation_inset_feather_m", "airport_inset_water",
     "working_grid_arc_seconds",
 )
+#: DEM knobs added after stamps existed: recorded only off this default.
+_STAMPED_WHEN_SET = {"coastline_elevation_level": "auto",
+                     "coastline_detail_near_m": "auto",
+                     "coastline_detail_mid_m": "auto",
+                     "coastline_detail_far_m": "auto"}
 #: Solve knobs handed to the v2 build (``Inputs.road_grade_limit`` /
 #: ``Inputs.lane_width_m``, RULINGS 04t-4) — folded into ``o4_solve_cfg``.
 SOLVE_TILE_SETTINGS = ("road_grade_limit", "lane_width")
@@ -1177,6 +1184,10 @@ def dem_fingerprint(tile, icao: str | None = None, *,
             # relabel), because the stamp on disk says "True" and the tile
             # now says "ICAO".
             value = normalize_mode(value, name)
+        if _STAMPED_WHEN_SET.get(name, _UNSET) == value:
+            # A setting added after stamps existed is recorded only off its
+            # default, so every patch stamped before it stays current.
+            continue
         spec_parts.append(f"cfg:{name}={value!r}")
     # Base cells read from a FALLBACK source because the configured one could
     # not be reached (#561, ``elevation_access.base_fallback``).  One line per
@@ -1200,6 +1211,14 @@ def dem_fingerprint(tile, icao: str | None = None, *,
         spec_parts.append("base_voids:%s=%s|%s" % (
             record.get("cell"), record.get("code"),
             ident(record.get("path"))))
+    # #2328: the lidar shoreline (airports included) moves the coast the
+    # patch's water witness, seawall and flat-site cut read.  By GEOMETRY,
+    # and no row without one, so every other stamp is unchanged.
+    import O4_Lidar_Shoreline as _SHORE
+
+    shore = _SHORE.product_identity(tile)
+    if shore:
+        spec_parts.append("lidar_shoreline:" + shore)
     try:
         # The app-level base source is a per-tile setting only in effect when
         # ``custom_dem`` is empty; the config registry assigns it onto

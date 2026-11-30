@@ -10,12 +10,13 @@ import datetime
 import json
 import os
 
-import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import (
     _coverage_bbox_intersects,
+    provider_cache_path,
     transform_bounding_box_to_epsg,
 )
 from elevation_access.discovery import (
@@ -68,13 +69,16 @@ class TileGridHttpStrategy:
     inside a per-tile zip) and warps through the shared core.
     """
 
-    MAXIMUM_TILES_PER_FETCH = 120
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): a 0.1 degree
+    # cell is <= 130 one-km grid tiles (measured over 47-55 N, EPSG
+    # 25832/25833); a box past the tile cap answers unavailable.
+    supports_wide_area = True
+
+    MAXIMUM_TILES_PER_FETCH = 160
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_tile_grid_index.json",
-        )
+        return provider_cache_path(definition, "_tile_grid_index.json")
 
     def _tile_names_from_index(self, definition):
         """The cached tile-name list of the provider's index.
@@ -448,8 +452,6 @@ class TileGridHttpStrategy:
         file (or the GeoTIFF member inside the local zip).  Returns
         ``(warp_inputs, scratch_paths)``.
         """
-        import requests
-
         headers = self._http_headers(definition)
         verify = requests_verify(definition)
         zip_inner_suffix = definition.get("zip_inner_suffix")
@@ -464,15 +466,13 @@ class TileGridHttpStrategy:
             )
             scratch_path = destination_path + ".tile%d%s" % (number, suffix)
             try:
-                response = requests.get(
-                    entry["url"], timeout=300, headers=headers,
-                    verify=verify,
-                )
-                if response.status_code != 200:
+                if not native_store.fetch_url(
+                        entry["url"], scratch_path, timeout=300,
+                        headers=headers, verify=verify):
                     continue
-                with open(scratch_path, "wb") as handle:
-                    handle.write(response.content)
             except Exception as error:
+                if UI.red_flag:
+                    raise
                 UI.vprint(
                     1,
                     "   WARNING: could not download elevation tile",
@@ -550,6 +550,8 @@ class TileGridHttpStrategy:
             except OSError:
                 pass
         if not warped:
+            for entry in sources if scratch_paths else ():
+                native_store.forget(entry["url"])
             return None
         if not _geotiff_has_valid_data(destination_path):
             try:

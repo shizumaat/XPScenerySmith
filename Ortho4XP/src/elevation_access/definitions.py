@@ -7,11 +7,13 @@ export format rule two strategies and the definition loader share.
 """
 
 import json
+import os
 import re
 
 from elevation_access.gdal_support import osr
 
 __all__ = [
+    "provider_cache_path",
     "DEM_CLASSES",
     "DEM_CLASS_KEY",
     "EXPORT_IMAGE_FORMATS",
@@ -356,3 +358,12 @@ def transform_bounding_box_to_epsg(bounding_box_wgs84, source_epsg):
         xs.append(x)
         ys.append(y)
     return (min(xs), min(ys), max(xs), max(ys))
+
+
+def provider_cache_path(definition, suffix):
+    """A provider's memoised listing under the elevation data folder:
+    ``<code lower><suffix>`` (``usgs3dep_tile_grid_index.json``), the one
+    spelling every index-caching strategy shares."""
+    import O4_File_Names as FNAMES
+    return os.path.join(FNAMES.Elevation_dir,
+                        definition["code"].lower() + suffix)

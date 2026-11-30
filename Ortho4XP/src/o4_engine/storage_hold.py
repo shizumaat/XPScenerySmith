@@ -2,7 +2,7 @@
 files, but not mid-build").
 
 Incident 2026-11-18 (app 1.0.558, tile +53+010): a parallel run's worker
-child ran the after-run offload (``storage_offload``) when ITS tile was
+child ran the after-run offload (since removed, 30d) when ITS tile was
 done, while its siblings built.  The pass listed the tile's ``.node`` /
 ``.poly`` -- laid back from the storage tier at the vector step's start,
 so carrying the tier copy's old times -- as more than an hour old; the

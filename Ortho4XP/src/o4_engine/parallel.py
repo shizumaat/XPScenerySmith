@@ -780,6 +780,10 @@ class _WorkerChild:
         # True from the vector step until the imagery step adopts the
         # tile's imagery job or it reports: it may still take a token.
         self.imagery_job_open = False
+        # True from a mesh step sent ``objects_beside`` until the tile's
+        # next step other than masks starts (#1264): between its steps the
+        # tile's object stage may still be writing packs in this child.
+        self.objects_beside = False
         # While the step only waits (step_class is step_parking's
         # WAITING_CLASS): the class it returns to and its memory booking.
         self.parked_class = None
@@ -1061,6 +1065,8 @@ class ParallelBuildRun:
         # the machine ledger's record of each running step (its child's
         # process tree grows into it): (tile, step) -> Reservation
         self._ledger_holds: dict = {}
+        # #2307: the steps whose lease top-up was refused (said once)
+        self._lease_refused: set = set()
         # #2083: each tile's recorded per-step peaks and the airports its
         # history plans, read at admission (step_memory.projected_gigabytes)
         self._recorded_peaks: dict = {}   # tile -> {step: gigabytes}
@@ -1990,14 +1996,19 @@ class ParallelBuildRun:
             return False
         arguments = dict(self._tile_arguments[child.tile],
                          boundary_batch=self._boundary_batch_locked(
-                             child.tile))
+                             child.tile),
+                         run_meshes=self._run_meshes_locked(child.tile))
         opens_job = (step_key == "vector"
                      and "imagery" in self._programs.get(child.tile, ()))
         prefetch = (opens_job and not getattr(child, "prefetch_token", False)
                     and self._may_prefetch_locked(child.tile, step_key))
         if opens_job:
             arguments = dict(arguments, prefetch=True, token_lent=prefetch)
+        beside = self._objects_beside_locked(child.tile, step_key)
+        if beside:
+            arguments = dict(arguments, objects_beside=True)
         if child.start_step(step_key, arguments):
+            child.objects_beside = beside
             if prefetch:
                 self._class_active["imagery"] += 1
                 child.prefetch_token = True
@@ -2039,6 +2050,18 @@ class ParallelBuildRun:
                 {(int(t[0]), int(t[1])) for t in self._queue}
                 | {(int(c.tile[0]), int(c.tile[1])) for c in self._children
                    if c.tile is not None})
+
+    def _run_meshes_locked(self, tile):
+        """``[[lat, lon], ...]``: the OTHER tiles of this run in the 3×3
+        block around ``tile`` whose program builds a mesh (#2290): a
+        re-seat of such a tile's airport while its ground is not built
+        yet waits for that tile's own object stage (``guest_stage.
+        note_run_meshes``).  The run's cells, as ``boundary_batch`` reads
+        them — never its live progress, so a worker is asked the same
+        work however the steps interleave."""
+        return [cell for cell in self._boundary_batch_locked(tile)
+                if tuple(cell) != (int(tile[0]), int(tile[1]))
+                and "mesh" in (self._programs.get(tuple(cell)) or ())]
 
     def _boundary_batch_locked(self, tile):
         """``[[lat, lon], ...]`` the child's boundary check counts as built
@@ -2091,6 +2114,16 @@ class ParallelBuildRun:
                            "lon": child.tile[1]}):
                 self._class_active["imagery"] += 1
                 child.prefetch_token = True
+
+    def _objects_beside_locked(self, tile, step_key):
+        """Whether the tile's ``step_key`` may run beside (mesh) or with
+        (masks) the mesh step's object stage: the imagery step, which joins
+        it, follows in this child (#1264, ``O4_Object_Stage_Beside``)."""
+        if step_key not in ("mesh", "masks"):
+            return False
+        program = tuple(self._programs.get(tile, ()))
+        index = self._next_step_index.get(tile, 0)
+        return "imagery" in program[index + 1:]
 
     def _close_imagery_job_locked(self, child):
         """The tile left this child: its job can take no token, and one it
@@ -2315,6 +2348,7 @@ class ParallelBuildRun:
     def cancel_tile(self, tile):
         emit_stopped = False
         cancelling = None
+        ending = None
         with self._lock:
             attempt = self._attempt(tile)
             if tile in self._queue:
@@ -2326,7 +2360,17 @@ class ParallelBuildRun:
                 for child in self._children:
                     if child.tile != tile or child.retired:
                         continue
-                    if child.running_step is None:
+                    if (child.running_step is None
+                            and getattr(child, "objects_beside", False)):
+                        # Between steps, but the mesh step's object stage
+                        # may still write packs in it (#1264): the child
+                        # ends (its exit waits for the stage within the
+                        # shutdown grace) and the tile is reported stopped,
+                        # its packs put back, once it has exited.
+                        child.cancelling = True
+                        ending = child
+                        accepted = True
+                    elif child.running_step is None:
                         # Between steps: no child cancel needed at all —
                         # stop dispatching and report stopped (spec §3.8);
                         # the child stays clean and reusable.
@@ -2343,6 +2387,8 @@ class ParallelBuildRun:
                     break
             if accepted:
                 self._freeze_tile_clock_locked(tile)
+        if ending is not None:
+            self._escalate_cancel(ending)
         if cancelling is not None:
             # Same bounded clock as cancel_all: a per-tile Stop on a
             # child wedged in an operation that never polls its red
@@ -2374,10 +2420,15 @@ class ParallelBuildRun:
             self._queue.clear()
             waiting = []
             cancelling = []
+            ending = []
             for child in self._children:
                 if child.retired or child.tile is None:
                     continue
-                if child.running_step is None:
+                if (child.running_step is None
+                        and getattr(child, "objects_beside", False)):
+                    child.cancelling = True        # see cancel_tile (#1264)
+                    ending.append(child)
+                elif child.running_step is None:
                     waiting.append(child.tile)
                     child.tile = None
                 else:
@@ -2390,6 +2441,8 @@ class ParallelBuildRun:
             self._session._emit(self._stopped_state(tile, attempts[tile]))
         for child in cancelling:
             self._arm_cancel_escalation(child)
+        for child in ending:
+            self._escalate_cancel(child)
         self._maybe_finish()
 
     def _arm_cancel_escalation(self, child):
@@ -2754,8 +2807,32 @@ class ParallelBuildRun:
                 child.tree_gb = gigabytes
                 if step_key is not None and child.running_step == step_key:
                     child.step_peak_gb = max(child.step_peak_gb, gigabytes)
+            leases = list(self._ledger_holds.items())
             self._refresh_memory_budget_locked()
             self._dispatch_locked()
+        self._top_up_leases(leases)
+
+    def _top_up_leases(self, leases):
+        """#2307: a running step that has grown to its ledger lease asks
+        for more (``O4_Machine_Memory.Reservation.top_up``), outside the
+        run's lock (it reads the ledger).  A running step cannot wait: a
+        refused top-up is said once and the step goes on."""
+        if not leases or os.environ.get(O4_Machine_Slots.ENV_UNGATED):
+            return
+        headroom = O4_Machine_Slots.headroom_gigabytes()
+        for key, lease in leases:
+            try:
+                verdict = lease.top_up(headroom)
+            except Exception:
+                continue
+            if verdict is None or verdict.ok or key in self._lease_refused:
+                continue
+            self._lease_refused.add(key)
+            print("Tile %s's %s step has grown to its %.1f GB memory lease "
+                  "and the machine has no room for more now; it goes on (a "
+                  "running step is never stopped): %s."
+                  % (_short_latlon(key[0]), key[1], lease.gigabytes,
+                     verdict.text))
 
     def _report_released_stop(self, tile, attempt, held, last_step):
         """A cancelled child let go of its tile: report it stopped NOW

@@ -28,9 +28,12 @@ def _hill(x, z):
     return max(0.0, 150.0 * (1.0 - r * r))
 
 
-def _write(tmp_path, name, height, *, uv="photo", rim_y=None):
-    """A grid OBJ8 of ``height(x, z)``; ``uv`` "photo" maps the plan onto
-    one image, "atlas" packs every cell into a tile of its own scale."""
+def _write(tmp_path, name, height, *, uv="photo", rim_y=None, half=HALF, step=STEP,
+           hard=True):
+    """A grid OBJ8 of ``height(x, z)`` over ``[-half, half]``; ``uv``
+    "photo" maps the plan onto one image, "atlas" packs every cell into a
+    tile of its own scale; ``hard``: its triangles are ``ATTR_hard``."""
+    HALF, STEP = half, step  # noqa: N806 -- the grid this file is written on
     n = int(2 * HALF / STEP) + 1
     rng = np.random.default_rng(7)
     vt, idx = [], []
@@ -51,7 +54,7 @@ def _write(tmp_path, name, height, *, uv="photo", rim_y=None):
                 vt.append(f"VT {x} {y} {z} 0 1 0 {s} {t}")
             idx += [base, base + 1, base + 2, base + 1, base + 3, base + 2]
     body = ["I", "800", "OBJ", f"POINT_COUNTS {len(vt)} 0 0 {len(idx)}", *vt]
-    body += [f"IDX {i}" for i in idx] + ["ATTR_hard", f"TRIS 0 {len(idx)}"]
+    body += [f"IDX {i}" for i in idx] + (["ATTR_hard"] if hard else []) + [f"TRIS 0 {len(idx)}"]
     path = tmp_path / name
     path.write_text("\n".join(body) + "\n", encoding="utf-8", newline="\n")
     return str(path)
@@ -277,3 +280,43 @@ def test_a_model_the_user_hid_dissolves_and_keeps_its_offer(tmp_path):
     assert recs[0]["seat"] == TS.HIDDEN_SEAT and "cut" not in recs[0]
     assert TM.hideable_paths(recs) == ("m.obj",)
     assert "HIDDEN" in TM.log_line("TEST", [m])
+
+
+def test_a_pack_hiding_its_offer_hides_a_hideable_model_this_build(tmp_path):
+    """#2285: a pack whose terrain row hides by default hides the model
+    this build offers (quality elevation models it), never one it does
+    not offer, never one the user keeps."""
+    from auto_patch_v2.airport.pack_choice import _TerrainHiding
+    path = _write(tmp_path, "m.obj", _hill)
+    rows = [("dsf:obj0", "m.obj", (0.0, 0.0), 0.0, None, "OBJECT")]
+    fine = lambda xs, ys: np.ones(len(xs), dtype=bool)   # noqa: E731
+
+    def run(hidden, fine):
+        return TM.placement_models(rows, lambda d: path, lambda d: parse_obj8(path),
+                                   _dem(_hill), fine, hidden=hidden)["dsf:obj0"]
+    assert run(_TerrainHiding((), kept=()), fine).ground == "hidden"
+    assert run(_TerrainHiding((), kept=()), None).ground == "", "not offered: kept"
+    assert run(_TerrainHiding((), kept=("m.obj",)), fine).ground == "", "the user keeps it"
+    assert run(_TerrainHiding(()), fine).ground == "", "the pack does not hide its offer"
+    assert run(frozenset(), fine).ground == ""
+
+
+def test_a_photo_textured_town_on_a_hill_is_not(tmp_path):
+    """#2250 (FlyTampa LGKR's island tiles): separate roofs over a hill
+    under one photo atlas pass the texel density and their tops follow the
+    ground -- but a terrain's top is ONE sheet, a roofscape many."""
+    full = _write(tmp_path, "m.obj", _hill)
+    assert TM.shape_of(full) is not None
+    lines = open(full, encoding="utf-8").read().splitlines()
+    idx = [int(x.split()[1]) for x in lines if x.startswith("IDX")]
+    # keep every other cell's two triangles: a checkerboard of lone roofs
+    n = int(2 * HALF / STEP)
+    keep = [t for c in range(n * n) if (c // n + c % n) % 2 == 0
+            for t in idx[6 * c:6 * c + 6]]
+    head = [x for x in lines if not x.startswith(("IDX", "TRIS", "POINT_COUNTS"))]
+    nvt = sum(1 for x in head if x.startswith("VT"))
+    body = head[:3] + [f"POINT_COUNTS {nvt} 0 0 {len(keep)}"] + head[3:]
+    body += [f"IDX {i}" for i in keep] + [f"TRIS 0 {len(keep)}"]
+    town = tmp_path / "t.obj"
+    town.write_text("\n".join(body) + "\n", encoding="utf-8", newline="\n")
+    assert TM.shape_of(str(town)) is None

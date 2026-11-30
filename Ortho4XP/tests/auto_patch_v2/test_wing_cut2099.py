@@ -234,6 +234,16 @@ def test_a_held_vertex_sheds_its_dem_pin():
     assert out == [held, other] and counts == {"wing_cut.released": 1}
 
 
+def test_a_row_with_no_terms_governs_nothing():
+    """SBSP 2026-11-29 (1.0.593): a wing_cut Linear with no terms raised
+    IndexError in release_governed and failed the whole patch."""
+    from auto_patch_v2.constraints import edge_deck
+    from auto_patch_v2.model.constraints import Linear, Pin, Source
+    empty = Linear((), None, 0.0, Source("wing_cut", "r", ()))
+    dem = Pin(7, 104.0, Source("structures", "rim", ()))
+    assert edge_deck.release_governed([empty, dem], gen="wing_cut") == [empty, dem]
+
+
 # ── D6: a deck mouth's group walls plan its ramp (T7) ──────────────────
 
 def _site(group_feet):

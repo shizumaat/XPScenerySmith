@@ -12,6 +12,7 @@ import os
 
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.capabilities import (
     lerc_decode_available,
@@ -58,7 +59,13 @@ class ArcgisLercTileStrategy:
     absent from the mosaic.
     """
 
-    MAXIMUM_TILES_PER_MOSAIC = 1024
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): a 0.1
+    # degree cell at level 17 near 46 N is ~1,950 tiles; past the tile cap
+    # a box answers unavailable.
+    supports_wide_area = True
+
+    MAXIMUM_TILES_PER_MOSAIC = 2048
 
     # The blob decode is the SAME worker the New Zealand provider uses
     # (:func:`lerc_worker_argv`): every ``*.lerc`` in the blob directory
@@ -159,20 +166,17 @@ class ArcgisLercTileStrategy:
                         .replace("{row}", str(tile_y))
                         .replace("{col}", str(tile_x))
                     )
-                    try:
-                        response = session.get(url, timeout=60)
-                    except Exception:
-                        continue
-                    if (
-                        response.status_code != 200
-                        or not response.content
-                    ):
-                        continue
                     name = "%d_%d" % (tile_x, tile_y)
-                    with open(
-                        os.path.join(blob_directory, name + ".lerc"), "wb"
-                    ) as handle:
-                        handle.write(response.content)
+                    try:
+                        if not native_store.fetch_url(
+                                url, os.path.join(blob_directory,
+                                                  name + ".lerc"),
+                                get=session.get, timeout=60):
+                            continue
+                    except Exception:
+                        if UI.red_flag:
+                            raise
+                        continue
                     fetched.append((tile_x, tile_y, name))
             if not fetched:
                 return None

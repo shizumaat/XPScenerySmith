@@ -1349,6 +1349,11 @@ class ProductionDem:
                 if k in _MODE_VALUED_KEYS:
                     value = normalize_mode(value, k)   # spec §A.5, row 26
                 self.provenance[f"cfg:{k}"] = str(value)
+            for k in ("coastline_elevation_level", "coastline_detail_near_m",
+                      "coastline_detail_mid_m", "coastline_detail_far_m"):
+                coast = str(getattr(tile, k, "auto"))
+                if coast != "auto":   # named only off its default (new keys)
+                    self.provenance[f"cfg:{k}"] = coast
         self._out(f"  [dem] production frame {stem}: {self.provenance[f'tile:{stem}']}")
         overlay = getattr(dem, "tile_overlay_provenance", None)
         return _BakedTile(lat, lon, arr, dem.x0, dem.x1, dem.y0, dem.y1,

@@ -22,7 +22,9 @@ the question opens; ``flatten`` listed as automatic):
   elevation models the same ground (``drape_stage.TERRAIN``, owner RULINGS
   2026-11-13i, #2036 (c)): ticked when the question opens (owner
   2026-11-15T13:12Z "Ticked by default"; :data:`UNCHECKED`), offered only
-  when a build found one (its witness needs the build's DEM); the one row
+  when a build found one (its witness needs the build's DEM); with no
+  answer a build that writes hides it unasked (#2285,
+  ``pack_choice.TERRAIN_DEFAULT``); the one row
   whose answer the TILE's mesh reads (:data:`adjust_edit.TILE_ROWS`);
 * ``generic`` — hide X-Plane's stock land-class ground (grass, sand,
   scrub) the pack drapes over the tile, with the hectares it covers
@@ -186,6 +188,9 @@ def _drape_stages(plan_, tile, writes: bool) -> dict[str, tuple]:
     from . import drape_stage as _DS
     pack_root = getattr(plan_, "pack_root", "") or ""
     try:
+        models = _models(plan_)
+        if models is not None and pack_root:
+            _DS.terrain_models(pack_root, models)
         found = _DS.check_all(pack_root, tile.lat, tile.lon,
                               read_only=not writes, terrain=_offered(plan_))
     except Exception as exc:
@@ -207,6 +212,17 @@ def _offered(plan_) -> "tuple[str, ...] | None":
     return _tm.hideable_paths(records)
 
 
+def _models(plan_) -> "tuple[str, ...] | None":
+    """Every terrain object a build's plan recognised (#2272: the
+    Adjust… row lists them, ``terrain_model.model_paths``), or ``None``
+    with no plan records."""
+    records = getattr(plan_, "authored_seats", None)
+    if records is None:
+        return None
+    from auto_patch_v2.airport import terrain_model as _tm
+    return _tm.model_paths(records)
+
+
 def _configured_dirs() -> list[str]:
     """The user's Custom Scenery folder (the suite points this at none:
     a test never scans the owner's install, ``tests/conftest.py``)."""
@@ -221,7 +237,8 @@ configured_dirs = _configured_dirs
 def tile_stage(tile, *, writes: bool, asked: set[str] | None = None,
                scenery_dirs: _t.Iterable[str] | None = None) -> None:
     """THE TILE'S SCAN, once per tile build after the placements
-    (RULINGS 2026-11-09a (9)): the drape rows of every pack on the tile
+    (RULINGS 2026-11-09a (9)): the drape rows (and the 3D trees row,
+    #2250) of every pack on the tile
     not in ``asked`` (``drape_stage.scanned`` — an airport pack this build
     did not place, a companion overlay, an overlay draping generic ground),
     each asked as that pack's own question.  ``scenery_dirs``: the Custom Scenery folders to scan
@@ -255,12 +272,25 @@ def tile_stage(tile, *, writes: bool, asked: set[str] | None = None,
         # #2174: a read-only pack the build did not place is only read
         # (its question belongs to a build that places it)
         w = writes and not _readonly_folders(root)
-        items = [_drapes_row(pd, key) for key, (state, pd)
-                 in _drape_stages(plan_, tile, w).items()
-                 if state == "found" and pd is not None]
+        items = _scanned_trees(plan_, tile, w) + [
+            _drapes_row(pd, key) for key, (state, pd)
+            in _drape_stages(plan_, tile, w).items()
+            if state == "found" and pd is not None]
         if items:
             _announce(os.path.basename(os.path.normpath(root)), root,
                       tile.lat, tile.lon, "found", items)
+
+
+def _scanned_trees(plan_, tile, writes: bool) -> list[dict]:
+    """The 3D trees row of a pack the tile's scan names (#2250: FlyTampa's
+    Corfu objects pack, a companion of the airport's, lays 1.9 million
+    flat X-Plane 11 tree polygons over the island; only the placed
+    airport pack was asked): the pack's own trees step, as
+    :func:`adjust_stage` runs it for the airport's pack."""
+    from . import forest_stage as _FS
+    found: list = []
+    _FS.forest_stage(plan_, tile, writes=writes, found=found.append)
+    return [_trees_row(pf) for pf in found[:1]]
 
 
 def _readonly_folders(pack_root: str) -> list[str]:
@@ -305,7 +335,8 @@ def adjust_choice(pack_root: str, action: str, lat: int | None = None,
                   lon: int | None = None,
                   items: _t.Iterable[str] | None = None,
                   shown: _t.Iterable[str] | None = None,
-                  steps: _t.Iterable[str] | None = None) -> dict:
+                  steps: _t.Iterable[str] | None = None,
+                  objects: _t.Mapping[str, bool] | None = None) -> dict:
     """THE USER'S ANSWER, outside a build (the ``pack_adjust`` command).
 
     * ``"update"`` — every row in ``items`` (default: every row) is
@@ -322,7 +353,8 @@ def adjust_choice(pack_root: str, action: str, lat: int | None = None,
       ``steps`` (``adjust_edit.report``), announced as ``state="adjust"``;
     * ``"change"`` — the Adjust… answer: only the rows (of ``shown``) and
       the Optimise ``steps`` whose tick differs are written
-      (``adjust_edit.change``).
+      (``adjust_edit.change``), and ``objects`` (the terrain row's
+      per-object ticks, path -> hidden, #2272) are remembered and applied.
 
     ``rebuild`` says an answer changed what the tile's mesh reads
     (``adjust_edit.tile_state``: the terrain objects hidden or shown).
@@ -348,7 +380,8 @@ def adjust_choice(pack_root: str, action: str, lat: int | None = None,
             out.update(_AE.report(pack_root, int(lat or 0), int(lon or 0))
                        if action == "adjust" else
                        _AE.change(pack_root, int(lat or 0), int(lon or 0),
-                                  items=items, shown=shown, steps=steps))
+                                  items=items, shown=shown, steps=steps,
+                                  objects=objects))
             files = list(out["files"])
         elif action == "ask":
             out["items"] = rows(pack_root, int(lat or 0), int(lon or 0))

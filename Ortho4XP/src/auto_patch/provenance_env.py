@@ -50,6 +50,9 @@ RUN_ENVIRONMENT: dict[str, str] = {
     "O4_PARENT_PROCESS_ID":
         "the pid the parent-death watchdog probes (the app's, or the "
         "parallel orchestrator's) — new on every launch",
+    "O4_DEV_NICE":
+        "the dev venv's CPU priority for the process (nice 15 by default, "
+        "0 for a timed run): scheduling only, never the patch",
     "O4_PARALLEL_BUILD_SIBLINGS":
         "how many tiles build at once; read by network fetchers to share "
         "the machine",
@@ -74,6 +77,9 @@ RUN_ENVIRONMENT: dict[str, str] = {
         "only",
     "O4_MEMORY_LABEL":
         "the words the memory-wait logs name a session by — logs only",
+    "O4_JOB_PEAKS_PATH":
+        "where a lane job's measured memory peaks are kept (O4_Machine_Jobs, "
+        "owner 2026-11-25) — scheduling only",
     "O4_MEMORY_STEP_RESERVED":
         "a parallel run's worker: its parent reserved the step's memory — "
         "scheduling only",
@@ -149,6 +155,9 @@ RUN_ENVIRONMENT: dict[str, str] = {
         "whether the object stage writes the scenery pack after the mesh; "
         "the patch is on disk before it runs",
     # ── where scratch, masks and ledgers are kept ───────────────────────
+    "O4_NATIVE_STORE_DIR":
+        "where provider native files are kept between their readers: the "
+        "bytes are the provider's, wherever they lie",
     "O4_INSET_SCRATCH_DIR":
         "where an elevation download is staged before it reaches the "
         "cache; the cached raster is stamped by ``o4_dem``",

@@ -61,7 +61,7 @@ __all__ = ["ObjGeometry", "Component", "PlacedObject", "FloorWitness", "ObjRepor
            "resolve_resource", "is_stock_library_resource", "placement_affine",
            "library_exports", "same_resource",
            "read_placed_objects", "above_grade_footprint", "at_grade_geometry", "ResourceCache",
-           "derive_base_profile", "read_ahead", "ReadLaw", "read_placement",
+           "derive_base_profile", "read_ahead", "keep_reading", "ReadLaw", "read_placement",
            "placement_grounds",
            "area_fraction_above", "GradeStats",
            "HARD", "HARD_DECK"]
@@ -531,9 +531,25 @@ def _to_frame(xy: XY, heading_deg: float, x: float, z: float) -> XY:
 
 def read_ahead(cache, kind: str, path: str):
     """Take the ``kind`` reading a work pool derived ahead for ``path``
-    off ``cache.pre`` (:class:`ResourceCache`), or ``None``."""
+    off ``cache.pre`` (:class:`ResourceCache`) — or, with none, the one a
+    previous build kept for this file (``cache.files``, ``airport/
+    file_readings``) — or ``None``."""
     pre = getattr(cache, "pre", None)
-    return pre.pop((kind, path), None) if pre else None
+    got = pre.pop((kind, path), None) if pre else None
+    files = getattr(cache, "files", None)
+    if got is None and files is not None:
+        from .file_readings import MISSING
+        got = files.get(kind, path)
+        got = None if got is MISSING else got
+    return got
+
+
+def keep_reading(cache, kind: str, path: str, reading) -> None:
+    """Hand the ``kind`` reading just derived for ``path`` to the build's
+    per-file store (``cache.files``), which keeps it for later builds."""
+    files = getattr(cache, "files", None)
+    if files is not None and reading is not None:
+        files.put(kind, path, reading)
 
 
 def derive_base_profile(g: "ObjGeometry | None", comps: list["Component"], law
@@ -593,6 +609,9 @@ class ResourceCache:
         #: §47 (8): the roof over a component's own floor plate, per
         #: ``(resource, component)`` — a read of the resource alone
         self.roof_memo: dict = {}
+        #: #2176: a resource's genuine solids' plan union in its own frame,
+        #: with its top and hard-deck count (``mouth_group._solids``)
+        self.solids_memo: dict = {}
         self.grade = GradeStats()
         self._geom: dict[str, ObjGeometry | None] = {}
         self._comps: dict[str, list[Component]] = {}
@@ -626,6 +645,10 @@ class ResourceCache:
         #: runs FIRST, at classify time, and the planar pass reuses it —
         #: the pack is read once, not twice).
         self.placed: dict[str, object] = {}
+        #: THE BUILD'S PER-FILE STORE (``airport/file_readings``, #2176):
+        #: the readings of a file's own frame kept across builds, attached
+        #: by ``pipeline/build.pack_stage``; ``None`` everywhere else
+        self.files = None
         #: READINGS A WORK POOL COMPUTED AHEAD (issue #362; ``airport/
         #: pack_work.py``): ``{(kind, path): reading}``.  A memo's own
         #: derivation site takes its answer from here INSTEAD of deriving
@@ -718,6 +741,7 @@ class ResourceCache:
             g = self.geometry(path)
             prof = derive_base_profile(g, self.components(path) if g is not None else [], law)
         self.base[path] = prof
+        keep_reading(self, "base", path, prof)
         return prof
 
     def component_bounds(self, path: str) -> np.ndarray:
@@ -1301,8 +1325,7 @@ def read_placement(cache: "ResourceCache", job: PlacementJob, law: ReadLaw
         tris = g.hard_deck
         if tris.shape[0]:
             v = g.vertices
-            rings = [[(float(v[i][0]), float(v[i][2])) for i in t] for t in tris.tolist()]
-            u = _union_rings(rings)
+            u = _union_rings(v[tris][:, :, [0, 2]])
             if u is not None:
                 # §51 (4) row 4 — ENTRY
                 deck = _fe.enter([u], mat, cache.input_quantum_m)[0]
@@ -1460,7 +1483,8 @@ def read_placed_objects(placements: _t.Sequence[tuple[str, str, XY, float, float
     path_of = lambda d: resolve_resource(d, pack_root, index)   # noqa: E731
     geom = lambda d: _geometry_of(d, pack_root, index, cache)   # noqa: E731
     many = dem_many or _ts.dem_many_of(dem_z)
-    found = _tm.placement_models(placements, path_of, geom, many, fine, water, hidden)
+    found = _tm.placement_models(placements, path_of, geom, many, fine, water, hidden,
+                                 files=cache.files)
     # issue #2056: a ground shell too flat for a terrain model lies on the
     # ground at the no-float seat (a terrain model) or is hidden alone
     from . import ground_shell as _gs
@@ -1478,6 +1502,8 @@ def read_placed_objects(placements: _t.Sequence[tuple[str, str, XY, float, float
         placements, {k: m for k, m in found.items() if k not in gone}), placements, geom)
     riders = frozenset(_tm.set_members(placements, gone)) - frozenset(gone)
     models.update(gone)
+    # #2285: a terrain object hidden by the pack's default is hidden by name
+    hidden = frozenset(hidden) | {m.path for k, m in gone.items() if k in found}
     features = features | frozenset(models)
     # spec 2120-F R1: a frame standing its airside floor a storey over its
     # zero is read at that floor (``airside_floor``; ``airside`` its witness)
@@ -1618,8 +1644,7 @@ def _plan_footprint(v: np.ndarray, comp: Component):
     """THE COMPONENT'S WHOLE PLAN FOOTPRINT in authored coordinates (spec
     §24 (4)): every triangle of the shell, unclipped — what the object
     covers on the ground, wall tops and ramp decks included."""
-    return _union_rings([[(float(v[i][0]), float(v[i][2])) for i in tri]
-                         for tri in comp.tris.tolist()])
+    return _union_rings(v[comp.tris][:, :, [0, 2]])
 
 
 def _below_key(v: np.ndarray, comp: Component, plane_y: float):
@@ -1674,8 +1699,8 @@ def _witness(v: np.ndarray, comp: Component, base: float, local: float, plane_be
     if not deep.any():
         return None
     ck = id(comp)
-    plate = _kept(memo, (ck, "plate", deep.tobytes()), lambda: _union_rings(
-        [[(float(v[i][0]), float(v[i][2])) for i in tri] for tri in t[deep].tolist()]))
+    plate = _kept(memo, (ck, "plate", deep.tobytes()),
+                  lambda: _union_rings(v[t[deep]][:, :, [0, 2]]))
     if plate is None:
         return None
     plane_ground = local - base                       # authored y of the ground

@@ -25,7 +25,7 @@ TERMS = {
     "imagery_and_scenery_file": "Imagery and scenery file",
     "shape_ground": "Shape the ground",
     "blend_water": "Blend coastlines and water",
-    "map_data": "Download map data (roads, water, airports)",
+    "map_data": "Map data, elevation and airports",
     "grade_airports": "Grade airports to official standards (FAA / ICAO / EASA)",
     "fit_buildings": "Fit custom airport buildings to the new ground",
     "ground_shape": "Airport ground shape",

@@ -14,9 +14,11 @@ import-order trap).  No GUI toolkit imports, per the core-module rule.
 """
 
 import collections
+import contextlib
 import datetime
 import json
 import os
+import threading
 
 import numpy
 
@@ -28,9 +30,13 @@ try:
 except Exception:
     has_gdal = False
 
+import O4_Coastline_Band_Detail as BAND_DETAIL
+import O4_Coastline_Band_Strip as STRIP
+import O4_Elevation_Ladder as LADDER
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
+from elevation_access import native_store
 
 # Level (metres) -> working-grid densification factor (grid spacing is
 # 1/factor arc-seconds).  The "1" level carries meter-class sources on a
@@ -71,8 +77,8 @@ COASTLINE_CELL_DEGREES = 0.1
 # and beyond that sits the 15,000-feet-and-above regime where 1
 # arc-second posting suffices -- far cells still buy lidar's vertical
 # accuracy on the shoreline, where global bases are at their worst.
-COASTLINE_NEAR_AIRPORT_KM = 20.0
-COASTLINE_MID_AIRPORT_KM = 50.0
+COASTLINE_NEAR_AIRPORT_KM = 10.0  # owner 2026-11-29T23:12Z (was 20)
+COASTLINE_MID_AIRPORT_KM = 30.0   # owner 2026-11-29T23:12Z (was 50)
 COASTLINE_MID_RESOLUTION_M = 20.0
 
 
@@ -257,30 +263,148 @@ def surround_rung_for_class(definition, class_m):
     source for that class, and the caller walks on to the next candidate
     (the collapse rule, unchanged).
     """
-    import O4_Airport_Elevation_Insets as INSETS
-
     if definition is None or class_m is None:
         return None
     limit_m = float(class_m)
     best = None
-    for label, rung_definition in INSETS._ladder_rung_definitions(definition):
-        if not INSETS._rung_can_be_surround(rung_definition):
+    for rung in _surround_rungs(definition):
+        if rung.native_resolution_m > limit_m:
             continue
-        native_m = INSETS._definition_resolution_m(rung_definition)
-        if native_m is None or native_m > limit_m:
-            continue
-        if best is not None and native_m <= best.native_resolution_m:
+        if best is not None and \
+                rung.native_resolution_m <= best.native_resolution_m:
             # Strictly coarser wins, so a tie keeps the FINEST-FIRST
             # ladder's own order (the file's rung before a cross-provider
             # rung of the same resolution).
             continue
-        best = SurroundRung(
-            label,
-            rung_definition,
-            native_m,
-            FNAMES.rung_path_token(label),
-        )
+        best = rung
     return best
+
+
+def _surround_rungs(definition):
+    """Every surround-capable rung of the provider's own ladder that
+    declares a native resolution, as :class:`SurroundRung`, ladder order."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    for label, rung_definition in INSETS._ladder_rung_definitions(definition):
+        if not INSETS._rung_can_be_surround(rung_definition):
+            continue
+        native_m = INSETS._definition_resolution_m(rung_definition)
+        if native_m is None:
+            continue
+        yield SurroundRung(
+            label, rung_definition, native_m, FNAMES.rung_path_token(label)
+        )
+
+
+# --- The coastline band's detail per tier (O4_Coastline_Band_Detail) ----
+#: "auto" grades the band by the approach-visibility ladder above.
+COASTLINE_LEVEL_AUTO = "auto"
+#: The label of a one-rung ladder reaching every cell (the tile overlay's).
+COASTLINE_FIXED_TIER = "fixed"
+
+
+def _coastline_band_level_m(tile):
+    """The older single setting's pinned level in metres, or ``None`` for
+    "auto" (it pins every tier left at "auto": :func:`_coastline_band_levels`).
+
+    Same values and parsing as ``airport_elevation_level`` (one parser).
+    """
+    import O4_Airport_Elevation_Insets as INSETS
+
+    return INSETS.parse_airport_elevation_level(
+        getattr(tile, "coastline_elevation_level", COASTLINE_LEVEL_AUTO),
+        setting="coastline_elevation_level",
+    )
+
+
+def _coastline_band_levels(tile):
+    """``{tier: pinned level m, or None for the tier's graded class}``:
+    the per-tier settings, the older single setting under them."""
+    return BAND_DETAIL.tier_levels(tile, _coastline_band_level_m(tile))
+
+
+def _coastline_band_ladder(levels):
+    """The ladder grading the band: the graded table, its reaches fixed,
+    each tier at its pinned level (a tier at "auto" keeps its class)."""
+    return tuple(
+        rung if levels.get(rung.label) is None
+        else rung._replace(resolution_m=float(levels[rung.label]))
+        for rung in coastline_rung_ladder()
+    )
+
+
+def _coastline_cell_source(definition, rung, level_m):
+    """``(SurroundRung, warp resolution m)`` for one band cell, or
+    ``(None, None)`` when the provider has no surround rung for it.
+
+    "auto": the rung at or under the tier's class, warped at the class
+    (unchanged).  A pinned level follows ``airport_elevation_level``'s
+    rule: never warped finer than the source publishes -- a level finer
+    than every surround rung takes the finest one at its native posting.
+    """
+    source = surround_rung_for_class(definition, rung.resolution_m)
+    if level_m is None:
+        return (source, rung.resolution_m) if source else (None, None)
+    if source is None:
+        source = min(
+            _surround_rungs(definition) if definition else (),
+            key=lambda candidate: candidate.native_resolution_m,
+            default=None,
+        )
+    if source is None:
+        return None, None
+    return source, max(float(level_m), source.native_resolution_m)
+
+
+def _coastline_cell_fallbacks(definition, first, level_m):
+    """The provider's OTHER surround rungs a pinned band cell falls through
+    to when ``first`` (:func:`_coastline_cell_source`) has no coverage
+    there: ``[(SurroundRung, warp resolution m)]`` -- the finer rungs
+    first (coarsest of them first: each still delivers the level asked),
+    then the coarser ones (finest first) -- each warped at
+    ``max(level, native)``, never finer than the source publishes.
+
+    "auto" (``level_m`` None) has no fall-through rungs (unchanged).
+    MEASURED (+22-160, near / mid / far 1 / 5 / 10 m): the mid and far
+    tiers asked USGS3DEP's 1/9 arc-second rung, which has no Hawaii
+    coverage, and those cells stood on the 90 m base -- the sea cliffs
+    east of Kilauea Point among them.
+    """
+    if level_m is None or definition is None or first is None:
+        return []
+    others = [rung for rung in _surround_rungs(definition)
+              if rung.label != first.label]
+    finer = sorted((r for r in others
+                    if r.native_resolution_m <= first.native_resolution_m),
+                   key=lambda r: -r.native_resolution_m)
+    coarser = sorted((r for r in others
+                      if r.native_resolution_m > first.native_resolution_m),
+                     key=lambda r: r.native_resolution_m)
+    return [(rung, max(float(level_m), rung.native_resolution_m))
+            for rung in finer + coarser]
+
+
+def _coastline_band_grid_factor(cells, levels):
+    """Working-grid factor the band stamp records: the larger of the
+    "auto" tiers' and the pinned tiers'.
+
+    "auto": 3 when any near-tier cell exists, else 1 (unchanged).  A pinned
+    tier densifies like the tile-wide level of the same detail, capped by
+    the finest pinned cell actually fetched (:func:`grid_factor_for_level`).
+    """
+    auto_factor = 3 if any(
+        cell["tier"] == "near" and levels.get("near") is None
+        for cell in cells) else 1
+    pinned = [cell["resolution_m"] for cell in cells
+              if levels.get(cell["tier"]) is not None]
+    if not pinned:
+        return auto_factor
+    finest_m = min(pinned)
+    level_key = min(
+        (key for key in LEVEL_GRID_FACTORS if key >= finest_m),
+        default=max(LEVEL_GRID_FACTORS),
+    )
+    return max(auto_factor, grid_factor_for_level(level_key, finest_m))
 
 
 def approach_class(distance_m, ladder):
@@ -351,158 +475,37 @@ def grid_factor_for_level(level_m, finest_source_resolution_m):
 def select_tile_overlay_definition(lat, lon, level_m, providers_config="auto"):
     """Pick the provider definition serving the tile-wide overlay.
 
-    Candidates are the enabled ``.elv`` definitions (any role) whose
-    coverage reaches the tile AND whose access strategy declares
-    ``supports_wide_area = True`` (the windowed ``/vsicurl``/overview
-    readers -- fetching a whole tile through a tile-download strategy
-    would pull an entire national campaign at native resolution).
-    ``providers_config`` follows the ``airport_elevation_providers``
-    convention ("auto" or an explicit comma list of codes).
-
-    Ranking: finest native resolution first, then priority (descending),
-    then code.  Returns the winning definition dict or ``None``.
+    THE ONE LADDER (owner RULINGS 2026-11-27e): the first provider of
+    :func:`O4_Elevation_Ladder.providers_for_tile` -- the airport inset
+    ranking (``airport_elevation_providers``), the providers whose coverage
+    reaches the tile and whose reader reads windows (fetching a whole tile
+    through a tile-download strategy would pull an entire national
+    campaign at native resolution).  So a tile built at 1 m takes the
+    source its airports take.  ``level_m`` chooses only the resolution.
+    Returns the winning definition dict or ``None``.
     """
-    import O4_Airport_Elevation_Insets as INSETS
-
-    candidates = _wide_area_candidate_definitions(
-        lat, lon, providers_config
-    )
-    if not candidates:
-        return None
-
-    def _ranking_key(definition):
-        resolution_m = INSETS._definition_resolution_m(definition)
-        if resolution_m is None:
-            # A wide-area source that does not declare its resolution ranks
-            # last (finite resolutions are always preferred as finer).
-            resolution_m = float("inf")
-        return (
-            resolution_m,
-            -float(definition.get("priority", 0.0)),
-            definition["code"],
-        )
-
-    return min(candidates, key=_ranking_key)
+    candidates = _wide_area_candidate_definitions(lat, lon, providers_config)
+    return candidates[0] if candidates else None
 
 
 def _wide_area_candidate_definitions(lat, lon, providers_config="auto"):
-    """Enabled wide-area definitions (any role) whose coverage reaches a tile.
-
-    Shared candidate set for :func:`select_tile_overlay_definition` and
-    :func:`finest_wide_area_resolution_m`.  Mirrors the filtering conventions
-    of :func:`O4_Airport_Elevation_Insets.select_provider_definitions`:
-    ``providers_config`` "auto" admits every enabled definition, while an
-    explicit comma-separated list of codes restricts the set to those codes
-    (the list ORDER is irrelevant here -- the resolution ranking of the
-    caller decides the winner, so the config only filters).  A definition
-    qualifies only when its access strategy class declares a truthy
-    ``supports_wide_area`` attribute (the windowed readers) and its coverage
-    reaches the tile: role=base definitions use the full
-    :func:`elevation_access.base_tiles.base_definition_covers_tile` test,
-    all others the cheap coverage-box intersection.  Bathymetry providers
-    (role=bathymetry) are excluded outright -- their tidal-datum depths are
-    never terrain (spec section 2.1).
-    """
-    return _registry_definitions_reaching_tile(
-        lat, lon, providers_config, require_wide_area=True
-    )
-
-
-def _registry_definitions_reaching_tile(
-    lat, lon, providers_config="auto", require_wide_area=True
-):
-    """The registry walk behind :func:`_wide_area_candidate_definitions`.
-
-    ``require_wide_area=False`` drops ONLY the access-strategy class test
-    (the per-definition ``supports_wide_area=False`` opt-out still holds)
-    -- the approach-ring opt-in reads the registry through it so the ring
-    source set and the wide-area set can never disagree on enablement,
-    the providers config, bathymetry exclusion or tile coverage.
-    """
-    import O4_Airport_Elevation_Insets as INSETS
-    from elevation_access import base_tiles as ea_base_tiles
-    from elevation_access import definitions as ea_definitions
-    from elevation_access import footprints as ea_footprints
-    from elevation_access import registry as ea_registry
-
-    if not INSETS.elevation_providers_dict:
-        INSETS.initialize_elevation_providers_dict()
-
-    config_value = (providers_config or "auto").strip()
-    if config_value.lower() == "auto":
-        allowed_codes = None
-    else:
-        allowed_codes = {
-            token.strip()
-            for token in config_value.split(",")
-            if token.strip()
-        }
-
-    tile_bounding_box = (lon, lat, lon + 1, lat + 1)
-    candidates = []
-    for definition in INSETS.elevation_providers_dict.values():
-        if not definition.get("enabled", True):
-            continue
-        if (
-            allowed_codes is not None
-            and definition["code"] not in allowed_codes
-        ):
-            continue
-        strategy_factory = ea_registry.ACCESS_STRATEGIES.get(
-            definition.get("access_strategy")
-        )
-        if strategy_factory is None:
-            continue
-        if require_wide_area and not getattr(
-            strategy_factory, "supports_wide_area", False
-        ):
-            continue
-        if str(definition.get("supports_wide_area", "")).strip().lower() \
-                in ("false", "0", "no"):
-            # A DEFINITION may opt out where its class reads windows: the
-            # USGS Original Product Resolution tiles (#153) are ~1 km
-            # GeoTIFFs, often stripped -- a whole-tile overlay would read
-            # thousands of them in full.
-            continue
-        role = definition.get("role", ea_definitions.ROLE_AIRPORT_INSET)
-        if role == ea_definitions.ROLE_BATHYMETRY:
-            # Bathymetry providers deliver tidal-datum seabed depth and are
-            # never terrain sources (spec section 2.1); they must never feed
-            # the elevation_level wide-area overlay even if a future one uses
-            # a wide-area access strategy.
-            continue
-        if role == ea_definitions.ROLE_BASE:
-            if not ea_base_tiles.base_definition_covers_tile(definition, lat, lon):
-                continue
-        elif not ea_footprints.covers_box(definition, tile_bounding_box):
-            # The declared box AND, when known, the real footprint (#1466).
-            continue
-        candidates.append(definition)
-    return candidates
+    """The ladder's providers that may serve a whole tile, ladder order."""
+    return LADDER.providers_for_tile(lat, lon, providers_config)
 
 
 def finest_wide_area_resolution_m(lat, lon, providers_config="auto"):
-    """Finest resolution (metres) among wide-area sources covering the tile.
-
-    Same candidate set as :func:`select_tile_overlay_definition`; used by
-    the working-grid data cap.  Returns ``None`` when nothing covers.
+    """Native resolution (metres) of the source the tile-wide overlay is
+    fetched from (:func:`select_tile_overlay_definition`); used by the
+    working-grid data cap.  Returns ``None`` when nothing covers.
     """
     import O4_Airport_Elevation_Insets as INSETS
 
-    resolutions = [
-        INSETS._definition_resolution_m(definition)
-        for definition in _wide_area_candidate_definitions(
-            lat, lon, providers_config
-        )
-    ]
-    resolutions = [
-        resolution_m
-        for resolution_m in resolutions
-        if resolution_m is not None
-    ]
-    if not resolutions:
+    definition = select_tile_overlay_definition(
+        lat, lon, None, providers_config
+    )
+    if definition is None:
         return None
-    return min(resolutions)
+    return INSETS._definition_resolution_m(definition)
 
 
 def resolve_tile_overlay_plan(tile):
@@ -569,12 +572,25 @@ def resolve_tile_overlay_plan(tile):
     path = FNAMES.tile_overlay_dem(
         tile.lat, tile.lon, definition["code"], target_resolution_m
     )
-    return {
+    plan = {
         "definition": definition,
         "factor": factor,
         "target_resolution_m": target_resolution_m,
         "path": path,
     }
+    # A BORDER tile (or a whole-tile no coverage) is fetched per cell
+    # through the band's ladder walk (RULINGS 2026-11-27e).
+    import O4_Elevation_Overlay_Cells as OVERLAY_CELLS
+
+    cells_path = OVERLAY_CELLS.cellular_overlay_path(
+        tile.lat, tile.lon, definition,
+        _wide_area_candidate_definitions(
+            tile.lat, tile.lon, providers_config),
+        target_resolution_m, path,
+    )
+    if cells_path is not None:
+        plan.update(path=cells_path, cellular=True)
+    return plan
 
 
 def ensure_tile_overlay(tile, dico_airports=None):
@@ -607,7 +623,10 @@ def ensure_tile_overlay(tile, dico_airports=None):
         return overlay_path
 
     import O4_Airport_Elevation_Insets as INSETS
+    import O4_Elevation_Overlay_Cells as OVERLAY_CELLS
 
+    if plan.get("cellular"):
+        return OVERLAY_CELLS.ensure_cellular_overlay(tile, plan)
     lat = tile.lat
     lon = tile.lon
     definition = plan["definition"]
@@ -617,15 +636,9 @@ def ensure_tile_overlay(tile, dico_airports=None):
     # their own positive/negative record.
     index_key = os.path.splitext(os.path.basename(overlay_path))[0]
     index_path = FNAMES.tile_overlay_index(lat, lon)
+    # A recorded no-coverage for the whole tile made the plan cellular
+    # (:func:`O4_Elevation_Overlay_Cells.cellular_overlay_path`).
     index = _read_overlay_index(index_path)
-    if index.get(index_key) == INSETS.NO_COVERAGE:
-        UI.vprint(
-            2,
-            "   No wide-area elevation coverage recorded for",
-            definition["code"],
-            "over this tile; skipping the overlay fetch.",
-        )
-        return None
 
     level = parse_elevation_level(
         getattr(tile, "elevation_level", "auto")
@@ -662,13 +675,25 @@ def ensure_tile_overlay(tile, dico_airports=None):
         provenance = None
         fetch_raised = True
         UI.vprint(2, "   Tile elevation overlay fetch error:", str(error))
+        if getattr(error, "declined_by_cap", False):
+            # Too big to ask whole (a cell-sized cap): the tile is asked
+            # per cell instead, through the same ladder walk.
+            index[index_key] = OVERLAY_CELLS.DECLINED_BY_CAP
+            _write_overlay_index(index_path, index)
+            cellular = resolve_tile_overlay_plan(tile)
+            if cellular is not None and cellular.get("cellular"):
+                return OVERLAY_CELLS.ensure_cellular_overlay(tile, cellular)
 
     if provenance is None:
         if not fetch_raised:
             # A clean "no usable coverage" answer is a durable fact; cache
-            # it so a rebuild never re-queries the discovery service.
+            # it so a rebuild never re-queries the discovery service --
+            # and the tile falls through to the ladder per cell.
             index[index_key] = INSETS.NO_COVERAGE
             _write_overlay_index(index_path, index)
+            cellular = resolve_tile_overlay_plan(tile)
+            if cellular is not None and cellular.get("cellular"):
+                return OVERLAY_CELLS.ensure_cellular_overlay(tile, cellular)
         UI.lvprint(
             0,
             "   WARNING: elevation_level",
@@ -735,17 +760,19 @@ def ensure_coastline_band(tile, dico_airports):
     lat = tile.lat
     lon = tile.lon
     providers_config = getattr(tile, "airport_elevation_providers", "auto")
-    definition = select_tile_overlay_definition(
-        lat, lon, None, providers_config
-    )
-    if definition is None:
+    # THE ONE LADDER (RULINGS 2026-11-27e): every cell walks the airport
+    # inset list; nothing in it that may serve a cell reaches the tile ->
+    # nothing to fetch (checked before the coastline download).
+    if not _band_cell_providers(
+        (lon, lat, lon + 1, lat + 1), float("inf"), providers_config
+    ):
         UI.vprint(
             1,
-            "   INFO: no wide-area elevation source covers this tile; the"
-            " coastline elevation band has no effect.",
+            "   INFO: no elevation source that can serve a 0.1 degree cell"
+            " covers this tile; the coastline elevation band has no"
+            " effect.",
         )
         return None
-    code = definition["code"]
 
     # Coastline geometry through the pipeline's shared cache (the vector
     # step prefetches the very same query, so no extra download here).
@@ -811,6 +838,12 @@ def ensure_coastline_band(tile, dico_airports):
             INSETS._airport_bounding_boxes(
                 tile,
                 dico_airports,
+                # The tile's own inset selection (ICAO-only by default):
+                # the band's near/mid tiers follow the same airports the
+                # insets do, never every ULM strip in the tile (owner
+                # 2026-11-30T00:02Z, LESO: 12 cells at 1 m).
+                only=INSETS.inset_keys(
+                    dico_airports, INSETS.resolved_inset_mode(tile)),
                 margin_m=getattr(
                     tile, "airport_elevation_inset_margin_m", 2000.0
                 ),
@@ -822,7 +855,12 @@ def ensure_coastline_band(tile, dico_airports):
     # THE shared grading function (spec section 6 row 5): the band's own
     # ladder table, graded by :func:`approach_class` -- the same function
     # the approach rings use, values unchanged (section 9 Q2).
-    band_ladder = coastline_rung_ladder()
+    # Each tier's pinned detail (coastline_detail_*_m, the older single
+    # coastline_elevation_level under them) replaces that tier's class.
+    band_levels = _coastline_band_levels(tile)
+    band_ladder = _coastline_band_ladder(band_levels)
+    # #2335: each cell is fetched only over the band's shore strip.
+    shore_strip = _coastline_band_strip(tile)
 
     def _nearest_airport_distance_m(cell_centre_lon, cell_centre_lat):
         """Metre distance to the nearest airport box (0 inside), inf if none.
@@ -853,6 +891,8 @@ def ensure_coastline_band(tile, dico_airports):
     #: Cells whose class the provider has no surround-capable rung for
     #: (RULINGS 2026-10-02f): the base elevation source stands there.
     cells_without_a_rung = 0
+    #: Cells the shore strip misses entirely (#2335): nothing is fetched.
+    cells_off_the_strip = 0
     cell_count = 10  # a 1 degree tile is a 10 x 10 grid of 0.1 degree cells
     for cell_column in range(cell_count):
         for cell_row in range(cell_count):
@@ -877,32 +917,32 @@ def ensure_coastline_band(tile, dico_airports):
             )
             rung = approach_class(airport_distance_m, band_ladder)
             tier = rung.label
-            resolution_m = rung.resolution_m
             # THE SAME RULING AS THE RINGS (2026-10-02f): a band cell is a
             # SURROUND of its tier's class, so it is fetched from the
             # ladder rung whose native resolution is at most that class --
             # one derivation site, shared (the band took the ring's defect
             # through the very same no-ladder ``fetch_inset`` call).
-            source_rung = surround_rung_for_class(definition, resolution_m)
-            if source_rung is None:
+            needed_area = STRIP.cell_strip(shore_strip, approach_ring_cell_box(
+                lat, lon, cell_column, cell_row))
+            sources = _band_cell_sources(
+                lat, lon, cell_column, cell_row, rung, band_levels[tier],
+                providers_config, needed_area=needed_area,
+            )
+            if not sources:
                 cells_without_a_rung += 1
                 continue
-            cell_path = FNAMES.coastline_band_cell_dem(
-                lat, lon, cell_column, cell_row, code, resolution_m,
-                source_rung.token,
-            )
+            if needed_area is not None and needed_area.is_empty:
+                cells_off_the_strip += 1
+                continue
             cells.append(
-                {
-                    "column": cell_column,
-                    "row": cell_row,
-                    "tier": tier,
-                    "resolution_m": resolution_m,
-                    "source_rung": source_rung,
-                    "path": cell_path,
-                    "stem": os.path.splitext(
-                        os.path.basename(cell_path)
-                    )[0],
-                }
+                dict(
+                    sources[0],
+                    column=cell_column,
+                    row=cell_row,
+                    tier=tier,
+                    sources=sources,
+                    needed_area=needed_area,
+                )
             )
 
     if cells_without_a_rung:
@@ -910,11 +950,15 @@ def ensure_coastline_band(tile, dico_airports):
             1,
             "   INFO:",
             cells_without_a_rung,
-            "coastline band cell(s) have no",
-            code,
-            "ladder rung at or under their class (owner ruling"
-            " 2026-10-02f); the base elevation source stands there.",
+            "coastline band cell(s) have no provider of the elevation"
+            " ladder with a rung at or under their class (owner rulings"
+            " 2026-10-02f, 2026-11-27e); the base elevation source stands"
+            " there.",
         )
+    if cells_off_the_strip:
+        UI.vprint(
+            2, "   INFO:", cells_off_the_strip, "coastline band cell(s) hold"
+            " none of the shore strip; nothing is fetched there (#2335).")
     if not cells:
         UI.vprint(
             1,
@@ -923,11 +967,28 @@ def ensure_coastline_band(tile, dico_airports):
         )
         return None
 
+    code = _band_provider_code(cells)
+    pinned = any(level is not None for level in band_levels.values())
+    if pinned:
+        UI.vprint(
+            1,
+            "   Coastline elevation band from",
+            code,
+            "-",
+            len(cells),
+            "cell(s), detail near / mid / far (m):",
+            " / ".join("auto" if band_levels[tier] is None
+                       else "%g" % band_levels[tier]
+                       for tier, _name in BAND_DETAIL.TIER_SETTINGS),
+        )
+    fine_warning = BAND_DETAIL.fine_cell_warning(cells)
+    if fine_warning:
+        UI.vprint(1, fine_warning)
     near_tier_cells = sum(1 for cell in cells if cell["tier"] == "near")
     mid_tier_cells = sum(1 for cell in cells if cell["tier"] == "mid")
     far_tier_cells = sum(1 for cell in cells if cell["tier"] == "far")
     UI.vprint(
-        1,
+        2 if pinned else 1,
         "   Coastline elevation band from",
         code,
         "-",
@@ -976,61 +1037,27 @@ def ensure_coastline_band(tile, dico_airports):
         )
 
     for cell in cells:
-        cell_path = cell["path"]
-        stem = cell["stem"]
-        if os.path.isfile(cell_path):
-            # A cached cell is recycled, but only after the same
-            # plausibility probe a fresh fetch gets: caches poisoned
-            # before the guard existed heal here.
-            # The fetch's provider-fill mask re-judges it too (#1340).
-            INSETS.mask_fetched_provider_fill(
-                cell_path, cell["source_rung"].definition, label=stem)
-            if INSETS.geotiff_is_constant_value(cell_path):
-                _discard_implausible_cell(cell_path, stem)
-            else:
-                cell_outcomes[stem] = "ok"
-            continue
-        if cell_outcomes.get(stem) == INSETS.NO_COVERAGE:
-            # A durable no-coverage negative from a previous run: honour it
-            # without re-querying the discovery service.
-            continue
-        try:
-            provenance = INSETS.fetch_inset(
-                cell["source_rung"].definition,
-                (
-                    lon + cell["column"] * COASTLINE_CELL_DEGREES,
-                    lat + cell["row"] * COASTLINE_CELL_DEGREES,
-                    lon
-                    + (cell["column"] + 1) * COASTLINE_CELL_DEGREES,
-                    lat + (cell["row"] + 1) * COASTLINE_CELL_DEGREES,
-                ),
-                cell["resolution_m"],
-                cell_path,
-            )
-        except Exception as error:
-            # A raised failure (network/GDAL) is skipped and NOT recorded as
-            # a durable negative -- it may be a transient outage.
-            UI.vprint(
-                2,
-                "   Coastline band cell fetch error at",
-                stem,
-                ":",
-                str(error),
-            )
-            continue
-        if provenance is None:
-            # A clean "no usable coverage" answer is durable; record it.
-            cell_outcomes[stem] = INSETS.NO_COVERAGE
-        elif INSETS.geotiff_is_constant_value(cell_path):
-            # Fetched, but implausible: a constant raster is a fill served
-            # beyond the provider's true extent, never genuine lidar.
-            _discard_implausible_cell(cell_path, stem)
-        else:
-            cell_outcomes[stem] = "ok"
+        # THE LADDER'S FALL-THROUGH (RULINGS 2026-11-27e): a provider
+        # answering no coverage, a fill or a failure gives the cell to the
+        # next one, as an airport inset's ranking does.
+        for source in cell["sources"]:
+            if _band_cell_answered(
+                source, cell, lat, lon, cell_outcomes,
+                _discard_implausible_cell,
+            ):
+                cell.update(source)
+                cell["answered"] = True
+                break
 
-    existing_cells = [
-        cell for cell in cells if os.path.isfile(cell["path"])
-    ]
+    existing_cells = [cell for cell in cells if cell.get("answered")]
+    unanswered = len(cells) - len(existing_cells)
+    if unanswered and existing_cells:
+        UI.vprint(
+            1, "   INFO: %d of %d coastline band cell(s) got no data from"
+            " any rung of the elevation ladder; the base elevation source"
+            " stands there." % (unanswered, len(cells)))
+    if existing_cells:
+        code = _band_provider_code(existing_cells)
     if not existing_cells:
         stamp = {
             "provider": code,
@@ -1060,9 +1087,7 @@ def ensure_coastline_band(tile, dico_airports):
     # Release the handle so the virtual mosaic is flushed to disk.
     mosaic = None
 
-    band_factor = (
-        3 if any(cell["tier"] == "near" for cell in existing_cells) else 1
-    )
+    band_factor = _coastline_band_grid_factor(existing_cells, band_levels)
     stamp = {
         "provider": code,
         "factor": band_factor,
@@ -1075,6 +1100,206 @@ def ensure_coastline_band(tile, dico_airports):
     }
     _write_coastline_band_stamp(stamp_path, stamp)
     return vrt_path
+
+
+def _band_cell_providers(box, class_m, providers_config):
+    """The elevation ladder's providers that may serve a band cell."""
+    return LADDER.providers_for_cell(box, class_m, providers_config)
+
+
+def _band_cell_sources(lat, lon, column, row, rung, level_m,
+                       providers_config, cell_path=None, needed_area=None):
+    """Every ladder provider that can serve one band cell of ``rung``, in
+    ladder order: ``{code, source_rung, resolution_m, path, stem}``.
+    ``cell_path`` names the cache (default the band's own cells; the
+    cellular tile overlay passes its own)."""
+    box = approach_ring_cell_box(lat, lon, column, row)
+    sources = []
+    for definition in _band_cell_providers(
+        box, rung.resolution_m, providers_config
+    ):
+        source_rung, resolution_m = _coastline_cell_source(
+            definition, rung, level_m
+        )
+        if source_rung is None:
+            continue
+        for (one_rung, one_m) in [(source_rung, resolution_m)] + \
+                _coastline_cell_fallbacks(definition, source_rung, level_m):
+            path = (cell_path or FNAMES.coastline_band_cell_dem)(
+                lat, lon, column, row, definition["code"], one_m,
+                one_rung.token,
+            )
+            sources.append({
+                "code": definition["code"],
+                "source_rung": one_rung,
+                "resolution_m": one_m,
+                "path": path,
+                "stem": os.path.splitext(os.path.basename(path))[0],
+            })
+    # #2335: the tier's level (pinned, else its class) picks the source
+    # closest to it without being coarser, before the ladder's priority.
+    return LADDER.prefer_requested_level(
+        sources, rung.resolution_m if level_m is None else level_m,
+        lambda source: source["source_rung"].native_resolution_m,
+        lambda source: _stands_in(source["code"]),
+        _held_sources(
+            sources, lambda source: source["path"], needed_area,
+            approach_ring_cell_box(lat, lon, column, row)),
+    )
+
+
+def _held_sources(sources, path_of, needed, box):
+    """The ``held`` predicate of one cell's sources (RULINGS 2026-11-30e):
+    the rasters on disk that cover the need; none, the sources whose finer
+    raster of the same rung does (cut from it without a request)."""
+    from elevation_access import cell_flight
+
+    def covers(source):
+        path = path_of(source)
+        return bool(path) and os.path.isfile(path) and \
+            cell_flight.missing_area(path, needed, box) is None
+
+    def finer(source):
+        return cell_flight.finer_held(source["path"], needed, box) is not None
+
+    return covers if any(covers(source) for source in sources) else finer
+
+
+def _stands_in(code):
+    """Does provider ``code`` only stand in where no ground survey serves:
+    a GLOBAL one, or a surface model (a stereo or building-masked model)?"""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    definition = INSETS.elevation_providers_dict.get(code) or {}
+    return bool(
+        str(definition.get("country", "")).strip().upper() == "GLOBAL"
+        or definition.get(INSETS.SURFACE_MODEL_BUILDING_MASKING)
+        or definition.get(INSETS.STEREO_SURFACE_MODEL))
+
+
+def _band_provider_code(cells):
+    """The provider most band cells come from (ladder order breaks a
+    tie): it names the band's mosaic and stamp."""
+    counts = collections.Counter(cell["code"] for cell in cells)
+    best = max(counts.values())
+    return next(cell["code"] for cell in cells if counts[cell["code"]] == best)
+
+
+def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
+                        label="Coastline band cell"):
+    """Ask one provider for one band cell; True when it holds data.
+
+    A cached raster is recycled after the same plausibility probes a
+    fresh fetch gets (#1340 provider fill, the constant-value fill); a
+    durable no-coverage negative is honoured without a query; a clean
+    "no usable coverage" answer is recorded durable; a raised failure is
+    NOT (it may be a transient outage) -- every one of them hands the
+    cell to the next provider of the ladder.
+    """
+    import O4_Airport_Elevation_Insets as INSETS
+
+    path = source["path"]
+    stem = source["stem"]
+    definition = source["source_rung"].definition
+    box = approach_ring_cell_box(lat, lon, cell["column"], cell["row"])
+    if os.path.isfile(path):
+        INSETS.mask_fetched_provider_fill(path, definition, label=stem)
+        if INSETS.geotiff_is_constant_value(path):
+            discard(path, stem)
+            return False
+        _complete_held_cell(source, cell, box, label)
+        cell_outcomes[stem] = "ok"
+        return True
+    if cell_outcomes.get(stem) == INSETS.NO_COVERAGE:
+        return False
+    outcome, detail = _fetch_cell(
+        definition,
+        box,
+        source["resolution_m"],
+        path,
+        needed_area=cell.get("needed_area"),
+    )
+    if outcome == _CELL_RAISED:
+        UI.vprint(2, "   " + label + " fetch error at", stem, ":",
+                  str(detail))
+        return False
+    if outcome == _CELL_CONSTANT:
+        discard(path, stem)
+        return False
+    if outcome != _CELL_OK:
+        cell_outcomes[stem] = INSETS.NO_COVERAGE
+        return False
+    cell_outcomes[stem] = _CELL_OK
+    return True
+
+
+def _complete_held_cell(source, cell, box, label):
+    """A held cell fetched for another strip (RULINGS 2026-11-30e): only
+    what it lacks of this need is fetched and merged; a failure keeps the
+    held cell."""
+    from elevation_access import cell_flight
+
+    if cell_flight.missing_area(
+            source["path"], cell.get("needed_area"), box) is None:
+        return
+    outcome, detail = _fetch_cell(
+        source["source_rung"].definition, box, source["resolution_m"],
+        source["path"], needed_area=cell.get("needed_area"))
+    if outcome == _CELL_RAISED:
+        UI.vprint(2, "   " + label, source["stem"],
+                  "keeps the part it holds:", str(detail))
+
+
+#: :func:`_fetch_cell`'s outcomes beside ``NO_COVERAGE``.
+_CELL_OK = "ok"
+_CELL_CONSTANT = "constant"
+_CELL_RAISED = "raised"
+
+
+def _fetch_cell(definition, box, resolution_m, path, needed_area=None,
+                refresh=False, partial=None):
+    """Ask one provider for one 0.1 degree cell -- THE one fetch every
+    graded-cell walk shares (coastline band, approach rings, the cellular
+    tile overlay).  Returns ``(outcome, detail)``:
+
+    * ``(_CELL_OK, provenance)`` -- data written to ``path``;
+    * ``(NO_COVERAGE, None)`` -- a clean "no usable coverage" (durable);
+    * ``(_CELL_CONSTANT, None)`` -- one constant value everywhere, a fill
+      served beyond the provider's true extent (the caller discards the
+      raster; durable);
+    * ``(_CELL_RAISED, error)`` -- a raised failure, never durable (it may
+      be a transient outage).
+
+    Every one but ``_CELL_OK`` hands the cell to the next ladder provider.
+    ``needed_area`` (EPSG:4326 geometry, the band's shore strip in the
+    cell, #2335) limits the fetch to the sub-requests and index tiles that
+    meet it (:mod:`elevation_access.needed_area`); the rest is nodata.
+    One flight per raster, held data first and only the missing part asked
+    for (:mod:`elevation_access.cell_flight`): an ``OK`` whose detail is
+    ``None`` was written by another flight.
+    """
+    import O4_Airport_Elevation_Insets as INSETS
+    from elevation_access import cell_flight
+
+    outcome, detail = cell_flight.obtain_cell(
+        path, lambda written: INSETS.fetch_inset(definition, box,
+                                                 resolution_m, written),
+        box, resolution_m, INSETS.geotiff_is_constant_value,
+        needed=needed_area, refresh=refresh, partial=partial)
+    if outcome == cell_flight.OK:
+        return _CELL_OK, detail
+    if outcome == cell_flight.CONSTANT:
+        return _CELL_CONSTANT, None
+    if outcome == cell_flight.RAISED:
+        return _CELL_RAISED, detail
+    return INSETS.NO_COVERAGE, None
+
+
+def _held_whole(path):
+    """Is ``path`` on disk, holding its WHOLE cell (not a shore strip)?"""
+    from elevation_access import cell_flight
+
+    return os.path.isfile(path) and not cell_flight.is_partial(path)
 
 
 def resolve_coastline_band_plan(tile):
@@ -1203,6 +1428,7 @@ def bake_tile_overlay_into_alt_dem(tile):
         ),
         region=None,
         label="tile elevation overlay",
+        shore=True,
     )
     if outcome["blended"]:
         tile.dem.tile_overlay_provenance = {
@@ -1210,6 +1436,11 @@ def bake_tile_overlay_into_alt_dem(tile):
             "path": overlay_path,
             "target_resolution_m": plan["target_resolution_m"],
         }
+        if plan.get("cellular"):
+            import O4_Elevation_Overlay_Cells as OVERLAY_CELLS
+
+            tile.dem.tile_overlay_provenance["cell_providers"] = (
+                OVERLAY_CELLS.recorded_cell_providers(overlay_path))
         UI.vprint(
             1,
             "   Tile elevation overlay baked:",
@@ -1271,8 +1502,69 @@ def _region_strip_mask(
     return mask.astype(bool)
 
 
+def _tile_sea_wkt(tile):
+    """The tile's OSM sea (the tree's single SEA/LAND partition,
+    ``O4_Vector_Map.sea_area_from_coastline`` over the coastline already
+    on disk) as EPSG:4326 WKT, or ``None`` when there is no coastline.
+    Read once per tile."""
+    memo = getattr(tile, "_shore_sea_wkt", "unset")
+    if memo != "unset":
+        return memo
+    wkt = None
+    try:
+        import O4_Vector_Map as VMAP
+        from shapely.affinity import translate
+
+        coastline, custom = VMAP.cached_coastline_multilinestring(tile)
+        if coastline is not None and not coastline.is_empty:
+            sea = VMAP.sea_area_from_coastline(
+                coastline, tile.lat, tile.lon, custom)
+            if not sea.is_empty:
+                wkt = translate(sea, xoff=tile.lon, yoff=tile.lat).wkt
+    except Exception as error:
+        UI.vprint(1, "   WARNING: the coastline sea is unreadable for the"
+                  " elevation layer's shore (", type(error).__name__,
+                  "); its holes are filled as land.")
+    try:
+        tile._shore_sea_wkt = wkt
+    except Exception:                                      # pragma: no cover
+        pass
+    return wkt
+
+
+def _coastline_band_strip(tile):
+    """The band's shore strip (:func:`O4_Coastline_Band_Strip.shore_strip`)
+    from the coastline on disk, or ``None`` (no coastline: every cell box
+    is needed whole).  Read once per tile; the cell fetch and the ring
+    trim read the same strip."""
+    memo = getattr(tile, "_band_shore_strip", "unset")
+    if memo != "unset":
+        return memo
+    strip = None
+    try:
+        import O4_Vector_Map as VMAP
+
+        coastline, _custom = VMAP.cached_coastline_multilinestring(tile)
+        strip = STRIP.shore_strip(
+            coastline, tile.lat, tile.lon,
+            float(getattr(tile, "elevation_coastline_band_km", 5.0)) * 1000.0,
+            3.0 * float(getattr(tile, "airport_elevation_inset_feather_m",
+                                60.0)),
+            _tile_sea_wkt(tile))
+    except Exception as error:
+        UI.vprint(1, "   WARNING: the coastline band's shore strip is"
+                  " unreadable (", type(error).__name__, "); band cells are"
+                  " fetched whole.")
+    try:
+        tile._band_shore_strip = strip
+    except Exception:                                      # pragma: no cover
+        pass
+    return strip
+
+
 def bake_overlay_layer_into_alt_dem(
-    tile, overlay_path, *, feather_m, region=None, label="overlay"
+    tile, overlay_path, *, feather_m, region=None, label="overlay",
+    shore=False,
 ):
     """Blend ONE cached elevation layer into ``tile.dem.alt_dem``.
 
@@ -1300,6 +1592,13 @@ def bake_overlay_layer_into_alt_dem(
     inside it, and the blurred-mask hand-back then ramps the layer to
     whatever is already in ``alt_dem`` over ``feather_m`` INSIDE the
     region edge.  ``label`` names the layer in log lines.
+
+    ``shore`` fits the layer to the one shoreline first
+    (:mod:`O4_Layer_Shore_Fill`, spec coastline-band-mesh-detail): inside
+    the layer's own footprint a hole within ``feather_m`` of data is
+    filled on land and set to sea level in the OSM sea, so the hand-back
+    to the base runs only at the footprint's edge and in holes wider than
+    the feather -- never along the waterline or through speckle.
 
     Returns ``{"blended": bool, "offset_m": float | None}`` -- the median
     layer-minus-current difference over the feather band, the datum
@@ -1399,6 +1698,18 @@ def bake_overlay_layer_into_alt_dem(
 
         blended_any = False
         ring_samples = []
+        shore_boxes = None
+        shore_sea = None
+        halo_cells = feather_cells
+        if shore:
+            import O4_Layer_Shore_Fill as SHORE_FILL
+
+            shore_boxes = [box for (box, _posting_m)
+                           in SHORE_FILL.raster_members(overlay_path)]
+            shore_sea = _tile_sea_wkt(tile)
+            # the land fill reaches one feather, the sea level two, and
+            # the blur one more beyond them
+            halo_cells = 3 * feather_cells
 
         def _read_overlay_rows(row_start, row_stop):
             """Read overlay rows [row_start, row_stop) clipped to the file."""
@@ -1452,6 +1763,12 @@ def bake_overlay_layer_into_alt_dem(
                 & (v10 != overlay_nodata)
                 & (v11 != overlay_nodata)
             )
+            if shore:
+                # the shore rule samples what valid support there is
+                # (bilinear renormalised over the valid corners), so a
+                # speckled source is not eroded to a sparser grid first
+                (values, support_valid) = _renormalized_bilinear(
+                    (v00, v01, v10, v11), rx, ry, overlay_nodata)
             valid = (
                 support_valid
                 & row_inside[:, None]
@@ -1509,10 +1826,15 @@ def bake_overlay_layer_into_alt_dem(
 
         for strip_start in range(0, grid_rows, strip_rows):
             strip_stop = min(strip_start + strip_rows, grid_rows)
-            halo_start = max(strip_start - feather_cells, 0)
-            halo_stop = min(strip_stop + feather_cells, grid_rows)
+            halo_start = max(strip_start - halo_cells, 0)
+            halo_stop = min(strip_stop + halo_cells, grid_rows)
             extended_rows = numpy.arange(halo_start, halo_stop)
             values_ext, valid_ext = _strip_values_and_valid(extended_rows)
+            if shore_boxes:
+                values_ext, valid_ext = _shore_fill_strip(
+                    values_ext, valid_ext, shore_boxes, shore_sea,
+                    grid_x, grid_y, halo_start, halo_stop, x_step, y_step,
+                    feather_cells)
             if region_wkt is not None and valid_ext.any():
                 # The exact ring-union mask: a layer is blended only
                 # inside its own region, and the blurred hand-back below
@@ -1601,6 +1923,53 @@ def bake_overlay_layer_into_alt_dem(
     return {"blended": blended_any, "offset_m": offset}
 
 
+def _renormalized_bilinear(corners, rx, ry, nodata):
+    """``(values, valid)``: the bilinear sample over the VALID corners
+    only, weights renormalised; valid where any corner is."""
+    (v00, v01, v10, v11) = corners
+    weights = ((1.0 - ry) * (1.0 - rx), (1.0 - ry) * rx,
+               ry * (1.0 - rx), ry * rx)
+    total = numpy.zeros(numpy.broadcast(v00, rx, ry).shape, numpy.float32)
+    mass = numpy.zeros_like(total)
+    for (corner, weight) in zip(corners, weights):
+        good = corner != nodata
+        total += numpy.where(good, weight, 0.0)
+        mass += numpy.where(good, weight * corner, 0.0)
+    valid = total > 1e-6
+    values = numpy.where(valid, mass / numpy.where(valid, total, 1.0), 0.0)
+    return values.astype(numpy.float32), valid
+
+
+def _shore_fill_strip(values, valid, boxes, sea_wkt, grid_x, grid_y,
+                      row_start, row_stop, x_step, y_step, reach_cells):
+    """One strip of :func:`bake_overlay_layer_into_alt_dem`'s ``shore``
+    rule: ``(values, covered)``, computed only over the columns where the
+    footprint has a hole (plus the reach on each side)."""
+    import O4_Layer_Shore_Fill as SHORE_FILL
+
+    inside = SHORE_FILL.footprint_mask(
+        boxes, grid_x, grid_y[row_start:row_stop])
+    holes = inside & ~valid
+    if not holes.any():
+        return values, valid
+    columns = numpy.nonzero(holes.any(axis=0))[0]
+    c0 = max(int(columns[0]) - 3 * reach_cells, 0)
+    c1 = min(int(columns[-1]) + 3 * reach_cells + 1, len(grid_x))
+    sea = None
+    if sea_wkt is not None:
+        sea = _region_strip_mask(
+            sea_wkt, grid_x, grid_y, row_start, row_stop, x_step, y_step
+        )[:, c0:c1]
+    block_values, block_covered = SHORE_FILL.reconcile(
+        values[:, c0:c1], valid[:, c0:c1], inside[:, c0:c1], sea,
+        reach_cells)
+    values = values.copy()
+    valid = valid.copy()
+    values[:, c0:c1] = block_values
+    valid[:, c0:c1] = block_covered
+    return values, valid
+
+
 # ══════════════════════════════════════════════════════════════════════
 # APPROACH-GRADED ELEVATION RINGS
 # docs/specs/approach-graded-elevation-rings-spec.md (#164);
@@ -1665,53 +2034,37 @@ def approach_rings_enabled(tile):
 def _approach_ring_candidates(
     lat, lon, providers_config, max_native_m, rung_label=None, ladder=None
 ):
-    """Wide-area definitions covering the tile whose NATIVE resolution is at
-    most ``max_native_m``, in :func:`select_tile_overlay_definition`'s own
-    ranking (finest first, then priority, then code) -- FOLLOWED BY the
-    ring opt-in definitions eligible for ``rung_label`` (RULINGS
-    2026-10-02c), ranked the same way among themselves.
-
-    Spec section 2: ring sources come through the EXISTING registry -- the
-    wide-area candidate set with ONE added native-resolution filter -- never
-    a second registry.  A definition that does not declare its resolution
-    is not a candidate: a ring's class is the whole point of the ring.
-    The opt-ins rank strictly AFTER every wide-area candidate: the surface
-    model serves a cell only where no wide-area source covers it (the
-    caller walks the list and takes the first that covers the cell).
+    """The ladder's providers covering the tile whose NATIVE resolution is
+    at most ``max_native_m``, in THE ONE LADDER's order (owner RULINGS
+    2026-11-27e: the airport inset ranking): those whose reader reads
+    windows (:func:`_wide_area_candidate_definitions`), FOLLOWED BY the
+    ring opt-ins eligible for ``rung_label`` (RULINGS 2026-10-02c: the
+    global fallbacks, which serve a cell only where no windowed source
+    covers it).  A definition that does not declare its resolution is not
+    a candidate: a ring's class is the whole point of the ring.  The
+    caller walks the list and takes the first that covers the cell.
     """
     import O4_Airport_Elevation_Insets as INSETS
 
-    def _ranked(definitions, seen):
-        rows = []
-        for definition in definitions:
-            if definition["code"] in seen:
-                continue
-            native_m = INSETS._definition_resolution_m(definition)
-            if native_m is None or native_m > max_native_m:
-                continue
-            rows.append(
-                (
-                    native_m,
-                    -float(definition.get("priority", 0.0)),
-                    definition["code"],
-                    definition,
-                )
-            )
-        rows.sort(key=lambda row: row[:3])
-        return [row[3] for row in rows]
+    def _fine_enough(definitions, seen):
+        return [
+            definition for definition in definitions
+            if definition["code"] not in seen
+            and INSETS._definition_resolution_m(definition) is not None
+            and INSETS._definition_resolution_m(definition) <= max_native_m
+        ]
 
-    wide_area = _ranked(
+    wide_area = _fine_enough(
         _wide_area_candidate_definitions(lat, lon, providers_config), set()
     )
     if rung_label is None:
         return wide_area
-    opt_ins = _ranked(
+    return wide_area + _fine_enough(
         _approach_ring_opt_in_definitions(
             lat, lon, providers_config, rung_label, ladder
         ),
         {definition["code"] for definition in wide_area},
     )
-    return wide_area + opt_ins
 
 
 def approach_ring_opt_in_rung(definition, ladder=None):
@@ -1732,26 +2085,20 @@ def approach_ring_opt_in_rung(definition, ladder=None):
 def _approach_ring_opt_in_definitions(
     lat, lon, providers_config, rung_label, ladder=None
 ):
-    """Registry definitions that opted into the ring ``rung_label``.
+    """The ladder's providers covering the tile that opted into the ring
+    ``rung_label``.  A definition opted into rung ``k`` serves rung ``k``
+    and every COARSER rung, never a finer one."""
 
-    A definition opted into rung ``k`` serves rung ``k`` and every
-    COARSER rung, never a finer one.  Read through
-    :func:`_registry_definitions_reaching_tile` WITHOUT the wide-area
-    strategy test -- the only filter dropped; everything else (enabled,
-    providers config, bathymetry, coverage) is the wide-area walk's own.
-    """
     labels = [rung.label for rung in (ladder or approach_rung_ladder())]
     if rung_label not in labels:
         return []
     rung_index = labels.index(rung_label)
     eligible = []
-    for definition in _registry_definitions_reaching_tile(
-        lat, lon, providers_config, require_wide_area=False
+    for definition in LADDER.providers_for_box(
+        (lon, lat, lon + 1, lat + 1), providers_config
     ):
         opted = approach_ring_opt_in_rung(definition, ladder)
-        if opted is None:
-            continue
-        if labels.index(opted) <= rung_index:
+        if opted is not None and labels.index(opted) <= rung_index:
             eligible.append(definition)
     return eligible
 
@@ -1780,7 +2127,53 @@ def _definition_covers_box(definition, box):
     return bool(ea_footprints.covers_box(definition, box))
 
 
+#: The scope of :func:`neighbour_boundaries_read_once`, per thread.
+_NEIGHBOUR_MEMO = threading.local()
+
+
+@contextlib.contextmanager
+def neighbour_boundaries_read_once():
+    """Inside this block :func:`_neighbour_boundary_polygons` reads each
+    neighbour set ONCE: the tile's DEM prep resolves its ring plan three
+    times (``ensure_approach_rings`` twice, the bake once), and each
+    resolution re-parsed every neighbour's cached airports layer and
+    rebuilt its airport dictionary — 2 x 1.2 s of the vector step's serial
+    prelude on +33-112 (measured 2026-11-24).  The answer is keyed on the
+    neighbours' cached layers' identity, so a layer that changed inside
+    the block is read again; outside any block nothing is kept."""
+    outer = getattr(_NEIGHBOUR_MEMO, "answers", None)
+    if outer is None:
+        _NEIGHBOUR_MEMO.answers = {}
+    try:
+        yield
+    finally:
+        if outer is None:
+            _NEIGHBOUR_MEMO.answers = None
+
+
 def _neighbour_boundary_polygons(lat, lon, reach_m):
+    """:func:`_read_neighbour_boundary_polygons`, read once per
+    :func:`neighbour_boundaries_read_once` block; a fresh dict and list
+    each call."""
+    answers = getattr(_NEIGHBOUR_MEMO, "answers", None)
+    if answers is None:
+        return _read_neighbour_boundary_polygons(lat, lon, reach_m)
+    layers = []
+    for d_lat, d_lon in APPROACH_RING_NEIGHBOUR_OFFSETS:
+        cached = FNAMES.osm_cached(lat + d_lat, lon + d_lon, "airports")
+        try:
+            st = os.stat(cached)
+            layers.append((cached, st.st_mtime_ns, st.st_size))
+        except OSError:
+            layers.append((cached, None, None))
+    key = (lat, lon, reach_m, tuple(layers))
+    if key not in answers:
+        answers[key] = _read_neighbour_boundary_polygons(lat, lon, reach_m)
+    polygons, unknown = answers[key]
+    return dict(polygons), list(unknown)
+
+
+def _read_neighbour_boundary_polygons(lat, lon, reach_m):
     """Aerodrome boundaries of the eight neighbour tiles that reach into this
     tile, read ONLY from the cached airports layers.
 
@@ -1932,6 +2325,7 @@ def resolve_approach_ring_plan(tile, dico_airports):
 
     cells = []
     layers = {}
+    outcomes = (read_approach_ring_stamp(lat, lon) or {}).get("cells") or {}
     cell_count = int(round(1.0 / COASTLINE_CELL_DEGREES))
     for column in range(cell_count):
         for row in range(cell_count):
@@ -1947,7 +2341,7 @@ def resolve_approach_ring_plan(tile, dico_airports):
                 continue
             cell = _approach_ring_cell(
                 lat, lon, column, row, box, reach_ring, ladder,
-                providers_config, level_m, feathers,
+                providers_config, level_m, feathers, outcomes,
             )
             cell["reach_index"] = reach_index
             cells.append(cell)
@@ -2038,23 +2432,33 @@ def _class_key(class_m):
 
 def _approach_ring_cell(
     lat, lon, column, row, box, reach_ring, ladder, providers_config,
-    level_m, feathers,
+    level_m, feathers, outcomes=None,
 ):
     """One plan cell: its class, its provider and its cache path.
 
     Collapse rule (spec section 2): the cell is fetched at ``reach_ring``'s
-    class from the finest wide-area provider native-fine enough for it;
-    when none covers the cell, ring 1 COLLAPSES into ring 2 (the cell is
+    class from the first ladder provider native-fine enough for it; when
+    none covers the cell, ring 1 COLLAPSES into ring 2 (the cell is
     fetched at the coarser class instead), and when no provider covers it
     at all the cell carries ``provider: None`` -- a no-coverage cell where
     the tile's base DEM stands.
+
+    THE LADDER'S FALL-THROUGH (RULINGS 2026-11-27e, as the band's): the
+    cell keeps every source in that order under ``sources``, and is the
+    first one the ring stamp ``outcomes`` has not passed over
+    (:func:`_ring_cell_choice`) -- so a provider that answered no
+    coverage, a fill, or a failure a later source stood in for hands the
+    cell to the next one, from the same disk state every reader sees.
     """
     rungs = list(ladder)
     start = rungs.index(reach_ring)
+    sources = []
     for rung in rungs[start:]:
         if level_m is not None and level_m <= rung.resolution_m:
             # A tile-wide level already delivers this class or finer:
             # SUPERSEDED (spec section 7 -- a ring never coarsens a level).
+            if sources:
+                break
             return {
                 "column": column,
                 "row": row,
@@ -2068,6 +2472,7 @@ def _approach_ring_cell(
                 "band_path": None,
                 "stem": None,
             }
+        rung_sources = []
         for definition in _approach_ring_candidates(
             lat, lon, providers_config, rung.resolution_m,
             rung_label=rung.label, ladder=rungs,
@@ -2084,34 +2489,20 @@ def _approach_ring_cell(
             )
             if source_rung is None:
                 continue
-            code = definition["code"]
-            path = FNAMES.approach_ring_cell_dem(
-                lat, lon, column, row, code, rung.resolution_m,
-                source_rung.token,
-            )
-            return {
-                "column": column,
-                "row": row,
-                "ring": rung.label,
-                "class_m": rung.resolution_m,
-                "reach_ring": reach_ring.label,
-                "provider": code,
-                "source_rung": source_rung.label,
-                "source_rung_native_m": source_rung.native_resolution_m,
-                "source_rung_token": source_rung.token,
-                "state": None,
-                "path": path,
-                # ONE cell cache, two plans (spec section 5): a cell already
-                # fetched for the coastline band at the same stem is
-                # reused BY REFERENCE, never copied.  The rung is part of
-                # the stem, so the two plans share a cell only when they
-                # fetched it from the same rung.
-                "band_path": FNAMES.coastline_band_cell_dem(
-                    lat, lon, column, row, code, rung.resolution_m,
-                    source_rung.token,
-                ),
-                "stem": os.path.splitext(os.path.basename(path))[0],
-            }
+            rung_sources.append(_ring_cell_source_entry(
+                lat, lon, column, row, rung, reach_ring, definition["code"],
+                source_rung,
+            ))
+        for (rank, source) in enumerate(_ring_source_order(
+                rung_sources, rung.resolution_m, lambda source: False)):
+            source["fetch_rank"] = (len(sources), rank)
+        sources.extend(_ring_source_order(
+            rung_sources, rung.resolution_m,
+            _held_sources(rung_sources, approach_ring_cell_source, None,
+                          box)))
+    chosen = _ring_cell_choice(sources, outcomes or {})
+    if chosen is not None:
+        return dict(chosen, sources=sources)
     return {
         "column": column,
         "row": row,
@@ -2127,17 +2518,83 @@ def _approach_ring_cell(
     }
 
 
+def _ring_source_order(rung_sources, class_m, held):
+    """One rung's sources (#2335): the data ``held`` first, then the one
+    closest to the ring's class without being coarser, before priority."""
+    return LADDER.prefer_requested_level(
+        rung_sources, class_m,
+        lambda source: source["source_rung_native_m"],
+        lambda source: _stands_in(source["provider"]), held)
+
+
+def _ring_cell_source_entry(lat, lon, column, row, rung, reach_ring, code,
+                            source_rung):
+    """One ring cell source: the plan cell's fields for ``code`` at
+    ``rung`` through ``source_rung``."""
+    path = FNAMES.approach_ring_cell_dem(
+        lat, lon, column, row, code, rung.resolution_m, source_rung.token,
+    )
+    return {
+        "column": column,
+        "row": row,
+        "ring": rung.label,
+        "class_m": rung.resolution_m,
+        "reach_ring": reach_ring.label,
+        "provider": code,
+        "source_rung": source_rung.label,
+        "source_rung_native_m": source_rung.native_resolution_m,
+        "source_rung_token": source_rung.token,
+        "state": None,
+        "path": path,
+        # ONE cell cache, two plans (spec section 5): a cell already
+        # fetched for the coastline band at the same stem is reused BY
+        # REFERENCE, never copied.  The rung is part of the stem, so the
+        # two plans share a cell only when they fetched it from the same
+        # rung.
+        "band_path": FNAMES.coastline_band_cell_dem(
+            lat, lon, column, row, code, rung.resolution_m,
+            source_rung.token,
+        ),
+        "stem": os.path.splitext(os.path.basename(path))[0],
+    }
+
+
+#: A ring cell source that raised while a LATER source of the same cell
+#: answered: the cell stands on that later source until a deliberate
+#: refresh (``--refresh-data rings``) asks the first one again -- rings
+#: never re-check by themselves (spec section 5), so a build never
+#: re-fetches into the shared repo as a side effect.
+RING_FELL_THROUGH = "fell-through"
+
+def _ring_cell_choice(sources, outcomes):
+    """The source a ring cell stands on: the first with a raster on disk
+    or not passed over by its recorded outcome; when every one was passed
+    over, the first (its negative answers the cell; the base stands)."""
+    for source in sources:
+        if approach_ring_cell_source(source) is not None or \
+                not _ring_passed_over(outcomes, source["stem"]):
+            return source
+    return sources[0] if sources else None
+
+
+def _ring_passed_over(outcomes, stem):
+    """True when the ring stamp passes source ``stem`` over (a durable
+    negative, or a failure a later source stood in for)."""
+    return outcomes.get(stem) in (NO_RING_COVERAGE, RING_FELL_THROUGH)
+
+
 def approach_ring_cell_source(cell):
     """The on-disk raster answering a plan cell, or ``None``.
 
     The ring cache first, then the coastline band's cell of the SAME stem
-    (reused by reference, spec section 5).
+    (reused by reference, spec section 5) where it holds the whole cell:
+    a band cell fetched for its shore strip alone does not answer a ring
+    (RULINGS 2026-11-30e).
     """
-    for key in ("path", "band_path"):
-        path = cell.get(key)
-        if path and os.path.isfile(path):
-            return path
-    return None
+    if cell.get("path") and os.path.isfile(cell["path"]):
+        return cell["path"]
+    band_path = cell.get("band_path")
+    return band_path if band_path and _held_whole(band_path) else None
 
 
 def read_approach_ring_stamp(lat, lon):
@@ -2343,6 +2800,8 @@ def ensure_approach_rings(tile, dico_airports, refresh=False):
     """
     import O4_Airport_Elevation_Insets as INSETS
 
+    if refresh:
+        native_store.refresh_from_now()
     tile.rings_fetched_last_build = 0
     tile.rings_coarsened_last_build = 0
     if resolve_approach_ring_plan(tile, dico_airports) is None:
@@ -2358,7 +2817,7 @@ def ensure_approach_rings(tile, dico_airports, refresh=False):
     outcomes = {
         stem: outcome
         for stem, outcome in (stamp.get("cells") or {}).items()
-        if outcome == NO_RING_COVERAGE
+        if _ring_passed_over({stem: outcome}, stem)
     }
     # Pass 1 (serial, disk only): recycle cached cells, honour recorded
     # negatives, and collect the cells that need a network fetch.
@@ -2370,89 +2829,30 @@ def ensure_approach_rings(tile, dico_airports, refresh=False):
         existing = approach_ring_cell_source(cell)
         if existing is not None and not refresh:
             # The fetch's provider-fill mask re-judges it too (#1340).
-            INSETS.mask_fetched_provider_fill(
-                existing,
-                INSETS.elevation_providers_dict.get(cell["provider"]),
-                label=stem)
-            if INSETS.geotiff_is_constant_value(existing):
-                _discard_implausible_ring_cell(existing, stem, outcomes)
-            else:
+            if _ring_raster_plausible(existing, cell):
                 outcomes[stem] = "ok"
+                continue
+            # A fill: the cell falls through to its next source.
+            _discard_implausible_ring_cell(existing, stem, outcomes)
+        elif _ring_passed_over(outcomes, stem) and not refresh:
             continue
-        if outcomes.get(stem) == NO_RING_COVERAGE and not refresh:
-            continue
-        definition = INSETS.elevation_providers_dict.get(cell["provider"])
-        if definition is None:
-            continue
-        # THE RULING (2026-10-02f): fetch THROUGH the planned rung, not
-        # through the provider's own (1 m, project-discovered) definition.
-        source_rung = surround_rung_for_class(definition, cell["class_m"])
-        if source_rung is None or source_rung.label != cell.get("source_rung"):
-            # The registry moved under the plan derived at the top of this
-            # function: the planned stem is not what this rung would write.
-            UI.vprint(
-                2,
-                "   Approach ring cell",
-                stem,
-                "plans rung",
-                cell.get("source_rung"),
-                "but the registry now offers",
-                None if source_rung is None else source_rung.label,
-                "- skipping it.",
-            )
-            continue
-        jobs.append((cell, source_rung))
+        walk = _ring_cell_walk(cell, outcomes, refresh)
+        if walk:
+            jobs.append((cell, walk))
     # Pass 2 (bounded pool, #1327): the fetches are network-bound and
-    # independent.  Pass 3 below records every result in STEM order, so
+    # independent; each walks its cell's sources (the ladder's
+    # fall-through).  Pass 3 below records every result in STEM order, so
     # outcomes, sidecars and the stamp never depend on completion order.
-    results = _fetch_approach_ring_cells(lat, lon, jobs, INSETS)
+    results = _fetch_approach_ring_cells(lat, lon, jobs, refresh)
     tile.rings_coarsened_last_build = sum(
-        1 for provenance, _error in results
-        if provenance is _RING_FETCH_COARSENED)
+        1 for answered, _rung, _provenance, _attempts in results
+        if answered is _RING_FETCH_COARSENED)
     fetched = 0
-    for (cell, source_rung), (provenance, error) in sorted(
+    for (cell, _walk), result in sorted(
         zip(jobs, results, strict=True),
         key=lambda pair: pair[0][0]["stem"],
     ):
-        stem = cell["stem"]
-        if error is not None:
-            UI.vprint(
-                2,
-                "   Approach ring cell fetch error at",
-                stem,
-                ":",
-                str(error),
-            )
-            continue
-        if provenance is _RING_FETCH_SKIPPED or (
-                provenance is _RING_FETCH_COARSENED):
-            continue
-        if provenance is None:
-            outcomes[stem] = NO_RING_COVERAGE
-        elif INSETS.geotiff_is_constant_value(cell["path"]):
-            _discard_implausible_ring_cell(cell["path"], stem, outcomes)
-        else:
-            outcomes[stem] = "ok"
-            fetched += 1
-            record = dict(provenance)
-            record["fetch_date"] = datetime.date.today().isoformat()
-            # The sidecar records the RUNG (owner RULINGS 2026-10-02f): a
-            # cell's class alone does not say which product answered it.
-            record[SURROUND_RUNG_PROVENANCE_KEY] = {
-                "label": source_rung.label,
-                "native_resolution_m": source_rung.native_resolution_m,
-                "provider": source_rung.definition.get(
-                    "code", cell["provider"]
-                ),
-            }
-            sidecar = FNAMES.approach_ring_cell_provenance(
-                lat, lon, cell["column"], cell["row"], cell["provider"],
-                cell["class_m"], cell.get("source_rung_token"),
-            )
-            with open(
-                sidecar, "w", encoding="utf-8", newline="\n"
-            ) as handle:
-                json.dump(record, handle, indent=2, sort_keys=True)
+        fetched += _record_ring_cell_walk(lat, lon, cell, result, outcomes)
     write_approach_ring_stamp(
         lat,
         lon,
@@ -2480,6 +2880,100 @@ def ensure_approach_rings(tile, dico_airports, refresh=False):
     return fetched
 
 
+def _ring_raster_plausible(path, source):
+    """A cached ring raster's plausibility: the provider-fill mask
+    (#1340) applied, then not one constant value everywhere."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    INSETS.mask_fetched_provider_fill(
+        path, INSETS.elevation_providers_dict.get(source["provider"]),
+        label=source["stem"])
+    return not INSETS.geotiff_is_constant_value(path)
+
+
+def _ring_cell_walk(cell, outcomes, refresh):
+    """The sources one ring cell's fetch walks, ladder order:
+    ``(source, rung, may_recycle)``.  From the cell's own source on (a
+    refresh: from the first), past every source the stamp passes over."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    sources = list(cell.get("sources") or [cell])
+    if refresh:         # asked again: what is held decides nothing
+        sources.sort(key=lambda source: source.get("fetch_rank", (0, 0)))
+    stems = [source["stem"] for source in sources]
+    if not refresh and cell["stem"] in stems:
+        sources = sources[stems.index(cell["stem"]):]
+    walk = []
+    for source in sources:
+        stem = source["stem"]
+        if not refresh and _ring_passed_over(outcomes, stem):
+            continue
+        definition = INSETS.elevation_providers_dict.get(source["provider"])
+        if definition is None:
+            continue
+        # THE RULING (2026-10-02f): fetch THROUGH the planned rung, not
+        # through the provider's own (1 m, project-discovered) definition.
+        rung = surround_rung_for_class(definition, source["class_m"])
+        if rung is None or rung.label != source.get("source_rung"):
+            # The registry moved under the plan derived at the top of
+            # ensure_approach_rings: the planned stem is not what this
+            # rung would write.
+            UI.vprint(
+                2, "   Approach ring cell", stem, "plans rung",
+                source.get("source_rung"), "but the registry now offers",
+                None if rung is None else rung.label, "- skipping it.",
+            )
+            continue
+        walk.append((source, rung, not refresh and stem != cell["stem"]))
+    return walk
+
+
+def _record_ring_cell_walk(lat, lon, cell, result, outcomes):
+    """Pass 3 of :func:`ensure_approach_rings` for one cell: record each
+    source's answer, move the plan cell onto the source that answered, and
+    write its provenance sidecar.  Returns 1 for a fresh fetch, else 0."""
+    answered, source_rung, provenance, attempts = result
+    raised = []
+    for source, outcome, detail in attempts:
+        if outcome == _CELL_RAISED:
+            UI.vprint(2, "   Approach ring cell fetch error at",
+                      source["stem"], ":", str(detail))
+            raised.append(source["stem"])
+        elif outcome == _CELL_CONSTANT:
+            _discard_implausible_ring_cell(detail, source["stem"], outcomes)
+        else:
+            outcomes[source["stem"]] = NO_RING_COVERAGE
+    if answered is None or answered is _RING_FETCH_SKIPPED or \
+            answered is _RING_FETCH_COARSENED:
+        return 0
+    for stem in raised:
+        outcomes[stem] = RING_FELL_THROUGH
+    outcomes[answered["stem"]] = "ok"
+    if answered["stem"] != cell["stem"]:
+        UI.vprint(1, "   Approach ring cell", cell["stem"],
+                  "falls through to", answered["stem"], "(owner RULINGS"
+                  " 2026-11-27e).")
+        cell.update(answered)
+    if provenance is _RING_FETCH_CACHED:
+        return 0
+    record = dict(provenance)
+    record["fetch_date"] = datetime.date.today().isoformat()
+    # The sidecar records the RUNG (owner RULINGS 2026-10-02f): a
+    # cell's class alone does not say which product answered it.
+    record[SURROUND_RUNG_PROVENANCE_KEY] = {
+        "label": source_rung.label,
+        "native_resolution_m": source_rung.native_resolution_m,
+        "provider": source_rung.definition.get("code", answered["provider"]),
+    }
+    sidecar = FNAMES.approach_ring_cell_provenance(
+        lat, lon, answered["column"], answered["row"], answered["provider"],
+        answered["class_m"], answered.get("source_rung_token"),
+    )
+    with open(sidecar, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(record, handle, indent=2, sort_keys=True)
+    return 1
+
+
 #: Ring-cell fetches in flight at once against one provider, MACHINE-WIDE
 #: (#1327, RULINGS 2026-10-26t): every tile of the session shares the
 #: provider's cell class (``fetch_slots.cell_fetch_class``), so three
@@ -2497,6 +2991,9 @@ _RING_FETCH_SKIPPED = object()
 #: A cell the user's "Use coarser data" (#1351) left on the base
 #: elevation: like a skipped cell, no outcome, so the next run fetches it.
 _RING_FETCH_COARSENED = object()
+
+#: A later source's raster already on disk answered the cell (no fetch).
+_RING_FETCH_CACHED = object()
 
 #: The ring pass's ``task_meter`` phase: its words for the slow-step alert,
 #: and the key the alert's "Use coarser data" is answered under.
@@ -2521,12 +3018,15 @@ def _ensure_ring_candidate_footprints(tile, refresh=False):
     )
 
 
-def _fetch_approach_ring_cells(lat, lon, jobs, insets):
-    """Fetch ``jobs`` (``(cell, source_rung)`` pairs) in a bounded pool.
+def _fetch_approach_ring_cells(lat, lon, jobs, refresh=False):
+    """Fetch ``jobs`` (``(cell, walk)`` pairs, :func:`_ring_cell_walk`) in
+    a bounded pool, each cell walking its sources in ladder order: a
+    source answering no coverage, a fill or a raised failure hands the
+    cell to the next (RULINGS 2026-11-27e, the band's own fall-through).
 
-    Returns one ``(provenance, error)`` per job, in ``jobs`` order.  A
-    raised failure comes back as ``error`` (never a negative: it may be a
-    transient outage).  Prints ``approach rings: N/M cells`` every
+    Returns one ``(answered, rung, provenance, attempts)`` per job, in
+    ``jobs`` order (:func:`_record_ring_cell_walk` reads it).  Prints
+    ``approach rings: N/M cells`` every
     :data:`APPROACH_RING_PROGRESS_EVERY` finished cells and folds the same
     text into the running step's ``StepProgress`` label.
     """
@@ -2545,34 +3045,70 @@ def _fetch_approach_ring_cells(lat, lon, jobs, insets):
     lock = threading.Lock()
     done = [0]
 
-    def _one(job):
-        (cell, source_rung) = job
+    def _stop():
+        if UI.red_flag:
+            return _RING_FETCH_SKIPPED
+        if TASK_METER.coarser_requested(APPROACH_RING_PHASE):
+            return _RING_FETCH_COARSENED
+        return None
+
+    def _ask(source, source_rung):
+        if _stop() is not None:
+            return None, None
         try:
-            if UI.red_flag:
-                return (_RING_FETCH_SKIPPED, None)
-            if TASK_METER.coarser_requested(APPROACH_RING_PHASE):
-                return (_RING_FETCH_COARSENED, None)
-            try:
-                with MACHINE_SLOTS.hold_class(
-                    ea_fetch_slots.cell_fetch_class(cell["provider"]),
-                    APPROACH_RING_FETCH_WORKERS,
-                    give_up=lambda: UI.red_flag,
-                ):
-                    if UI.red_flag:
-                        return (_RING_FETCH_SKIPPED, None)
-                    if TASK_METER.coarser_requested(APPROACH_RING_PHASE):
-                        return (_RING_FETCH_COARSENED, None)
-                    provenance = insets.fetch_inset(
-                        source_rung.definition,
-                        approach_ring_cell_box(
-                            lat, lon, cell["column"], cell["row"]
-                        ),
-                        cell["class_m"],
-                        cell["path"],
-                    )
-            except Exception as error:
-                return (None, error)
-            return (provenance, None)
+            with MACHINE_SLOTS.hold_class(
+                ea_fetch_slots.cell_fetch_class(source["provider"]),
+                APPROACH_RING_FETCH_WORKERS,
+                give_up=lambda: UI.red_flag,
+            ):
+                if _stop() is not None:
+                    return None, None
+                return _fetch_cell(
+                    source_rung.definition,
+                    approach_ring_cell_box(
+                        lat, lon, source["column"], source["row"]
+                    ),
+                    source["class_m"],
+                    source["path"],
+                    refresh=refresh,
+                    partial=source.get("band_path"),
+                )
+        except Exception as error:
+            return _CELL_RAISED, error
+
+    def _one(job):
+        """Walk one cell's sources: ``(answered, rung, provenance,
+        attempts)``, ``attempts`` the passed-over ``(source, outcome,
+        detail)`` in walk order (THE LADDER'S FALL-THROUGH, RULINGS
+        2026-11-27e)."""
+        (_cell, walk) = job
+        attempts = []
+        try:
+            for source, source_rung, may_recycle in walk:
+                stop = _stop()
+                if stop is not None:
+                    return (stop, None, None, attempts)
+                existing = approach_ring_cell_source(source) \
+                    if may_recycle else None
+                if existing is not None:
+                    if _ring_raster_plausible(existing, source):
+                        return (source, source_rung, _RING_FETCH_CACHED,
+                                attempts)
+                    attempts.append((source, _CELL_CONSTANT, existing))
+                    continue
+                outcome, detail = _ask(source, source_rung)
+                if outcome is None:
+                    return (_stop() or _RING_FETCH_SKIPPED, None, None,
+                            attempts)
+                if outcome == _CELL_OK:
+                    # no record: another flight wrote the raster
+                    return (source, source_rung,
+                            detail or _RING_FETCH_CACHED, attempts)
+                attempts.append((
+                    source, outcome,
+                    source["path"] if outcome == _CELL_CONSTANT else detail,
+                ))
+            return (None, None, None, attempts)
         finally:
             with lock:
                 done[0] += 1
@@ -2600,9 +3136,9 @@ def _ring_phase_words(jobs):
     downloads, from which providers at which resolution, and that it can
     finish on the base elevation ("Use coarser data")."""
     sources = sorted({
-        "%s at %g m" % (cell["provider"], float(
-            getattr(rung, "native_resolution_m", None) or cell["class_m"]))
-        for cell, rung in jobs})
+        "%s at %g m" % (source["provider"], float(
+            getattr(rung, "native_resolution_m", None) or source["class_m"]))
+        for source, rung, _recycle in (walk[0] for _cell, walk in jobs)})
     return {
         "what": "Downloading detailed elevation around the airports: "
                 "{done} of {total} areas done",
@@ -2663,7 +3199,12 @@ def _coastline_band_finer_footprint(tile, class_m):
                 approach_ring_cell_box(tile.lat, tile.lon, column, row)
             )
         )
-    return unary_union(boxes) if boxes else None
+    if not boxes:
+        return None
+    footprint = unary_union(boxes)
+    # #2335: the band carries data only over its shore strip.
+    strip = _coastline_band_strip(tile)
+    return footprint if strip is None else footprint.intersection(strip)
 
 
 def bake_approach_rings_into_alt_dem(tile, dico_airports):

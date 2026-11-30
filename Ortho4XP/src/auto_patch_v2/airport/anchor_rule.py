@@ -61,6 +61,8 @@ import dataclasses as _dc
 import math
 import typing as _t
 
+import numpy as np
+
 from ..model.placement import TOL_DEG as _TOL_DEG
 from .cut_portal_seat import CUT_BRIDGE_PLATE, PORTAL_PLATE
 from .hung_wall_seat import WALL_TOP_PLATE
@@ -365,9 +367,23 @@ def _inside(ring: _t.Sequence[tuple[float, float]], lat: float, lon: float) -> b
     return inside
 
 
+#: :func:`_pad_of`'s screen margin in degrees of longitude: a crossing's
+#: interpolated longitude can round past the ring's own extreme by an ulp
+#: (~1e-14 deg), so the box is widened far beyond that and the screen
+#: never drops a point the ray cast would have counted in.
+_PAD_OF_LON_SLACK = 1e-9
+
+
 def _pad_of(pads: _t.Sequence[PadRing], lat: float, lon: float) -> PadRing | None:
-    for p in pads:
-        if len(p.ring) >= 3 and _inside(p.ring, lat, lon):
+    """The first pad (in ``pads`` order) whose ring holds the point.  The
+    ray cast is pre-screened by the ring's box (hoisted per pads object,
+    :func:`_pad_boxes`): a latitude outside the ring's span crosses no
+    edge, and a longitude beyond its span (past the slack) crosses an
+    even count of edges on one side — the same answer, without the cast
+    (#412: 2.8 M casts, 6.4 s of the HECA plan stage)."""
+    for p, y0, x0, y1, x1 in _pad_boxes(pads, _PAD_OF_BOXES):
+        if (y0 <= lat <= y1 and x0 - _PAD_OF_LON_SLACK <= lon
+                <= x1 + _PAD_OF_LON_SLACK and _inside(p.ring, lat, lon)):
             return p
     return None
 
@@ -385,19 +401,67 @@ PAD_MAJORITY = 0.5
 #: tuple is held here, so its ``id`` cannot be reused while cached) and
 #: the cache is a single slot: a second plan in one process replaces it.
 _PAD_BOXES: dict[str, _t.Any] = {"pads": None, "boxes": ()}
+#: :func:`_pad_of`'s own slot of the same hoist (its pads object is not
+#: :func:`pad_majority`'s, and one slot shared by two would thrash)
+_PAD_OF_BOXES: dict[str, _t.Any] = {"pads": None, "boxes": ()}
 
 
-def _pad_boxes(pads: _t.Sequence[PadRing]):
+def _pad_boxes(pads: _t.Sequence[PadRing], slot: "dict[str, _t.Any] | None" = None):
     """``[(pad, lat_min, lon_min, lat_max, lon_max), ...]`` for ``pads``,
-    computed once per pads object (module note)."""
-    if _PAD_BOXES["pads"] is pads:
-        return _PAD_BOXES["boxes"]
+    computed once per pads object (module note), in ``slot``
+    (:data:`_PAD_BOXES` unless given)."""
+    slot = _PAD_BOXES if slot is None else slot
+    if slot["pads"] is pads:
+        return slot["boxes"]
     boxes = [(p, min(v[0] for v in p.ring), min(v[1] for v in p.ring),
               max(v[0] for v in p.ring), max(v[1] for v in p.ring))
              for p in pads if len(p.ring) >= 3]
-    _PAD_BOXES["pads"] = pads
-    _PAD_BOXES["boxes"] = boxes
+    slot["pads"] = pads
+    slot["boxes"] = boxes
+    slot.pop("arrays", None)
     return boxes
+
+
+def _box_arrays(pads: _t.Sequence[PadRing], slot: "dict[str, _t.Any] | None"):
+    """:func:`_pad_boxes` of ``pads`` as four float arrays (``lat_min,
+    lon_min, lat_max, lon_max``), held in the same slot."""
+    boxes = _pad_boxes(pads, slot)
+    slot = _PAD_BOXES if slot is None else slot
+    got = slot.get("arrays")
+    if got is None:
+        cols = np.array([b[1:] for b in boxes], dtype=float).reshape(-1, 4)
+        got = slot["arrays"] = tuple(np.ascontiguousarray(cols[:, i]) for i in range(4))
+    return boxes, got
+
+
+def first_pads_holding(pads: _t.Sequence[PadRing], cands: _t.Sequence[_t.Sequence[float]],
+                       slot: "dict[str, _t.Any] | None" = None) -> list:
+    """Per point of ``cands`` (``(lat, lon, ...)``), the FIRST pad in
+    ``pads`` order whose closed box holds it and whose ring holds it
+    (:func:`_inside`), else ``None`` -- the scan :func:`pad_majority` and
+    ``placement_family.pad_plurality`` ran per point over every box, the
+    same answer bit for bit (#2206): the boxes (hoisted in ``slot``,
+    :func:`_pad_boxes`) are screened for a block of points at once with
+    the same float comparisons, and only the screened pads are ray cast,
+    in pads order."""
+    boxes, (y0, x0, y1, x1) = _box_arrays(pads, slot)
+    out: list = [None] * len(cands)
+    if not boxes or not cands:
+        return out
+    la = np.array([c[0] for c in cands], dtype=float)
+    lo = np.array([c[1] for c in cands], dtype=float)
+    rows = max(1, 4_000_000 // len(boxes))
+    for r0 in range(0, len(cands), rows):
+        a, o = la[r0:r0 + rows, None], lo[r0:r0 + rows, None]
+        ii, jj = np.nonzero((y0 <= a) & (a <= y1) & (x0 <= o) & (o <= x1))
+        done = -1
+        for i, j in zip(ii.tolist(), jj.tolist(), strict=True):
+            if i == done:
+                continue
+            c, p = cands[r0 + i], boxes[j][0]
+            if _inside(p.ring, c[0], c[1]):
+                out[r0 + i], done = p, i
+    return out
 
 
 def fold_pad_ref(pads: _t.Sequence[PadRing], ref: str) -> "PadRing | None":
@@ -464,14 +528,11 @@ def pad_majority(cands: _t.Sequence[tuple[float, float, float, float]],
     contact per body."""
     if not pads or not cands:
         return None
-    boxes = _pad_boxes(pads)
     hits: dict[str, tuple[PadRing, int]] = {}
-    for la, lo, _y, _z in cands:
-        for p, y0, x0, y1, x1 in boxes:
-            if y0 <= la <= y1 and x0 <= lo <= x1 and _inside(p.ring, la, lo):
-                got = hits.get(p.ref)
-                hits[p.ref] = (p, (got[1] if got else 0) + 1)
-                break
+    for p in first_pads_holding(pads, cands):
+        if p is not None:
+            got = hits.get(p.ref)
+            hits[p.ref] = (p, (got[1] if got else 0) + 1)
     if not hits:
         return None
     p, n = max(hits.values(), key=lambda q: q[1])

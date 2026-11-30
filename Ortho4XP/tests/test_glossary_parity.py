@@ -81,7 +81,7 @@ def test_every_legacy_driver_step_has_a_plain_name():
     # reused_label, the auto-patch fold).
     ("mesh", "triangulating", "Shape the ground"),
     ("vector", "vector data · airport insets +38-009",
-     "Download map data (roads, water, airports) · airport insets +38-009"),
+     "Map data, elevation and airports · airport insets +38-009"),
     ("masks", "water masks · reused (unchanged since the last build)",
      "Blend coastlines and water · reused (unchanged since the last build)"),
     ("vector", "auto-patch 2/5 · LFRB", "Grading airports 2/5 · LFRB"),

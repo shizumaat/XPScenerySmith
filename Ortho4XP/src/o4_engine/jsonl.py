@@ -619,8 +619,12 @@ def _stop_session_and_exit_process(session: EngineSession,
         pass
     deadline = time.time() + _shutdown_grace_seconds()
     # _building is the session's own run flag, cleared by both run modes'
-    # end paths once the cancel is acknowledged.
-    while time.time() < deadline and session._building:
+    # end paths once the cancel is acknowledged; an object stage running
+    # beside a worker's steps (#1264) gets the same window to finish its
+    # pack writes (past it, the pack journal puts them back).
+    import O4_Object_Stage_Beside as OBJECT_STAGE_BESIDE
+    while time.time() < deadline and (session._building
+                                       or OBJECT_STAGE_BESIDE.pending()):
         time.sleep(0.1)
     if reason in _FRONT_END_GONE:
         # The app quit (or died): its edit caches go with it unless a
@@ -745,10 +749,6 @@ def _watch_app_session(session: "EngineSession") -> None:
     # refreshed after each run (#2029).
     from .storage_shared import watch as _watch_storage
     _watch_storage(session)
-    # ... and what X-Plane does not read moved to a mounted storage
-    # tier after each run (RULINGS 2026-11-16c, #2103).
-    from .storage_offload import watch as _watch_offload
-    _watch_offload(session)
 
 
 def serve(stdin: TextIO, stdout: TextIO, owns_process: bool = False) -> None:
@@ -757,7 +757,8 @@ def serve(stdin: TextIO, stdout: TextIO, owns_process: bool = False) -> None:
     Reads one command object per input line and writes events and replies to
     ``stdout``.  Commands are answered one at a time in arrival order, except
     the view lane's (``o4_engine.view_lane``, #2061): the map's patch reads
-    are answered beside the loop, never behind a slow command.  Returns when
+    and the pack questions (#2303) are answered beside the loop, never
+    behind a slow command.  Returns when
     the input stream reaches end-of-file or a
     ``{"cmd": "shutdown"}`` command is received (its reply is written first).
 

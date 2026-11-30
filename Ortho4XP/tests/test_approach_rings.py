@@ -1836,7 +1836,8 @@ def _ring_run(tmp_path, monkeypatch, workers):
         )
         with open(sidecar, "rb") as handle:
             sidecars[os.path.relpath(sidecar, str(tmp_path))] = handle.read()
-    cells = sorted(os.path.relpath(r["path"], str(tmp_path)) for r in records)
+    # each cell is fetched in a private scratch folder and installed whole
+    cells = sorted(os.path.basename(r["path"]) for r in records)
     return fetched, stamp, sidecars, in_flight[1], cells
 
 
@@ -1962,17 +1963,18 @@ def test_ring_cells_of_every_tile_share_one_machine_wide_pool(
             with lock:
                 in_flight[0] -= 1
 
-    fake = SimpleNamespace(fetch_inset=_fetch)
+    monkeypatch.setattr(INSETS, "fetch_inset", _fetch)
     rung = SimpleNamespace(definition={"code": "POOLTEST"})
 
     def _tile_pass(lat):
-        jobs = [
-            ({"column": column, "row": 0, "provider": "POOLTEST",
-              "class_m": 10.0,
-              "path": str(tmp_path / ("c%d_%d.tif" % (lat, column)))}, rung)
+        cells = [
+            {"column": column, "row": 0, "provider": "POOLTEST",
+             "class_m": 10.0, "stem": "c%d_%d" % (lat, column),
+             "path": str(tmp_path / ("c%d_%d.tif" % (lat, column)))}
             for column in range(4)
         ]
-        RINGS._fetch_approach_ring_cells(lat, 7, jobs, fake)
+        jobs = [(cell, [(cell, rung, False)]) for cell in cells]
+        RINGS._fetch_approach_ring_cells(lat, 7, jobs)
 
     tiles = [threading.Thread(target=_tile_pass, args=(lat,))
              for lat in (46, 47)]
@@ -2049,9 +2051,9 @@ def test_ensure_probes_the_footprint_before_the_plan(tmp_path, monkeypatch):
     monkeypatch.setattr(ea_footprints, "ensure_tile_footprints", _ensure)
     fetched = []
 
-    def _fetch(lat, lon, jobs, insets):
-        fetched.extend(cell["provider"] for (cell, _rung) in jobs)
-        return [(None, RuntimeError("not fetched")) for _job in jobs]
+    def _fetch(lat, lon, jobs, refresh):
+        fetched.extend(cell["provider"] for (cell, _walk) in jobs)
+        return [(None, None, None, []) for _job in jobs]
 
     monkeypatch.setattr(RINGS, "_fetch_approach_ring_cells", _fetch)
     RINGS.ensure_approach_rings(tile, _dico(KASE=_boundary(0.5, 0.5)))
@@ -2094,3 +2096,34 @@ def test_use_coarser_data_leaves_the_remaining_cells_on_the_base(
     assert sorted(outcomes.values()) == ["ok"]
     # the phase is over: its request does not outlive it
     assert not task_meter.coarser_requested(RINGS.APPROACH_RING_PHASE)
+
+
+def test_the_neighbour_aerodromes_are_read_once_per_prep(tmp_path, monkeypatch):
+    """2026-11-24 (lane lvector): the DEM prep resolves the ring plan three
+    times; inside ``neighbour_boundaries_read_once`` the neighbours' cached
+    layers are parsed once, a layer that changed is read again, each call
+    gets its own containers, and outside the block nothing is kept."""
+    reads = []
+    layer = tmp_path / "airports.osm.bz2"
+    layer.write_bytes(b"one")
+    monkeypatch.setattr(FNAMES, "osm_cached", lambda lat, lon, kind: str(layer))
+    monkeypatch.setattr(
+        RINGS, "_read_neighbour_boundary_polygons",
+        lambda lat, lon, reach: reads.append((lat, lon, reach))
+        or ({"KAAA@+33-113": geometry.Point(0, 0)}, ["+32-112"]))
+
+    with RINGS.neighbour_boundaries_read_once():
+        first = RINGS._neighbour_boundary_polygons(33, -112, 5000.0)
+        first[0].clear()
+        first[1].append("mutated")
+        second = RINGS._neighbour_boundary_polygons(33, -112, 5000.0)
+        assert len(reads) == 1
+        assert list(second[0]) == ["KAAA@+33-113"] and second[1] == ["+32-112"]
+        RINGS._neighbour_boundary_polygons(33, -113, 5000.0)
+        assert len(reads) == 2
+        layer.write_bytes(b"changed layer")
+        RINGS._neighbour_boundary_polygons(33, -112, 5000.0)
+        assert len(reads) == 3
+    RINGS._neighbour_boundary_polygons(33, -112, 5000.0)
+    RINGS._neighbour_boundary_polygons(33, -112, 5000.0)
+    assert len(reads) == 5

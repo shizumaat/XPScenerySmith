@@ -22,7 +22,12 @@ when ALL of these hold:
 2. its polygons TILE A GRID with the family: edge-adjacent tiles (shared
    edges within :data:`EDGE_TOL` of the tile size), at least
    :data:`MIN_TILES` connected tiles of one size (within
-   :data:`SIZE_TOL`), with the smaller tiles that close it at its edges;
+   :data:`SIZE_TOL`), with the smaller tiles that close it at its edges
+   -- or, where the family has no such grid, at least :data:`MIN_TILES`
+   of its definitions, over two rows and two columns, joined by WHOLE
+   shared edges, WED's cuts of a photo (:func:`_lattice`; issue #2340:
+   one photo cut into six tiles of four sizes, its last row and column shorter, and no four
+   were of one size);
 3. the grid (a photo grid of (5), not a detail grid) EXTENDS OUTSIDE
    THE AIRPORT: some tile leaves the airport's
    boundary (row 130), or — with no boundary — the box of its runways,
@@ -92,6 +97,10 @@ _SUBTILE = re.compile(r"(\+\d+k)+$")
 #: quarters, ``_BL`` ``_BR`` ``_UL`` ``_UR``; issue #2115)
 _QUADRANT = re.compile(r"(?<=\d)[_-][A-Za-z]{1,2}$")
 _NUMBER = re.compile(r"\d+")
+#: a grid CELL code ending a name: one letter and its number after a
+#: separator (``lgkr_a1`` ... ``lgkr_f1``, ``x-obj_groundpoly_b3``: rows
+#: lettered, columns numbered; issue #2250)
+_CELL = re.compile(r"(?<=[_\-\s])[A-Za-z]\d{1,3}$")
 
 
 class Layer(_t.NamedTuple):
@@ -137,8 +146,23 @@ def _family_keys(path: str, texture: str, layer: float | None = None
     return keys
 
 
+def _cell_keys(path: str, texture: str) -> set[str]:
+    """The LETTERED-CELL keys of one layer (issue #2250): its folder plus
+    each name's stem with its grid cell taken off (``lgkr_a1`` and
+    ``lgkr_f1`` are ``lgkr_@``: rows lettered, columns numbered, every
+    row too short to make a family of its own)."""
+    folder = os.path.dirname(path.replace("\\", "/")).lower()
+    return {f"{folder}|{tag}|{_CELL.sub('@', name.lower())}|cells"
+            for tag, name in (("pol", _stem(path)), ("img", _stem(texture)))
+            if name and _CELL.search(name)}
+
+
 def _families(layers: _t.Sequence[Layer]) -> list[list[Layer]]:
-    """The layers joined by a shared key (union-find), MIN_TILES or more."""
+    """The layers joined by a shared key (union-find), MIN_TILES or more;
+    the layers left in a smaller group are joined by their lettered-cell
+    keys (:func:`_cell_keys`) among themselves -- a family of numbered
+    rows keeps its rows (issue #2250: two grids of one pack at two
+    resolutions share the cell key)."""
     parent = list(range(len(layers)))
 
     def find(i: int) -> int:
@@ -147,17 +171,25 @@ def _families(layers: _t.Sequence[Layer]) -> list[list[Layer]]:
             i = parent[i]
         return i
 
-    first: dict[str, int] = {}
-    for i, ly in enumerate(layers):
-        for k in _family_keys(ly.path, ly.texture, ly.layer):
-            if k in first:
-                parent[find(i)] = find(first[k])
-            else:
-                first[k] = i
-    groups: dict[int, list[Layer]] = {}
-    for i, ly in enumerate(layers):
-        groups.setdefault(find(i), []).append(ly)
-    return [g for g in groups.values() if len(g) >= MIN_TILES]
+    def join(keys: _t.Callable[[Layer], set[str]], among: _t.Iterable[int]) -> None:
+        first: dict[str, int] = {}
+        for i in among:
+            for k in keys(layers[i]):
+                if k in first:
+                    parent[find(i)] = find(first[k])
+                else:
+                    first[k] = i
+
+    def groups() -> list[list[int]]:
+        out: dict[int, list[int]] = {}
+        for i in range(len(layers)):
+            out.setdefault(find(i), []).append(i)
+        return list(out.values())
+
+    join(lambda ly: _family_keys(ly.path, ly.texture, ly.layer), range(len(layers)))
+    join(lambda ly: _cell_keys(ly.path, ly.texture),
+         [i for g in groups() if len(g) < MIN_TILES for i in g])
+    return [[layers[i] for i in g] for g in groups() if len(g) >= MIN_TILES]
 
 
 def _adjacent(a: Box, b: Box, tx: float, ty: float) -> bool:
@@ -230,6 +262,41 @@ def _grids(family: _t.Sequence[Layer]) -> list[set[int]]:
                            and b[3] - b[1] <= h * (1 + SIZE_TOL)
                            and any(_adjacent(b, g, tx, ty) for g in grid))
             out.append(members)
+    return _merged(out) if out else _lattice(family)
+
+
+def _whole_edge(a: Box, b: Box) -> bool:
+    """The two tiles meet along one WHOLE edge of both: within
+    :data:`EDGE_TOL` of the smaller, its ends are the same points."""
+    tol = [EDGE_TOL * min(a[k + 2] - a[k], b[k + 2] - b[k]) for k in (0, 1)]
+    return any(min(abs(a[k + 2] - b[k]), abs(b[k + 2] - a[k])) <= tol[k]
+               and abs(a[o] - b[o]) <= tol[o]
+               and abs(a[o + 2] - b[o + 2]) <= tol[o]
+               for k, o in ((0, 1), (1, 0)))
+
+
+def _lattice(family: _t.Sequence[Layer]) -> list[set[int]]:
+    """Witness (2) for tiles of UNEQUAL sizes (issue #2340): the family's
+    tiles of one draw order joined by whole shared edges, at least
+    :data:`MIN_TILES` definitions over two rows and two columns, one of
+    them named as WED's cut (:data:`_SUBTILE`; water sheets and ground
+    objects drawn side by side are no photo) -- the cuts of one photo,
+    whose rows and columns each keep their own size."""
+    cut = {ly.index for ly in family if _SUBTILE.search(_stem(ly.path))}
+    if not cut:
+        return []
+    out: list[set[int]] = []
+    for order in sorted({ly.layer for ly in family}):
+        tiles = [(ly.index, b) for ly in family if ly.layer == order
+                 for b in ly.boxes]
+        for comp in _components(len(tiles), lambda a, b, tiles=tiles:
+                                _whole_edge(tiles[a][1], tiles[b][1])):
+            members = {tiles[k][0] for k in comp}
+            boxes = [tiles[k][1] for k in comp]
+            if len(members) >= MIN_TILES and members & cut and all(
+                    any(a[k + 2] - b[k] <= EDGE_TOL * (a[k + 2] - a[k])
+                        for a in boxes for b in boxes) for k in (0, 1)):
+                out.append(members)
     return _merged(out)
 
 

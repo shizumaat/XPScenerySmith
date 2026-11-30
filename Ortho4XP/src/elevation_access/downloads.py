@@ -9,6 +9,7 @@ import os
 
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.discovery import discovery_status_is_transient
 from elevation_access.gdal_support import gdal
@@ -64,7 +65,20 @@ def download_whole(definition, source, scratch_path, progress_label,
     ``validate(scratch_path)`` returns ``None`` when the bytes on disk
     are what was asked for, else a short problem string, which costs
     the caller its one retry exactly as a died transfer does.
+
+    One download per URL for every reader of the computer
+    (:mod:`elevation_access.native_store`, #2258).
     """
+    return native_store.obtain(
+        source["download_url"], scratch_path,
+        lambda path: _transfer_whole(definition, source, path,
+                                     progress_label, validate),
+        validate=validate)
+
+
+def _transfer_whole(definition, source, scratch_path, progress_label,
+                    validate):
+    """:func:`download_whole`'s transfer itself."""
     import requests
     import time as _time
 

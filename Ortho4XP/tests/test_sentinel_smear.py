@@ -104,6 +104,33 @@ def test_an_upsampling_warp_smears_wider_and_is_still_cleaned(tmp_path):
     assert _pits(path) == 0
 
 
+def test_a_raster_the_rule_could_not_clear_is_masked_once(tmp_path):
+    """#2342: rough ground deep below sea level shows the evidence ring
+    after ring; the next build leaves the raster as the first left it."""
+    rows, columns = numpy.mgrid[0:SIZE, 0:SIZE]
+    radius = numpy.maximum(abs(rows - SIZE // 2), abs(columns - SIZE // 2))
+    values = numpy.where(radius < 40, 2.0 - 110.0 * numpy.maximum(radius - 30, 0), NODATA)
+    path = _write(tmp_path / "XRGH_rough.tif", values, nodata=NODATA)
+    assert SS.mask_sentinel_smear(path) is not None
+    after = _read(path)[0]
+    assert SS._witness_count(*_read(path)) >= SS.SMEAR_MIN_CELLS
+    assert SS.mask_sentinel_smear(path) is None
+    assert numpy.array_equal(_read(path)[0], after)
+    assert not (tmp_path / "XRGH_rough.tif.aux.xml").exists()
+
+
+def test_a_raster_the_geoid_shift_stamped_was_judged_at_its_fetch(tmp_path):
+    from elevation_access import geoid_shift as GEOID
+    path = _smeared_inset(tmp_path)
+    dataset = gdal.Open(path, gdal.GA_Update)
+    dataset.SetMetadataItem(SS._SHIFTED_ITEM, "egm2008")
+    dataset = None
+    before = _read(path)[0]
+    assert SS.mask_sentinel_smear(path) is None
+    assert numpy.array_equal(_read(path)[0], before)
+    assert SS._SHIFTED_ITEM in open(GEOID.__file__, encoding="utf-8").read()
+
+
 def test_a_declared_fill_leaves_no_smear(tmp_path):
     (land, ground) = _coast()
     source = _write(tmp_path / "source.tif", numpy.where(land, ground, FILL),

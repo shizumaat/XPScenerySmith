@@ -8,13 +8,17 @@ shares with other strategies is imported from ``elevation_access``.
 
 import datetime
 import json
-import numpy
 import os
 
-import O4_File_Names as FNAMES
+import numpy
 import O4_UI_Utils as UI
 
-from elevation_access.base import ProviderQueryError, ProviderUnavailable
+from elevation_access import native_store
+from elevation_access.base import (
+    ProviderQueryError,
+    ProviderUnavailable,
+    TransientFetchError,
+)
 from elevation_access.capabilities import (
     lerc_decode_available,
     lerc_worker_argv,
@@ -24,12 +28,15 @@ from elevation_access.definitions import (
     _coverage_bbox_intersects,
     _parse_bounding_box,
     _parse_float,
+    provider_cache_path,
 )
 from elevation_access.discovery import (
     discovery_json_payload,
     raise_transient_discovery_failure,
 )
+from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal, osr
+from elevation_access.needed_area import box_needed
 from elevation_access.registry import register_access_strategy
 from elevation_access.stac_assets import (
     _select_stac_dtm_assets,
@@ -66,11 +73,18 @@ class StaticStacCatalogStrategy:
     walk, every later airport (and every rebuild) reads the index.
     """
 
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): COG windows
+    # (or per-item LERC downloads); a box over MAXIMUM_ITEMS_PER_FETCH
+    # items answers unavailable.
+    supports_wide_area = True
+
+    #: Items one fetch may read (overlapping surveys count each): a 0.1
+    #: degree cell of 1:1,000 sheets is ~250; a whole tile is thousands.
+    MAXIMUM_ITEMS_PER_FETCH = 400
+
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_static_stac_index.json",
-        )
+        return provider_cache_path(definition, "_static_stac_index.json")
 
     def _load_index(self, definition):
         try:
@@ -274,9 +288,10 @@ class StaticStacCatalogStrategy:
             for entry in self._ensure_items(
                 definition, index, session, collection_url
             ):
+                # #2335: an item outside the needed area is not fetched
                 if _bounding_boxes_intersect(
                     entry["bbox"], bounding_box_wgs84
-                ):
+                ) and box_needed(entry["bbox"]):
                     sources.append(entry)
         self._save_index(definition, index)
         return sources or None
@@ -305,8 +320,6 @@ class StaticStacCatalogStrategy:
         """
         import subprocess
 
-        import requests
-
         import O4_Console_Encoding
 
         if not lerc_decode_available():
@@ -330,16 +343,9 @@ class StaticStacCatalogStrategy:
             tiff_path = destination_path + ".lerc%d.download" % number
             npy_path = destination_path + ".lerc%d.npy" % number
             try:
-                response = requests.get(entry["href"], timeout=300)
-                if response.status_code != 200:
-                    if int(response.status_code) != 404:
-                        non_durable_failure = (
-                            "asset download returned status %s"
-                            % response.status_code
-                        )
+                if not native_store.fetch_url(entry["href"], tiff_path,
+                                              timeout=300):
                     continue
-                with open(tiff_path, "wb") as handle:
-                    handle.write(response.content)
                 completed = subprocess.run(
                     lerc_worker_argv(tiff_path, npy_path),
                     capture_output=True,
@@ -363,7 +369,11 @@ class StaticStacCatalogStrategy:
                 scale = tags["scale"]
                 tiepoint = tags["tiepoint"]
                 values = numpy.load(npy_path)
+            except (TransientFetchError, ProviderUnavailable) as error:
+                non_durable_failure = str(error)
+                continue
             except Exception as error:
+                native_store.forget(entry["href"])
                 non_durable_failure = "could not decode an asset: %s" % error
                 UI.vprint(
                     1,
@@ -421,6 +431,13 @@ class StaticStacCatalogStrategy:
         sources = self.discover(definition, bounding_box_wgs84)
         if not sources:
             return None
+        maximum_items = int(float(definition.get(
+            "max_items_per_airport", self.MAXIMUM_ITEMS_PER_FETCH)))
+        if len(sources) > maximum_items:
+            raise cap_exceeded_unavailable(
+                definition, "%d STAC items" % len(sources),
+                "%d items" % maximum_items, "max_items_per_airport",
+                destination_path)
         temporary_paths = []
         if str(definition.get("asset_compression", "")).lower() == "lerc":
             os.makedirs(os.path.dirname(destination_path), exist_ok=True)

@@ -773,6 +773,15 @@ private struct ConfigItemRow: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                // The engine's words for a costly value (Qt: the row's
+                // warning label, Setting.warning_for).
+                if let warning = variable.warning(
+                    forValue: current?.cfgLiteral ?? variable.default.cfgLiteral) {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .help(variable.hint.isEmpty ? item.name : variable.hint)
         }

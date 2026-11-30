@@ -931,6 +931,27 @@ def _pad_relief_by_nid(nodes: Dict[str, Tuple[float, float]],
     return _field_by_nid(nodes, pad_relief_ll)
 
 
+def _pair_field_by_nids(nodes: Dict[str, Tuple[float, float]],
+                        pairs_ll: list) -> Dict[tuple, float]:
+    """``[[lat, lon], [lat, lon], value]`` records joined to node ids by
+    rounded lat/lon (7 dp, like every per-vertex field): ``(min nid, max
+    nid) -> value``.  A record naming a node the patch lacks is dropped."""
+    out: Dict[tuple, float] = {}
+    if not pairs_ll:
+        return out
+    idx = {(round(la, 7), round(lo, 7)): nid for nid, (la, lo) in nodes.items()}
+    for rec in pairs_ll:
+        try:
+            (la, lo), (lb, lob), val = rec[0], rec[1], float(rec[2])
+        except (TypeError, IndexError, ValueError):
+            continue
+        na = idx.get((round(float(la), 7), round(float(lo), 7)))
+        nb = idx.get((round(float(lb), 7), round(float(lob), 7)))
+        if na is not None and nb is not None and na != nb:
+            out[(min(na, nb), max(na, nb))] = val
+    return out
+
+
 def _road_frame_by_nid(nodes: Dict[str, Tuple[float, float]],
                        road_route_frame_ll: list) -> Dict[str, tuple]:
     """§37 (7) THE ROAD'S ROUTE FRAME per nid (owner RULINGS 2026-09-13av;
@@ -7742,6 +7763,7 @@ from check_grade_lib.families.jetway_strip import (  # noqa: E402,F401,I001
     _JETWAY_STRIP_TOL_M,
 )
 from check_grade_lib.families import jetway_strip as _fam_jetway_strip  # noqa: E402,I001
+from check_grade_lib.families import frontage_level as _fam_frontage_level  # noqa: E402,I001
 
 
 def _is_platform_collar(w) -> bool:
@@ -7789,6 +7811,7 @@ from check_grade_lib.families.road_coverage_join import (  # noqa: E402,F401,I00
 from check_grade_lib.families import road_coverage_join as _fam_road_coverage_join  # noqa: E402,I001
 from check_grade_lib.families import deck_end_flush as _fam_deck_end_flush  # noqa: E402,I001
 from check_grade_lib.families import pack_bridge_under_deck as _fam_pack_bridge  # noqa: E402,I001
+from check_grade_lib.families import deck_floor_pinch as _fam_deck_pinch  # noqa: E402,I001
 
 
 #: §37 (11) (5): the ``out_of_scope`` stamp of a ``sea_wall`` row.  The
@@ -8227,7 +8250,8 @@ PAVCAP_WELD_M = 1.0
 def _check_pavement_over_road_cap(ways, nodes, ll_to_m,
                                   late_unknown: Optional[set] = None,
                                   late_floor_m: float = 0.0,
-                                  weld_nodes: Optional[dict] = None) -> List[Violation]:
+                                  weld_nodes: Optional[dict] = None,
+                                  terrace_joints_m: Optional[list] = None) -> List[Violation]:
     """RULINGS 2026-09-29ac: NO PAVEMENT OF ANY CLASS IS STEEPER THAN THE
     ROAD CAP.  Every pavement vertex pair — consecutive vertices of one
     pavement ring, and vertices of two different pavement rings within
@@ -8240,7 +8264,11 @@ def _check_pavement_over_road_cap(ways, nodes, ll_to_m,
     drive — whichever law priced it, or none.  REPORT (``cockpit =
     "grade"``); the engine holds it HARD (``constraints/pavement_cap.py``).
     Structure ramps are not pavement (their own ruled caps, ``_RAMP_ROLES``)
-    and neither is a platform COLLAR (a 1:3 bank by ruling 28a (1))."""
+    and neither is a platform COLLAR (a 1:3 bank by ruling 28a (1)).  A
+    pair across a DECLARED joint is allowed that joint's step, as the
+    within-shape family allows it (owner RULINGS 2026-10-19l: the census
+    exempts declared wall terraces; #2279: a landside kerb's wall).
+    ``terrace_joints_m`` the declared joints (``_terrace_joints_to_m``)."""
     cap = PAVEMENT_ROAD_CAP
     pts: List[Tuple[float, float, float, str, "Way"]] = []
     out: List[Violation] = []
@@ -8277,6 +8305,8 @@ def _check_pavement_over_road_cap(ways, nodes, ll_to_m,
         floor = late_floor_m if late_unknown and na in late_unknown \
             and nb in late_unknown else 0.0
         floor += _weld_give(weld_nodes, na, nb, d)
+        if terrace_joints_m:
+            floor += _terrace_step_allowance(terrace_joints_m, *pa[:2], *pb[:2])
         if de <= cap * d + noise + floor:
             return
         key = (min((na, za), (nb, zb)), max((na, za), (nb, zb)))
@@ -8379,6 +8409,23 @@ def _object_cut_regions(object_cuts_ll, ll_to_m):
     return out
 
 
+def _object_cut_mouth_zones(object_cuts_ll, ll_to_m) -> dict:
+    """``{cut id: polygon in metres}``: each published object cut's MOUTH
+    ZONE (``mouth_zone_ll``), out of ``object_cut_offset``'s scope (owner
+    2026-11-27T04:08Z; ``verify/keepout._mouth_zones`` is the census's
+    twin)."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    out = {}
+    for rec in (object_cuts_ll or []):
+        parts = [Polygon([ll_to_m(float(la), float(lo)) for la, lo in ring])
+                 for ring in (rec.get("mouth_zone_ll") or ()) if len(ring) >= 3]
+        parts = [g if g.is_valid else g.buffer(0) for g in parts]
+        if parts:
+            out[str(rec.get("id") or "")] = unary_union(parts)
+    return out
+
+
 def _check_object_cut_offset(object_cuts_ll, ways, feature_ways, nodes,
                              ll_to_m) -> List[Violation]:
     """§33 (6) THE CUT NEVER LEAVES ITS OBJECT — the ``object_cut_offset``
@@ -8411,6 +8458,7 @@ def _check_object_cut_offset(object_cuts_ll, ways, feature_ways, nodes,
     if not regions:
         return []
     tol = max(SHARED_VERTEX_TOL_M, OBJECT_CUT_OFFSET_M)
+    zones = _object_cut_mouth_zones(object_cuts_ll, ll_to_m)
     out: List[Violation] = []
     for w in list(ways) + list(feature_ways):
         role = law_role(w) or str(getattr(w, "tags", {}).get("o4_feature", "") or "")
@@ -8420,11 +8468,12 @@ def _check_object_cut_offset(object_cuts_ll, ways, feature_ways, nodes,
         if not pts:
             continue
         P = [(nid, Point(ll_to_m(la, lo))) for nid, (la, lo) in pts]
-        for _cid, g, _floor, _refs in regions:
+        for cid, g, _floor, _refs in regions:
             if not any(g.contains(p) for _n, p in P):
                 continue                      # another corridor's face
+            zone = zones.get(cid)
             for nid, p in P:
-                if g.contains(p):
+                if g.contains(p) or (zone is not None and zone.distance(p) <= tol):
                     continue
                 d = p.distance(g)
                 if d <= tol:
@@ -9937,6 +9986,7 @@ def _check_within_shape(ways: List[Way],
                         apron_tier: Optional[dict] = None,
                         pad_relief_by_nid: Optional[Dict[str, float]] = None,
                         road_frame_by_nid: Optional[Dict[str, tuple]] = None,
+                        neck_by_nids: Optional[Dict[tuple, float]] = None,
                         shoulder_nid_set: Optional[set] = None,
                         shoulder_cap: Optional[float] = None,
                         runway_caps_by_ref: Optional[Dict[str, float]] = None,
@@ -9996,6 +10046,15 @@ def _check_within_shape(ways: List[Way],
             road_frame_by_nid=road_frame_by_nid):
         de = abs((c.ea - c.eb) - c.offset)
         allowance = c.allowance
+        # THE ROAD LEAVING A LOT (owner RULINGS 2026-11-25e (2), #2283): a
+        # lot pair the road law prices is judged at the bound the build's
+        # release gave it (sidecar ``lot_neck_pairs``), its shape's
+        # quantisation envelope kept
+        _nk = (neck_by_nids.get((min(c.nid_a, c.nid_b), max(c.nid_a, c.nid_b)))
+               if neck_by_nids and not c.transverse_road else None)
+        if _nk is not None and c.dist > 0:
+            allowance = _nk + _pair_quant_noise_m(c.way)
+            c.cap = _nk / c.dist
         # JUNCTION STRETCH CAPS (RULINGS 2026-09-04y, applying 04t-3): a
         # junction body pair priced at the BODY cap (never a frontage /
         # portion / cross-section pair, which the law already tightened)
@@ -11067,6 +11126,7 @@ LAW_FAMILIES: Tuple[Tuple[str, str, str], ...] = (
      "within"),
     *_fam_pad_airside_renode.LAW_FAMILY_ROWS,
     *_fam_jetway_strip.LAW_FAMILY_ROWS,
+    *_fam_frontage_level.LAW_FAMILY_ROWS,
     *_fam_unit_platform.LAW_FAMILY_ROWS,
     *_fam_pad_frontage.LAW_FAMILY_ROWS,
     *_fam_hard_conflict.LAW_FAMILY_ROWS,
@@ -11117,6 +11177,7 @@ LAW_FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     *_fam_road_coverage_join.LAW_FAMILY_ROWS,
     *_fam_deck_end_flush.LAW_FAMILY_ROWS,
     *_fam_pack_bridge.LAW_FAMILY_ROWS,
+    *_fam_deck_pinch.LAW_FAMILY_ROWS,
     # §37 (11) (5) THE SEA WALL (owner RULINGS 2026-09-15f item 2): the
     # emitted edges standing ON the declared shore, named with their
     # drop, level and length.  Reported, NEVER adjudicated — a wall is
@@ -12717,6 +12778,8 @@ def run_checks(
     seam_pins_ll: Optional[list] = None,
     pad_airside_renode_ll: Optional[list] = None,
     jetway_strips_ll: Optional[list] = None,
+    # RULINGS 2026-11-25g: the terminal frontages and their bands
+    terminal_frontages_ll: Optional[list] = None,
     platforms_ll: Optional[list] = None,
     hard_conflict_ll: Optional[list] = None,
     seam_half_width_m: Optional[float] = None,
@@ -12747,9 +12810,11 @@ def run_checks(
     crown_drops_ll: Optional[list] = None,
     pad_relief_ll: Optional[list] = None,
     road_route_frame_ll: Optional[list] = None,
+    lot_neck_pairs_ll: Optional[list] = None,
     road_coverage_join_ll: Optional[list] = None,
     deck_anchors: Optional[list] = None,
     pack_bridge_under_deck: Optional[list] = None,
+    deck_floor_pinch: Optional[list] = None,
     ground_envelope: Optional[list] = None,
     crown_centerline_ll: Optional[list] = None,
     pair_caps_ll: Optional[list] = None,
@@ -12951,6 +13016,7 @@ def run_checks(
     pad_relief_by_nid = _pad_relief_by_nid(nodes, pad_relief_ll or [])
     # §37 (7) THE ROAD'S ROUTE FRAME (owner RULINGS 2026-09-13av)
     road_frame_by_nid = _road_frame_by_nid(nodes, road_route_frame_ll or [])
+    neck_by_nids = _pair_field_by_nids(nodes, lot_neck_pairs_ll or [])
     # §40 (2) as amended: the SHOULDER vertices, off the solve's own line
     # §50.2 Y20: ref -> the EFFECTIVE cap the build priced that runway at
     _runway_caps_by_ref: Dict[str, float] = {
@@ -13081,6 +13147,7 @@ def run_checks(
         taxi_box=taxi_box, taxi_box_out=_taxi_box_rows,
         apron_tier=apron_tier, pad_relief_by_nid=pad_relief_by_nid,
         road_frame_by_nid=road_frame_by_nid,
+        neck_by_nids=neck_by_nids,
         shoulder_nid_set=_shoulder_nids,
         shoulder_cap=shoulder_transverse_max,
         runway_caps_by_ref=_runway_caps_by_ref,
@@ -13280,6 +13347,11 @@ def run_checks(
         "pack's bridge or ours, never both)", pack_under, top_n)
     within = within + pack_under
 
+    pinch = _fam("deck_floor_pinch", _fam_deck_pinch.check_deck_floor_pinch(deck_floor_pinch))
+    _pv("TRENCH FLOOR pinched to a DECK (#2239: a floor vertex that is airside or "
+        "carries the deck's end-edge weld holds the floor at the deck)", pinch, top_n)
+    within = within + pinch
+
     renode = _fam("pad_airside_renode",
                   _check_pad_airside_renode(pad_airside_renode_ll, nodes))
     _pv("AIRSIDE CELL VERTEX minted or deleted BY THE PAD STAGE (§16g "
@@ -13298,6 +13370,14 @@ def run_checks(
         "spec §2 (6) (a)/(c) — the transition's pairs are within_shape's)",
         jstrip, top_n)
     within = within + jstrip
+
+    flevel = _fam("frontage_level", _fam_frontage_level.check_frontage_level(
+        terminal_frontages_ll, nodes, ways))
+    _pv("FRONTAGE vertex off its unit's GROUNDSIDE FLOOR (RULINGS 2026-11-25g "
+        "(2): the frontage is flat along the building at the groundside floor, "
+        "the block datum + the unit's rise; sidecar terminal_frontages band_ll)",
+        flevel, top_n)
+    within = within + flevel
 
     prelief = _fam("platform_rim_relief", _check_platform_rim_relief(platforms_ll))
     _pv("PLATFORM rim relief the collar carries (unit-platform spec §4 (5); "
@@ -13363,7 +13443,8 @@ def run_checks(
     pav_cap = _fam("pavement_over_road_cap",
                    _check_pavement_over_road_cap(
                        ways, nodes, ll_to_m, late_unknown=_late_unknown,
-                       late_floor_m=_late_floor_m, weld_nodes=_weld_nodes))
+                       late_floor_m=_late_floor_m, weld_nodes=_weld_nodes,
+                       terrace_joints_m=terrace_joints_m))
     _pv("PAVEMENT pair steeper than the ROAD cap (owner RULINGS "
         "2026-09-29ac: the road grade cap is the fallback ceiling of every "
         "pavement class; ring edges + welded neighbours <= 1 m)",

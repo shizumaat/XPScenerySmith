@@ -1,0 +1,125 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "quadricula_folha_mds.81486",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -46.79687503,
+       -23.90625082
+      ],
+      [
+       -46.80208335,
+       -23.90625073
+      ],
+      [
+       -46.80208336,
+       -23.90104239
+      ],
+      [
+       -46.79687503,
+       -23.90104248
+      ],
+      [
+       -46.79687503,
+       -23.90625082
+      ]
+     ]
+    ]
+   },
+   "geometry_name": "ge_poligono",
+   "properties": {
+    "cd_identificador": 81486,
+    "cd_quadricula": "2242-323",
+    "cd_levantamento": 31
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "quadricula_folha_mds.84802",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -46.65104167,
+       -23.62500002
+      ],
+      [
+       -46.65104167,
+       -23.61979168
+      ],
+      [
+       -46.64583333,
+       -23.61979169
+      ],
+      [
+       -46.64583334,
+       -23.62500002
+      ],
+      [
+       -46.65104167,
+       -23.62500002
+      ]
+     ]
+    ]
+   },
+   "geometry_name": "ge_poligono",
+   "properties": {
+    "cd_identificador": 84802,
+    "cd_quadricula": "3316-444",
+    "cd_levantamento": 31
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "quadricula_folha_mds.84803",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -46.65625,
+       -23.62500002
+      ],
+      [
+       -46.65625,
+       -23.61979169
+      ],
+      [
+       -46.65104167,
+       -23.61979168
+      ],
+      [
+       -46.65104167,
+       -23.62500002
+      ],
+      [
+       -46.65625,
+       -23.62500002
+      ]
+     ]
+    ]
+   },
+   "geometry_name": "ge_poligono",
+   "properties": {
+    "cd_identificador": 84803,
+    "cd_quadricula": "3316-443",
+    "cd_levantamento": 31
+   }
+  }
+ ],
+ "totalFeatures": 3,
+ "numberMatched": 3,
+ "numberReturned": 3,
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::4326"
+  }
+ }
+}

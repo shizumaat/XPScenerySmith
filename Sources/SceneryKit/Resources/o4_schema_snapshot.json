@@ -60,8 +60,6 @@
    "cover_approach_ft",
    "cover_zl",
    "water_tech",
-   "water_imagery",
-   "water_imagery_alpha",
    "dsf_bathymetry",
    "ratio_bathy",
    "ratio_water",
@@ -90,6 +88,7 @@
    "bathymetry_near_seaplane_bases",
    "bathymetry_near_heliports",
    "reef_visibility_depth",
+   "shallow_water_opacity",
    "osm_shallow_water_fallback",
    "masks_custom_extent",
    "coastal_foam_edge"
@@ -116,6 +115,10 @@
    "elevation_level",
    "approach_rings",
    "elevation_coastline_band_km",
+   "coastline_elevation_level",
+   "coastline_detail_near_m",
+   "coastline_detail_mid_m",
+   "coastline_detail_far_m",
    "apt_smoothing_pix",
    "apt_smoothing_auto",
    "airport_elevation_insets",
@@ -359,20 +362,16 @@
   },
   "cliff_textures": {
    "default": "xpface",
-   "hint": "Draw near-vertical mesh faces (cliffs, gorge walls) with a rock texture instead of the photo stretched down the face, fading into the photo at the top and bottom. xpface (the default): X-Plane's own cliff texture for the landclass there, laid along the face; it needs the X-Plane install (the Global Scenery folder), and a tile without it is built as with this off. False: off. synth (prototype): a face-aligned texture made from the tile's own photos. xplane (prototype): X-Plane's default terrain projected from above, which stretches on faces steeper than ~60 degrees. True is synth.",
+   "hint": "Draw near-vertical mesh faces (cliffs, gorge walls) with X-Plane's own cliff texture for the landclass there, laid along the face and fading into the photo at the top and bottom (the default; it needs the X-Plane install, the Global Scenery folder, and a tile without it is built with Ortho Imagery). Ortho Imagery: the photo stretched down the face.",
    "name": "cliff_textures",
    "type": "str",
    "valueLabels": {
-    "False": "Off (the photo stretched down the face)",
-    "synth": "Made from the tile's photos (prototype)",
-    "xpface": "X-Plane rock on steep faces",
-    "xplane": "X-Plane terrain from above (prototype)"
+    "False": "Ortho Imagery",
+    "xpface": "X-Plane rock on steep faces"
    },
    "values": [
     "xpface",
-    "False",
-    "synth",
-    "xplane"
+    "False"
    ]
   },
   "coast_curv_ext": {
@@ -392,6 +391,119 @@
    "hint": "Restyles the coastline transition in the water masks: the machine-straight land-to-water fade is replaced by an organically wavy shoreline with a semi-transparent foam band on the water side. Purely cosmetic and a matter of taste, hence off by default. The band width follows masks_width and the foam transparency follows ratio_water; within that band this overrides the masking_mode transition shape.",
    "name": "coastal_foam_edge",
    "type": "bool"
+  },
+  "coastline_detail_far_m": {
+   "default": "auto",
+   "hint": "Coastline band detail beyond 30 km from an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 30 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "coastline_detail_far_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "2": "2 m",
+    "20": "20 m",
+    "5": "5 m",
+    "auto": "30 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "10",
+    "20"
+   ]
+  },
+  "coastline_detail_mid_m": {
+   "default": "auto",
+   "hint": "Coastline band detail 10 to 30 km from an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 20 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "coastline_detail_mid_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "2": "2 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "20 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "10",
+    "30"
+   ]
+  },
+  "coastline_detail_near_m": {
+   "default": "auto",
+   "hint": "Coastline band detail within 10 km of an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 10 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "coastline_detail_near_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "2": "2 m",
+    "20": "20 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "10 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "20",
+    "30"
+   ]
+  },
+  "coastline_elevation_level": {
+   "default": "auto",
+   "hint": "Coastline band elevation detail level — the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched; the band's counterpart of airport_elevation_level, with the same levels. \"auto\" (default) grades the band by approach visibility: about 10 m within 10 km of an airport, 20 m out to 30 km, and 30 m beyond. A numeric level fetches every band cell at that resolution from the same provider list the airport insets use (regional and national lidar by priority, then the global fallbacks; a provider that does not cover a cell hands it to the next), each cell from a source that can serve a 10 km area; a level FINER than what the provider publishes is raised to its native resolution (1 m where a national 1 m product such as the USGS 3DEP covers the shore, 5 m where only a 5 m model does), so a fine level only takes effect where a source genuinely offers it. A per-tile setting: 1 m is meant for very rugged coasts and small islands, set on those tiles only — it is a large download. Fine levels are large: a 5 km band along 100 km of coast is about 1,000 km2 — roughly 4 GB of elevation (uncompressed) at 1 m and 16 GB at 0.5 m, against about 40 MB at 10 m — and 5 m or finer densifies the whole tile's working elevation grid like the tile-wide level of the same detail (working raster about 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that). Only used when elevation_level is \"coastline\". Superseded by the per-tier settings coastline_detail_near_m / _mid_m / _far_m: a numeric value here pins every tier left at auto.",
+   "name": "coastline_elevation_level",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "Auto — 10 m near airports, 20 m mid, 30 m far"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "5",
+    "10",
+    "30"
+   ]
   },
   "color_harmonization": {
    "default": true,
@@ -520,13 +632,13 @@
   },
   "elevation_coastline_band_km": {
    "default": 5.0,
-   "hint": "Width in kilometres of the lidar band along coastlines fetched by the \"coastline\" elevation level, measured inland (and seaward) from the OpenStreetMap coastline. Only used when elevation_level is \"coastline\".",
+   "hint": "Width in kilometres of the elevation band along coastlines fetched by the \"coastline\" elevation level (its detail is coastline_elevation_level), measured inland (and seaward) from the OpenStreetMap coastline. Only used when elevation_level is \"coastline\".",
    "name": "elevation_coastline_band_km",
    "type": "float"
   },
   "elevation_level": {
    "default": "auto",
-   "hint": "Tile-wide elevation detail level — the elevation analogue of the imagery zoom level. \"auto\" (default) uses a 90 m class base source (3 arc-second, small downloads) plus meter-class lidar insets at airports, where detail is actually visible on approach. \"90\" pins that 90 m base class explicitly. \"coastline\" keeps the automatic behaviour and additionally drapes a lidar band along the tile's coastlines (width set by elevation_coastline_band_km), graded by approach visibility: about 10 m detail within 20 km of an airport, 20 m out to 50 km, and 30 m beyond — lidar's vertical accuracy everywhere on the shore without paying for detail invisible from cruise altitudes. \"30\" and finer restore the 1 arc-second base class and additionally fetch the finest wide-area elevation source covering the tile (for example national lidar services) warped to that ground resolution over the whole tile, densifying the working elevation grid to match: 30 m = 1 arc-second, 10 m = 1/3, 5 m = 1/6, 1 m = 1/9 arc-second (about 3.4 m posting, the practical whole-tile grid ceiling; airports keep their finer insets on top). Levels never coarsen what the automatic behaviour would have chosen, and are capped to the finest source actually covering the tile, so an over-ambitious level gracefully has no effect. Higher levels mean substantially larger downloads, working files and memory: the working raster alone is roughly 0.5 GB at 10 m, 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that, and more mesh triangles unless curvature_tol is raised. Useful for islands and mountainous tiles where 30 m relief is visibly too coarse. An explicit (non-auto) base_elevation_source always wins over the level's base-class preference.",
+   "hint": "Tile-wide elevation detail level — the elevation analogue of the imagery zoom level. \"auto\" (default) uses a 90 m class base source (3 arc-second, small downloads) plus meter-class lidar insets at airports, where detail is actually visible on approach. \"90\" pins that 90 m base class explicitly. \"coastline\" keeps the automatic behaviour and additionally drapes a band of the airport elevation provider list's sources along the tile's coastlines (width set by elevation_coastline_band_km, detail set by coastline_elevation_level): by default graded by approach visibility — about 10 m detail within 10 km of an airport, 20 m out to 30 km, and 30 m beyond — the source's vertical accuracy everywhere on the shore without paying for detail invisible from cruise altitudes. \"30\" and finer restore the 1 arc-second base class and additionally fetch the first source of the airport elevation provider list that covers the tile and can serve a whole tile (for example national lidar services) warped to that ground resolution over the whole tile, densifying the working elevation grid to match: 30 m = 1 arc-second, 10 m = 1/3, 5 m = 1/6, 1 m = 1/9 arc-second (about 3.4 m posting, the practical whole-tile grid ceiling; airports keep their finer insets on top). Levels never coarsen what the automatic behaviour would have chosen, and are capped to the finest source actually covering the tile, so an over-ambitious level gracefully has no effect. Higher levels mean substantially larger downloads, working files and memory: the working raster alone is roughly 0.5 GB at 10 m, 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that, and more mesh triangles unless curvature_tol is raised. Useful for islands and mountainous tiles where 30 m relief is visibly too coarse. An explicit (non-auto) base_elevation_source always wins over the level's base-class preference.",
    "name": "elevation_level",
    "type": "str",
    "valueLabels": {
@@ -536,7 +648,7 @@
     "5": "5 m (1/6 arc-second)",
     "90": "90 m (3 arc-second)",
     "auto": "Auto — 90 m base + lidar at airports",
-    "coastline": "Auto + coastline lidar band"
+    "coastline": "Auto + coastline band"
    },
    "values": [
     "auto",
@@ -768,20 +880,16 @@
   },
   "global_cliff_textures": {
    "default": "xpface",
-   "hint": "Draw near-vertical mesh faces (cliffs, gorge walls) with a rock texture instead of the photo stretched down the face, fading into the photo at the top and bottom. xpface (the default): X-Plane's own cliff texture for the landclass there, laid along the face; it needs the X-Plane install (the Global Scenery folder), and a tile without it is built as with this off. False: off. synth (prototype): a face-aligned texture made from the tile's own photos. xplane (prototype): X-Plane's default terrain projected from above, which stretches on faces steeper than ~60 degrees. True is synth.",
+   "hint": "Draw near-vertical mesh faces (cliffs, gorge walls) with X-Plane's own cliff texture for the landclass there, laid along the face and fading into the photo at the top and bottom (the default; it needs the X-Plane install, the Global Scenery folder, and a tile without it is built with Ortho Imagery). Ortho Imagery: the photo stretched down the face.",
    "name": "global_cliff_textures",
    "type": "str",
    "valueLabels": {
-    "False": "Off (the photo stretched down the face)",
-    "synth": "Made from the tile's photos (prototype)",
-    "xpface": "X-Plane rock on steep faces",
-    "xplane": "X-Plane terrain from above (prototype)"
+    "False": "Ortho Imagery",
+    "xpface": "X-Plane rock on steep faces"
    },
    "values": [
     "xpface",
-    "False",
-    "synth",
-    "xplane"
+    "False"
    ]
   },
   "global_coast_curv_ext": {
@@ -801,6 +909,119 @@
    "hint": "Restyles the coastline transition in the water masks: the machine-straight land-to-water fade is replaced by an organically wavy shoreline with a semi-transparent foam band on the water side. Purely cosmetic and a matter of taste, hence off by default. The band width follows masks_width and the foam transparency follows ratio_water; within that band this overrides the masking_mode transition shape.",
    "name": "global_coastal_foam_edge",
    "type": "bool"
+  },
+  "global_coastline_detail_far_m": {
+   "default": "auto",
+   "hint": "Coastline band detail beyond 30 km from an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 30 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "global_coastline_detail_far_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "2": "2 m",
+    "20": "20 m",
+    "5": "5 m",
+    "auto": "30 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "10",
+    "20"
+   ]
+  },
+  "global_coastline_detail_mid_m": {
+   "default": "auto",
+   "hint": "Coastline band detail 10 to 30 km from an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 20 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "global_coastline_detail_mid_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "2": "2 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "20 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "10",
+    "30"
+   ]
+  },
+  "global_coastline_detail_near_m": {
+   "default": "auto",
+   "hint": "Coastline band detail within 10 km of an airport: the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched there. \"auto\" (default) is about 10 m. A numeric level follows airport_elevation_level's rule: the same provider list, never finer than the source publishes. A fine level over a large area is a large download and makes the tile much larger and slow for X-Plane to load. A numeric coastline_elevation_level (the older single setting) pins every tier left at auto. Only used when elevation_level is \"coastline\".",
+   "name": "global_coastline_detail_near_m",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "2": "2 m",
+    "20": "20 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "10 m (default)"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "2": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "2",
+    "5",
+    "20",
+    "30"
+   ]
+  },
+  "global_coastline_elevation_level": {
+   "default": "auto",
+   "hint": "Coastline band elevation detail level — the ground resolution in metres to which the coastline band (elevation_level \"coastline\") is fetched; the band's counterpart of airport_elevation_level, with the same levels. \"auto\" (default) grades the band by approach visibility: about 10 m within 10 km of an airport, 20 m out to 30 km, and 30 m beyond. A numeric level fetches every band cell at that resolution from the same provider list the airport insets use (regional and national lidar by priority, then the global fallbacks; a provider that does not cover a cell hands it to the next), each cell from a source that can serve a 10 km area; a level FINER than what the provider publishes is raised to its native resolution (1 m where a national 1 m product such as the USGS 3DEP covers the shore, 5 m where only a 5 m model does), so a fine level only takes effect where a source genuinely offers it. A per-tile setting: 1 m is meant for very rugged coasts and small islands, set on those tiles only — it is a large download. Fine levels are large: a 5 km band along 100 km of coast is about 1,000 km2 — roughly 4 GB of elevation (uncompressed) at 1 m and 16 GB at 0.5 m, against about 40 MB at 10 m — and 5 m or finer densifies the whole tile's working elevation grid like the tile-wide level of the same detail (working raster about 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that). Only used when elevation_level is \"coastline\". Superseded by the per-tier settings coastline_detail_near_m / _mid_m / _far_m: a numeric value here pins every tier left at auto.",
+   "name": "global_coastline_elevation_level",
+   "type": "str",
+   "valueLabels": {
+    "0.5": "0.5 m",
+    "1": "1 m",
+    "10": "10 m",
+    "30": "30 m",
+    "5": "5 m",
+    "auto": "Auto — 10 m near airports, 20 m mid, 30 m far"
+   },
+   "valueWarnings": {
+    "0.5": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load.",
+    "1": "Detail this fine over a large area makes the tile much larger and slow for X-Plane to load. Example: TNCS (+17-064) at 1 m: mesh 5.6x, DSF 19.7 -> 98.3 MB, and X-Plane took minutes to load."
+   },
+   "values": [
+    "auto",
+    "0.5",
+    "1",
+    "5",
+    "10",
+    "30"
+   ]
   },
   "global_color_harmonization": {
    "default": true,
@@ -881,13 +1102,13 @@
   },
   "global_elevation_coastline_band_km": {
    "default": 5.0,
-   "hint": "Width in kilometres of the lidar band along coastlines fetched by the \"coastline\" elevation level, measured inland (and seaward) from the OpenStreetMap coastline. Only used when elevation_level is \"coastline\".",
+   "hint": "Width in kilometres of the elevation band along coastlines fetched by the \"coastline\" elevation level (its detail is coastline_elevation_level), measured inland (and seaward) from the OpenStreetMap coastline. Only used when elevation_level is \"coastline\".",
    "name": "global_elevation_coastline_band_km",
    "type": "float"
   },
   "global_elevation_level": {
    "default": "auto",
-   "hint": "Tile-wide elevation detail level — the elevation analogue of the imagery zoom level. \"auto\" (default) uses a 90 m class base source (3 arc-second, small downloads) plus meter-class lidar insets at airports, where detail is actually visible on approach. \"90\" pins that 90 m base class explicitly. \"coastline\" keeps the automatic behaviour and additionally drapes a lidar band along the tile's coastlines (width set by elevation_coastline_band_km), graded by approach visibility: about 10 m detail within 20 km of an airport, 20 m out to 50 km, and 30 m beyond — lidar's vertical accuracy everywhere on the shore without paying for detail invisible from cruise altitudes. \"30\" and finer restore the 1 arc-second base class and additionally fetch the finest wide-area elevation source covering the tile (for example national lidar services) warped to that ground resolution over the whole tile, densifying the working elevation grid to match: 30 m = 1 arc-second, 10 m = 1/3, 5 m = 1/6, 1 m = 1/9 arc-second (about 3.4 m posting, the practical whole-tile grid ceiling; airports keep their finer insets on top). Levels never coarsen what the automatic behaviour would have chosen, and are capped to the finest source actually covering the tile, so an over-ambitious level gracefully has no effect. Higher levels mean substantially larger downloads, working files and memory: the working raster alone is roughly 0.5 GB at 10 m, 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that, and more mesh triangles unless curvature_tol is raised. Useful for islands and mountainous tiles where 30 m relief is visibly too coarse. An explicit (non-auto) base_elevation_source always wins over the level's base-class preference.",
+   "hint": "Tile-wide elevation detail level — the elevation analogue of the imagery zoom level. \"auto\" (default) uses a 90 m class base source (3 arc-second, small downloads) plus meter-class lidar insets at airports, where detail is actually visible on approach. \"90\" pins that 90 m base class explicitly. \"coastline\" keeps the automatic behaviour and additionally drapes a band of the airport elevation provider list's sources along the tile's coastlines (width set by elevation_coastline_band_km, detail set by coastline_elevation_level): by default graded by approach visibility — about 10 m detail within 10 km of an airport, 20 m out to 30 km, and 30 m beyond — the source's vertical accuracy everywhere on the shore without paying for detail invisible from cruise altitudes. \"30\" and finer restore the 1 arc-second base class and additionally fetch the first source of the airport elevation provider list that covers the tile and can serve a whole tile (for example national lidar services) warped to that ground resolution over the whole tile, densifying the working elevation grid to match: 30 m = 1 arc-second, 10 m = 1/3, 5 m = 1/6, 1 m = 1/9 arc-second (about 3.4 m posting, the practical whole-tile grid ceiling; airports keep their finer insets on top). Levels never coarsen what the automatic behaviour would have chosen, and are capped to the finest source actually covering the tile, so an over-ambitious level gracefully has no effect. Higher levels mean substantially larger downloads, working files and memory: the working raster alone is roughly 0.5 GB at 10 m, 2 GB at 5 m and 4 GB at 1 m, with peak memory several times that, and more mesh triangles unless curvature_tol is raised. Useful for islands and mountainous tiles where 30 m relief is visibly too coarse. An explicit (non-auto) base_elevation_source always wins over the level's base-class preference.",
    "name": "global_elevation_level",
    "type": "str",
    "valueLabels": {
@@ -897,7 +1118,7 @@
     "5": "5 m (1/6 arc-second)",
     "90": "90 m (3 arc-second)",
     "auto": "Auto — 90 m base + lidar at airports",
-    "coastline": "Auto + coastline lidar band"
+    "coastline": "Auto + coastline band"
    },
    "values": [
     "auto",
@@ -1145,7 +1366,7 @@
   },
   "global_reef_visibility_depth": {
    "default": 25.0,
-   "hint": "Water shallower than this (in metres) keeps part of its imagery visible in the masks, fading smoothly from fully opaque at the waterline to the ratio_water transparency at this depth. Larger values keep deeper reef structure visible - Pacific atolls and lagoons read well around 30-40. Only effective where a bathymetry provider covers the tile.",
+   "hint": "Water shallower than this (in metres) keeps part of its imagery visible in the masks, fading smoothly from shallow_water_opacity at the waterline to no imagery at this depth. Larger values keep deeper reef structure visible - Pacific atolls and lagoons read well around 30-40. Only effective where a bathymetry provider covers the tile.",
    "name": "global_reef_visibility_depth",
    "type": "float"
   },
@@ -1213,6 +1434,12 @@
    "name": "global_sea_texture_blur",
    "type": "float"
   },
+  "global_shallow_water_opacity": {
+   "default": 0.85,
+   "hint": "How much of the photo shows over the shallowest water, where the masks grade the water by its depth (measured sea depth, mapped reefs and tidal flats, and lagoons or other inland water a depth source measures): 1 is the full photo, 0 is none (only X-Plane water). Deeper water fades down from this value to no photo at reef_visibility_depth. 0.85 keeps a little X-Plane water showing even over sand flats.",
+   "name": "global_shallow_water_opacity",
+   "type": "float"
+  },
   "global_terrain_casts_shadows": {
    "default": true,
    "hint": "If unset, the terrain itself will not cast (but still receive!) shadows. This option is only meaningful if scenery shadows are opted for in the X-Plane graphics settings.",
@@ -1247,34 +1474,6 @@
    "hint": "Will use masks for the inland water (lakes, rivers, etc) too, instead of the default constant transparency level determined by ratio_water. This is VRAM expensive and presumably not really worth the price.",
    "name": "global_use_masks_for_inland",
    "type": "bool"
-  },
-  "global_water_imagery": {
-   "default": "mask",
-   "hint": "Where the photo meets X-Plane 12 water. On top (the default) lays the photo over the water and fades it out through a mask image toward deep water. Under draws the photo beneath the water instead, so X-Plane's own water colours it with depth: in every lake and river, and at sea only where the water is shallow enough for the photo to show today; deep sea stays plain X-Plane water. Under needs X-Plane 12 water (water_tech XP12) and writes no mask images.",
-   "name": "global_water_imagery",
-   "type": "str",
-   "valueLabels": {
-    "mask": "On top of the water, faded out by a mask",
-    "under": "Under the water, as the sea and lake floor (test)"
-   },
-   "values": [
-    "mask",
-    "under"
-   ]
-  },
-  "global_water_imagery_alpha": {
-   "default": "opaque",
-   "hint": "Only used when the photo is under the water. Solid keeps the photo whole and lets X-Plane's water darken it with depth. Fades out stores the shoreline-and-depth fade in the photo itself (twice the file size for those squares). How X-Plane reads that fade under its water is not documented, so compare both in the sim.",
-   "name": "global_water_imagery_alpha",
-   "type": "str",
-   "valueLabels": {
-    "depth": "Photo fades out with depth",
-    "opaque": "Solid photo - the water alone fades it"
-   },
-   "values": [
-    "opaque",
-    "depth"
-   ]
   },
   "global_water_simplification": {
    "default": 0.0,
@@ -1688,7 +1887,7 @@
   },
   "reef_visibility_depth": {
    "default": 25.0,
-   "hint": "Water shallower than this (in metres) keeps part of its imagery visible in the masks, fading smoothly from fully opaque at the waterline to the ratio_water transparency at this depth. Larger values keep deeper reef structure visible - Pacific atolls and lagoons read well around 30-40. Only effective where a bathymetry provider covers the tile.",
+   "hint": "Water shallower than this (in metres) keeps part of its imagery visible in the masks, fading smoothly from shallow_water_opacity at the waterline to no imagery at this depth. Larger values keep deeper reef structure visible - Pacific atolls and lagoons read well around 30-40. Only effective where a bathymetry provider covers the tile.",
    "name": "reef_visibility_depth",
    "type": "float"
   },
@@ -1754,6 +1953,12 @@
    "default": 0.0,
    "hint": "For layers of type \"mask\" in combined providers imageries, determines the extent (in meters) of the blur radius applied. This allows to smoothen some sea imageries where the wave or reflection pattern was too much present.",
    "name": "sea_texture_blur",
+   "type": "float"
+  },
+  "shallow_water_opacity": {
+   "default": 0.85,
+   "hint": "How much of the photo shows over the shallowest water, where the masks grade the water by its depth (measured sea depth, mapped reefs and tidal flats, and lagoons or other inland water a depth source measures): 1 is the full photo, 0 is none (only X-Plane water). Deeper water fades down from this value to no photo at reef_visibility_depth. 0.85 keeps a little X-Plane water showing even over sand flats.",
+   "name": "shallow_water_opacity",
    "type": "float"
   },
   "skip_converts": {
@@ -1882,34 +2087,6 @@
     "1",
     "2",
     "3"
-   ]
-  },
-  "water_imagery": {
-   "default": "mask",
-   "hint": "Where the photo meets X-Plane 12 water. On top (the default) lays the photo over the water and fades it out through a mask image toward deep water. Under draws the photo beneath the water instead, so X-Plane's own water colours it with depth: in every lake and river, and at sea only where the water is shallow enough for the photo to show today; deep sea stays plain X-Plane water. Under needs X-Plane 12 water (water_tech XP12) and writes no mask images.",
-   "name": "water_imagery",
-   "type": "str",
-   "valueLabels": {
-    "mask": "On top of the water, faded out by a mask",
-    "under": "Under the water, as the sea and lake floor (test)"
-   },
-   "values": [
-    "mask",
-    "under"
-   ]
-  },
-  "water_imagery_alpha": {
-   "default": "opaque",
-   "hint": "Only used when the photo is under the water. Solid keeps the photo whole and lets X-Plane's water darken it with depth. Fades out stores the shoreline-and-depth fade in the photo itself (twice the file size for those squares). How X-Plane reads that fade under its water is not documented, so compare both in the sim.",
-   "name": "water_imagery_alpha",
-   "type": "str",
-   "valueLabels": {
-    "depth": "Photo fades out with depth",
-    "opaque": "Solid photo - the water alone fades it"
-   },
-   "values": [
-    "opaque",
-    "depth"
    ]
   },
   "water_simplification": {

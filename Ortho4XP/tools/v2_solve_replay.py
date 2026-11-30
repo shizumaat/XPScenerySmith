@@ -462,7 +462,7 @@ def _capture_guarded(icao: str, out: Path | None, mod_cache_root: str | None = N
                      cifp_dir: str | None = None,
                      data_overlay: str | None = None, stage_cache: str = "off",
                      why_miss: bool = False, no_imagery: bool = False,
-            allow_degraded_dem: bool = False) -> dict:
+            allow_degraded_dem: bool = False, imagery_paths: str = "") -> dict:
     """:func:`capture` with the shared-repo guard and the lane-local cache
     redirects armed around it (``harness/build_airport.
     arm_shared_repo_protection``, the ONE arming composition).  The
@@ -482,7 +482,7 @@ def _capture_guarded(icao: str, out: Path | None, mod_cache_root: str | None = N
     try:
         return capture(icao, out, mod_cache_root, placement, rule, cifp_dir,
                        data_overlay, stage_cache, why_miss, no_imagery,
-                       allow_degraded_dem)
+                       allow_degraded_dem, imagery_paths)
     finally:
         _guard.__exit__(None, None, None)
         _churn(_guard)
@@ -537,7 +537,7 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
             cifp_dir: str | None = None,
             data_overlay: str | None = None, stage_cache: str = "off",
             why_miss: bool = False, no_imagery: bool = False,
-            allow_degraded_dem: bool = False) -> dict:
+            allow_degraded_dem: bool = False, imagery_paths: str = "") -> dict:
     """THE CAPTURE IS ``pipeline/build.py``'s OWN PRE-SOLVE HALF, WHOLE
     (owner RULINGS 2026-09-12u, spec §30 (3a)).  Until 12u it ran
     load → classify → planar and SKIPPED the pack partition and the group
@@ -597,6 +597,14 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
         # #1359 the witness's OFF arm: no airport photos, every imagery vote
         # abstains (today's law at every question the imagery decides)
         inputs = _dc.replace(inputs, imagery_paths=(), imagery_scenery_dir="")
+    elif imagery_paths:
+        # THE APP'S PHOTOS: the airport orthophotos an app build passes as
+        # ``Inputs.imagery_paths`` (``O4_Imagery_Prefetch.cached_airport_
+        # imagery``), a JSON list — a classify read the imagery decides is
+        # reproduced only with the photos the failing build read
+        _paths = tuple(json.loads(Path(imagery_paths).read_text(encoding="utf-8")))
+        inputs = _dc.replace(inputs, imagery_paths=_paths)
+        print(f"[{icao}] CAPTURE ARM {len(_paths)} airport photo(s) from {imagery_paths}")
     # THE LANE-LOCAL DATA OVERLAY (issue #156), BEFORE any other input
     # override: the corpus dirs the overlay provides are read from it,
     # every other input stays on the shared corpus, and the frame is
@@ -685,6 +693,11 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     from auto_patch_v2.planar.cluster import clusters as _derive_clusters
     _cl_t = time.perf_counter()
     airport = _dc.replace(airport, clusters=_derive_clusters(airport, law))
+    # RULINGS 2026-11-25m: the underside maps, as ``pipeline/build.pack_stage``
+    # derives them (never cached by a capture)
+    from auto_patch_v2.airport import unit_underside as _under
+    airport, (_us, _ust) = _under.attach_undersides(airport, law, ocache, cached=False)
+    print(_under.log_line(icao, airport.undersides, _us, _ust))
     from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law)       # issue #516
     from auto_patch_v2.airport.entrance_shade import entrance_pins
@@ -906,7 +919,11 @@ def _site_read(pm, airport, z, sites, near_m: float = 12.0) -> list[dict]:
                     "roles": sorted({r for h in hits for r in h["roles"]}),
                     "shapes": sorted({h["shape"] for h in hits}),
                     "max_step_m": round(step, 2),
-                    "nearest": hits[:3]})
+                    "nearest": hits[:3],
+                    # every ROAD vertex in the horizon (#2271: a road's
+                    # depth under its DEM is the site figure)
+                    "road_vertices": [h for h in hits
+                                      if any("road" in r for r in h["roles"])]})
     return out
 
 
@@ -1262,6 +1279,7 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     if objects:
         from auto_patch_v2.pipeline.rebake_inputs import _rebake_inputs
         got = _rebake_inputs(pm, law, surf, airport, objects, agp_report=agp_report)
+        _under_seat_line(icao, law, surf, airport, objects, got)
         (emit_dir / f"{icao}.authored_seats.json").write_text(json.dumps(
             sorted(got.get("authored_seats", ()), key=lambda r: str(r.get("id"))),
             indent=0, default=str), encoding="utf-8")
@@ -1281,17 +1299,41 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                         below_grade=got["below_grade"], tunnel_objects=got["tunnel_objects"],
                         partition=getattr(airport, "partition", None),
                         authored_seats=got.get("authored_seats", ()),
-                        free_decks=got.get("free_decks"))
+                        free_decks=got.get("free_decks"),
+                        perimeters=got.get("perimeters", ()))
             _out = emit_dir / PLAN_FILENAME.format(icao=icao)
             _out.write_text(_p.to_json(), encoding="utf-8")
             print(f"    rebake plan -> {_out}")
     return {"patch": str(paths.patch), "surface": surf_out}
 
 
+def _under_seat_line(icao, law, surf, airport, objects, got) -> None:
+    """RULINGS 2026-11-25m (4): the units ``airport/underside_seat`` wrote
+    whole (and the ones S3 admitted but it refused), one line each."""
+    from auto_patch_v2.airport import underside_seat as _us
+    from auto_patch_v2.airport.open_frame_seat import TOUCH_M
+    from auto_patch_v2.airport.placement_read import pads_rims_from_graded_doc
+    if not getattr(airport, "undersides", None):
+        return
+    mine = {str(r["id"]) for r in got.get("authored_seats", ()) if r.get("seat") == _us.SEAT}
+    taken = (set(got.get("exclude", ())) | {str(r.get("id")) for r in got.get(
+        "authored_seats", ())} | set(got.get("tunnel_objects") or ())) - mine
+    _r, rep = _us.seat_records(airport, pads_rims_from_graded_doc(surf.to_dict())[0],
+                               objects, taken, TOUCH_M, float(
+                                   law.tables.structures.building_pad.low_level_min_step_m))
+    print(_us.log_line(icao, rep))
+    for r in rep:
+        print(f"    {r['verdict']:<10} {str(r['unit'])[:40]:<40} {r['row']} rows {r['rows']} "
+              f"pad {r['pad']} D {r['D']} t {r['t']} base {r['base']} -> "
+              + (f"z0 {r['z0']} riders {r['riders']}" if 'z0' in r and 'refused' not in r
+                 else f"refused: {r.get('refused')}"))
+
+
 def reclassify(pkl: Path, rule: dict[str, object],
                json_out: Path | None, top: int = 12,
                roles_out: Path | None = None, roles_against: Path | None = None,
-               protect: "tuple[str, ...] | list[str]" = ()) -> int:
+               protect: "tuple[str, ...] | list[str]" = (),
+               flip_role: str = "apron") -> int:
     """THE §40 SHOULDER-BAND READING, DRY, OFF A REGISTERED CAPTURE
     (lane ``v2shoulderband`` r2; promoted on its second use per RULINGS
     ``7e90032`` — r1 hand-rolled it in a scratchpad for the HECA control
@@ -1351,7 +1393,7 @@ def reclassify(pkl: Path, rule: dict[str, object],
         if roles_against:
             print(f"[{icao}] ROLE FLIPS against {roles_against}")
             flips = role_flips.report(roles_against, cl.cells, _to_ll,
-                                      protect=protect)
+                                      role=flip_role, protect=protect)
 
     rw_of = {rw.id: rw for rw in airport.runways}
     def _lat_off(ring, rw) -> float:
@@ -2338,6 +2380,21 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         from auto_patch_v2.airport.wall_shade import attach_wall_shade
         from auto_patch_v2.classify import load_rules as _load_rules
         airport = attach_wall_shade(airport, _load_rules().service)
+    if getattr(airport, "undersides", None) is None and resume not in ("classify", "planar"):
+        # RULINGS 2026-11-25m: a capture older than the underside maps
+        # derives them here, as ``pipeline/build.pack_stage`` does (the
+        # object seat reads them, ``airport/underside_seat``)
+        from auto_patch_v2.airport import frame_entry as _fe0
+        from auto_patch_v2.airport import unit_underside as _under0
+        from auto_patch_v2.airport.obj8 import ResourceCache as _RC0
+        if not any(getattr(c, "pids", None) for c in airport.clusters or ()):
+            # a capture's clusters predate their part sets (``Cluster.pids``)
+            from auto_patch_v2.planar.cluster import clusters as _cl0
+            airport = _dc.replace(airport, clusters=tuple(_cl0(airport, law)))
+        airport, (_us0, _st0) = _under0.attach_undersides(
+            airport, law, _RC0(law.tables.structures.basin.min_solid_thickness_m,
+                               _fe0.quantum(law)), cached=False)
+        print(_under0.log_line(airport.icao, airport.undersides, _us0, _st0))
     t0 = time.perf_counter()
     _ocache = _objs = _orep = None
     if resume in ("classify", "planar"):
@@ -2447,6 +2504,10 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             print(f"[{icao}] {_n}")
         print(f"[{icao}] classify re-run: {len(cl.cells)} cells "
               f"({time.perf_counter() - _ct:.0f} s); cluster pads {dict(_CP)}")
+        from auto_patch_v2.model import clocks as _clk
+        _cl_laps = _clk.take("classify")
+        if _cl_laps is not None:          # #2206: where the seconds went
+            print(f"[{icao}] classify by section: {_cl_laps.line(12)}")
         # spec 2068 A3: the fence yard's own read (plane, G6' ratio, region)
         for _k, _v in sorted((getattr(cl, "stats", None) or {}).items()):
             if str(_k).startswith(("fence_yard", "floor_yard")):
@@ -2847,7 +2908,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     try:
         # issue #359: the build's follower pass (the lot follows its pad)
         from auto_patch_v2.pipeline.lot_follow import lot_follow_rewrite
-        _kw["follow_rewrite"] = lambda cs_x, z: lot_follow_rewrite(pm, cs_x, z)
+        _kw["follow_rewrite"] = lambda cs_x, z: lot_follow_rewrite(pm, cs_x, z, law)
         # issue #517: the build's ceiling between two junctions held low
         from auto_patch_v2.constraints.taxi_trend import low_hold_retarget
         def _hold_rw(pm_x, lv):
@@ -3358,6 +3419,10 @@ def main() -> int:
                          "apron area that left apron, by new role and by base "
                          "minting rule, the largest flips with lat, lon, the "
                          "cells that became apron (tools/role_flips.py)")
+    ap.add_argument("--flip-role", default="apron", metavar="ROLE",
+                    help="with --roles-against: the role whose flips are "
+                         "tabled (default apron; parking_lot for the lot-"
+                         "evidence census, #2283)")
     ap.add_argument("--protect", action="append", default=[], metavar="REF",
                     help="with --roles-against: a ref that must stay apron "
                          "(an owner-ruled apron); any flip of it is printed")
@@ -3482,6 +3547,9 @@ def main() -> int:
     ap.add_argument("--no-imagery", action="store_true",
                     help="--capture: the #1359 witness's OFF arm — no airport photos "
                          "(every imagery vote abstains)")
+    ap.add_argument("--imagery-paths", default="", metavar="PATHS.json",
+                    help="--capture: the airport photos (a JSON list of paths) an "
+                         "app build passed, so an imagery-decided read reproduces")
     ap.add_argument("--witness", action="store_true",
                     help="#1359: the terrain witness on a --replay capture (dry read): every "
                          "Q1/Q4/Q5 vote, scored with --witness-labels (tools/v2_witness.py)")
@@ -3565,6 +3633,32 @@ def main() -> int:
         ap.error("--null-change [N >= 1] twins a full --replay PKL solve: not with "
                  "--late-from (the last stage alone), a dry read (--pad-read, "
                  "--rim-diagnostics, --stage1-dump) or any other mode")
+    # owner 2026-11-25: the job takes its memory on the machine ledger
+    # before it loads anything (O4_Machine_Jobs; one line a minute while
+    # it waits, released at exit however it exits).
+    import O4_Machine_Jobs as _jobs
+    with _jobs.admit(*_job_of(a)):
+        return _dispatch(a, ap)
+
+
+def _job_of(a) -> tuple[str, str]:
+    """``(kind, airport)`` of this run for the machine gate: a capture, or
+    a replay of a pickle (the airport is its file name's stem)."""
+    if a.capture:
+        return "capture", a.capture
+    if a.replay_cache:
+        return "replay", a.replay_cache
+    src = a.replay or a.why_from or a.bank_from or a.rederive_from or a.reclassify
+    stem = Path(src).stem.split("_")[0].split(".")[0] if src else ""
+    # #2307: the stage a replay starts from is what it re-runs — its own
+    # peak record (O4_Machine_Jobs falls back to the airport's, then the kind's)
+    stage = getattr(a, "resume", None)
+    return "replay", "%s@%s" % (stem, stage) if stem and stage else stem
+
+
+def _dispatch(a, ap) -> int:
+    """``main``'s run, once its arguments are checked and the machine
+    admitted it."""
     if a.rederive_from:
         from replay_rederive import rederive
         return rederive(a.rederive_from, {k.strip(): _design_value(v) for k, v in
@@ -3606,12 +3700,14 @@ def main() -> int:
         _capture_guarded(a.capture.upper(), a.out, a.mod_cache_root, pl, rl,
                          a.cifp_dir, a.data_overlay,
                          "write" if a.stage_cache else "off", a.why_miss,
-                         a.no_imagery, allow_degraded_dem=a.allow_degraded_dem)
+                         a.no_imagery, allow_degraded_dem=a.allow_degraded_dem,
+                         imagery_paths=a.imagery_paths)
         return 0
     if a.reclassify:
         rl = dict(it.split("=", 1) for it in a.rule)
         return reclassify(a.reclassify, rl, a.json, roles_out=a.roles_out,
-                          roles_against=a.roles_against, protect=a.protect)
+                          roles_against=a.roles_against, protect=a.protect,
+                          flip_role=a.flip_role)
     if a.why_from:
         from auto_patch_v2.law import Law
         with a.why_from.open("rb") as fh:

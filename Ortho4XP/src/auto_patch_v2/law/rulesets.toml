@@ -37,6 +37,8 @@ parking_lot         = { longitudinal = 0.050, transverse = 0.020 }  # owner 2026
 
 [common]
 apron_fan_ramp_max = 0.050          # the BACK-EDGE class between adjacent pads (owner 08-24; 06w (3): hard, with the apron preference) — v2 models no zone yet (owed, lane v2routecap round 3)
+helicopter_apron_max_grade = 0.020  # owner RULINGS 2026-11-29a (#2324): "Yes, allow 2% on helicopter aprons" — a page a helipad fronts, hard and preferred (constraints/helipad_apron)
+helipad_max_tilt = 0.015            # owner RULINGS 2026-11-29c (#2324): "Allow helipads to tilt up to 1.5%" — a row-102 helipad is ONE plane whose slope is at most this in any direction, hard (constraints/helipad)
 road_transverse_axis_min_deg = 45.0 # ring pair ≥ this off the road axis is ACROSS (08-25g)
 runway_crown_transverse = 0.010     # declared crown drop each side of the runway spine (08-05)
 # THE 5 % CEILING (owner RULINGS 2026-09-09b (4)): "all pavement including

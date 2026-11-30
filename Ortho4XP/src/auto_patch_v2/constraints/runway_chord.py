@@ -845,6 +845,12 @@ def with_runway_chord(pm: PlanarMap, law: Law, airport: Airport,
     # and nothing built, where no runway yielded)
     extra: dict[str, _t.Any] = {}
     taxi = _derive_taxi(pm, law, airport, caps)
+    # RULINGS 2026-11-29a: a helicopter apron's cap rides on the same
+    # per-face record; a runway yield steeper than it wins the face
+    from .helipad_apron import helicopter_apron_caps
+    for fid, rec in helicopter_apron_caps(pm, law).items():
+        if fid not in taxi or taxi[fid].cap < rec.cap:
+            taxi[fid] = rec
     if taxi:
         extra["taxi_caps"] = taxi
     pm = with_deck_anchors(pm, law, airport)

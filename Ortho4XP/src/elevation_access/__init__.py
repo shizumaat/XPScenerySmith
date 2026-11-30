@@ -40,6 +40,8 @@ WHAT A STRATEGY MAY USE (the shared modules beside this file)
 ``fetch_slots``     per-server politeness cap
 ``footprints``      where a provider really has data (not its box)
 ``downloads``       whole-file downloads into the cache
+``native_store``    one download per provider native file, for every reader
+``cell_flight``     one flight per graded cell, held data first
 ``warp``            sources -> one GeoTIFF; "does it hold data"
 ``layered_warp``    the same mosaic, never reading a source it hides
 ``provider_fill``   masking the constant a server serves beyond its data

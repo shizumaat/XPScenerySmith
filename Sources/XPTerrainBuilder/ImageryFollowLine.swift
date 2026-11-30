@@ -21,6 +21,15 @@ final class ImageryFollowModel: ObservableObject {
         self.status = status
         running = status.running
     }
+
+    /// The engine session ended (a build's Stop ends the process): its
+    /// follow job ended with it, so the next session's automatic start
+    /// must not read the old job as still running (owner 2026-11-29: no
+    /// imagery followed X-Plane after a stopped build).
+    func sessionEnded() {
+        status = nil
+        running = false
+    }
 }
 
 /// The Build pane's follow line (spec §7: "Following X-Plane: 14 sharp

@@ -207,24 +207,7 @@ def test_without_a_tier_protected_tiles_lose_nothing(data, disk):  # noqa: F811
     assert _left(recent) == set(recent)
 
 
-# ------------------------------------------- RULINGS 2026-11-16c offload
-def test_after_a_build_everything_movable_lives_on_the_tier(
-        data, drive, disk, monkeypatch):  # noqa: F811
-    """Not only under pressure: every cache file X-Plane does not read
-    moves, the recent and favourite tiles' too; flyable files stay."""
-    from o4_engine import storage_offload as OFFLOAD
-    _tier(monkeypatch, drive, 100 * BLOCK)
-    old, recent = _tile(45, 7, 90), _tile(46, 7, 2)
-    dsf = _write(os.path.join(FNAMES.Tile_dir, "zOrtho4XP_+45+007",
-                              "Earth nav data", "+40+000", "+45+007.dsf"),
-                 BLOCK, 400)
-    out = OFFLOAD.offload_now()
-    assert out["ran"] and out["files"] == 10
-    assert _left(old) == set() and _left(recent) == set()
-    assert os.path.isfile(dsf)
-    assert "deleted" not in _log()
-
-
+# ------------------------------------- offload only under pressure (30d)
 def test_offload_keeps_the_running_builds_inputs_and_the_corpus(
         data, drive, disk, monkeypatch):  # noqa: F811
     from o4_engine import storage as ST
@@ -237,21 +220,18 @@ def test_offload_keeps_the_running_builds_inputs_and_the_corpus(
     assert "rebuild" not in _left(tile)
     os.makedirs(os.path.join(str(data), FLOOR.CORPUS_MARKER))
     other = _tile(46, 7, 90)
-    from o4_engine import storage_offload as OFFLOAD
-    OFFLOAD.offload_now()
+    sweep = ST._Sweep(False, "t", None)
+    sweep.tier_only, sweep.spare = True, FLOOR.corpus_roots()
+    PRIORITY.offload(1 << 62, sweep, time.time())
     assert {"elevation", "osm", "imagery"} <= _left(other)   # harness-pinned
     assert "rebuild" not in _left(other)                     # app-owned
 
 
-def test_no_offload_without_a_mounted_tier_or_in_a_harness_session(
-        data, disk, monkeypatch):  # noqa: F811
-    from o4_engine import storage_offload as OFFLOAD
-    tile = _tile(45, 7, 90)
-    assert not OFFLOAD.offload_now()["ran"]
-    monkeypatch.setenv(FLOOR.ENV_UNGATED, "1")
-    monkeypatch.setattr(OFFLOAD, "_tier_mounted", lambda: True)
-    assert not OFFLOAD.offload_now()["ran"]
-    assert _left(tile) == set(tile)
+def test_no_run_end_moves_data_off_an_unfilled_disk():
+    """RULINGS 2026-11-30d: data moves to the tier only for want of room."""
+    from o4_engine import jsonl
+    with open(jsonl.__file__, encoding="utf-8") as handle:
+        assert "offload" not in handle.read()
 
 
 def test_a_sweep_that_is_not_tier_only_may_not_offload():

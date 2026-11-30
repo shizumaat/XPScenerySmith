@@ -3085,7 +3085,8 @@ class _FakeTileSession:
 
         for (token, (status, body)) in self._responses.items():
             if token in url:
-                return types.SimpleNamespace(status_code=status, text=body)
+                return types.SimpleNamespace(
+                    status_code=status, content=body.encode("utf-8"))
         return types.SimpleNamespace(status_code=404, text="")
 
 
@@ -3136,6 +3137,8 @@ def test_xyz_tiles_primary_layer_serves(tmp_path, monkeypatch):
 def test_xyz_tiles_fall_back_to_composite(tmp_path, monkeypatch):
     import requests
 
+    # every ask reaches the fake server: nothing is kept between them
+    monkeypatch.setenv("O4_NATIVE_STORE_DIR", "")
     patch_inset_code(monkeypatch, "has_gdal", True)
     # The 5 m layer has no tiles here; the nationwide composite does.
     monkeypatch.setattr(
@@ -5433,7 +5436,7 @@ def test_degraded_tnm_200_leaves_the_index_record_absent(
         # The envelope is a SERVER's refusal: the provider rests a day.
         from elevation_access import refusal_rest as ea_refusal_rest
         assert ea_refusal_rest.resting_refusal("USGS3DEP") is not None
-        ea_refusal_rest._MEMORY.clear()
+        ea_refusal_rest._STORE.memory.clear()
 
         # CONTROL: the well-formed empty answer DOES record no-coverage.
         monkeypatch.setattr(
@@ -6097,6 +6100,49 @@ def test_a_tile_with_a_version_stale_negative_is_not_settled(
     assert INSETS.is_cached(tile) is True
 
 
+def test_a_due_negative_below_the_cached_inset_is_not_a_pending_re_probe(
+    tmp_path, monkeypatch
+):
+    """The fetch loop stops at the best inset the airport HAS (its
+    ``break`` on a sound cached raster), so a due negative ranked below
+    it is never re-asked -- and a ``--refresh-data dem`` that runs that
+    loop can never clear it.  The pre-flight predicates must not name it
+    (2026-11-26: a FRANCE1M negative below a cached LUXEMBOURG50CM
+    inset refused every closing build of the tile).  A due negative
+    ranked ABOVE the cached inset is still named."""
+    monkeypatch.setattr(FNAMES, "Elevation_dir", str(tmp_path))
+    finer = dict(_PLAIN_DEFINITION, code="FINERPROVIDER", priority=95.0)
+    coarser = dict(_PLAIN_DEFINITION, code="COARSERPROVIDER", priority=80.0)
+    ranking = [finer, _PLAIN_DEFINITION, coarser]
+    stale = {"engine": "1.0.340", "capabilities": [],
+             "negative_law": INSETS.NEGATIVE_LAW, "checked": _today(),
+             "provider_version": "not-the-current-one"}
+    record = {"FINERPROVIDER": INSETS.NO_COVERAGE,
+              "PLAINPROVIDER": "ok",
+              "COARSERPROVIDER": INSETS.NO_COVERAGE,
+              "checked": _today(),
+              "bounding_box": [-112.05, 33.41, -111.98, 33.45],
+              "capabilities": {"FINERPROVIDER": dict(stale),
+                               "COARSERPROVIDER": dict(stale)}}
+    index_path = FNAMES.airport_inset_index(33, -112)
+    os.makedirs(os.path.dirname(index_path), exist_ok=True)
+    with open(index_path, "w", encoding="utf-8", newline="") as handle:
+        json.dump({"KPHX": record}, handle)
+    raster = FNAMES.airport_inset_dem(33, -112, "KPHX", "PLAINPROVIDER")
+    os.makedirs(os.path.dirname(raster), exist_ok=True)
+    with open(raster, "wb") as handle:
+        handle.write(b"cached")
+
+    rows = INSETS.version_stale_capability_free_negatives(33, -112, ranking)
+    assert [(icao, code) for (icao, code, _why) in rows] == [
+        ("KPHX", "FINERPROVIDER")]
+    # Without the cached raster the loop walks the whole ranking.
+    os.remove(raster)
+    rows = INSETS.version_stale_capability_free_negatives(33, -112, ranking)
+    assert [(icao, code) for (icao, code, _why) in rows] == [
+        ("KPHX", "FINERPROVIDER"), ("KPHX", "COARSERPROVIDER")]
+
+
 # =====================================================================
 # Multi-box coverage declarations (owner RULINGS 2026-09-16c)
 # =====================================================================
@@ -6252,12 +6298,21 @@ def test_every_shipped_provider_normalises_to_a_box_list():
         # Colorado tiles (the hull would reach KASE, which it does not
         # cover).
         "CWCB7V2LAS",
+        # Saba, Sint Eustatius and Bonaire: one lidar file per island.
+        "DUTCHCARIBBEAN50CM",
+        # #2272: RGE ALTI overseas, one box per territory (the hull would
+        # span the Atlantic and the Indian Ocean).
+        "FRANCEDOM1M",
+        "FRANCEDOMTIDAL",
         # #1923: Hamburg's city box plus its North Sea exclave Neuwerk.
         "HAMBURG1M",
         "HRDEM",
         "HRDEMTIDAL",
         "NEWZEALAND1M",
         "NEWZEALANDTIDAL",
+        # Sao Paulo city lidar: two boxes that hold the sheets and keep
+        # clear of SBGR (Guarulhos is outside the city index).
+        "SAOPAULO1M",
         "USGS3DEP",
         # #153: the OPR / LPC rungs carry USGS3DEP's own US-only boxes.
         "USGSLPC",

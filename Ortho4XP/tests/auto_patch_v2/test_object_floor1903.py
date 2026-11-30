@@ -136,3 +136,18 @@ def test_a_ring_vertex_a_hair_off_a_sliver_face_reads_its_plane():
     faces = np.array([[[0.0, 0.0, 7.0], [100.0, 0.0, 7.0], [100.0, 1.0, 7.0]]])
     z = OF.floor_z_at(faces, [50.0, 50.0], [-0.3, -1.5], edge_m=1.0)
     assert abs(z[0] - 7.0) < 1e-9 and np.isnan(z[1])
+
+
+def test_a_floors_frame_is_what_touches_it_not_every_co_placed_row(tmp_path):
+    """#2319 (LEMD, owner 2026-11-28 "seat separate buildings
+    individually"): a shared datum co-places a whole airport with a pit's
+    floor; only the rows whose solids touch the floor are written at its
+    zero -- a building 500 m off, on the same origin, keeps its own seat."""
+    cache = O.ResourceCache(THICK)
+    tower = _write(tmp_path / "tower.obj", [_box(-2.0, 30.0, 4.0, 4.0, 10.0, y0=-4.0)])
+    far = _write(tmp_path / "far.obj", [_box(500.0, 30.0, 20.0, 20.0, 10.0)])
+    objs = [_placed(_cover(tmp_path), "dsf:obj1"), _placed(_ramped_floor(tmp_path), "dsf:obj2"),
+            _placed(tower, "dsf:obj3"), _placed(far, "dsf:obj4")]
+    floors, notes = OF.read_object_floors(objs, cache, LAW, {})
+    assert len(floors) == 1, notes
+    assert {pid for pid, _r, _z in floors[0].seats} == {"dsf:obj1", "dsf:obj2", "dsf:obj3"}

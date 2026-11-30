@@ -94,6 +94,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.exclusion",
     "auto_patch_v2.airport.facade",
     "auto_patch_v2.airport.file_hash",
+    "auto_patch_v2.airport.file_verdict",
     "auto_patch_v2.airport.floor_rim",
     "auto_patch_v2.airport.footprint_carry",
     "auto_patch_v2.airport.footprint_connector",
@@ -116,6 +117,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.obj8_clip",
     "auto_patch_v2.airport.obj8_drape",
     "auto_patch_v2.airport.obj8_grade",
+    "auto_patch_v2.airport.obj8_memo",
     "auto_patch_v2.airport.obj8_rest",
     "auto_patch_v2.airport.obj8_roof",
     "auto_patch_v2.airport.obj8_split",
@@ -165,9 +167,11 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.relief_skin",
     "auto_patch_v2.airport.rider_floor",
     "auto_patch_v2.airport.ring_contact_batch",
+    "auto_patch_v2.airport.rock_witness",
     "auto_patch_v2.airport.scatter",
     "auto_patch_v2.airport.sheet_chain",
     "auto_patch_v2.airport.shell_ground",
+    "auto_patch_v2.airport.shell_seat",
     "auto_patch_v2.airport.skirt",
     "auto_patch_v2.airport.slab_faces",
     "auto_patch_v2.airport.slab_plates",
@@ -177,12 +181,18 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.sunk_frame",
     "auto_patch_v2.airport.sunken_ramp",
     "auto_patch_v2.airport.terrain_base",
+    "auto_patch_v2.airport.terrain_cut",
     "auto_patch_v2.airport.terrain_feature",
+    "auto_patch_v2.airport.terrain_fill",
     "auto_patch_v2.airport.terrain_model",
+    "auto_patch_v2.airport.terrain_rock",
     "auto_patch_v2.airport.terrain_shaped",
+    "auto_patch_v2.airport.terrain_shell",
     "auto_patch_v2.airport.tilt_float",
     "auto_patch_v2.airport.touch_graph",
     "auto_patch_v2.airport.touch_seat",
+    "auto_patch_v2.airport.underside_composite",
+    "auto_patch_v2.airport.unit_underside",
     "auto_patch_v2.airport.wall_class",
     "auto_patch_v2.airport.wall_geometry",
     "auto_patch_v2.airport.wall_sheets",
@@ -201,6 +211,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.geom.foot_planes",
     "auto_patch_v2.geom.line_walk",
     "auto_patch_v2.geom.lowest_face",
+    "auto_patch_v2.geom.memo_scope",
     "auto_patch_v2.geom.pad_evidence",
     "auto_patch_v2.geom.parts",
     "auto_patch_v2.geom.place_matrix",
@@ -213,8 +224,10 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.geom.sunk_cluster",
     "auto_patch_v2.geom.terrain_deck",
     "auto_patch_v2.geom.triangulate",
+    "auto_patch_v2.geom.underside_map",
     "auto_patch_v2.geom.union_find",
     "auto_patch_v2.geom.vector",
+    "auto_patch_v2.geom.water_level",
     "auto_patch_v2.law",
     "auto_patch_v2.law.agp_schema",
     "auto_patch_v2.law.airports_schema",
@@ -265,6 +278,8 @@ ENTRY_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.pack_partition",
     "auto_patch_v2.airport.basin_witness",
     "auto_patch_v2.planar.cluster",
+    # RULINGS 2026-11-25m: the underside maps are kept beside the partition
+    "auto_patch_v2.airport.unit_underside",
 )
 
 #: The cache's own plumbing: in the closure (the reading's modules import
@@ -281,15 +296,24 @@ ENTRY_MODULES: tuple[str, ...] = (
 #: whole pack reading on every pool edit: 1.0.574 -> 1.0.575 changed ONE
 #: module of this closure, ``pool_memory``'s ``ps`` call (5 lines), and
 #: MMUN re-read and re-partitioned its pack (215 s).
+#: THE PER-FILE READINGS' STORE is the same class (#2176): ``file_readings``
+#: (with its code key and ``law.witness``, which digests the law values it
+#: is keyed on) and ``part_readings`` decide whether a reading a previous
+#: build kept is SERVED, never what it is — the reading's own modules are
+#: keyed here, and the store keys each reading on them itself.
 PLUMBING_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.dem_witness",
     "auto_patch_v2.airport.extension_cache",
+    "auto_patch_v2.airport.file_readings",
+    "auto_patch_v2.airport.file_readings_code",
+    "auto_patch_v2.airport.part_readings",
     "auto_patch_v2.airport.partition_cache",
     "auto_patch_v2.airport.partition_code",
     "auto_patch_v2.airport.pool",
     "auto_patch_v2.airport.pool_memory",
     "auto_patch_v2.airport.pool_slots",
     "auto_patch_v2.airport.topology_cache",
+    "auto_patch_v2.law.witness",
 )
 
 

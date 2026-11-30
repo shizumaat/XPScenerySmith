@@ -190,14 +190,20 @@ def test_dsf_build_sets_the_bed_before_the_ratios():
     source = inspect.getsource(DSF._build_dsf_body)
     bed = source.index("inland_bed(")
     assert source.index("set_depth_ratio", bed) > bed
-    assert source.count("node_bathy, tile, node_scale") == 4
+    # 5: the four emit paths plus the full_ortho array land pass (#850)
+    assert source.count("node_bathy, tile, node_scale") == 5
 
 
 def test_dsf_build_keeps_the_rasters_it_read_early():
-    """The rasters are read before the ratios; nothing may reset them
-    before they are written (the first closing build wrote none)."""
+    """The rasters are fetched before the ratios (beside the mesh read,
+    ``O4_Step_Overlap.beside``, #1264) and taken into ``bDEMN``/``bDEMS``
+    once; nothing may reset them before they are written (the first closing
+    build wrote none)."""
     import inspect
     import re
     source = inspect.getsource(DSF._build_dsf_body)
-    read = source.index("= elevation_and_bathymetry_data(tile)")
-    assert not re.search(r"\bbDEM[NS]\s*=\s*b\"\"", source[read:])
+    fetch = source.index("OVERLAP.beside(elevation_and_bathymetry_data, tile")
+    ratios = source.index("compute_depth_ratio_bounds_from_masks(")
+    taken = source.index("(bDEMN, bDEMS) = (rasters.result()")
+    assert fetch < ratios < taken
+    assert not re.search(r"\bbDEM[NS]\s*=\s*b\"\"", source[fetch:])

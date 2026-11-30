@@ -190,7 +190,8 @@ meter-class. OpenTopography hosts no African or Asian city lidar.
 
 Shipped: Uruguay (national), Espirito Santo, Curitiba, Pernambuco
 (drop).  Confirmed but not integrable anonymously: Mexico INEGI 5 m /
-1.5 m lidar (JavaScript-driven downloads — headless-browser only),
+1.5 m lidar (JavaScript-driven downloads — headless-browser only;
+SUPERSEDED 2026-11-29, see "Mexico INEGI: anonymous endpoints" below),
 Argentina IGN 5 m (form-bound, migration outage through late 2025,
 partial coverage), Ecuador SIGTIERRAS 3-5 m MDT (2026-07-16 UPDATE:
 the sigtierras.gob.ec host is now an info-only shell; the actual data
@@ -280,3 +281,85 @@ beyond NRW/Bavaria.
   the shipped `SWISSALTI3D.elv` already targets v1).
 - Concrete fetch endpoints for Sweden and Finland; first-hand probe of
   the Japan GSI tile scheme; Australia ELVIS/AWS hosting.
+
+## Mexico INEGI: anonymous endpoints (probe 2026-11-29)
+
+The viewer at `https://www.inegi.org.mx/app/geo2/elevacionesmex/` is a
+JavaScript front end over plain HTTP endpoints; none needs a browser,
+cookie or login (all tested with curl):
+
+* **CEM 4.0 / 3.0, 15 m, national** -- GeoServer WCS 1.0.0,
+  `https://gaia.inegi.org.mx/geoserver/wcs?request=GetCoverage&service=WCS&version=1.0.0&coverage=cem4_workespace:cem15m_3857&crs=epsg:4326&bbox=W,S,E,N&resx=0.000135&resy=0.000135&format=GeoTIFF`
+  (CEM 3.0: `cem30_workespace:cem3_r15`, also `_r30/_r60/_r90/_r120`).
+  int16 whole metres, EPSG:4326, nodata 32767 (CEM 4) / -32768 (CEM 3).
+  MMSL window (0.08 x 0.06 deg): 1 MB in 0.9 s; a 0.5 x 0.5 deg window
+  27.5 MB in 11 s.  Layer names come from `api/versiones` and
+  `api/resoluciones?version=<id>`.  WFS on the same host is 401.
+* **LiDAR-derived 1:10 000 sheets** (terrain `T` / surface `S`):
+  `POST getF10KDescarga.do` is not needed for discovery --
+  `POST .../elevacionesmex/getFormato10k.do` with `res=5&mod=T` lists every
+  sheet (26,334 at 5 m; 1,843 at `res=1.5`) as `{cve, x, y}` (centroid,
+  EPSG:3857); `POST getF10KDescarga.do` with `res=..&mod=T&cve=<sheet>`
+  returns `url_descarga` and `archivo` (`|_b.zip,4.63 MB|...`); the file is
+  `url_descarga + "_b.zip"` (BIL), a direct static download.
+  5 m: float32, UTM (ITRF2008), nodata ~-3.4e38, ~6 x 7 km per sheet
+  (F12B44C4 at MMSL: 4.6 MB).  1.5 m covers ~22,000 km2 (MMMX, MMUN, MMHO
+  yes; MMSL, MMGL, MMMY, MMTJ no); 5 m covers ~1.04 M km2 (all eleven
+  major airports tried).  Coverage outlines:
+  `js/capas/malla10k_{T5,T1_5,S5,S1_5}_min.geojson` (EPSG:3857).
+* Caveats: the 5 m sheets are titled "derived from satellite and airborne
+  sensors" (edition 2015 at MMSL) -- mixed-source, not all lidar; check the
+  licence (INEGI free-use terms, attribution) before shipping.
+
+**SHIPPED 2026-11-29 (lane lmexico).**  `INEGIMDT1M5` (priority 90) ->
+`INEGIMDT5M` (88) -> `INEGICEM15M` (ladder only), strategy `inegi_sheets`
+for the sheets, `wcs_kvp` (width/height) for CEM.  The sheet grid is 1/18 x
+1/16 degree around the listed centroid; the archives' backslash member
+paths read through `/vsizip/`, but EHdr needs `GDAL_DISABLE_READDIR_ON_OPEN`
+lifted from the engine-wide `EMPTY_DIR` to see its `.hdr`.  The 1.5 m
+sheets are PHOTOGRAMMETRIC (stereo satellite point clouds classified to
+ground, edition 2020 at MMMX), not lidar.  Licence: INEGI "Terminos de
+Libre Uso de la Informacion del INEGI" (inegi.org.mx/inegi/terminos.html):
+commercial use, redistribution and derived products allowed; credit
+"Fuente: INEGI, <producto>"; state transformations; no implied endorsement.
+Witness fetches (lane-local, vs FABDEM over the aerodrome footprint):
+MM15 (Cabo San Lucas, ICAO MMSL; no 1.5 m) 5 m delivered, airport valid
+98.0 %, median +1.9 m, p95 |d| 4.2 m; CEM median +2.2 m, p95 5.9 m.  MMUN
+1.5 m delivered (4 sheets, 94 MB, 53 s), airport valid 99.9 %, runway ends
+5.9-7.0 m (apt.dat 6.1 m), median -0.8 m, p95 4.5 m; CEM there reads
+3.2-14.0 m at the runway ends (median +3.8 m, p95 8.5 m) -- hence ladder only.
+
+## Brazil and Argentina (probe 2026-11-29, curl/GDAL/laspy verified)
+
+Already shipped for Brazil: CURITIBA50CM, PERNAMBUCO1M, ESPIRITOSANTO2M,
+RIODEJANEIRO5M (covers SBGL/SBRJ).  Ranked new candidates:
+
+1. Santa Catarina SIGSC MDT-2012, 1 m bare-earth, whole state (SBFL):
+   anonymous GeoServer WCS 2.0.1
+   `https://sigsc.sc.gov.br/sigserver/SIGSC/wcs?...coverageId=SIGSC__MDT-2012&subset=E(..)&subset=N(..)&format=image/tiff`,
+   EPSG:31982; 2x2 km = 16.8 MB in 9.2 s; SBFL 7.32 m (field 5 m).  No
+   nodata tag (sea/voids read 0.0).  `wcs_kvp`.  ~0.5 day.
+   SHIPPED 2026-11-29 as SANTACATARINA1M (`source_nodata=0`, SCALESIZE,
+   4000 px tiles); SBFL witness: native 1 m, airport valid 0.879 (the
+   rest is bay), median +1.5 m over FABDEM.
+2. ANADEM v1 (ANA/UFRGS), 30 m bare-earth, all Brazil: static COGs
+   `https://metadados.snirh.gov.br/files/anadem_v1_tiles/anadem_v1_{MGRS}.tif`
+   (~55 tiles, EPSG:4326, nodata -9999); 403 without a User-Agent.  A
+   licence-clean FABDEM substitute (free access), not a resolution gain.
+   `direct_cog`.  ~0.5 day.
+3. Sao Paulo city lidar 2017 (SBSP only, not SBGR): LAZ on
+   `laz-m3dc-pmsp.s3.sa-east-1.amazonaws.com/MDS_color_{cd_quadricula}.laz`,
+   index = GeoSampa WFS `geoportal:quadricula_folha_mds`.  GPL-3.0 (needs a
+   licence ruling).  `las_tile_index` + URL-template fallback in
+   `_discover_ogr`.  ~1-1.5 days.  SHIPPED 2026-11-29 as `SAOPAULO1M`
+   (lane lsaopaulo; owner approval 15:37Z): the tiles are LAS 1.0 point
+   format 3 with no CRS record (`header_crs_required=False`); the EPT copy
+   was not used (the engine reads no EPT; whole LAZ reuses the strategy).
+   SBSP witness: 36 tiles, 1.0 GB, 137 s; airport valid 91.5 %.
+4. Cordoba IDECOR `idecor:dem_5m_cba_ext` (SACO), 5 m surface, whole
+   metres; WCS 1.0.0 only (2.0.1 envelope broken), EPSG:22174.  Low value.
+5. Not now: Distrito Federal 1 m (only via ArcGIS Profile GP, NoData over
+   SE SBBR); Argentina IGN MDE-Ar 5 m covers SAEZ/SABE/SACO/SAME/SAZS but
+   downloads are email-request only (302 to FAQ #30; WCS disabled); 30 m
+   still anonymous.  Nothing open below 30 m for SBGR, SBCF, SAEZ, SABE,
+   SAME, SAZS.

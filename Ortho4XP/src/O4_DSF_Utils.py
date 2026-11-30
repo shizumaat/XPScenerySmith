@@ -19,6 +19,7 @@ import O4_DDS_File as DDS
 import O4_DDS_Tiers as TIERS
 import O4_Default_Terrain_Map as DEFTER
 import O4_DEM_Utils as DEM
+import O4_DSF_Land_Pass as LANDPASS
 import O4_DSF_Pools as POOLS
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
@@ -27,10 +28,10 @@ import O4_Imagery_Placeholder as PLACEHOLDER
 import O4_Mask_Utils as MASK
 import O4_Mesh_Utils as MESH
 import O4_Overlay_Utils as OVL
+import O4_Step_Overlap as OVERLAP
 import O4_Tile_Build_Log as TILELOG
 import O4_Tile_Staging as STAGING
 import O4_UI_Utils as UI
-import O4_Water_Imagery as WATERIMG
 from PIL import Image, ImageDraw
 
 quad_init_level = 3
@@ -504,20 +505,67 @@ def _triangle_rows(node_coords, tri_idx, tri_types, nbr_tris, zoomlevel,
     times a list's, and the square one call per triangle (#850).  The
     values are the same (``O4_Geo_Arrays``), and a chunk bounds the lists
     held at once."""
-    lons = node_coords[0::5]
-    lats = node_coords[1::5]
     for start in range(0, nbr_tris, chunk):
         stop = min(start + chunk, nbr_tris)
         corners = tri_idx[3 * start:3 * stop].reshape(-1, 3)
-        lon = lons[corners]
-        lat = lats[corners]
-        (til_x, til_y) = GEO_ARRAYS.wgs84_to_orthogrid(
-            (lat[:, 0] + lat[:, 1] + lat[:, 2]) / 3,
-            (lon[:, 0] + lon[:, 1] + lon[:, 2]) / 3, zoomlevel)
+        (til_x, til_y) = _triangle_squares(node_coords, corners, zoomlevel)
         yield from zip(corners[:, 0].tolist(), corners[:, 1].tolist(),
                        corners[:, 2].tolist(), tri_types[start:stop].tolist(),
                        zip(til_x.tolist(), til_y.tolist(), strict=True),
                        strict=True)
+
+
+def _triangle_squares(node_coords, corners, zoomlevel, chunk=1 << 16):
+    """``(til_x, til_y)``: the ``GEO.wgs84_to_orthogrid`` square of each
+    ``corners`` row's barycentre at ``zoomlevel``, int64 arrays."""
+    lons = node_coords[0::5]
+    lats = node_coords[1::5]
+    squares = []
+    for start in range(0, len(corners), chunk):
+        rows = corners[start:start + chunk]
+        lon = lons[rows]
+        lat = lats[rows]
+        squares.append(GEO_ARRAYS.wgs84_to_orthogrid(
+            (lat[:, 0] + lat[:, 1] + lat[:, 2]) / 3,
+            (lon[:, 0] + lon[:, 1] + lon[:, 2]) / 3, zoomlevel))
+    if not squares:
+        return (numpy.zeros(0, dtype=numpy.int64),) * 2
+    return tuple(numpy.concatenate(part) for part in zip(*squares, strict=True))
+
+
+def _land_terrain_indices(terrain_map, node_coords, tri_idx, tri_types,
+                          nbr_tris, chunk=1 << 16):
+    """The default-landclass terrain index under each land triangle's
+    centroid (``tri_types`` 0), ``-1`` for the others: per row, what
+    ``terrain_map.terrain_index_at`` answers for the centroid the DSF loop
+    computes (the same sum of the same floats), one tree query per chunk
+    instead of one per triangle (#1264)."""
+    indices = numpy.full(nbr_tris, -1, dtype=numpy.int64)
+    lons = node_coords[0::5]
+    lats = node_coords[1::5]
+    land = numpy.flatnonzero(numpy.asarray(tri_types[:nbr_tris]) == 0)
+    for start in range(0, len(land), chunk):
+        rows = land[start:start + chunk]
+        corners = tri_idx[:3 * nbr_tris].reshape(-1, 3)[rows]
+        lon = lons[corners]
+        lat = lats[corners]
+        indices[rows] = terrain_map.terrain_indices_at(
+            (lon[:, 0] + lon[:, 1] + lon[:, 2]) / 3,
+            (lat[:, 0] + lat[:, 1] + lat[:, 2]) / 3)
+    return indices
+
+
+def _covered_triangles(airport_geometry, node_coords, tri_idx, nbr_tris):
+    """``airport_geometry.covers`` of each triangle's centroid (the same
+    sum of the same floats the DSF loops compute), one bulk query
+    (:meth:`O4_Airport_Fade_Masks.AirportOrthoGeometry.covers_many`,
+    #1264), as a list of bools."""
+    corners = tri_idx[:3 * nbr_tris].reshape(-1, 3)
+    lon = node_coords[0::5][corners]
+    lat = node_coords[1::5][corners]
+    return airport_geometry.covers_many(
+        (lon[:, 0] + lon[:, 1] + lon[:, 2]) / 3,
+        (lat[:, 0] + lat[:, 1] + lat[:, 2]) / 3).tolist()
 
 
 def extract_elevation_and_bathymetry_data(lat, lon):
@@ -916,9 +964,10 @@ def build_dsf(tile, download_queue):
     """Step 4's DSF: the terrain, pools and patches of ``tile``'s mesh.
 
     The mask squares the texture loops crop are decoded once for the step
-    (``O4_Mask_Utils.mask_square_memo``, issue #850); the body is
-    :func:`_build_dsf_body`."""
-    with MASK.mask_square_memo():
+    (``O4_Mask_Utils.mask_square_memo``, issue #850), and the default
+    DSF's landclass map is parsed once (``O4_Default_Terrain_Map.map_memo``,
+    #1264); the body is :func:`_build_dsf_body`."""
+    with MASK.mask_square_memo(), DEFTER.map_memo():
         return _build_dsf_body(tile, download_queue)
 
 
@@ -966,7 +1015,18 @@ def _build_dsf_body(tile, download_queue):
     if texture_mode == "airport_ortho":
         airport_geometry = FADE.build_airport_ortho_geometry(tile)
 
-    dico_customzl = zone_list_to_ortho_dico(tile)
+    # The texture of each mesh block asks the provider, square by square,
+    # what it has inside the airport boundaries (#2107): network answers,
+    # waited for beside the mesh read and the water recut, holding no core
+    # (#1264).  Nothing before the point pools reads it.
+    customzl = OVERLAP.beside(zone_list_to_ortho_dico, tile,
+                              what="DSF texture zones", needs_core=False)
+
+    # The DEM and bathymetry rasters read the tile alone (GDAL and DSFTool,
+    # the GIL released): fetched beside the mesh read and the water recut
+    # on a free machine slot (#1264), inline when none is free.
+    rasters = OVERLAP.beside(elevation_and_bathymetry_data, tile,
+                             what="DSF rasters")
 
     # 1 Read mesh file
     UI.vprint(1, "-> Reading mesh file")
@@ -997,9 +1057,11 @@ def _build_dsf_body(tile, download_queue):
     # synthesize / splice them from measured coastal bathymetry
     # (docs/specs/coastal-bathymetry-spec.md section 5); then inland water
     # gets its own shallow bed, never the sea's depth (#1395).
-    (bDEMN, bDEMS) = elevation_and_bathymetry_data(tile)
+    (bDEMN, bDEMS) = (rasters.result() if rasters is not None
+                      else elevation_and_bathymetry_data(tile))
     (bDEMS, node_scale) = inland_bed(
         bDEMS, node_coords, tri_idx, tri_types, tile)
+    dico_customzl = customzl.result()
     
     UI.vprint(1, "-> Computing point pools and texture requirements")
 
@@ -1194,89 +1256,6 @@ def _build_dsf_body(tile, download_queue):
     # Fade masks are rasterised once per texture tile (airport_ortho mode).
     fade_masks_written = set()
 
-    # The photo UNDER the water (``water_imagery`` ``under``, RULINGS
-    # 2026-11-24f, ``O4_Water_Imagery``): one physical WATER_COLOR_MASK
-    # triangle per water triangle that shows the photo, no mask PNG, no
-    # overlay, no second terrain_Water triangle.
-    under_water = WATERIMG.draws_under(tile)
-    under_crops = {}
-
-    def treat_under_texture(texture_attributes):
-        """Queue an ``under`` tile's texture when it is missing or its
-        alpha form is not the one asked for, and drop a mask PNG an
-        earlier build left beside it (``under`` references none)."""
-        texture_file_name = FNAMES.dds_file_name_from_attributes(
-            *texture_attributes)
-        textures_dir = os.path.join(tile.build_dir, "textures")
-        target_tex = os.path.join(textures_dir, texture_file_name)
-        mask_png = os.path.join(
-            textures_dir, FNAMES.mask_file(*texture_attributes))
-        if os.path.exists(mask_png):
-            os.remove(mask_png)
-        rebuild = PLACEHOLDER.needs_build(tile, target_tex)
-        if not rebuild:
-            wants_alpha = WATERIMG.imprints_alpha(tile) and bool(
-                MASK.needs_mask(tile, *texture_attributes))
-            rebuild = TIERS.is_dxt5(target_tex) != wants_alpha
-        if rebuild:
-            download_queue.put(texture_attributes)
-            textures_queued_count[0] += 1
-        else:
-            UI.vprint(2, "   Texture file " + texture_file_name
-                      + " already present.")
-        treated_textures.add(texture_attributes)
-
-    def under_sea_shows_imagery(texture_attributes, n1, n2, n3):
-        """True when the depth-graded mask of the triangle's texture shows
-        imagery anywhere inside this sea triangle."""
-        if texture_attributes not in under_crops:
-            crop = MASK.needs_mask(tile, *texture_attributes)
-            under_crops[texture_attributes] = (
-                WATERIMG.coarse_mask(numpy.asarray(crop.convert("L")))
-                if crop else None)
-        crop = under_crops[texture_attributes]
-        if crop is None:
-            return False
-        st_points = [
-            GEO.st_coord(node_coords[5 * n + 1], node_coords[5 * n],
-                         *texture_attributes)
-            for n in (n1, n2, n3)]
-        return WATERIMG.triangle_has_imagery(
-            crop, st_points, MASK.ALL_WATER_MAX)
-
-    def under_terrain(texture_attributes, tri_type):
-        """The WATER_COLOR_MASK terrain of ``texture_attributes`` for
-        ``tri_type`` water, its ``.ter`` written on first use."""
-        nonlocal bTERT
-        terrain_attributes = (texture_attributes, tri_type)
-        if terrain_attributes in dico_terrains:
-            return dico_terrains[terrain_attributes]
-        terrain_idx = len(dico_terrains)
-        textured_tris[terrain_idx] = defaultdict(lambda: array.array("H"))
-        dico_terrains[terrain_attributes] = terrain_idx
-        if texture_attributes not in treated_textures:
-            treat_under_texture(texture_attributes)
-        terrain_file_name = create_terrain_file(
-            tile, FNAMES.dds_file_name_from_attributes(*texture_attributes),
-            *texture_attributes, tri_type, False)
-        bTERT += bytes("terrain/" + terrain_file_name + "\0", "ascii")
-        return terrain_idx
-
-    def water_color_vertex(n, idx_pool, s, t):
-        """A new WATER_COLOR_MASK vertex (band 1, 9 planes: lon, lat,
-        elev, nx, ny, fetch ratio, depth ratio, s, t)."""
-        (idx_dsfpool, pos_in_pool) = point_pools.slot(idx_pool + pool_nbr)
-        dsf_pools[idx_dsfpool].extend(node_icoords[5 * n : 5 * n + 5])
-        # TODO (improve fetch values)
-        ratio_bathy = BATHY.set_depth_ratio(n, node_is_coast,
-                                            node_bathy, tile, node_scale)
-        ratio_fetch = 1
-        dsf_pools[idx_dsfpool].extend(
-            (int(65535 * ratio_fetch), int(65535 * ratio_bathy),
-             int(round(s * 65535)), int(round(t * 65535)))
-        )
-        return (idx_dsfpool, pos_in_pool)
-
     def _tri_centroid(n1, n2, n3):
         """Absolute (lon, lat) centroid of a triangle, for mode routing."""
         bary_lon = (
@@ -1291,7 +1270,8 @@ def _build_dsf_body(tile, download_queue):
         ) / 3
         return (bary_lon, bary_lat)
 
-    def emit_physical_default_land(n1, n2, n3, force_path=None):
+    def emit_physical_default_land(n1, n2, n3, force_path=None,
+                                   src_index=None):
         """Physical default-landclass patch for one land triangle (decisions
         3, 4, 9).  Shared by default_xplane and airport_ortho; emits into the
         5-plane band-3 pool with the library terrain path referenced by name
@@ -1299,6 +1279,8 @@ def _build_dsf_body(tile, download_queue):
 
         ``force_path`` skips the landclass lookup and uses that terrain — the
         deferred flush of triangles the water filter below had to hold back.
+        ``src_index`` is the landclass under the centroid when the caller
+        has it already (:func:`_land_terrain_indices`).
         """
         nonlocal bTERT, len_textured_nodes, total_cross_pool
         nonlocal default_terrain_substitutions
@@ -1306,9 +1288,10 @@ def _build_dsf_body(tile, download_queue):
         if force_path is not None:
             terrain_path = force_path
         else:
-            (bary_lon, bary_lat) = _tri_centroid(n1, n2, n3)
-            src_index = default_terrain_map.terrain_index_at(
-                bary_lon, bary_lat)
+            if src_index is None:
+                (bary_lon, bary_lat) = _tri_centroid(n1, n2, n3)
+                src_index = default_terrain_map.terrain_index_at(
+                    bary_lon, bary_lat)
             terrain_path = (
                 default_terrain_paths[src_index]
                 if 0 <= src_index < len(default_terrain_paths)
@@ -1520,6 +1503,106 @@ def _build_dsf_body(tile, download_queue):
             total_cross_pool += 1
             textured_tris[terrain_idx]["cross-pool"].extend(tri_p)
 
+    def land_terrain_of(texture_attributes, tri_type):
+        """``(terrain_idx, is_overlay)`` of a land (``tri_type`` 0) or
+        inland-water (1) triangle in ``texture_attributes``, the terrain
+        made -- its ``.ter``, mask and download -- when it is new."""
+        nonlocal bTERT
+        # The entries for the terrain and texture main dictionnaries
+        terrain_attributes = (texture_attributes, tri_type)
+        is_overlay = False
+
+        # Do we need to build new terrain file(s) ?
+        if terrain_attributes in dico_terrains:
+            terrain_idx = dico_terrains[terrain_attributes]
+            is_overlay = terrain_idx in overlay_terrains
+        else:
+            terrain_idx = len(dico_terrains)
+            textured_tris[terrain_idx] = defaultdict(lambda: array.array("H"))
+            dico_terrains[terrain_attributes] = terrain_idx
+            is_overlay = tri_type == 1
+            if is_overlay:
+                overlay_terrains.add(terrain_idx)
+            # Inland shore feather: when the masks step built a mask for
+            # this texture (any square holding an inland shore, #1981),
+            # the inland overlay blends through it — soft shorelines,
+            # floored at the ratio_water grey by the mask itself.
+            # Squares without one keep the constant blend.
+            inland_mask_border = False
+            if (
+                tri_type == 1
+                and not tile.imprint_masks_to_dds
+            ):
+                inland_mask_image = MASK.needs_mask(
+                    tile, *texture_attributes)
+                if inland_mask_image:
+                    inland_mask_image.save(os.path.join(
+                        tile.build_dir,
+                        "textures",
+                        FNAMES.mask_file(*texture_attributes),
+                    ))
+                    inland_mask_border = True
+                    masked_inland_terrains.add(terrain_idx)
+            texture_file_name = FNAMES.dds_file_name_from_attributes(
+                *texture_attributes
+            )
+            # do we need to download a new texture ?
+            if texture_attributes not in treated_textures:
+                target_tex = os.path.join(
+                            tile.build_dir, "textures", texture_file_name
+                            )
+                rebuild = False
+                if PLACEHOLDER.needs_build(tile, target_tex):
+                    rebuild = True
+                if (rebuild):
+                    download_queue.put(texture_attributes)
+                    textures_queued_count[0] += 1
+                else:
+                    UI.vprint(
+                        2,
+                        "   Texture file "
+                        + texture_file_name
+                        + " already present.",
+                    )
+                treated_textures.add(texture_attributes)
+            terrain_file_name = create_terrain_file(
+                tile,
+                texture_file_name,
+                *texture_attributes,
+                tri_type,
+                is_overlay,
+                mask_border=inland_mask_border,
+            )
+            bTERT += bytes("terrain/" + terrain_file_name + "\0", "ascii")
+        return (terrain_idx, is_overlay)
+
+    def land_pass():
+        """The land and inland-water pass of full_ortho on arrays."""
+        def terrain_for(square, tri_type):
+            texture_attributes = dico_customzl[square]
+            (terrain_idx, _) = land_terrain_of(texture_attributes, tri_type)
+            kind = (LANDPASS.LAND if not tri_type
+                    else LANDPASS.MASKED
+                    if terrain_idx in masked_inland_terrains
+                    else LANDPASS.CONSTANT)
+            return (terrain_idx, texture_attributes, kind)
+        corners = numpy.asarray(tri_idx[:3 * nbr_tris]).reshape(-1, 3)
+        pool_of_node = numpy.empty(nbr_nodes, dtype=numpy.int64)
+        pool_of_node[numpy.fromiter(idx_node_to_idx_pool.keys(),
+                                    dtype=numpy.int64)] = numpy.fromiter(
+            idx_node_to_idx_pool.values(), dtype=numpy.int64)
+        mesh = (corners, tri_types[:nbr_tris],
+                numpy.frombuffer(node_icoords, dtype=numpy.uint16
+                                 ).reshape(-1, 5),
+                pool_of_node, lons, lats)
+        state = (point_pools, pool_nbr, textured_tris, textured_nodes,
+                 lambda n: BATHY.set_depth_ratio(
+                     n, node_is_coast, node_bathy, tile, node_scale),
+                 tile.ratio_water)
+        return LANDPASS.emit_land_and_inland_water(
+            mesh, _triangle_squares(node_coords, corners, tile.mesh_zl),
+            terrain_for, state)
+
     # Next, we build DSF mesh points (these take into accound texture
     # as well), point pools, etc.
 
@@ -1529,9 +1612,13 @@ def _build_dsf_body(tile, download_queue):
     done = 0
     
 
+    covered_tris = (
+        _covered_triangles(airport_geometry, node_coords, tri_idx, nbr_tris)
+        if texture_mode == "airport_ortho" else None)
+
     # First potentially masked water tris
-    for (n1, n2, n3, tri_type, square) in _triangle_rows(
-            node_coords, tri_idx, tri_types, nbr_tris, tile.mesh_zl):
+    for (row, (n1, n2, n3, tri_type, square)) in enumerate(_triangle_rows(
+            node_coords, tri_idx, tri_types, nbr_tris, tile.mesh_zl)):
         if (tri_type != 2):
             continue
         if done % step == 0:
@@ -1549,9 +1636,7 @@ def _build_dsf_body(tile, download_queue):
             # which routes into the "X-Plane water" emission block below).
             terrain_idx = 0
             is_overlay = False
-        elif texture_mode == "airport_ortho" and not airport_geometry.covers(
-            *_tri_centroid(n1, n2, n3)
-        ):
+        elif texture_mode == "airport_ortho" and not covered_tris[row]:
             # Decision 8: outside airport ortho coverage sea is plain
             # terrain_Water; covered coastal-airport sea falls through to the
             # full_ortho masked-sea path below.
@@ -1564,13 +1649,7 @@ def _build_dsf_body(tile, download_queue):
             is_overlay = False
 
             # Do we need to build new terrain file(s) ?
-            if under_water:
-                # the photo under the water where the mask shows it
-                terrain_idx = (
-                    under_terrain(texture_attributes, tri_type)
-                    if under_sea_shows_imagery(texture_attributes, n1, n2, n3)
-                    else 0)
-            elif terrain_attributes in dico_terrains:
+            if terrain_attributes in dico_terrains:
                 terrain_idx = dico_terrains[terrain_attributes]
                 is_overlay = terrain_idx in overlay_terrains
             else:
@@ -1703,9 +1782,19 @@ def _build_dsf_body(tile, download_queue):
                                 int(round(t * 65535)),
                             )
                         )
-                    else:  # physical water: dxt5 with the mask, or under
-                        (idx_dsfpool, pos_in_pool) = water_color_vertex(
-                            n, idx_pool, s, t)
+                    else:  # dtx5 dds with mask included
+                        (idx_dsfpool, pos_in_pool) = point_pools.slot(idx_pool + pool_nbr)
+                        dsf_pools[idx_dsfpool].extend(
+                            node_icoords[5 * n : 5 * n + 5]
+                        )
+                        # TODO (improve fetch values)
+                        ratio_bathy = BATHY.set_depth_ratio(n, node_is_coast,
+                                                            node_bathy, tile, node_scale)
+                        ratio_fetch = 1
+                        dsf_pools[idx_dsfpool].extend(
+                            (int(65535 * ratio_fetch), int(65535 * ratio_bathy), 
+                             int(round(s * 65535)), int(round(t * 65535)))
+                        )
                     len_textured_nodes += 1
                     textured_nodes[node_hash] = (idx_dsfpool, pos_in_pool)
                 tri_p.extend((idx_dsfpool, pos_in_pool))
@@ -1760,8 +1849,23 @@ def _build_dsf_body(tile, download_queue):
                 textured_tris[0]["cross-pool"].extend(tri_p)
 
     # Second land and inland water tris with no mask
-    for (n1, n2, n3, tri_type, square) in _triangle_rows(
-            node_coords, tri_idx, tri_types, nbr_tris, tile.mesh_zl):
+    land_terrain = (
+        _land_terrain_indices(default_terrain_map, node_coords, tri_idx,
+                              tri_types, nbr_tris).tolist()
+        if default_terrain_map is not None else None)
+    # full_ortho: the whole pass on arrays (O4_DSF_Land_Pass, #850); the
+    # other texture modes walk it below.
+    if texture_mode == "full_ortho":
+        (new_points, cross) = land_pass()
+        len_textured_nodes += new_points
+        total_cross_pool += cross
+        UI.progress_bar(1, 90)
+        if UI.red_flag:
+            UI.vprint(1, "DSF construction interrupted.")
+            return 0
+    walked = (() if texture_mode == "full_ortho" else _triangle_rows(
+        node_coords, tri_idx, tri_types, nbr_tris, tile.mesh_zl))
+    for (row, (n1, n2, n3, tri_type, square)) in enumerate(walked):
         if (tri_type == 2):
             continue
         
@@ -1778,18 +1882,20 @@ def _build_dsf_body(tile, download_queue):
             # Land: physical default landclass terrain at the centroid
             # (decisions 3-4); inland water: plain terrain_Water (decision 8).
             if not tri_type:
-                emit_physical_default_land(n1, n2, n3)
+                emit_physical_default_land(n1, n2, n3,
+                                           src_index=land_terrain[row])
             else:
                 emit_plain_water(n1, n2, n3)
             continue
         if texture_mode == "airport_ortho":
             (bary_lon, bary_lat) = _tri_centroid(n1, n2, n3)
-            covered = airport_geometry.covers(bary_lon, bary_lat)
+            covered = covered_tris[row]
             if not tri_type:
                 # Physical default-landclass base under every land triangle
                 # (decision 4); an ortho overlay is added on top only within
                 # the airport boundary + fade band (decisions 5-6).
-                emit_physical_default_land(n1, n2, n3)
+                emit_physical_default_land(n1, n2, n3,
+                                           src_index=land_terrain[row])
                 if covered:
                     emit_airport_overlay_ortho(
                         n1, n2, n3, bary_lon, bary_lat
@@ -1801,76 +1907,7 @@ def _build_dsf_body(tile, download_queue):
                 emit_plain_water(n1, n2, n3)
                 continue
         texture_attributes = dico_customzl[square]
-        # The entries for the terrain and texture main dictionnaries
-        terrain_attributes = (texture_attributes, tri_type)
-        is_overlay = False
-
-        # Do we need to build new terrain file(s) ?
-        if under_water and tri_type == 1:
-            terrain_idx = under_terrain(texture_attributes, tri_type)
-        elif terrain_attributes in dico_terrains:
-            terrain_idx = dico_terrains[terrain_attributes]
-            is_overlay = terrain_idx in overlay_terrains
-        else:
-            terrain_idx = len(dico_terrains)
-            textured_tris[terrain_idx] = defaultdict(lambda: array.array("H"))
-            dico_terrains[terrain_attributes] = terrain_idx
-            is_overlay = tri_type == 1
-            if is_overlay:
-                overlay_terrains.add(terrain_idx)
-            # Inland shore feather: when the masks step built a mask for
-            # this texture (any square holding an inland shore, #1981),
-            # the inland overlay blends through it — soft shorelines,
-            # floored at the ratio_water grey by the mask itself.
-            # Squares without one keep the constant blend.
-            inland_mask_border = False
-            if (
-                tri_type == 1
-                and not tile.imprint_masks_to_dds
-            ):
-                inland_mask_image = MASK.needs_mask(
-                    tile, *texture_attributes)
-                if inland_mask_image:
-                    inland_mask_image.save(os.path.join(
-                        tile.build_dir,
-                        "textures",
-                        FNAMES.mask_file(*texture_attributes),
-                    ))
-                    inland_mask_border = True
-                    masked_inland_terrains.add(terrain_idx)
-            texture_file_name = FNAMES.dds_file_name_from_attributes(
-                *texture_attributes
-            )
-            # do we need to download a new texture ?
-            if under_water and texture_attributes not in treated_textures:
-                treat_under_texture(texture_attributes)
-            if texture_attributes not in treated_textures:
-                target_tex = os.path.join(
-                            tile.build_dir, "textures", texture_file_name
-                            )
-                rebuild = False
-                if PLACEHOLDER.needs_build(tile, target_tex):
-                    rebuild = True
-                if (rebuild):
-                    download_queue.put(texture_attributes)
-                    textures_queued_count[0] += 1
-                else:
-                    UI.vprint(
-                        2,
-                        "   Texture file "
-                        + texture_file_name
-                        + " already present.",
-                    )
-                treated_textures.add(texture_attributes)
-            terrain_file_name = create_terrain_file(
-                tile,
-                texture_file_name,
-                *texture_attributes,
-                tri_type,
-                is_overlay,
-                mask_border=inland_mask_border,
-            )
-            bTERT += bytes("terrain/" + terrain_file_name + "\0", "ascii")
+        (terrain_idx, is_overlay) = land_terrain_of(texture_attributes, tri_type)
         # We put the tri in the right terrain
         # First the ones associated to the dico_customzl
         # Each corner's (dsf pool, position): tuples, compared and
@@ -1898,9 +1935,6 @@ def _build_dsf_body(tile, download_queue):
                     dsf_pools[idx_dsfpool].extend(
                         (int(round(s * 65535)), int(round(t * 65535)))
                     )
-                elif under_water:  # inland water, the photo under it
-                    (idx_dsfpool, pos_in_pool) = water_color_vertex(
-                        n, idx_pool, s, t)
                 elif terrain_idx in masked_inland_terrains:
                     # Feathered inland shore: the mask is the border
                     # texture, sampled at the ortho coordinates — the

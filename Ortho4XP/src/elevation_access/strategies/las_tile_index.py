@@ -6,12 +6,14 @@ Everything used by this strategy alone lives in this file; what it
 shares with other strategies is imported from ``elevation_access``.
 """
 
+import contextlib
 import datetime
 import json
 import math
 import numpy
 import os
 
+import O4_Download_Manager as DOWNLOADS
 import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
@@ -38,6 +40,7 @@ from elevation_access.downloads import (
     download_zip_whole,
 )
 from elevation_access.failures import product_refused_unavailable
+from elevation_access import rate_limit as RATE_LIMIT
 from elevation_access.fetch_slots import (
     _held_provider_fetch_slot,
     provider_fetch_slots,
@@ -244,7 +247,10 @@ def validate_las_tile(path, definition):
     * a point format other than 6;
     * a size that disagrees with ``offset + count x record_length`` (a
       short or padded file; trailing EVLRs are allowed);
-    * a header CRS other than ``source_crs``.
+    * a header CRS other than ``source_crs`` -- a header declaring NONE
+      only when the provider says its tiles carry none
+      (``header_crs_required=False``: the PMSP 2017 LAS 1.0 tiles hold no
+      GeoKeys; ``source_crs`` is the dataset's published CRS).
     """
     import struct
 
@@ -302,6 +308,8 @@ def validate_las_tile(path, definition):
                     "crs": units["label"]}
         epsg = _las_crs_epsg(reader.header)
     wanted = int(float(definition.get("source_crs", 0) or 0))
+    if epsg is None and not _las_header_crs_required(definition):
+        epsg = wanted
     if epsg != wanted:
         raise product_refused_unavailable(
             "%s: %s declares CRS EPSG:%s, the provider declares EPSG:%d"
@@ -322,6 +330,14 @@ def _las_point_formats(definition):
             except ValueError:
                 continue
     return sorted(formats) or [6]
+
+
+def _las_header_crs_required(definition):
+    """``header_crs_required`` (default true): must every tile's header
+    declare its CRS?  ``False`` takes a header declaring none as
+    ``source_crs``; a header declaring ANOTHER CRS is refused either way."""
+    return str((definition or {}).get("header_crs_required", "true")).strip(
+    ).lower() not in ("false", "0", "no")
 
 
 def _las_crs_from_header(definition):
@@ -727,7 +743,7 @@ class LasTileIndexStrategy:
         from shapely.geometry import box as shapely_box
 
         items = tnm_listing_items(self._index_url(definition, query_box),
-                                  description)
+                                  description, code=definition.get("code"))
         if items is None:
             return None
         extensions = tuple(
@@ -788,7 +804,15 @@ class LasTileIndexStrategy:
         FOOTPRINT is tested against the buffered boundary polygon exactly
         as the ArcGIS branch does.  ``index_url_field`` names a tile's
         download URL, ``index_name_field`` its file name (the source id is
-        the name without its last extension).
+        the name without its last extension).  An index whose features
+        carry NO url attribute (a WFS grid of sheet codes -- GeoSampa's
+        ``quadricula_folha_mds``) takes each URL from
+        ``tile_url_template`` with ``{name}`` = the name attribute.
+
+        An ``index_url`` holding a query (``?``: a WFS GetFeature GeoJSON
+        request) is a service response, not a file: it is opened as is
+        (GDAL's own HTTP read of the whole response), never through
+        ``/vsicurl/`` range reads.
 
         An index that cannot be opened or read is no coverage answer
         (TRANSIENT); a readable index listing no tile over the footprint
@@ -804,8 +828,10 @@ class LasTileIndexStrategy:
             "index_url_field", LAS_OGR_DEFAULT_URL_FIELD)).strip()
         name_field = str(definition.get(
             "index_name_field", LAS_OGR_DEFAULT_NAME_FIELD)).strip()
+        template = str(definition.get("tile_url_template", "")).strip()
         path = (index_url if index_url.startswith("/vsi")
-                or "://" not in index_url else "/vsicurl/" + index_url)
+                or "://" not in index_url or "?" in index_url
+                else "/vsicurl/" + index_url)
         wgs84 = osr.SpatialReference()
         wgs84.ImportFromEPSG(4326)
         wgs84.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -853,6 +879,8 @@ class LasTileIndexStrategy:
                     name = (feature.GetField(name_field)
                             if feature.GetFieldIndex(name_field) >= 0
                             else None)
+                    if name and not url and template:
+                        url = self._tile_url(definition, str(name).strip())
                     if not url or not name:
                         unusable += 1
                         continue
@@ -1014,17 +1042,37 @@ class LasTileIndexStrategy:
         code = definition.get("code")
         url = source["download_url"]
         label = progress_label or "%s %s" % (code, source["source_id"])
-        for _attempt in range(2):
+        # A RATE LIMIT IS WAITED OUT, never the rung's answer (#2295):
+        # a 429 pauses the provider for every connection and throttles it
+        # to one transfer at a time (``elevation_access.rate_limit``)
+        (restarts, limited, pushed_back) = (0, 0, None)
+        while restarts < 2:
+            if pushed_back is not None:
+                # waited with the connection let go (the finally below)
+                if not RATE_LIMIT.rate_limit_wait(code, pushed_back[1],
+                                                  limited, label):
+                    raise TransientFetchError(
+                        "%s: tile %s answered HTTP %d"
+                        % (code, source["source_id"], pushed_back[0]))
+                (limited, pushed_back) = (limited + 1, None)
+            if not RATE_LIMIT.wait_for_provider(code, label):
+                raise TransientFetchError(
+                    "%s tile download stopped with the build" % code)
             headers = {}
             resume_from = 0
             if os.path.isfile(scratch_path):
                 resume_from = os.path.getsize(scratch_path)
                 if resume_from:
                     headers["Range"] = "bytes=%d-" % resume_from
+            # the connection (a throttled provider's one) is held for the
+            # whole transfer and let go with the response
+            held = contextlib.ExitStack()
+            held.enter_context(RATE_LIMIT.throttled_connection(code))
             try:
                 response = requests.get(url, stream=True, timeout=(30, 120),
                                         headers=headers)
             except Exception as error:
+                held.close()
                 raise TransientFetchError(
                     "%s: tile %s download failed: %s"
                     % (code, source["source_id"], error)) from error
@@ -1034,6 +1082,11 @@ class LasTileIndexStrategy:
                     return False
                 if status == 416 and resume_from:
                     os.remove(scratch_path)          # stale scratch; retry
+                    restarts += 1
+                    continue
+                answered = getattr(response, "headers", None) or {}
+                if RATE_LIMIT.is_rate_limited(status, answered):
+                    pushed_back = (status, dict(answered))
                     continue
                 if discovery_status_is_transient(status):
                     raise TransientFetchError(
@@ -1092,6 +1145,7 @@ class LasTileIndexStrategy:
                     % (code, source["source_id"], error)) from error
             finally:
                 response.close()
+                held.close()
             validate_las_tile(scratch_path, definition)
             os.makedirs(os.path.dirname(final_path), exist_ok=True)
             os.replace(scratch_path, final_path)
@@ -1163,6 +1217,20 @@ class LasTileIndexStrategy:
                 label = "%s %s tile %d/%d %s" % (
                     airport, code, order, len(wanted),
                     os.path.basename(source["download_url"]))
+                # one download per raw tile across processes (#2258): the
+                # airport of the next tile reads the same county tile
+                with DOWNLOADS.hold_flight(las_path + ".lock",
+                                           lambda: UI.red_flag) as mine:
+                    if not mine:
+                        raise TransientFetchError(
+                            "%s tile download stopped with the build" % code)
+                    if os.path.isfile(las_path) or _las_dtm_record_if_current(
+                            os.path.join(cache_directory, source["source_id"]
+                                         + "_dtm.tif"), definition):
+                        return True
+                    return _transfer(number, source, las_path, label)
+
+            def _transfer(number, source, las_path, label):
                 with _held_provider_fetch_slot(code, slots):
                     if zipped:
                         return self._download_zip_member(

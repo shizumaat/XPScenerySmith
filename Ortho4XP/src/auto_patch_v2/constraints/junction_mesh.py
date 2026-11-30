@@ -59,6 +59,8 @@ from __future__ import annotations
 
 import typing as _t
 
+import numpy as np
+
 from ..geom import exact
 from ..law import Law
 from ..law.tables import snap_margin_m
@@ -67,7 +69,7 @@ from ..model.constraints import Diff, Row, Source
 from ..model.planar import PlanarMap
 from .geometry import chords_covered, face_cover, project_to_chain
 from .precedence import View, view
-from .stretches import Stretches, nearest_line_cap, stretches
+from .stretches import Stretches, nearest_line_cap, stretches, tie_scan
 from .taxi import (BOX_RULING, GEN as TAXI_GEN, PricedPair, axis_index,
                    box_pair_rows, box_rows, pad_vertices, taxi_pair_routes)
 
@@ -212,23 +214,112 @@ def nearest_axis(p: XY, axes: _t.Sequence[Axis], tie_m: float = 1e-6
     return best[3], best[1], best[2]
 
 
+#: :func:`_nearest_axis_all`'s arrays, built once per axes object (a
+#: single slot; the object is held, so its ``id`` cannot be reused)
+_ALL_AXES: dict[str, _t.Any] = {"axes": None, "arrays": None}
+
+
+def _axes_arrays(axes: _t.Sequence[Axis]) -> tuple | None:
+    """Every segment of ``axes`` (the chains of two points or more, in
+    order) as arrays: ``(ax, ay, vx, vy, l2, n, starts, chain, cap_l)``
+    -- the segment's start, its vector, :func:`project_to_chain`'s
+    ``l2``, its length (:func:`exact.hypot`), each kept chain's first
+    segment, its index in ``axes`` and its cap; ``None`` with none."""
+    if _ALL_AXES["axes"] is axes:
+        return _ALL_AXES["arrays"]
+    xs, ys, bxs, bys, starts, chain = [], [], [], [], [], []
+    for i, (pts, _cl, _ct) in enumerate(axes):
+        if len(pts) < 2:
+            continue
+        starts.append(len(xs))
+        chain.append(i)
+        for k in range(len(pts) - 1):
+            xs.append(pts[k][0])
+            ys.append(pts[k][1])
+            bxs.append(pts[k + 1][0])
+            bys.append(pts[k + 1][1])
+    got = None
+    if chain:
+        ax, ay = np.array(xs, dtype=float), np.array(ys, dtype=float)
+        vx, vy = np.array(bxs, dtype=float) - ax, np.array(bys, dtype=float) - ay
+        l2 = vx * vx + vy * vy
+        got = (ax, ay, vx, vy, l2, np.sqrt(l2), np.array(starts), chain,
+               np.array([float(axes[i][1]) for i in chain]))
+    _ALL_AXES["axes"], _ALL_AXES["arrays"] = axes, got
+    return got
+
+
+def _nearest_axis_all(p: XY, axes: _t.Sequence[Axis], tie_m: float = 1e-6
+                     ) -> tuple[tuple[float, float], float, float] | None:
+    """:func:`nearest_axis` over a LARGE population (the map's stretches,
+    the fallback of a face no stretch crosses), the same answer bit for
+    bit (#2206: KATL 31 s profiled over two passes).  Every segment is
+    measured at once in :func:`project_to_chain`'s own operations (the
+    same IEEE products, quotient, clamp and square root per segment; a
+    degenerate one skipped as it skips it); each chain keeps its FIRST
+    nearest segment, and the axes' tie rule runs in order over the chains
+    whose segment is not degenerate (``stretches.tie_scan``)."""
+    arr = _axes_arrays(axes)
+    if arr is None:
+        return None
+    ax, ay, vx, vy, l2, n, starts, chain, cap = arr
+    with np.errstate(all="ignore"):
+        t = ((p[0] - ax) * vx + (p[1] - ay) * vy) / l2
+        t = np.where(t < 0.0, 0.0, np.where(t > 1.0, 1.0, t))
+        d = exact.hypot_array(p[0] - (ax + t * vx), p[1] - (ay + t * vy))
+    d[(l2 < 1e-18) | np.isnan(d)] = np.inf             # never taken by ``d < best``
+    m = np.minimum.reduceat(d, starts)
+    cnt = np.diff(np.append(starts, len(d)))
+    idx = np.where(d == np.repeat(m, cnt), np.arange(len(d)), len(d))
+    k = np.minimum.reduceat(idx, starts)               # the chain's first nearest
+    ok = np.flatnonzero(n[k] >= 1e-12)
+    if not len(ok):
+        return None
+    w = int(ok[tie_scan(m[ok], cap[ok], tie_m)])
+    s, i = int(k[w]), chain[w]
+    u = (float(vx[s]) / float(n[s]), float(vy[s]) / float(n[s]))
+    return u, float(axes[i][1]), float(axes[i][2])
+
+
+def _nearest_held(memo: dict | None, p: XY, axes: _t.Sequence[Axis], whole: bool = False):
+    """:func:`nearest_axis` of ``p`` over ``axes`` (:func:`_nearest_axis_all`
+    with ``whole``), read from ``memo`` (the answers for THESE axes'
+    content, by point) when it holds one."""
+    near = _nearest_axis_all if whole else nearest_axis
+    if memo is None:
+        return near(p, axes)
+    got = memo.get(p, False)
+    if got is False:
+        got = memo[p] = near(p, axes)
+    return got
+
+
+def _axes_content(axes: _t.Sequence[Axis]) -> tuple:
+    """``axes`` as a hashable value (a memo's key: equal content, equal
+    :func:`nearest_axis` answers)."""
+    return tuple((tuple(pts), cap_l, cap_t) for pts, cap_l, cap_t in axes)
+
+
 def triangle_boxes(vw: View, axes: _t.Sequence[Axis],
                    tris: _t.Iterable[tuple[int, int, int]],
                    fallback: _t.Sequence[Axis] = (),
-                   face_caps: tuple[float, float] | None = None
+                   face_caps: tuple[float, float] | None = None,
+                   memo: dict | None = None, memo_fallback: dict | None = None
                    ) -> dict[tuple[int, int, int], tuple[tuple[float, float], float, float]]:
     """Each triangle's box: ``(unit axis, cap_along, cap_across)`` from the
     crossing stretch nearest its centroid; with no crossing stretch, the
     nearest of ``fallback`` (the map's stretches) for the DIRECTION at
     the face's own ``face_caps``; a triangle with no serving stretch at
-    all has no box."""
+    all has no box.  ``memo`` / ``memo_fallback``: the answers already
+    read for ``axes`` / ``fallback`` by centroid (#2206, the late derive
+    reads the main pass's; :func:`junction_mesh`)."""
     out: dict[tuple[int, int, int], tuple[tuple[float, float], float, float]] = {}
     for a, b, c in tris:
         (ax, ay), (bx, by), (cx, cy) = vw.xy[a], vw.xy[b], vw.xy[c]
         cen = ((ax + bx + cx) / 3.0, (ay + by + cy) / 3.0)
-        hit = nearest_axis(cen, axes)
+        hit = _nearest_held(memo, cen, axes)
         if hit is None and fallback and face_caps is not None:
-            fb = nearest_axis(cen, fallback)
+            fb = _nearest_held(memo_fallback, cen, fallback, whole=True)
             if fb is not None:
                 hit = (fb[0], face_caps[0], face_caps[1])
         if hit is not None:
@@ -249,6 +340,7 @@ def junction_mesh(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
     pads = pad_vertices(vw)
     pad_cap = law.tables.common.roles["building"].longitudinal
     all_axes: list[Axis] | None = None
+    near_all: dict | None = None
     index = axis_index(vw, st)
     # the junction faces' common-stretch pairs, the publication's own
     # (cached) population — never a second O(n²) walk of the rings
@@ -300,10 +392,15 @@ def junction_mesh(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         if not axes and tris:
             if all_axes is None:
                 all_axes = stretch_axes(vw, st)
+                # the map's stretches' answers, held on the index of
+                # their content (#2206: ``taxi.axis_index``)
+                near_all = index.memo.setdefault(("nearest_axis", _axes_content(all_axes)), {})
             fallback = all_axes
         else:
             fallback = ()
-        boxes = triangle_boxes(vw, axes, tris, fallback, (cap[0], cap[1]))
+        boxes = triangle_boxes(vw, axes, tris, fallback, (cap[0], cap[1]),
+                               index.memo.setdefault(("nearest_axis", _axes_content(axes)), {}),
+                               near_all)
         for tri, (axis, cl, ct) in boxes.items():
             rows.extend(box_rows(list(tri), vw.xy, axis, cl, ct, src_t))
     return rows

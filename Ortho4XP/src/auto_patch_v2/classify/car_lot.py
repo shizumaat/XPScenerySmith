@@ -49,7 +49,7 @@ import typing as _t
 import numpy as np
 import shapely
 from scipy.spatial import cKDTree
-from shapely.geometry import MultiLineString, MultiPoint, Polygon
+from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 from ..airport.facade import is_parked_car
@@ -60,8 +60,8 @@ from .edge_line_mint import standing_keep_off
 from .evidence import polygon_parts
 from .rules import Rules
 
-__all__ = ["mint_car_lots", "cut_car_lots", "car_anchors", "LOT_ROLE", "CARS_KEY",
-           "ANCHORS_KEY"]
+__all__ = ["mint_car_lots", "cut_car_lots", "car_anchors", "seated_cars", "LOT_ROLE",
+           "CARS_KEY", "ANCHORS_KEY"]
 
 LOT_ROLE = "parking_lot"
 #: the cell evidence: how many counted cars stand in the lot
@@ -105,6 +105,23 @@ def _on_ground(o, dem, cfg) -> bool:
     return kind != "OBJECT_AGL" or abs(o.y_offset_m) <= cfg.ground_m
 
 
+def _seated(airport, cfg) -> tuple[np.ndarray, int]:
+    """``(anchors (n, 2), cars placed)``: every parked car the pack places
+    and the anchors of those seated on the ground (:func:`_on_ground`)."""
+    dem = getattr(airport, "dem", None)
+    objs = [o for o in getattr(airport, "dsf_objects", ()) or () if is_parked_car(o.path)]
+    cars = np.array([o.xy for o in objs if _on_ground(o, dem, cfg)],
+                    dtype=float).reshape(-1, 2)
+    return cars, len(objs)
+
+
+def seated_cars(airport, rules: Rules) -> np.ndarray:
+    """The anchors ``(n, 2)`` (frame metres) of every parked car the pack
+    seats ON THE GROUND -- the cars' own witness, wherever they stand (the
+    lot evidence of a classified page reads it, ``classify/lot_evidence``)."""
+    return _seated(airport, rules.car_lots)[0]
+
+
 def _structures(airport) -> Polygon:
     """Every building footprint the airport reads (a pad or not): a car
     inside one is in a garage or a showroom, and no lot covers one."""
@@ -120,12 +137,9 @@ def _structures(airport) -> Polygon:
 def _counted_cars(airport, polys, law: Law, cfg, stats) -> np.ndarray:
     """The car anchors that count: seated on the ground, on no held cell
     or building, not along a road."""
-    dem = getattr(airport, "dem", None)
-    objs = [o for o in getattr(airport, "dsf_objects", ()) or () if is_parked_car(o.path)]
-    stats["cars"] = len(objs)
-    cars = np.array([o.xy for o in objs if _on_ground(o, dem, cfg)],
-                    dtype=float).reshape(-1, 2)
-    stats["cars_raised"] = len(objs) - len(cars)
+    cars, placed = _seated(airport, cfg)
+    stats["cars"] = placed
+    stats["cars_raised"] = placed - len(cars)
     if len(cars) < cfg.min_cars:
         return cars[:0]
     held = unary_union([p for _c, p in polys] + [_structures(airport)])
@@ -155,11 +169,18 @@ def _lot_plan(airport, cells: _t.Sequence, law: Law, rules: Rules
     if not counted:
         return [], stats
     keep = set(counted)
-    links = [(free[i], free[j]) for i, j in pairs if i in keep]
+    links = np.array([(free[i], free[j]) for i, j in pairs if i in keep],
+                     dtype=float).reshape(-1, 2, 2)
     reach = cfg.car_half_m + cfg.margin_m
-    core = unary_union([MultiPoint(free[counted]).buffer(reach, quad_segs=_QUAD_SEGS),
-                        MultiLineString(links).buffer(reach, quad_segs=_QUAD_SEGS)
-                        if links else Polygon()])
+    # each car and each link buffered ALONE, then one union (#2206): one
+    # buffer of the whole link set threw in GEOS's full-precision pass and
+    # fell back to snap-rounding (MEASURED KATL, 21,019 links: 85 s -> 0.7 s;
+    # the core moves < 1e-6 m, the simplified lot outline up to 0.8 m)
+    core = shapely.union_all(np.concatenate([
+        shapely.buffer(shapely.points(free[counted]), reach,
+                       quad_segs=_QUAD_SEGS),
+        shapely.buffer(shapely.linestrings(links), reach, quad_segs=_QUAD_SEGS)
+        if len(links) else np.empty(0, dtype=object)]))
     # ground a group's cars ENCLOSE is the lot's (the aisle inside a ring)
     core = unary_union([Polygon(p.exterior) for p in polygon_parts(core)])
     # every PAD's set-back stands (the §52 facade lot's knife): a lot sharing a

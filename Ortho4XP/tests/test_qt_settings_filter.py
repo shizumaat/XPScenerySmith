@@ -362,3 +362,21 @@ def test_plain_row_shows_summary_and_recommended_value(window):
         window.search_edit.setText(query)
         assert not row.isHidden(), query
     window.search_edit.setText("")
+
+
+def test_a_row_shows_the_engines_warning_while_a_fine_level_is_chosen(window):
+    """#2318: the coastline tiers' fine levels warn beside the row, in the
+    engine's words (the Mac row reads the same ``value_warnings``)."""
+    import O4_Coastline_Band_Detail as DETAIL
+
+    near = window.rows["coastline_detail_near_m"]
+    near.set_value("1")
+    assert not near.warning_label.isHidden()
+    assert near.warning_label.text() == DETAIL.FINE_DETAIL_WARNING
+    near.set_value("auto")
+    assert near.warning_label.isHidden()
+    mid = window.rows["coastline_detail_mid_m"]
+    mid.set_value("5")
+    assert mid.warning_label.isHidden()
+    mid.set_value("2")
+    assert not mid.warning_label.isHidden()

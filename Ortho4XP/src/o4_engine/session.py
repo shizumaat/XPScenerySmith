@@ -29,6 +29,7 @@ from typing import Callable, Optional
 import O4_File_Names as FNAMES
 import O4_Machine_Slots as SLOTS
 import O4_Patch_Fast_Path as FASTPATH
+import O4_Object_Stage_Beside as OBJECT_STAGE_BESIDE
 import O4_Step_Reuse as REUSE
 import O4_Step_Wait as STEP_WAIT
 import O4_Tile_Build_Log as TILELOG
@@ -356,6 +357,17 @@ def _clear_boundary_skips():
 CORES_STEP_LABEL = "Sharpening airport imagery · %d of %d squares"
 
 
+def _note_run_meshes(tile, cells) -> None:
+    """Land the run's tiles that build a mesh for the object stage of
+    ``tile`` (#2290).  Never fatal."""
+    try:
+        from auto_patch import guest_stage as _GUESTS
+
+        _GUESTS.note_run_meshes(tile, cells)
+    except Exception:                                    # pragma: no cover
+        pass
+
+
 def _core_seconds_for(airports):
     """Predicted seconds to land ``airports`` airports' cores (the middle
     of ``imagery_after_build.core_seconds``); 0 for none."""
@@ -600,6 +612,12 @@ class _EtaTracker:
         # trim below only fires on gain).
         self.bar_windows = {}
         self.step_clock = None                 # the running step's clock
+        # A foreground download blocking the running step (#2218):
+        # (since, the step's own remaining when it began) while one
+        # runs, and the seconds the step has spent waiting on them.
+        self.download_wait = None
+        self.download_waited = 0.0
+        self.clock = time.time                 # tests inject a clock
         self.finished_steps = {}               # (lat,lon) -> set(step)
         # Per-tile wall clocks (TileClocks event, protocol 1.3): first
         # step start stamp, and the frozen final elapsed at the tile's
@@ -628,9 +646,11 @@ class _EtaTracker:
     def step_started(self, tile, key):
         self.tile_index = max(self.tile_index, self.tiles.index(tile))
         self.step_key = key
-        self.step_started_at = time.time()
+        self.step_started_at = self.clock()
         self.tile_t0.setdefault(tile, self.step_started_at)
         self.bar_windows = {}
+        self.download_wait = None
+        self.download_waited = 0.0
 
     def step_finished(self, tile, key):
         self.finished_steps.setdefault(tile, set()).add(key)
@@ -684,35 +704,57 @@ class _EtaTracker:
 
     # -- read ------------------------------------------------------------
     def _current_step_remaining(self):
-        """Model/bar estimate, floored by live phase telemetry: while a
-        foreground extract streams, its unmoved bytes priced at the
-        meter's throughput are a HARD lower bound no compute model can
-        undercut, and a counted phase (airport insets, Overpass rounds)
-        floors it at its own measured pace the same way."""
-        base = self._current_step_remaining_base()
+        """The running step's remaining seconds (#2218).
+
+        While a foreground download blocks the step (an extract the
+        step's query needs, ``download_meter.downloading``), the step
+        waits on bytes, not on compute: its remaining is the download's
+        unmoved bytes at the measured throughput PLUS what the step had
+        left when the download began, held still.  The step's own
+        clocks (model overrun, bar rates) do not run meanwhile — the
+        old floor took the larger of the two, and the model's overrun
+        stretched with every waited minute (TLPL +13-061: ~7 h quoted
+        for a 14 min download).  The waited seconds come off the step's
+        elapsed afterwards, and its bar windows restart (the download
+        drove bar 1 with its own percentage).  A counted phase floors
+        the result at its own measured pace (``task_meter``)."""
+        now = self.clock()
         try:
             from . import download_meter, task_meter
-            for meter in (download_meter, task_meter):
-                active = meter.active_remaining_seconds()
-                if active is not None:
-                    base = max(base, active)
-        except Exception:
-            pass
-        return base
+        except Exception:                            # pragma: no cover
+            return self._current_step_remaining_base(now)
+        if download_meter.downloading():
+            if self.download_wait is None:
+                self.download_wait = (
+                    now, self._current_step_remaining_base(now))
+            active = download_meter.active_remaining_seconds()
+            base = self.download_wait[1] + (active or 0.0)
+        else:
+            if self.download_wait is not None:
+                self.download_waited += max(
+                    0.0, now - self.download_wait[0])
+                self.download_wait = None
+                self.bar_windows = {}
+            base = self._current_step_remaining_base(now)
+        active = task_meter.active_remaining_seconds()
+        return base if active is None else max(base, active)
 
-    def _current_step_remaining_base(self):
+    def _current_step_remaining_base(self, now=None):
         from .tile_time_model import remaining_step_seconds
 
         if self.step_key is None or self.step_started_at is None:
             return 0.0
+        now = self.clock() if now is None else now
+        # The step's own time: its elapsed less its download waits.
+        own_now = now - self.download_waited
         tile = self.tiles[self.tile_index]
         estimate = self.estimates.get(tile, {}).get(self.step_key)
-        elapsed = time.time() - self.step_started_at
+        elapsed = own_now - self.step_started_at
         # The step's own clock, for a step with no live percentage.
         clock = self.step_clock
         if clock is not None and clock.key == self.step_key \
                 and self.step_key in STEP_CLOCK.CLOCK_STEPS:
-            return clock.remaining(time.time())
+            return clock.remaining(own_now)
         # Live per-bar rates once any window has substance: the step's
         # activities run concurrently, so the SLOWEST bar is the step's
         # remaining time (bars without a rate yet simply don't vote —
@@ -912,6 +954,7 @@ class EngineSession:
         # per-tile total line is the parent orchestrator's to print.
         self._stepwise_run = False
         self._prefetch_imagery = False     # see build(prefetch=...)
+        self._objects_beside = False       # see build(objects_beside=...)
         self._imagery_token_lent = True    # ... and its token came with it
         self._next_token_lent = True
         # Each tile build's own log and record row in its build folder
@@ -1154,7 +1197,8 @@ class EngineSession:
               do_vector=True, do_imagery=True, do_overlays=False,
               slots=None, steps=None, boundary_policy=None,
               boundary_batch=None, missing_art=None, prefetch=None,
-              overrides=None, deadline=None, klass=None, token_lent=None):
+              overrides=None, deadline=None, klass=None, token_lent=None,
+              run_meshes=None, objects_beside=None):
         """Build the given (lat, lon) tiles.  Returns immediately; progress
         arrives as events.  Only one run at a time.
 
@@ -1188,9 +1232,20 @@ class EngineSession:
         ``deadline`` (wall-clock seconds) and ``klass`` (``P0``..``P4``)
         rank this batch's tiles in the run's queue (World spec §8.4,
         ``build_order``); a batch with neither keeps first-in-first-out.
+
+        ``run_meshes`` (#2290): a worker child's run's neighbour tiles
+        that build a mesh (``parallel._run_meshes_locked``), landed for
+        the object stage's guest re-seat.
+
+        ``objects_beside`` (#1264): a worker child's mesh or masks step
+        whose tile goes on to the imagery step in this child — the mesh
+        step's object stage may run beside them
+        (``O4_Object_Stage_Beside``).  An in-process run decides from its
+        own plan.
         """
         if self._building:
             return False
+        self._objects_beside = bool(objects_beside)
         if steps is None:
             do_overlays = with_auto_overlays(do_vector, do_imagery, do_overlays)
         priority = (_ORDER.rank(klass, deadline)
@@ -1218,6 +1273,8 @@ class EngineSession:
                 boundary_batch if boundary_batch is not None else tiles)
         except Exception:                                # pragma: no cover
             pass
+        if run_meshes is not None and len(tiles or ()) == 1:
+            _note_run_meshes(tiles[0], run_meshes)
         self._next_token_lent = token_lent is not False
         self._building = True
         try:
@@ -1350,7 +1407,15 @@ class EngineSession:
         the following steps, and the imagery step adopts it.  A failed or
         stopped step ends it."""
         _recall_from_tier(tile)
+        if key == "vector":
+            import functools
+
+            from auto_patch import gateway_wait as GATEWAY_WAIT
+            tile.gateway_before_patches = functools.partial(
+                GATEWAY_WAIT.before_patches, tile.lat, tile.lon)
         import O4_Imagery_Prefetch as PREFETCH
+        # an object stage this step may not run beside ends first (#1264)
+        OBJECT_STAGE_BESIDE.before_step(tile, key)
         if key == "imagery":
             PREFETCH.adopt_job(tile)
         elif key == "vector":
@@ -1360,7 +1425,10 @@ class EngineSession:
             result = function(tile)
         except BaseException:
             PREFETCH.end_job(tile)
+            OBJECT_STAGE_BESIDE.join()
             raise
+        if not result or UI.red_flag:      # the tile goes no further here
+            OBJECT_STAGE_BESIDE.join()
         if key == "imagery":
             PREFETCH.end_job(tile, used=(
                 getattr(tile, "imagery_textures_asked", None)
@@ -1669,6 +1737,12 @@ class EngineSession:
                 if self._building:
                     self._requeue_built_locked(tile, _gateway_line(tile, icaos))
 
+    def _queued_meshes_locked(self):
+        """The in-process run's queued tiles still owed a mesh step
+        (#2290, ``guest_stage.note_run_meshes``)."""
+        return [item[0] for item in list(self._work_queue)
+                if any(step[0] == "mesh" for step in item[4] or ())]
+
     def _live_run_cells_locked(self):
         """The in-process run's queued and building tiles (caller holds
         ``_work_queue_lock``)."""
@@ -1916,6 +1990,8 @@ class EngineSession:
                 self._emit(stopped_tile_state(lat, lon, custom_build_dir))
                 continue
             self._active_tile = (lat, lon)
+            if not self._stepwise_run:      # a child's parent sends it
+                _note_run_meshes((lat, lon), self._queued_meshes_locked())
             self._hold_tile((lat, lon))
             if not self._stepwise_run:
                 self.tile_logs.begin((lat, lon), FNAMES.build_dir(
@@ -1963,6 +2039,13 @@ class EngineSession:
                 if any(k != "overlays" for k, _, _ in plan):
                     tile.make_dirs()
                 failed_step_keys = []
+                # #1264: the mesh step's object stage runs beside the
+                # masks and imagery steps where this build goes on to the
+                # imagery step (a worker child: when its parent says so).
+                OBJECT_STAGE_BESIDE.want(tile, self._objects_beside
+                                         if self._stepwise_run else any(
+                                             k == "imagery"
+                                             for k, _, _ in plan))
                 # Percent windows proportional to this tile's predicted
                 # step seconds (static weights are only the fallback).
                 tile_plan = plan
@@ -2026,6 +2109,13 @@ class EngineSession:
                         # STALE patch already on disk.  A tile whose
                         # inputs this build did not produce is not built.
                         break
+                # The tile's build ends in this process (or stops): its
+                # object stage first (#1264).  A worker child's mesh or
+                # masks step leaves it to the imagery step its parent
+                # sends next.
+                if UI.red_flag or not (self._stepwise_run
+                                       and self._objects_beside):
+                    OBJECT_STAGE_BESIDE.join()
                 if UI.red_flag:
                     if self._eta:
                         self._eta.tile_terminal((lat, lon))
@@ -2258,6 +2348,8 @@ class EngineSession:
         step's old record is dropped before it runs, and False."""
         if key not in REUSE.REUSABLE_STEPS:
             return False
+        # the record and the outputs the decision reads may be on the tier
+        _recall_from_tier(tile)
         (decision, detail) = FASTPATH.step_decision(tile, key)
         if decision == "run":
             UI.vprint(1, "   %s step: building (%s)."
@@ -2291,6 +2383,7 @@ class EngineSession:
         Stop: the record keeps the old code, so the next build runs it
         again).  Never raises (``O4_Object_Stage.run`` and
         ``O4_Step_Reuse.record`` do not)."""
+        OBJECT_STAGE_BESIDE.join()     # one stage at a time (#1264)
         why = REUSE.object_stage_stale(tile)
         if why is None:
             return
@@ -2584,7 +2677,7 @@ class EngineSession:
         self._emit_known(PackAdjust, fields)
 
     def pack_adjust(self, pack_root="", action="", lat=None, lon=None,
-                    items=None, shown=None, steps=None):
+                    items=None, shown=None, steps=None, objects=None):
         """THE USER'S ANSWER (capability ``pack_adjust``, #1916):
         ``action`` is ``"update"`` (the rows of ``items`` applied, the rows
         of ``shown`` left unticked remembered as never), ``"never"``,
@@ -2592,13 +2685,16 @@ class EngineSession:
         (capability ``pack_adjust_edit``, the pack row's Adjust…)
         ``"adjust"`` (every row and Optimise step as the pack is now) and
         ``"change"`` (only the rows of ``shown`` and the ``steps`` whose
-        tick differs are written).  Replies ``{"status": "started"}`` at
+        tick differs are written; ``objects``: the terrain row's
+        per-object ticks, path -> hidden, #2272).  Replies ``{"status": "started"}`` at
         once and completes with a ``PackAdjust`` event
         (``adjust_stage.adjust_choice``)."""
         from auto_patch import adjust_stage as _AS
         picked = None if items is None else [str(x) for x in items]
         seen = None if shown is None else [str(x) for x in shown]
         chosen = None if steps is None else [str(x) for x in steps]
+        ticks = (None if not isinstance(objects, dict)
+                 else {str(k): bool(v) for k, v in objects.items()})
 
         def answer(r, a, la, lo):
             # an answer the tile's mesh reads is a rebuild the tile owes
@@ -2608,7 +2704,7 @@ class EngineSession:
             from . import tile_rebuild_pending as _TRP
             was = _AE.tile_state(r)
             out = _AS.adjust_choice(r, a, la, lo, items=picked, shown=seen,
-                                    steps=chosen) or {}
+                                    steps=chosen, objects=ticks) or {}
             if out.get("rebuild") and la is not None and lo is not None:
                 _TRP.mark(la, lo, r, out.get("pack", ""), was,
                           _AE.tile_state(r))
@@ -2653,9 +2749,10 @@ class EngineSession:
         """THE USER'S ANSWER (capability ``gateway_airports``, #1989):
         ``action`` is ``"install"`` (the ICAOs of ``items`` installed from
         the Gateway without their flatten flag, the ones of ``shown`` left
-        out remembered as never), ``"never"``, ``"undo"`` or ``"ask"`` (the
-        tile's report).  Replies ``{"status": "started"}`` at once — the
-        download runs on a worker thread — and completes with a
+        out remembered as never), ``"never"``, ``"later"`` (Not now, #2212),
+        ``"undo"`` or ``"ask"`` (the tile's report).  Replies
+        ``{"status": "started"}`` at once — the download runs on a worker
+        thread — and completes with a
         ``GatewayAirports`` event (``gateway_stage.gateway_choice``)."""
         from auto_patch import gateway_stage as _GW
 

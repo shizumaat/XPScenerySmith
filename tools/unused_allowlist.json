@@ -1,5 +1,15 @@
 [
  {
+  "path": "Ortho4XP/src/auto_patch/gateway_wait.py",
+  "name": "wait_for_answers",
+  "reason": "the wait half of the Gateway wait (#2212): before_patches returns it in-module; public as the seam test_gateway_wait_2212 pins"
+ },
+ {
+  "path": "Ortho4XP/src/auto_patch/gateway_wait.py",
+  "name": "ask_tile",
+  "reason": "the ask half of the Gateway wait (#2212): before_patches calls it in-module; public as the seam test_gateway_wait_2212 pins"
+ },
+ {
   "path": "Ortho4XP/src/auto_patch_v2/geom/walled_trench.py",
   "name": "ring_polygon",
   "reason": "moved down from planar.deck_bridge for the layering gate (Beta 8 landing); the old home re-exports it and its readers import it there"
@@ -158,11 +168,6 @@
   "path": "Ortho4XP/src/auto_patch_v2/airport/bridge_end_state.py",
   "name": "standing_plan",
   "reason": "test seam for Obstacles.standing on placed faces; pinned by test_free_bridge_seat / test_bridge_stack2065 (#2065)"
- },
- {
-  "path": "Ortho4XP/src/auto_patch_v2/airport/centreline_seat.py",
-  "name": "on_extended_centreline",
-  "reason": "new public helper of a merged lane (batch 10) used by its module and its twin; kept public as the module's documented reading"
  },
  {
   "path": "Ortho4XP/src/auto_patch_v2/airport/dsf_poly_clip.py",
@@ -476,11 +481,6 @@
  },
  {
   "path": "Ortho4XP/src/O4_Machine_Memory.py",
-  "name": "Reservation",
-  "reason": "integration test-558: the record type reserve() returns (module doc, lmemshare); callers hold it via reserve(), its name is the ledger's API contract"
- },
- {
-  "path": "Ortho4XP/src/O4_Machine_Memory.py",
   "name": "Snapshot",
   "reason": "integration test-558: the reading snapshot() returns (lmemshare); world_yield and the waits read its fields, the type name is the ledger's API"
  },
@@ -565,6 +565,11 @@
   "reason": "called by name through a runpy/vars() table (_CLOSURE[...] / run_path(...)[...] in the O4_*_Code registries and Ortho4XP*.spec), invisible to the import census"
  },
  {
+  "path": "Ortho4XP/src/auto_patch_v2/airport/file_readings_code.py",
+  "name": "write_freeze_digest",
+  "reason": "called by name through a runpy/vars() table (_CLOSURE[...] / run_path(...)[...] in the O4_*_Code registries and Ortho4XP*.spec), invisible to the import census"
+ },
+ {
   "path": "Ortho4XP/src/O4_Code_Closure.py",
   "name": "write_digest_file",
   "reason": "called by name through a runpy/vars() table (_CLOSURE[...] / run_path(...)[...] in the O4_*_Code registries and Ortho4XP*.spec), invisible to the import census"
@@ -583,5 +588,10 @@
   "path": "Ortho4XP/src/auto_patch_v2/geom/plate_cells.py",
   "name": "Cells",
   "reason": "walled-multibridge-frames spec W6 (lane lwfB): the cell records plate_cells' own builders return and airport/deck_plates reads through the Plates protocol (len, band_of) without naming the type; public for the twin tests/auto_patch_v2/test_walled_frame_cells.py"
+ },
+ {
+  "path": "Ortho4XP/src/elevation_access/strategies/inegi_sheets.py",
+  "name": "InegiSheetsStrategy",
+  "reason": "access strategy: registered by @register_access_strategy and reached by key through elevation_access.registry (named in EXPECTED_STRATEGIES), never imported by name"
  }
 ]

@@ -91,6 +91,8 @@ import typing as _t
 
 from ..airport import dsf as _dsf
 from ..constraints import runway_end_report as _end_report
+from .frontage_publication import terminal_frontage_records
+from .underside_publication import underside_records
 from .storey_publication import storey_shell_records
 from .upper_pad_publication import upper_pad_records
 from ..constraints.contiguity import road_station_caps
@@ -176,6 +178,12 @@ LIFTED_CAP_TAG = "o4_grade_law_cap_lifted"
 #: The ramp roles a corridor emits (``planar/structure_geometry.
 #: ramp_targets``'s own set — one list, two readers).
 RAMP_ROLES = ("tunnel_ramp", "door_ramp", "wall_corridor_ramp", "garage_ramp")
+
+
+def _neck_pairs(planar: PlanarMap, law: Law) -> list:
+    """``pipeline/lot_neck.neck_pair_bounds`` (bound late: one reader)."""
+    from .lot_neck import neck_pair_bounds
+    return neck_pair_bounds(planar, law)
 
 
 def lifted_caps(planar: PlanarMap, law: "Law | None" = None) -> dict[int, float]:
@@ -742,6 +750,9 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
                                        or {}).get(v, ""))]
                                  for v, (r, st, t)
                                  in sorted(planar.road_route_frame.items())],
+            # THE ROAD LEAVING A LOT (owner RULINGS 2026-11-25e (2), #2283):
+            # LAW INPUT -- every lot pair the road law prices, with its bound
+            "lot_neck_pairs": _neck_pairs(planar, law),
             # §37 (9) THE COVERAGE-EDGE JOIN (owner RULINGS 2026-09-13be):
             # ``[lat, lon, the CORE ribbon's altitude just outside]`` per
             # pinned road vertex.  LAW INPUT — the census's
@@ -794,6 +805,14 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # #2068 THE UPPER PADS' LEVELS and their rim steps
             # (``pipeline/upper_pad_publication``): a REPORT key
             "upper_pads": upper_pad_records(planar, law, z),
+            # RULINGS 2026-11-25g/h THE TERMINAL FRONTAGES
+            # (``pipeline/frontage_publication``): each terminal-sized
+            # unit's airside and groundside floors -- a REPORT key (step 1)
+            "terminal_frontages": terminal_frontage_records(planar, law, airport, z=z),
+            # RULINGS 2026-11-25m THE UNDERSIDE MAPS
+            # (``pipeline/underside_publication``): each footprint unit's
+            # underside, pad level and S3 verdict -- REPORT keys (step 1)
+            **underside_records(planar, airport, z),
             # THE PAD'S RELIEF TARGET (owner RULINGS 2026-09-11j; spec
             # §11a (2)/(4)): ``[[lat, lon, metres above the pad's level],
             # ...``.  Published because the pad's flatness READER
@@ -1163,6 +1182,9 @@ def terrace_joints_ll(planar: PlanarMap, law: Law,
     from .ribbon_steps import ribbon_contact_steps
     out.extend(ribbon_contact_steps(planar, law, z))
     out.extend(wall_terrace_joints(planar, law, z))
+    # #2279 step 2: the building's wall under a unit's landside kerb
+    from .kerb_publication import kerb_wall_joints
+    out.extend(kerb_wall_joints(planar, law, z))
     # #2099 G4 W: a ramp wing's walls are its step
     from .wing_wall_joints import wing_wall_joints
     out.extend(wing_wall_joints(planar, law, z))
@@ -1569,6 +1591,11 @@ def object_cuts(planar: PlanarMap, airport: Airport) -> list[dict[str, _t.Any]]:
                            (to_ll(x, y) for x, y in tn.footprint)],
             "ramp_refs": list(tn.ramp_refs),
             "wall_ref": tn.wall_ref,
+            # the square mouth zone the cut owns past the wall line, out of
+            # object_cut_offset's scope (owner 2026-11-27T04:08Z)
+            "mouth_zone_ll": [[[round(la, 8), round(lo, 8)] for la, lo in
+                               (to_ll(x, y) for x, y in ring)]
+                              for ring in getattr(tn, "mouth_zone", ()) or ()],
         })
     return out
 

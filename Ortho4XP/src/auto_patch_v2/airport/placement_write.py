@@ -60,6 +60,7 @@ from . import authored_seat as _seat
 from . import backup_state as _bs
 from . import dsf as _dsf
 from . import dsf_write as _dw
+from . import obj8_memo as _obj8_memo
 from . import facade_seat as _fs
 from . import footprint_unit as _fu
 from . import pack_journal as _pj
@@ -119,6 +120,7 @@ class PlacementWriteResult:
 
 # ── step 1: the plan ────────────────────────────────────────────────────
 
+@_obj8_memo.scoped
 def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                *, icao: str, pack_name: str, pack_root: str, dsf_path: str,
                split_tol_m: float, elevated_base_m: float = 0.0,
@@ -177,6 +179,9 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                # #2090: the built mesh over the pack's .agp ground points
                # (``agp_ground.ground_box``); ``None`` reads ``surface``
                agp_surface: _t.Callable | None = None,
+               # #2272 round 3: the built mesh over the kept terrain shells
+               # (``shell_seat.shells_box``); ``None`` reads ``surface``
+               shell_surface: _t.Callable | None = None,
                # #2090 A6: the graded surface's published AGP groups
                # (``placement_read.agp_groups_from_graded_doc``); ``None``
                # re-derives them (a surface graded before the key)
@@ -205,6 +210,11 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                # RULINGS 2026-11-19j: ``split_bar.law_of([placement])``;
                # ``None`` disarms
                split_bar: _t.Any = None,
+               # #2293: ``[placement] sink_buried_m`` (0 disarms)
+               sink_buried_m: float = 0.0,
+               # #2293: the built mesh over the sunk rows (``buried_sink.
+               # sinks_box``); ``None`` reads ``surface``
+               sink_surface: _t.Callable | None = None,
                ) -> tuple[PlacementPlan, tuple, _pp.SplitSet]:
     """``(plan, cut files, the SplitSet behind it)``.
 
@@ -222,8 +232,12 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     ONE AIRPORT, SEVERAL TILE DSFS (#1645): ``tile`` names the DSF written
     here, and the plan and riders are first narrowed to its rows
     (``tile_rows.for_tile``)."""
+    from .pack_forests import converted_objects, without_converted
     from .tile_rows import for_tile
     rebake_plan, jetway_strips = for_tile(rebake_plan, jetway_strips, tile)
+    # #1710: the tree objects the recorded 3D upgrade turns into forests
+    # leave the DSF, bodies and all — never seated, never cut
+    rebake_plan = without_converted(rebake_plan, converted_objects(dsf_path))
     ss = _pp.build_splits(rebake_plan, surface, pads, rims, write=write_cuts,
                           split_tol_m=split_tol_m, elevated_base_m=elevated_base_m,
                           line_segment_m=line_segment_m,
@@ -264,6 +278,17 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                           isolated_sheet_max_aspect=isolated_sheet_max_aspect,
                           touch_seat=touch_seat, deck_warp=deck_warp,
                           split_bar=split_bar)
+    # RULINGS 2026-11-30c (#2243): a sunk approach gantry is seated whole, by
+    # its top beam plane, before anything reads where its frame stands
+    from .adapted_riders import authored_zeros
+    from .gantry_seat import gantry_seats, without_rows
+    _auth = getattr(rebake_plan, "authored_seats", ()) or ()
+    gantry = gantry_seats(
+        dump, surface, pack_root, runway_ends, reach_m=approach_reach_m,
+        heading_tol_deg=approach_heading_deg, contact_m=elevated_base_m,
+        law=ground_rider_law, skip=_seat.kept_rows(_auth),
+        authored=authored_zeros(_auth))
+    ss = without_rows(ss, frozenset(m.index for m in gantry))
     splits, kept = _pp.to_placement_records(ss)
     conversions, msl, riders, counts_extra = dump_rows(
         dump, rebake_plan, ss, splits, surface, pack_root, tol_m=hard_tol_m,
@@ -272,7 +297,9 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
         elevated_m=elevated_base_m, runway_ends=runway_ends,
         approach_reach_m=approach_reach_m,
         approach_heading_deg=approach_heading_deg,
-        ground_rider_law=ground_rider_law, floor_deck_ends=floor_deck_ends)
+        ground_rider_law=ground_rider_law, floor_deck_ends=floor_deck_ends,
+        shell_surface=shell_surface, sink_buried_m=sink_buried_m,
+        sink_surface=sink_surface, gantry=gantry)
     # #2042: a graded facade's plane comes down onto its drawn ground
     fseats, ffiles, fcounts = _fs.plan_seats(
         dump, pack_root, surface if facade_surface is None else facade_surface)
@@ -326,6 +353,16 @@ def _deck_ends_seated(dump: _t.Any, records: tuple, surface: _t.Callable,
     return _fde.lifted(records, lifts), lifts
 
 
+def _shells_seated(records: tuple, surface: _t.Callable) -> tuple:
+    """The records with every kept terrain shell's set moved by its skirt
+    seat on ``surface`` (``shell_seat``), each logged."""
+    from . import shell_seat as _ss
+    records, reps = _ss.seat_shells(records, surface)
+    for rep in reps:
+        print("  " + _ss.log_line(rep))
+    return records
+
+
 def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence,
               surface: _t.Callable, pack_root: str, *, tol_m: float,
               pads: _t.Sequence = (), jetway_strips: _t.Sequence = (),
@@ -337,7 +374,11 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
               approach_reach_m: float = 0.0,
               approach_heading_deg: float = 0.0,
               ground_rider_law: _t.Any = None,
-              floor_deck_ends: _t.Any = None) -> tuple[tuple, tuple, tuple, dict]:
+              floor_deck_ends: _t.Any = None,
+              shell_surface: _t.Callable | None = None,
+              sink_buried_m: float = 0.0,
+              sink_surface: _t.Callable | None = None,
+              gantry: _t.Sequence = ()) -> tuple[tuple, tuple, tuple, dict]:
     """THE ROW HALF of the plan — ``(conversions, msl seats, riders,
     counts)``: what becomes of every DSF row the SPLIT did not replace.
     ONE implementation, two callers (:func:`build_plan` and
@@ -368,7 +409,13 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     * owner RULINGS 2026-11-10i (#1977): an origin-built converted set on
       a runway's extended centreline is seated with its origin at the
       runway end (``centreline_seat.centreline_seats``; no ``runway_ends``
-      or a 0 reach disarms)."""
+      or a 0 reach disarms);
+    * RULINGS 2026-11-30c (#2243): the sunk approach gantries ``gantry``
+      (``gantry_seat.gantry_seats``) are settled by those seats;
+    * #2293: an unsettled ``OBJECT_AGL`` SINK that buries its building on
+      every side, with the hill it was sunk for beside it, converts like a
+      §18 re-seated row (``buried_sink.buried_rows``; ``sink_buried_m`` 0
+      disarms)."""
     _records = getattr(rebake_plan, "authored_seats", ()) or ()
     # #1949: a walled pit's frame raised to the airside rail group meeting it
     _records = _pit_shifted(_records, getattr(ss, "pit_shifts", None) or {})
@@ -376,6 +423,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     # is seated by its own end lines
     _records, _deck_lifts = _deck_ends_seated(dump, _records, surface, pack_root,
                                               floor_deck_ends)
+    # #2272 round 3: a kept terrain shell is seated by its skirt on the mesh
+    _records = _shells_seated(_records, surface if shell_surface is None else shell_surface)
     conversions, _kept = _dw.conversions_for_dump(
         dump, pack_root, convert_agl=_seat.reseated_rows(_records))
     kept_idx = _seat.kept_rows(_records)
@@ -396,7 +445,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     terrain = (tuple(m for m in terrain if m.why != _ts.ADAPTED_WHY)
                + _agl_rows_kept(dump, _adapted, surface, keep_tol_m)[0])
     _terrain_ix = frozenset(m.index for m in terrain)
-    settled = (_split_ix | kept_idx | features | landed | _terrain_ix)
+    settled = (_split_ix | kept_idx | features | landed | _terrain_ix
+               | frozenset(m.index for m in gantry))
     _rows = list(getattr(dump, "placements", ()) or ())
     authored_rows = sum(1 for i in kept_idx | landed if 0 <= i < len(_rows)
                         and _rows[i].kind in _dw.CONVERTIBLE_KINDS)
@@ -404,6 +454,16 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     flat = getattr(rebake_plan, "flat", None)
     ground = None if flat is None else flat.z0_m
     msl_counts: dict[str, int] = {}
+    # #2293: a sink that buries its building on every side converts
+    from .buried_sink import buried_rows
+    _buried = buried_rows(dump, pack_root, surface if sink_surface is None else sink_surface,
+                          bar_m=sink_buried_m,
+                          skip=settled | frozenset(c.index for c in conversions),
+                          counts=msl_counts)
+    if _buried:
+        conversions = conversions + tuple(
+            c for c in _dw.conversions_for_dump(dump, pack_root, convert_agl=_buried)[0]
+            if c.index in _buried)
     from .hung_rows import hung_rows as _hung
     msl = _fu.msl_seats_for_dump(dump, rebake_plan, ss.unit_seats, surface,
                                  pack_root, settled, tol_m=tol_m,
@@ -429,7 +489,7 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     feet, conversions = _mf.feet_seats(dump, conversions, surface, pack_root,
                                        ss.unit_seats, tol_m=feet_tol_m,
                                        drape_tol_m=tol_m, counts=msl_counts)
-    msl = tuple(msl) + ends_seated + feet + terrain
+    msl = tuple(msl) + ends_seated + feet + terrain + tuple(gantry)
     # owner RULINGS 2026-10-22f (#1214): a lifted row inside a re-seated
     # frame moves with the frame (KMCI's 614 terminal seats)
     from .frame_riders import frame_rider_seats
@@ -445,7 +505,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     # OBJECT_MSL frame's deck, moves with that frame instead of converting
     msl, conversions = deck_riders_of_pack(dump, pack_root, splits, msl,
                                            conversions, surface, elevated_m,
-                                           msl_counts, _auth, ground_rider_law)
+                                           msl_counts, _auth, ground_rider_law, gantry,
+                                           getattr(rebake_plan, "pack_root", ""))
     # #1639: a lifted row whose lift now buries its feet stands on them
     msl = msl + _mf.lifted_feet_seats(
         dump, (_taken | frozenset(m.index for m in msl)
@@ -460,6 +521,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
                               "agl_rows_kept_unchanged": agl_kept,
                               "terrain_feature_rows_kept": len(features),
                               "terrain_shaped_rows_seated": len(terrain)}
+    if gantry:
+        counts["centreline_gantry_rows_seated"] = len(gantry)
     if _deck_lifts:
         counts["floor_decks_seated_by_end_lines"] = len(_deck_lifts)
     counts.update(msl_counts)
@@ -473,7 +536,8 @@ def deck_riders_of_pack(dump: _t.Any, pack_root: str, splits: _t.Sequence,
                         msl: tuple, conversions: tuple, surface: _t.Callable,
                         contact_m: float, counts: dict,
                         authored: _t.Sequence[tuple] = (),
-                        ground_law: _t.Any = None) -> tuple[tuple, tuple]:
+                        ground_law: _t.Any = None, gantry: _t.Sequence = (),
+                        installed_root: str = "") -> tuple[tuple, tuple]:
     """``(msl, conversions)`` with the pack's own STOCK ``OBJECT_MSL`` rows
     (a resource that does not resolve inside the pack: the plan never sees
     it) that stand on a re-seated frame's deck moved with that frame
@@ -482,10 +546,13 @@ def deck_riders_of_pack(dump: _t.Any, pack_root: str, splits: _t.Sequence,
     ``OBJECT_AGL`` frame's at the zero its riders put it
     (``ground_frame_riders``, #1837; ``authored`` =
     ``adapted_riders.authored_zeros``; ``ground_law`` its
-    ``ground_frame_riders.Law``, ``None`` disarms it).  ``contact_m`` 0
+    ``ground_frame_riders.Law``, ``None`` disarms it; the rows of a seated
+    ``gantry`` stand on its posts, their legs read from the library of the
+    ``installed_root`` pack's install, ``gantry_posts``).  ``contact_m`` 0
     disarms both."""
     from ..model.placement import KIND_MSL
     from . import frame_riders as _dr
+    from .gantry_posts import reads_leg
     from .ground_frame_riders import ground_rider_seats
     stock = [c.index for c in conversions if c.kind_before == KIND_MSL
              and not os.path.isfile(os.path.join(pack_root or "", c.resource))]
@@ -499,7 +566,9 @@ def deck_riders_of_pack(dump: _t.Any, pack_root: str, splits: _t.Sequence,
         riders += ground_rider_seats(
             rows, [i for i in stock if i not in done], pack_root,
             _dr._written_zeros(rows, splits, msl, conversions, surface), surface,
-            contact_m, ground_law, authored, counts)
+            contact_m, ground_law, authored, counts,
+            frozenset(g.index for g in gantry),
+            reads_leg(pack_root, installed_root or pack_root, contact_m) if gantry else None)
     moved = frozenset(r.index for r in riders)
     return (tuple(msl) + riders,
             tuple(c for c in conversions if c.index not in moved))

@@ -460,12 +460,26 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
     oracle: dict = {}
     capture = [bool(args.oracle_write)]
+    # #2293: a buried sink is a stock row in no plan's bounds -- the mesh is
+    # read over its box too, as ``object_stage._sink_surface`` widens it
+    from auto_patch_v2.airport.buried_sink import sinks_box as _sinks_box
+    _read_bounds = plan_.bounds()
+    _sb = _sinks_box(dump, float(getattr(law.tables.structures.placement,
+                                         "sink_buried_m", 0.0) or 0.0),
+                     plan_.pack_root)
+    # RULINGS 2026-11-10i / 11-30c: the approach seats read the runway ends
+    from auto_patch_v2.airport.centreline_seat import bounds_with_ends as _with_ends
+    _ends = tuple((_gdoc.get("provenance") or {}).get("runway_ends") or ())
+    _read_bounds = _with_ends(_read_bounds, _ends)
+    if _sb is not None:
+        _read_bounds = (min(_read_bounds[0], _sb[0]), min(_read_bounds[1], _sb[1]),
+                        max(_read_bounds[2], _sb[2]), max(_read_bounds[3], _sb[3]))
 
     def _mesh_sampler():
         from auto_patch.mesh_sampler import OutsideMeshError
         started = time.perf_counter()
         # #2077: the tile's own mesh may be its installed .dsf too
-        sampler = _also_sampler(args.mesh, plan_.bounds())
+        sampler = _also_sampler(args.mesh, _read_bounds)
         construct = time.perf_counter() - started
         print("  MeshElevationSampler: %d retained triangles, construct %.2fs"
               % (len(sampler._triangles), construct))
@@ -643,6 +657,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
                                    "frame_tilt_max_deg", None),
         authored_keep_tol_m=getattr(law.tables.structures.placement,
                                     "authored_keep_tol_m", None),
+        sink_buried_m=getattr(law.tables.structures.placement, "sink_buried_m", None),
         # #1908, through the same dropper
         free_column=(_pp._fcol.law_of(law.tables.structures.placement)
                      if hasattr(_pp, "_fcol") else None),
@@ -668,6 +683,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
                                            "isolated_base_min_fraction", None),
         isolated_sheet_max_aspect=getattr(law.tables.structures.placement,
                                           "isolated_sheet_max_aspect", None),
+        runway_ends=_ends,
+        approach_reach_m=float(law.tables.runway_ends.approach_reach_m),
+        approach_heading_deg=float(law.tables.runway_ends.peer_parallel_deg),
         ground_rider_law=_ground_rider_law(law),
         touch_seat=_touch_law(law),
         deck_warp=_deck_warp_law(law),
@@ -1127,7 +1145,15 @@ def _main(argv: list[str] | None = None) -> int:
     t.add_argument("--json", default="", help="write the census here")
     t.set_defaults(fn=cmd_touch)
     args = ap.parse_args(argv)
-    return args.fn(args)
+    if args.cmd not in ("order", "plan"):
+        return args.fn(args)               # disk / touch: light reads
+    # owner 2026-11-25: a heavy replay takes its memory on the machine
+    # ledger first (O4_Machine_Jobs), released at exit however it exits
+    import O4_Machine_Jobs as JOBS
+    icao = (args.icao if args.cmd == "order" else
+            os.path.splitext(os.path.basename(args.plan))[0].rsplit("_", 1)[-1])
+    with JOBS.admit("rebake", icao):
+        return args.fn(args)
 
 
 if __name__ == "__main__":

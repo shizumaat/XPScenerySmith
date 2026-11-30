@@ -50,6 +50,7 @@ except ImportError:
     has_gdal = False
 
 import O4_Bathymetry_Source_Revision as SOURCE_REVISION
+import O4_Download_Manager as DOWNLOADS
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
 import O4_Held_File as HELD
@@ -1068,6 +1069,23 @@ def depth_spline(values, reef_depth_m: float):
     return shallowness * shallowness * (3.0 - 2.0 * shallowness)
 
 
+#: The photo's opacity at zero depth when the tile names none (owner
+#: 2026-11-24T14:08Z: "make 0.85 the default even when have depth data").
+SHALLOW_WATER_OPACITY = 0.85
+
+
+def shallow_water_opacity(tile) -> float:
+    """The photo's opacity at zero depth, the top of every depth ramp
+    (fine band, coarse source, mapped fallback; sea and inland): tile
+    setting ``shallow_water_opacity``, 1 = full photo, 0 = none."""
+    try:
+        value = float(getattr(tile, "shallow_water_opacity",
+                              SHALLOW_WATER_OPACITY))
+    except (TypeError, ValueError):
+        value = SHALLOW_WATER_OPACITY
+    return min(max(value, 0.0), 1.0)
+
+
 # Prefetch bookkeeping: build steps that run BEFORE the band consumers
 # (the vector step, spec section 3) can start the fetch on a background
 # thread so it overlaps the mesh build; the consumers then join the
@@ -1794,6 +1812,18 @@ def _ensure_bathymetry_band_now(
             # Overhang cells live in the (possibly not yet created)
             # neighbour tile's band directory.
             os.makedirs(os.path.dirname(cell["path"]), exist_ok=True)
+            # An overhang cell is the neighbour tile's own cell too, and
+            # the band locks are per tile: one flight per cell (#2258).
+            with DOWNLOADS.hold_flight(cell["path"] + ".lock",
+                                       lambda: UI.red_flag) as held:
+                if not held:
+                    return (cell["stem"], None)
+                if (os.path.isfile(cell["path"])
+                        and _cell_file_state(cell["path"]) == "valid"):
+                    return (cell["stem"], "ok")
+                return _fetch_held_cell(cell)
+
+        def _fetch_held_cell(cell):
             temporary_path = "%s.part%d.tif" % (
                 cell["path"],
                 os.getpid(),

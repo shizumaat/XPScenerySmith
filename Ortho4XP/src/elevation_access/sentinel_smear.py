@@ -33,8 +33,10 @@ ring) models those pixels, exactly as it models the sea beyond them.
 Runs where the provider-fill mask runs
 (:func:`O4_Airport_Elevation_Insets.mask_fetched_provider_fill`): every
 fetch, and every CACHED inset, ring and overlay cell when it is reused,
-so a raster cached before the rule heals on its next build.  A cleaned
-raster carries no evidence, so the rule is idempotent.  Bathymetry is
+so a raster cached before the rule heals on its next build.  A raster it
+cleaned says so (:data:`_DONE_ITEM`) and is not judged again: rough ground
+can still carry the evidence after ``SMEAR_MAX_RINGS``, and each build
+would peel as many again (#2342).  Bathymetry is
 never judged (its negative values are the sea floor).
 """
 
@@ -63,6 +65,13 @@ SMEAR_MIN_CELLS = 3
 
 #: Rim rings removed at most (an upsampling warp smears wider than one).
 SMEAR_MAX_RINGS = 3
+
+#: The metadata item of a raster this rule has cleaned.
+_DONE_ITEM = "SENTINEL_SMEAR_MASKED"
+#: The geoid shift's own mark (:mod:`elevation_access.geoid_shift`): it is
+#: applied after this rule at every fetch, so a raster that carries it was
+#: judged then -- one cached before :data:`_DONE_ITEM` loses no more ground.
+_SHIFTED_ITEM = "O4_GEOID_SHIFT_APPLIED"
 
 _EIGHT = numpy.ones((3, 3), dtype=bool)
 
@@ -123,6 +132,9 @@ def mask_sentinel_smear(raster_path, before_write=None):
         return None
     try:
         dataset = gdal.Open(raster_path)
+        if any(dataset.GetMetadataItem(item)
+               for item in (_DONE_ITEM, _SHIFTED_ITEM)):
+            return None
         band = dataset.GetRasterBand(1)
         nodata = band.GetNoDataValue()
         values = band.ReadAsArray()
@@ -150,6 +162,9 @@ def mask_sentinel_smear(raster_path, before_write=None):
     nodata = PROVIDER_FILL_NODATA if nodata is None else nodata
     values[mask] = nodata
     scratch = _write_masked_copy(dataset, raster_path, values, nodata)
+    copy = gdal.Open(scratch, gdal.GA_Update)
+    copy.SetMetadataItem(_DONE_ITEM, "1")
+    copy = None              # flushed before the swap
     band = None
     dataset = None           # release the source before the swap (Windows)
     os.replace(scratch, raster_path)

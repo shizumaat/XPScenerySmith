@@ -84,6 +84,10 @@ def shaped(monkeypatch):
     # the cut reads the file's plan grid (a ground object on its bridges,
     # #2053, is no terrain-model candidate and is cut too)
     monkeypatch.setattr(TM, "plan_grid", lambda p: g)
+    # 13k's cut alone: the dome lies wholly under the flat 200 m ground, so
+    # THE SKIRT (RULINGS 2026-11-26b (4), test_terrain_shell_cut) would
+    # leave all of it buried
+    monkeypatch.setattr(TCS, "_skirted", lambda rec: False)
     return g
 
 
@@ -128,9 +132,12 @@ def test_a_hidden_model_is_not_cut(tmp_path, monkeypatch, shaped):
                                dict(_rec(-22.5, -43.5), id="dsf:obj8", cut=None)]}
     path = tmp_path / "o4_v2_rebake_TEST.json"
     path.write_text(json.dumps(plan), encoding="utf-8", newline="")
+    assert TCS.cut_records(str(tmp_path), ["TEST"]) == [], \
+        "#2285: with no answer the offered model is hidden"
+    PC.TERRAIN_STORE.remember(root, "never")
     assert [r["id"] for r in TCS.cut_records(str(tmp_path), ["TEST"])] == ["dsf:obj7"]
     assert TCS.cut_records(str(tmp_path), ["OTHER"]) == []
-    PC.Store(PC.TERRAIN_CHOICES).remember(root, "update")
+    PC.TERRAIN_STORE.remember(root, "update")
     assert TCS.cut_records(str(tmp_path), ["TEST"]) == []
     # the answer reaches only the models offered for hiding
     plan["authored_seats"][0]["hideable"] = False

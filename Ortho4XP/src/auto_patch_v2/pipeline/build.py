@@ -139,7 +139,7 @@ def _say(msg: str, out: _t.Callable[[str], None]) -> None:
 
 def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
                out: _t.Callable[[str], None] = print, *,
-               write_cache: bool = True) -> dict:
+               write_cache: bool = True, partition_cache: bool = True) -> dict:
     """THE PACK STAGE — read the pack, partition it (or revive the cached
     partition), derive the groups and the clusters — exactly as ``build``
     runs it; ``build`` and ``tools/pack_stage_profile.py`` call THIS (one
@@ -154,7 +154,10 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     ``pool`` is the stage's work pool's own account (``airport/pool.py``
     ``WorkPool.report``: workers, parallel, fell_back, reason, wall_s,
     tasks) — said on the ``[pool]`` line too, so a stage that ran on one
-    core cannot read as a pooled one."""
+    core cannot read as a pooled one.  ``partition_cache=False`` neither
+    reads nor writes the partition cache (the per-file readings still are:
+    ``tools/pack_stage_profile.py --cache files``, the build after a
+    pack-code change)."""
     wall: dict[str, float] = {}
     _sub: dict[str, float] = {}
     t = time.perf_counter()
@@ -179,6 +182,11 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     from ..airport.obj8 import ResourceCache as _RCache
     ocache = _RCache(law.tables.structures.basin.min_solid_thickness_m,
                      _fe.quantum(law))
+    # #2176: THE PER-FILE READINGS, kept across builds in the pack's
+    # mod-cache folder (``airport/file_readings``) — warm after a pack-code
+    # edit that makes the partition cache below miss
+    from ..airport.file_readings import FileReadings as _Files, folder_for as _ffolder
+    ocache.files = _Files(_ffolder(airport, inputs.mod_cache_root), law, write=write_cache)
     # THE PACK PARTITION IS A LOAD-STAGE INPUT (owner RULINGS 2026-09-11j;
     # spec §11a (3)).  The pad law needs the pack's BODIES, FEET and
     # ABUTMENTS, and the pads are minted inside ``classify`` — so the pack
@@ -213,7 +221,8 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
                               radius_deg=inputs.radius_deg,
                               pristine=getattr(inputs, "pack_pristine", None),
                               more_dumps=tuple(_dumps[1:]))
-    _cpath = _pcache.cache_path(airport, inputs.mod_cache_root, _dumps[0])
+    _cpath = _pcache.cache_path(airport, inputs.mod_cache_root if partition_cache
+                                else None, _dumps[0])
     _hit = _pcache.read(_cpath, _fp)
     # spec §B.4: the ``[partition] cache HIT|MISS|WROTE`` line is REQUIRED
     # on every build — its absence is how a cache that never hit went
@@ -326,14 +335,28 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         _say(f"  [connectors] {len(_verdicts)} connector(s): "
              f"{sum(1 for v in _verdicts if v.solid)} SOLID, "
              f"{sum(1 for v in _verdicts if not v.solid)} CUT", out)
+        # RULINGS 2026-11-25m: THE UNDERSIDE MAPS, one per footprint unit,
+        # cached beside the partition (held BEFORE its write so a MISS
+        # writes them with it; ``airport/unit_underside``)
+        from ..airport import unit_underside as _under
+
+        def _undersides(clusters):
+            _t = time.perf_counter()
+            got, (_s, st) = _under.attach_undersides(
+                _dc.replace(airport, partition=_part, clusters=clusters), law, ocache,
+                write_cache=write_cache)
+            _sub["undersides"] = time.perf_counter() - _t
+            return got.undersides, st
         if _cached_clusters is not None:
             _clusters = _cached_clusters
+            _maps = _undersides(_clusters)
         else:
             _t = time.perf_counter()
             _pulse.tick("deriving the terminal clusters")
             _clusters = _derive_clusters(_dc.replace(airport, partition=_part), law,
                                          pool=_wpool)
             _sub["clusters"] = time.perf_counter() - _t
+            _maps = _undersides(_clusters)
             if write_cache and _pcache.write(_cpath, _fp,
                              (pack_objects, pack_report, _part, _clusters,
                               ocache.derived_state())):
@@ -345,7 +368,8 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     finally:
         _wpool.close()
     airport = _dc.replace(airport, partition=_part, groups=_groups,
-                          clusters=_clusters)
+                          clusters=_clusters, undersides=_maps[0])
+    _say("  " + _under.log_line(icao, _maps[0], _sub.get("undersides", 0.0), _maps[1]), out)
     # owner RULINGS 2026-10-27t/u (#1201): the walled plates the pack reading
     # recognised travel on the airport to the end area, the ground and the seat
     from ..airport import walled_plate as _walled_plate
@@ -473,6 +497,8 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
              + ", ".join(f"{q['resource']} {q['ratio']}" for q in _ds["members"])
              + ")", out)
     _say("  " + _wpool.line(), out)
+    _nf = ocache.files.flush()
+    _say(f"  {ocache.files.line()}" + (f"; WROTE {_nf}" if _nf else ""), out)
     wall["partition"] = time.perf_counter() - t
     _say(f"[{icao}] pack partition {wall['partition']:.2f} s  "
          f"members {_part.counts['members']}  parts {_part.counts['parts']}  "
@@ -493,7 +519,22 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
 def build(icao: str, inputs: Inputs, out_dir: str | Path,
           config: Config | None = None, law: Law | None = None,
           out: _t.Callable[[str], None] = print) -> BuildResult:
-    """Run every stage and write the patch + report into ``out_dir``."""
+    """Run every stage and write the patch + report into ``out_dir``.
+
+    #2206 step 3: stage 1's run-ahead worker starts HERE and imports the
+    prefix beside the load, partition and classify; classify's end hands it
+    its payload (``stage_one_ahead.start_early``).  Closed on every exit."""
+    from . import stage_one_ahead as _s1_ahead
+    warm = _s1_ahead.warm(out=lambda m: _say(f"[{icao}] {m}", out))
+    try:
+        return _build(icao, inputs, out_dir, config, law, out, warm)
+    finally:
+        if warm is not None:
+            warm.close()
+
+
+def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None,
+           law: Law | None, out: _t.Callable[[str], None], warm) -> BuildResult:
     cfg = config or Config()
     wall: dict[str, float] = {}
     t = time.perf_counter()
@@ -611,6 +652,11 @@ def build(icao: str, inputs: Inputs, out_dir: str | Path,
     for _n in _span_notes:
         _say(f"[{icao}] {_n}", out)
     wall["classify"] = time.perf_counter() - t
+    # #2206: the classify sections' seconds (``model.clocks``; none when
+    # the stage cache served the stage)
+    _cl_laps = _clocks.take("classify")
+    if _cl_laps is not None:
+        _say(f"[{icao}] classify {wall['classify']:.2f} s by section: {_cl_laps.line()}", out)
     # RULINGS 2026-10-30e (#1686): a taxi centreline over ground no cell
     # holds names a missed pavement source — a reading, never a law
     from ..classify.centreline_gaps import centreline_pavement_gaps
@@ -672,7 +718,8 @@ def build(icao: str, inputs: Inputs, out_dir: str | Path,
     # HERE, handed the full map's decks at its structures step and its
     # anchors after its channels (``stage_one_ahead.start_early``)
     _s1_d0 = Deriver(airport, law, inputs, pack, cache=fc, common=_fc_in, heartbeat=_s1_hb)
-    _s1_early = _s1_ahead.start_early(cl, _s1_d0, out=lambda m: _say(f"[{icao}] {m}", out))
+    _s1_early = _s1_ahead.start_early(cl, _s1_d0, out=lambda m: _say(f"[{icao}] {m}", out),
+                                      pool=warm)
     _s1_box: dict = {} if _s1_early is None else {"derive": _s1_d0, "ahead": _s1_early}
 
     def _stage_one_ahead(ap, pm_ch) -> None:
@@ -781,7 +828,7 @@ def build(icao: str, inputs: Inputs, out_dir: str | Path,
             hold=pre.hold, stage1=_s1,
             trend_rewrite=lambda pm_x, lv: stage_one_retarget(pm_x, law, airport,
                                                               lv, tt2),
-            follow_rewrite=lambda cs_x, z: lot_follow_rewrite(pm, cs_x, z),
+            follow_rewrite=lambda cs_x, z: lot_follow_rewrite(pm, cs_x, z, law),
             # issue #517: no bulge between two junctions pass 1b holds low
             hold_rewrite=lambda pm_x, lv: low_hold_retarget(pm_x, law, lv, tt2))
         return sol, rep, size, tt2, None if _s1 is None else dict(_s1.report)
@@ -1030,6 +1077,9 @@ def build(icao: str, inputs: Inputs, out_dir: str | Path,
     # the budget or the size rule (a small airport), or verify did not run
     report["pool"] = {"pack": _ps["pool"], "planar": _pack_read_pool(ocache),
                       "verify": _vpool[-1] if _vpool else None}
+    # #2176: the per-file readings the later stages took (classify's skirts)
+    if getattr(ocache, "files", None) is not None and ocache.files.flush():
+        _say(f"[{icao}] {ocache.files.line()} (after the stages)", out)
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     if _xp:
         # The dump is a READ of the stages already held — it prices no law

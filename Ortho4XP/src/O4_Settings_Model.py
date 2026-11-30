@@ -51,6 +51,9 @@ class Setting:
         are display-only.
     :param summary: the one-line plain hint under a row outside Expert
         (issue #823); ``""`` for an Expert row.
+    :param value_warnings: ``((value, warning), ...)`` pairs: the words a
+        row shows beside its control while that value is chosen (the
+        registry's ``value_warnings``; the Mac reads the same field).
     """
 
     name: str
@@ -64,6 +67,7 @@ class Setting:
     hint: str
     value_labels: tuple = ()
     summary: str = ""
+    value_warnings: tuple = ()
 
     def label_for(self, value: str) -> str:
         """Menu title for *value* (the raw value when unlabeled)."""
@@ -71,6 +75,13 @@ class Setting:
             if raw == value:
                 return label
         return value
+
+    def warning_for(self, value: str) -> str:
+        """The warning shown while *value* is chosen (``""`` for none)."""
+        for raw, warning in self.value_warnings:
+            if raw == value:
+                return warning
+        return ""
 
     def recommended(self) -> str:
         """The recommended value as the row's control shows it.
@@ -251,7 +262,18 @@ _LAYOUT: list = [
         ("approach_rings", "Add finer elevation on the approaches?", "tile", False,
          "10 m out to 10 km around each airport with high-resolution "
          "elevation, then 30 m to 20 km."),
-        ("elevation_coastline_band_km", "Coastline lidar band width (km)", "tile", True, ""),
+        ("coastline_detail_near_m",
+         "How detailed should the coastline be near airports?", "tile", False,
+         "For Auto + coastline band, within 10 km of an airport."),
+        ("coastline_detail_mid_m",
+         "How detailed should the coastline be at mid range?", "tile", False,
+         "For Auto + coastline band, 10 to 30 km from an airport."),
+        ("coastline_detail_far_m",
+         "How detailed should the coastline be far from airports?", "tile", False,
+         "For Auto + coastline band, beyond 30 km from an airport."),
+        ("elevation_coastline_band_km", "Coastline band width (km)", "tile", True, ""),
+        ("coastline_elevation_level",
+         "Coastline band detail, every tier (older setting)", "tile", True, ""),
         ("airport_elevation_inset_margin_m", "Lidar extent beyond airport (m)", "tile", True, ""),
         ("airport_elevation_inset_feather_m", "Lidar edge blend width (m)", "tile", True, ""),
         ("airport_elevation_providers", "Inset providers", "tile", True, ""),
@@ -272,10 +294,6 @@ _LAYOUT: list = [
     ("water", "Water & Coastlines", [
         ("water_tech", "Which water should X-Plane draw?", "tile", False,
          "XP12 uses X-Plane 12's water; XP11 + bathy blends the older way."),
-        ("water_imagery", "Should the photo lie on top of the water or under it?", "tile", False,
-         "Under shows the photo as the floor of lakes, rivers and shallow sea."),
-        ("water_imagery_alpha", "Under the water, should the photo fade with depth?", "tile", False,
-         "Only for a photo under the water; compare both in the sim."),
         ("ratio_water", "How much photo should show through lakes and rivers?", "tile", False,
          "0 is plain X-Plane water, 1 is the photo only."),
         ("masking_mode", "What should the shoreline look like?", "tile", False,
@@ -308,12 +326,14 @@ _LAYOUT: list = [
          "Few of them, and you land on the water there."),
         ("bathymetry_near_heliports", "Use it near heliports?", "tile", False,
          "Many of them, so this costs the most download."),
-        ("reef_visibility_depth",
-         "How deep can the sea floor be and still show (m)?", "tile", False,
-         "Shallower water keeps part of the photo visible, like reefs and sandbanks."),
         ("osm_shallow_water_fallback",
          "Use mapped shallow water where no depth is measured?", "tile", False,
          "Mapped reefs and shoals keep their photo where no measured depth applies."),
+        ("reef_visibility_depth",
+         "Photo fades out completely by this depth (m)", "tile", True, ""),
+        ("shallow_water_opacity",
+         "Photo strength over the shallowest water (0 to 1)", "tile", True,
+         ""),
         ("bathymetry_band_km", "Band width along shoreline (km)", "tile", True, ""),
         ("dsf_bathymetry", "DSF sea level raster source", "tile", True, ""),
     ]),
@@ -381,6 +401,11 @@ def _build_registry() -> tuple:
                     in spec.get("value_labels", {}).items()
                 ),
                 summary=summary,
+                value_warnings=tuple(
+                    (str(value), text)
+                    for value, text
+                    in spec.get("value_warnings", {}).items()
+                ),
             ))
     return ordered, categories
 
@@ -848,12 +873,15 @@ def update_legacy_tile_settings(legacy: dict, custom_build_dir: str) -> str:
 
 # Tile-scope settings most commonly customized per tile (the pinned
 # "This tile" section of the blended settings window): texture source
-# mode, elevation quality, the coastline lidar band, road detail, the
+# mode, elevation quality, the coastline band, road detail, the
 # coastline mask blur, and the airport imagery zoom.
 CURATED_TILE_SETTINGS = (
     "texture_mode",
     "elevation_level",
     "airport_elevation_level",
+    "coastline_detail_near_m",
+    "coastline_detail_mid_m",
+    "coastline_detail_far_m",
     "elevation_coastline_band_km",
     "road_level",
     "masks_width",

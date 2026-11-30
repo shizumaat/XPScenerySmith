@@ -91,6 +91,7 @@ def test_shipped_definitions_parse(shipped_registry):
         "TAIWAN20M",
         "FRANCE50CM",
         "FRANCE1M",
+        "FRANCEDOM1M",
         "BAVARIA1M",
         "NRW1M",
         "THURINGIA1M",
@@ -108,6 +109,8 @@ def test_shipped_definitions_parse(shipped_registry):
         "HAMBURG1M",
         "AUSTRIA1M",
         "NETHERLANDS50CM",
+        # The BES islands' 2023 lidar (Saba, Sint Eustatius, Bonaire).
+        "DUTCHCARIBBEAN50CM",
         "SOUTHTYROL50CM",
         "SARDINIA1M",
         "ITALY10M",
@@ -116,9 +119,14 @@ def test_shipped_definitions_parse(shipped_registry):
         "CURITIBA50CM",
         "PERNAMBUCO1M",
         "RIODEJANEIRO5M",
+        # Santa Catarina state MDT-2012 (SIGSC WCS).
+        "SANTACATARINA1M",
         "CZECHIA2M",
         "LITHUANIA1M",
         "HONGKONG5M",
+        "INEGICEM15M",
+        "INEGIMDT5M",
+        "INEGIMDT1M5",
         "ZAGREB1M",
         "ESTONIA1M",
         "SCOTLAND30M",
@@ -148,12 +156,16 @@ def test_shipped_definitions_parse(shipped_registry):
         "WADNR",
         # US holder point clouds (#154, lane lasidx154).
         "NOAAVALDEZLAZ",
+        # Sao Paulo city lidar 2017 (SBSP, SBMT).
+        "SAOPAULO1M",
         "CWCB7V2LAS",
         "DENMARK40CM",
         "SWEDEN1M",
         "CUDEMHAWAII",
         "CUDEMPUERTORICO",
         "CUDEMUSVI",
+        # The same USVI tiles as the BRITISH Virgin Islands' terrain inset.
+        "CUDEMBVI",
         "CUDEMCNMI",
         "CUDEMAMERICANSAMOA",
         "CUDEMCONUS",
@@ -170,6 +182,7 @@ def test_shipped_definitions_parse(shipped_registry):
         "HRDEMTIDAL",
         "NEWZEALANDTIDAL",
         "FRANCETIDAL",
+        "FRANCEDOMTIDAL",
         "PORTUGALTIDAL",
     }
     for code in (
@@ -231,6 +244,7 @@ def test_shipped_definitions_parse(shipped_registry):
         == "tile_grid_http"
     )
     assert shipped_registry["CURITIBA50CM"]["access_strategy"] == "wcs_kvp"
+    assert shipped_registry["SANTACATARINA1M"]["access_strategy"] == "wcs_kvp"
     assert (
         shipped_registry["PERNAMBUCO1M"]["access_strategy"]
         == "xyz_archive_drop"
@@ -312,10 +326,8 @@ def test_shipped_definitions_parse(shipped_registry):
     assert ea_definitions._coverage_bbox_intersects(
         islandsdem, (-22.66, 63.96, -22.55, 64.01)  # Keflavik
     )
-    # France's WFS-indexed LiDAR HD tiles.
-    assert (
-        shipped_registry["FRANCE50CM"]["access_strategy"] == "wfs_tile_index"
-    )
+    # France's LiDAR HD, windowed through the GeoPF WMS-R (#2335).
+    assert shipped_registry["FRANCE50CM"]["access_strategy"] == "wcs_kvp"
     # Japan's slippy text tiles and Taiwan's manual XYZ archives.
     assert shipped_registry["JAPAN5M"]["access_strategy"] == "xyz_text_tiles"
     assert (
@@ -332,6 +344,22 @@ def test_shipped_definitions_parse(shipped_registry):
         shipped_registry["NEWZEALAND1M"]["access_strategy"] == "static_stac"
     )
     assert shipped_registry["NEWZEALAND1M"]["asset_compression"] == "lerc"
+    # The British Virgin Islands read CUDEM's USVI catalog as TERRAIN
+    # through their own inset sibling; the bathymetry definition itself
+    # never enters inset selection.
+    bvi = shipped_registry["CUDEMBVI"]
+    assert bvi["role"] == ea_definitions.ROLE_AIRPORT_INSET
+    assert bvi["access_strategy"] == "static_stac"
+    assert bvi["catalog_url"] == shipped_registry["CUDEMUSVI"]["catalog_url"]
+    assert bvi["priority"] < shipped_registry["USGS3DEP"]["priority"]
+    for country in ("VGB", "GBR"):  # TUPJ/TUPA read VGB, TUPW GBR
+        assert ea_definitions.provider_serves_country(bvi, country)
+    assert not ea_definitions.provider_serves_country(bvi, "VIR")
+    inset_codes = [
+        definition["code"]
+        for definition in INSETS.select_provider_definitions("auto")
+    ]
+    assert "CUDEMBVI" in inset_codes and "CUDEMUSVI" not in inset_codes
     assert shipped_registry["SRTM"]["enabled"] is False
     assert shipped_registry["ALOS"]["enabled"] is False
     assert shipped_registry["VIEWFINDER1"]["priority"] == 60.0

@@ -75,10 +75,11 @@ def _definition(**overrides):
     return definition
 
 
-def _write_las(path, epsg=6428, hole=True):
+def _write_las(path, epsg=6428, hole=True, point_format=6, version="1.4"):
     """Four symmetric ground points per cell (so a cell mean IS the plane
     at the cell centre), a class-6 roof 100 ft up in every cell, and a
-    WITHHELD ground spike 500 ft up in every fifth cell -- the hole too."""
+    WITHHELD ground spike 500 ft up in every fifth cell -- the hole too.
+    ``epsg=None`` writes a header declaring NO CRS (the PMSP 2017 tiles)."""
     xs, ys, zs, cls, withheld = [], [], [], [], []
     offsets = (-0.25, 0.25)
     for i in range(N_CELLS):
@@ -102,10 +103,11 @@ def _write_las(path, epsg=6428, hole=True):
                 xs.append(cx), ys.append(cy)
                 zs.append(_plane_ft(cx, cy) + 500.0)
                 cls.append(2), withheld.append(True)
-    header = laspy.LasHeader(point_format=6, version="1.4")
+    header = laspy.LasHeader(point_format=point_format, version=version)
     header.scales = numpy.array([0.001, 0.001, 0.001])
     header.offsets = numpy.array([2611000.0, 1510000.0, 7800.0])
-    header.add_crs(pyproj.CRS.from_epsg(epsg))
+    if epsg is not None:
+        header.add_crs(pyproj.CRS.from_epsg(epsg))
     data = laspy.LasData(header)
     data.x = numpy.array(xs)
     data.y = numpy.array(ys)

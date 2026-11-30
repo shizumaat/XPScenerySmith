@@ -191,3 +191,74 @@ def test_a_raster_outside_the_grid_is_removed_never_kept_ellipsoidal():
     with pytest.raises(ProviderUnavailable):
         GEOID.apply_geoid_shift(path, {"geoid_shift": "egm2008"})
     assert gdal.VSIStatL(path) is None
+
+
+def test_quality_mask_drops_flagged_pixels_before_the_warp(tmp_path):
+    """#2338: with ``quality_mask_drop_bits`` the strip's DEM window is
+    masked on its native grid -- flagged pixels (water 2, cloud 4, edge
+    1) become nodata, the others keep their value exactly."""
+    shape = (20, 20)
+    values = numpy.full(shape, 30.0, dtype=numpy.float32)
+    values[:, :5] = 250.0                        # a blunder over the sea
+    bitmask = numpy.zeros(shape, numpy.uint8)
+    bitmask[:, :5] = 2                           # ... flagged water
+    bitmask[0, 10] = 4                           # one cloud pixel
+    bitmask[19, 19] = 8                          # a bit not dropped
+    _write_raster("/vsimem/q_dem.tif", values)
+    _write_raster("/vsimem/q_mask.tif", bitmask, dtype=gdal.GDT_Byte,
+                  nodata=None)
+    bits = STRIPS.quality_mask_drop_bits({"quality_mask_drop_bits": "1|2|4"})
+    assert bits == 7
+    assert STRIPS.quality_mask_drop_bits({}) is None
+    out = STRIPS.masked_strip_source("/vsimem/q_dem.tif", "/vsimem/q_mask.tif",
+                                     BOX, bits, "/vsimem/q_masked.tif")
+    masked = gdal.Open(out).ReadAsArray()
+    assert masked.shape == shape
+    assert (masked[:, :5] == NODATA).all()
+    assert masked[0, 10] == NODATA
+    assert masked[19, 19] == 30.0                # bit 8 is not dropped
+    keep = (bitmask & 7) == 0
+    assert (masked[keep] == 30.0).all()
+    for path in ("/vsimem/q_dem.tif", "/vsimem/q_mask.tif", out):
+        gdal.Unlink(path)
+
+
+def test_the_masked_warp_never_bleeds_a_sea_blunder_into_the_shore(
+        monkeypatch, tmp_path):
+    """Bilinear at the shore: unmasked, the 250 m blunder leaks into the
+    first valid column; masked before the warp it cannot."""
+    shape = (40, 40)
+    values = numpy.full(shape, 30.0, dtype=numpy.float32)
+    values[:, :20] = 250.0
+    bitmask = numpy.zeros(shape, numpy.uint8)
+    bitmask[:, :20] = 2
+    _write_raster("/vsimem/s_dem.tif", values)
+    _write_raster("/vsimem/s_mask.tif", bitmask, dtype=gdal.GDT_Byte,
+                  nodata=None)
+    items = [_item("S", "2024-11-05T21:34:43Z", "/vsimem/s_dem.tif",
+                   "/vsimem/s_mask.tif")]
+    strategy = STRIPS.StacDatedStripsStrategy()
+    monkeypatch.setattr(strategy, "discover", lambda *_args: items)
+    tops = {}
+    for (name, extra) in (("raw", {}),
+                          ("masked", {"quality_mask_drop_bits": "1|2|4"})):
+        destination = str(tmp_path / ("%s.tif" % name))
+        definition = dict({"code": "ARCTICDEM2M",
+                           "access_strategy": "stac_dated_strips",
+                           "native_resolution_m": 2}, **extra)
+        # 30 m posts fall between the source pixels: bilinear mixes them.
+        assert strategy.fetch(definition, BOX, 30.0, destination)
+        (out, _stamp) = _read(destination)
+        tops[name] = float(out[out != NODATA].max())
+    assert tops["raw"] > 31.0
+    assert tops["masked"] == pytest.approx(30.0)
+    for path in ("/vsimem/s_dem.tif", "/vsimem/s_mask.tif"):
+        gdal.Unlink(path)
+
+
+def test_the_arcticdem_definition_declares_the_mask_and_a_new_rung():
+    INSETS.initialize_elevation_providers_dict()
+    arctic = INSETS.elevation_providers_dict["ARCTICDEM2M"]
+    assert STRIPS.quality_mask_drop_bits(arctic) == 7
+    # Graded cells fetched before the mask carry another rung token.
+    assert arctic["ladder_label"] == "2 m quality-masked"

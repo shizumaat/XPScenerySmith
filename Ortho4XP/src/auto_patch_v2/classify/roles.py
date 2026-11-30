@@ -100,17 +100,25 @@ from ..law import Law
 from ..airport.runway_strip import strip_band
 from ..law.tables import is_value_role, role_side, snap_margin_m
 from ..model.airport import Airport
+from ..model.end_area import end_area_lengths
 from ..model.frame import XY
+from ..model import clocks as _clocks
 from ..model.planar import is_late_ref, is_osm_ribbon_ref   # 30e (6): the ribbon ref; §52, §53
 from .airside_edge import airside_edge_flip
 from .apt_shoulder import mint_apt_shoulders, taxiway_entrances
 from .blast_pad import blast_pad_end
+from .end_pad import end_pad_split, taxi_reaches_end, widened
+from .wrap_page import wide_on_wrapping_page
 from .gap_stands import holds_stand as _holds_startup   # the one 1300-containment read
+from .gap_stands import startup_tree
+from ..model.helipad import helipad_rings
+from .island_spurs import island_spurs
 from .storey_edge import ARM_PAD_KEY, STOREY_Y_KEY
 from .evidence import Chain, Evidence, build_evidence, polygon_parts
 from .neck import cover_arms, necks_of, road_arms, split_at_necks
 from .neck_road import road_beyond_routes
-from .open_default import (apron_witness, narrow_road, open_pavement_role,
+from .lot_evidence import LotCars, cars_evidence
+from .open_default import (DEFAULT_ROAD_KEY, apron_witness, narrow_road, open_pavement_role,
                            unclassified_groundside_role)
 from .pad_touch import (EVIDENCE_KEY, HELD_KEY, STRIP_KEY, WELD_KEY, dem_step_m, gridded,
                         is_held_step, is_touching, part_evidence,
@@ -212,11 +220,26 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     """Score every pavement cell of ``airport`` under ``law``'s register.
     ``cache`` is the pack's ``obj8.ResourceCache``: the FOUNDATION-SKIRT
     reader (spec §22) runs here, and the pipeline hands the SAME cache to
-    the planar pass and the re-seat plan so the pack is parsed once."""
-    rules = rules or load_rules()
+    the planar pass and the re-seat plan so the pack is parsed once.
+    Each section's seconds are kept on a ``model.clocks`` lap clock
+    (#2206), read by the orchestration as ``clocks.take("classify")``."""
+    laps = _clocks.Laps(announce="classifying")
+    try:
+        return _classify(airport, law, rules or load_rules(), cache, laps)
+    finally:
+        laps.close()
+        _clocks.keep("classify", laps)
+
+
+def _classify(airport: Airport, law: Law, rules: Rules, cache,
+              laps: _clocks.Laps) -> Classification:
+    """:func:`classify`'s body, ``laps.section`` at each section."""
     pad_min = law.tables.structures.building_pad.min_area_m2
+    laps.section("evidence")
     ev = build_evidence(airport, rules, pad_min, law, cache)
+    laps.section("sources")
     sources, cut_polys = classify_sources(airport, ev, rules, law)
+    cars = LotCars.of(airport, rules)  # E3, the lot witness of a face
     apron_u = apron_union(airport)     # §40 (2): mapped apron, read PER CELL
     # §40 (1): each runway's ring as a contact BAND, built ONCE (a buffer
     # per face per runway is ~2,200 constructions at HECA)
@@ -245,6 +268,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
                           code_letter, role_side(law, role), kind,
                           dict(evidence or {})))
 
+    laps.section("runways")
     # ── runways and crossings ───────────────────────────────────────
     crossings: list[tuple[str, Polygon, int, str]] = []
     rp = ev.runway_polys
@@ -265,6 +289,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     for ref, part, code, letter in crossings:
         add("runway_crossing", ref, part, "runway_crossing", code, letter)
 
+    laps.section("slice")
     # ── the slice ───────────────────────────────────────────────────
     region = ev.pavement_union
     if not ev.runway_union.is_empty:
@@ -293,8 +318,12 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     # then again at the arrangement, where the rim snap moved 1,700 pad
     # vertices — and the shipped arm's census rose 4.2 % at HECA and 23 %
     # at LEMD.  One cutter, and it is the arrangement's.
-    taxi_parts, truck_parts, prox, spurs, src_cuts = _cut_lines(
+    taxi_parts, truck_parts, prox, spurs, src_cuts, isl = _cut_lines(
         ev, region, rules, cut_polys)
+    # the region parts an island spur cut off a RUNWAY: a ring round it (#2281)
+    rw_ring = ev.runway_union.boundary
+    isl_rw = [q for q in isl if rw_ring.distance(Point(q.coords[0])) <= rules.cells.on_tol_m]
+    rings = [g for g in polygon_parts(region) if any(g.buffer(0.01).intersects(q) for q in isl_rw)]
     # §42 (2) as amended (RULINGS 2026-09-13dc): a §42 object-pavement body
     # that is not §41 (1)-inside a mapped page CUTS AT ITS OWN BOUNDARY, so
     # it is its own face and is kinded by evidence — never dissolved into
@@ -313,8 +342,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     truck_tree = STRtree([ln for ln, _c in truck_parts]) if truck_parts else None
     pav_tree = STRtree([g for _i, g in ev.pavement_polys])
     pav_of = dict(ev.pavement_polys)
-    starts = [Point(st.xy) for st in airport.startups]
-    start_tree = STRtree(starts) if starts else None
+    start_tree = startup_tree(airport)     # 1300 startups + helipads (#2324)
     scored: list[tuple[Polygon, str, str, str | None, dict, bool]] = []
     through = _through_routes(ev, rules) if prox is not None else []
     corridors = _route_corridors(through, ev, rules) if prox is not None else None
@@ -341,7 +369,16 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
             return _authored(chains, pav_of.get(page))
         return chains
 
+    laps.section("ladder")
     queue: list[tuple[Polygon, dict]] = [(f, {}) for f in faces]
+    _ends: dict = {}
+
+    def _end_len(bp) -> float:
+        """The end area's length past blast pad ``bp``'s end (#2286)."""
+        if not _ends:
+            _ends.update(end_area_lengths(airport, law))
+        rw = next(r for r in airport.runways if r.id == bp[0])
+        return _ends.get(rw.id, (0.0, 0.0))[0 if rw.ends[0].name == bp[1] else 1]
     stats["apron_necks"] = 0
     qi = 0
     while qi < len(queue):
@@ -353,9 +390,19 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
                 and not _touching(face, truck_tree, truck_parts, rules):
             bp = blast_pad_end(face, airport.runways, law, rules.cells.on_tol_m)
             if bp is not None:
-                stats["blast_pads"] = stats.get("blast_pads", 0) + 1
-                notes.append(f"blast pad past {bp[0]} end {bp[1]}: "
-                             f"{face.area:.0f} m2 follows the DEM (#1332)")
+                # #2286: at an end no taxiway reaches, within its end area
+                # it is a turn pad, the runway's
+                rw = next(r for r in airport.runways if r.id == bp[0])
+                turn = not taxi_reaches_end(rw, bp[1], [c.line for c in ev.taxi_chains])
+                pads, rest = end_pad_split(face, rw, bp[1], _end_len(bp) if turn else 0.0,
+                                           rules.cells.min_area_m2,
+                                           turn and widened(face, rw, rules.cells.on_tol_m))
+                shoulders += [(p, rw, 0.0, _ref_for(p, pav_tree, ev)) for p in pads]
+                stats["end_pads"] = stats.get("end_pads", 0) + len(pads)
+                if rest:
+                    stats["blast_pads"] = stats.get("blast_pads", 0) + 1
+                    notes.append(f"blast pad past {bp[0]} end {bp[1]}: "
+                                 f"{sum(q.area for q in rest):.0f} m2 follows the DEM (#1332)")
                 continue
         # §40 (1): pavement running along a runway ring IS the runway's
         # shoulder — decided before every other rung, and out of the
@@ -365,6 +412,11 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
         # the role its geometry earns (and its `neck_ev` says so).
         sh = (None if neck_ev.get("shoulder_beyond_band")
               else _runway_shoulder(face, rw_edges, rules))
+        if sh is not None and rings and wide_on_wrapping_page(
+                face, next((g for g in rings if g.intersects(face.representative_point())),
+                           None), sh[0], sh[1],
+                rw_edges, rules.corridor.runway_shoulder_max_wrap, rules.cells.on_tol_m):
+            sh = None   # 14ba on the RING, #2281 (``classify/wrap_page``)
         if sh is None and not neck_ev.get("shoulder_beyond_band") \
                 and not neck_ev.get("shoulder_page_split"):
             # §40 (1) PAGE BY PAGE (RULINGS 2026-11-02a (2), #1686): a narrow
@@ -454,7 +506,17 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
             evid = {"area_m2": face.area, "n_taxi": 0, "kind": src.cls}
             evid.update(src.as_evidence())
             evid.update(neck_ev)       # a §43 piece keeps its mark here too
-            role = "service_road" if src.cls == "strip" else "parking_lot"
+            role = "service_road"
+            if src.cls != "strip":
+                # a LOT only on evidence, else the default road (owner
+                # 2026-11-26T23:48Z; ``classify/lot_evidence``)
+                role, why = unclassified_groundside_role(
+                    face, rules, road_reached=True, shape=False,
+                    lot_evidence=src.lot_evidence or cars_evidence(
+                        cut_polys.get(src.id, face), cars))
+                evid.update(why)
+                if role != "parking_lot":     # a lot page with no witness
+                    evid[DEFAULT_ROAD_KEY] = 1.0
             scored.append((face, role, src.id, None, evid, False))
             continue
         taxi = _touching(face, taxi_tree, taxi_parts, rules)
@@ -642,8 +704,11 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
         # §110's lot-or-ribbon verdict as before (a one-aisle car park is
         # 16 m wide and is a lot, not a road).
         rest = "apron"
+        # #2324: a HELICOPTER APRON (its page fronts a helipad) is a row of
+        # stands one pad wide — road-wide by shape, never the road
         road_w = (narrow_road(face, rules) if role == "apron" and not apron_refused
                   and not is_neck and not _holds_startup(face, start_tree)
+                  and not getattr(src_of.get(ref), "helipads", 0)
                   and apron_witness(face, src_of.get(ref), evid, start_tree,
                                     _apron_cover(face, apron_u), rules)[0] is not None
                   else None)
@@ -704,6 +769,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
                 continue
         scored.append((face, rest if role == "apron" else role, ref, letter, evid, net))
 
+    laps.section("groundside")
     # ── groundside: the runway touch-chain ─────────────────────────
     demoted = _groundside(scored, ev, rules)
     stats["groundside_demoted"] = len(demoted)
@@ -745,7 +811,8 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
             # 04z-1 taxi-name veto rides into it as ``taxi_named``.
             role, _why = unclassified_groundside_role(
                 face, rules, road_reached=i in road_ev,
-                taxi_named=bool(evid.get("taxi_name")))
+                taxi_named=bool(evid.get("taxi_name")),
+                lot_evidence=cars_evidence(face, cars))
             evid = dict(evid, demoted=1.0, **_why)
             stats["demoted_lots"] += int(role == "parking_lot")
             letter = None
@@ -758,7 +825,8 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
             evid = dict(evid, **g.evidence)
             if g.role is None:
                 role, evid = open_pavement_role(face, i in road_ev, rules, evid,
-                                                str(g.evidence.get("apron_witness")))
+                                                str(g.evidence.get("apron_witness")),
+                                                cars_evidence(face, cars))
                 stats["open_defaulted"] = stats.get("open_defaulted", 0) + 1
             else:
                 role = g.role
@@ -767,6 +835,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
                     evid = dict(evid, kind="junction")
         final.append([role, ref, face, letter, evid, str(evid.get("kind", ""))])
 
+    laps.section("service roads")
     # ── service roads outside pavement ─────────────────────────────
     corridors = []
     for c in ev.truck_chains:
@@ -796,6 +865,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
                 final.append(["service_road", f"route{i}", part, None, {},
                               "service_road"])
 
+    laps.section("runway shoulders")
     # ── §40 (1): the shoulders JOIN THE RUNWAY BODY ────────────────
     # Added as runway cells (the runway's ref, code number and code
     # letter) BEFORE the §27 pass, so a lot beside a shoulder reads it as
@@ -821,6 +891,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
         notes.append(f"runway shoulder: {face.area:,.0f} m2 sharing "
                      f"{shared:,.1f} m with runway {rw.id} (§40 (1))")
 
+    laps.section("taxi shoulders")
     # ── RULINGS 2026-11-10m: a strip along a taxiway is its SHOULDER ──
     # one shape with the taxiway, stopping at every junction — before §27,
     # so the strip is never flipped on its own (``taxi_shoulder``)
@@ -833,6 +904,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     from .apron_gate import settle as _settle_gate
     stats["apron_gate_taxi_settled"] = _settle_gate(final)
 
+    laps.section("airside edge")
     # ── §27: an airside edge makes a lot (and a road) airside ──────
     # (a contact across a unit's own storey is none, owner answer 47 #1099:
     # the lot is cut back along it, ``storey_edge``)
@@ -866,10 +938,12 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     # RULINGS 2026-11-13aa (1): a pad under an upper storey keeps its road
     upper = arm_storeys(final, cells, ev.pads, airport, law, rules.cells.min_area_m2)
     stats["fence_split_faces"] = rejoin_unsplit(final, fence_cut, storey_cuts)
+    laps.section("reachability")
     # ── 19ag: pavement aircraft cannot reach is groundside (#808) ───
     from .reachability import unreachable_aprons
     stats.update(unreachable_aprons(final, [p for _rw, p in ev.runway_polys], law,
-                                    rules, [s.xy for s in airport.startups]))
+                                    rules, [s.xy for s in airport.startups],
+                                    helipads=helipad_rings(airport)))
     # ── the taxiway letter where the 1202 route states none: the chains
     # were lettered by their pavement width (``build_evidence``); a face no
     # lettered chain reaches takes its lettered neighbours' (master
@@ -881,6 +955,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     for role, ref, face, letter, evid, kind in final:
         add(role, ref, face, kind, None, letter, evid)
 
+    laps.section("pads")
     # ── pads ───────────────────────────────────────────────────────
     for ref, poly in ev.pads:
         add("building", ref, poly, "building", evidence=upper.get(ref))
@@ -888,6 +963,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     # owner RULINGS 2026-09-10ag: the pads a SKIRT made unnecessary
     stats["pads_skirted"] = len(ev.skirted_pads)
     notes.extend(ev.skirted_pads)
+    laps.section("road faces")
     # ── THE ROAD-FACE MINT, WIDENED: every mapped road in the patch ──
     # (owner RULINGS 2026-09-30b Q-100b, spec-author 30e (1)-(3), (6);
     # issue #100).  Minted AFTER §27 and the pads, so no ribbon is read by
@@ -898,20 +974,27 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     # beside a pad armed that pad's knife, whose mitred corner then cut two
     # EXISTING groundside cells (pav57, dsf:objpav405) — a ribbon changing
     # the cells pass A nodes.  The ribbon takes the same set-back itself.
-    cells, n_cut = _cut_back_groundside(cells, law, rules, airport)
+    # RULINGS 2026-11-25g: a held two-floor unit's landside face is a wall
+    from .frontage_wall import frontage_walls
+    walls = frontage_walls(airport, law, cells)
+    stats["frontage_walls"] = len(walls)
+    cells, n_cut = _cut_back_groundside(cells, law, rules, airport, walls=walls)
     stats["mixed_pad_cutbacks"] = n_cut
     stats["pad_rim_welds"] = sum(1 for c in cells if c.evidence.get(WELD_KEY))
     # §52 (RULINGS 2026-10-04d (3)): the facade strips and lots — after §27
     # (never airside) and the set-back, BEFORE the ribbons (a mapped road
     # inside a facade lot is the lot)
+    laps.section("facade mint")
     from .facade_mint import mint_facade_cells
     stats.update(mint_facade_cells(airport, cells, law, rules, add))
+    laps.section("ribbons")
     from .ribbon_mint import (mint_osm_ribbons, mint_pad_roads,   # lazy: it imports this module
                               mint_reach_ribbons)
     first: dict = {}
     n_rib, m_rib = mint_osm_ribbons(airport, ev, cells, law, rules, add, first)
     # §53 (RULINGS 2026-10-04o (a)): the gap pieces — after the patch's
     # ribbons, so every pavement the engine already knows keeps its ground
+    laps.section("gap pieces")
     from .gap_mint import mint_gap_pieces
     stats.update(mint_gap_pieces(airport, ev, cells, law, rules, add, notes))
     # THE ROAD REACH (RULINGS 2026-10-22g): after the gap pieces, so it re-cuts
@@ -931,6 +1014,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     # THE FRONTAGE ROADS (issue #2057): a road serving a pad's frontage
     # across its unmapped kerbside is a pad road too, kerbside and all —
     # after the pad roads, read by the same touch witness below
+    laps.section("frontage roads")
     from .frontage_road import mint_frontage_roads
     stats.update(mint_frontage_roads(airport, cells, law, rules, add))
     stats["osm_ribbons"] = n_rib + n_pad
@@ -939,7 +1023,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     # (the reach's pad roads, RULINGS 2026-10-22g, were minted with the
     # ribbons, before ``n_before``: they are read by the witness as well)
     cells, n_cut_rib = _cut_back_groundside(
-        cells, law, rules, airport, hold=False,
+        cells, law, rules, airport, hold=False, walls=walls,
         only=[i for i, c in enumerate(cells) if i >= n_before or c.evidence.get("pad_road")])
     stats["mixed_pad_cutbacks"] += n_cut_rib
     stats["ribbon_pad_welds"] = sum(1 for c in cells[n_before:]
@@ -954,6 +1038,7 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     stats["truck_chains"] = len(ev.truck_chains)
     stats["terminal_present"] = float(ev.terminal_present)
 
+    laps.section("wall cutback")
     # Q269 (a) (issue #1633, RULINGS 2026-10-28t): EVERY road-family cell
     # is CUT BACK at a retaining wall's faces, here, once — the footprint
     # and the far side are never its (``classify/wall_cutback``)
@@ -972,14 +1057,17 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     # #2054: a pack line facade standing on a paved edge where the ground
     # falls away marks that pavement's TRUE edge — the ground out to it is
     # a late strip at the host's level (``classify/edge_line_mint``)
+    laps.section("edge strips")
     from .edge_line_mint import mint_edge_strips
     stats.update(mint_edge_strips(airport, cells, law, rules, add))
     # spec 2068 A2 F2: a unit's fence round its upper pad encloses the
     # fence-foot plane's ground — late cells beside the edge strips
+    laps.section("fence yards")
     from .fence_yard import mint_fence_yards
     stats.update(mint_fence_yards(airport, cells, law, rules, add))
     # owner RULINGS 2026-11-16p (#2114): parked cars on ground no cell holds
     # mark a lot, LAST — it takes only free ground, off every pad's set-back
+    laps.section("car lots")
     from .car_lot import mint_car_lots
     stats.update(mint_car_lots(airport, cells, law, rules, add))
     # #1697 THE HAND-SET ROLES, LAST: a pavement the user classified in the
@@ -997,8 +1085,10 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     # #2188: a pad below the airside it touches is a HELD terrace, cut back
     # LAST, so every cell above was read against the pad as drawn and the
     # strip it yields is bare ground (``classify/pad_sunk``)
+    laps.section("sunk pads")
     from .pad_sunk import hold_sunk_cells
     cells, stats["pads_sunk_held"] = hold_sunk_cells(cells, airport, law, rules.cells.min_area_m2)
+    laps.section("cut lines")
     cut: list[CutLine] = []
     for ln, c in taxi_parts:
         cut.append(CutLine("taxi_centerline", f"taxi{c.id}", tuple(ln.coords),
@@ -1219,7 +1309,9 @@ def _road_evidence(scored, ev: Evidence, rules: Rules, *,
 def _cut_back_groundside(cells: list[Cell], law: Law, rules: Rules,
                          airport: Airport | None = None,
                          only: _t.Iterable[int] | None = None,
-                         hold: bool = True) -> tuple[list[Cell], int]:
+                         hold: bool = True,
+                         walls: _t.Mapping[str, _t.Any] | None = None
+                         ) -> tuple[list[Cell], int]:
     """THE PAD'S GROUNDSIDE EDGE (owner RULINGS 2026-10-09j, spec §63;
     before it the pad set-back of 2026-09-01g/i and 2026-09-04u).  Each
     groundside pavement cell is read against every pad beside it AS DRAWN
@@ -1245,6 +1337,12 @@ def _cut_back_groundside(cells: list[Cell], law: Law, rules: Rules,
     pad RAMPS to it (owner RULINGS 2026-10-13a (3) "Ramp it" — the
     terrace is not the answer where a road reaches a pad; the road's run
     is the §37 (6) ramp's, ``constraints/pad_ramp.pad_ramp_rewrite``).
+
+    ``walls`` (``classify/frontage_wall.frontage_walls``, RULINGS
+    2026-11-25g): ``{pad ref: landside face}`` of the pads under a held
+    two-floor unit -- a cell touching such a pad within ``pad_frontage_m``
+    of its face is HELD (knifed) whatever ``hold`` says: its frontage
+    stands at the groundside floor, the step to the pad is a wall.
 
     Returns the cells and the number the KNIFE cut (the held terraces)."""
     back = law.tables.structures.building_pad.groundside_cutback_m
@@ -1307,9 +1405,12 @@ def _cut_back_groundside(cells: list[Cell], law: Law, rules: Rules,
             # a lot a storey up (``storey_edge``) meets the pad's UPPER
             # LEVEL, a road's arm its upper pad (#2068): welded, never held
             # off as a hillside (#1101)
-            if hold and STOREY_Y_KEY not in c.evidence and c.evidence.get(ARM_PAD_KEY) != ref \
-                    and is_held_step(
-                    law, dem_step_m(g, pads[ref], knives[ref], airside, dem, law)):
+            wall = (walls or {}).get(ref)
+            if STOREY_Y_KEY not in c.evidence and c.evidence.get(ARM_PAD_KEY) != ref and (
+                    (wall is not None and g.distance(wall) <= float(
+                        law.tables.emit.design.pad_frontage_m))
+                    or (hold and is_held_step(
+                        law, dem_step_m(g, pads[ref], knives[ref], airside, dem, law)))):
                 held.append(ref)
                 cutters.append(knives[ref])    # HELD: the terrace's knife
             else:
@@ -1360,7 +1461,8 @@ def _cut_back_groundside(cells: list[Cell], law: Law, rules: Rules,
 def _cut_lines(ev: Evidence, region, rules: Rules,
                cut_polys: _t.Mapping[str, Polygon]):
     """Centreline parts inside the region, the proximity contour, the
-    keyhole spurs for interior dead-ends, and the strip/lot source
+    keyhole spurs for interior dead-ends and for a hole's only tie
+    (``classify/island_spurs``), and the strip/lot source
     boundaries (owner 2026-09-04j: the mouth cut).  A free route part
     inside a strip does not cut again (the strip is one face)."""
     taxi_parts = [(ln, c) for c in ev.taxi_chains
@@ -1383,8 +1485,11 @@ def _cut_lines(ev: Evidence, region, rules: Rules,
         src.append(ev.runway_union.buffer(rules.apron.route_proximity_m,
                                           join_style="mitre", mitre_limit=2.0))
     prox = unary_union(src) if src else None
-    spurs = _keyholes([ln for ln, _c in taxi_parts + truck_parts], region, rules)
-    return taxi_parts, truck_parts, prox, spurs, src_cuts
+    cuts = [ln for ln, _c in taxi_parts + truck_parts]
+    # a cut that is a hole's only tie is a bridge polygonize drops too
+    isl = island_spurs(cuts, region, rules)
+    spurs = _keyholes(cuts, region, rules) + isl
+    return taxi_parts, truck_parts, prox, spurs, src_cuts, isl
 
 
 def _road_wide(neck_ev, rules: Rules) -> bool:

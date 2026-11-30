@@ -13,13 +13,14 @@ import datetime
 import json
 import os
 
-import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import (
     _coverage_bbox_intersects,
     _parse_float,
+    provider_cache_path,
 )
 from elevation_access.discovery import (
     discovery_json_payload,
@@ -92,6 +93,11 @@ class ArcgisFeatureTileStrategy:
     never delivered as the whole (spec §7).
     """
 
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): past
+    # max_archives_per_airport a box answers unavailable.
+    supports_wide_area = True
+
     MAXIMUM_ARCHIVES_PER_FETCH = 8
 
     #: Raster members a terrain archive may hold (Erdas IMAGINE included:
@@ -113,18 +119,12 @@ class ArcgisFeatureTileStrategy:
     RESOURCE_MAXIMUM_PAGES = 50
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_feature_layers.json",
-        )
+        return provider_cache_path(definition, "_feature_layers.json")
 
     def resources_path(self, definition):
         """The memoised per-collection archive listing of an
         ``archive_resolver`` provider (``texas1m_resources.json``)."""
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_resources.json",
-        )
+        return provider_cache_path(definition, "_resources.json")
 
     def _query_endpoints(self, definition):
         import requests
@@ -571,8 +571,6 @@ class ArcgisFeatureTileStrategy:
     def _downloaded_members(self, definition, sources, destination_path,
                             scratch_paths):
         """Download each listed archive whole; its raster members."""
-        import requests
-
         members_out = []
         total_bytes = 0
         by_archive = {}
@@ -581,27 +579,13 @@ class ArcgisFeatureTileStrategy:
         for (number, (url, entries)) in enumerate(by_archive.items()):
             suffix = os.path.splitext(url.split("?")[0])[1] or ".zip"
             scratch_path = destination_path + ".arch%d%s" % (number, suffix)
-            try:
-                response = requests.get(url, timeout=600)
-            except Exception as error:
-                # A listed archive that did not arrive leaves the mosaic
-                # partial: never delivered as the whole (spec §7).
-                raise TransientFetchError(
-                    "%s: archive %s: %s"
-                    % (definition.get("code"), url, error))
-            if response.status_code != 200:
-                if discovery_status_is_transient(response.status_code):
-                    raise TransientFetchError(
-                        "%s: archive %s: status %d"
-                        % (definition.get("code"), url,
-                           response.status_code))
+            # A listed archive that did not arrive leaves the mosaic
+            # partial: never delivered as the whole (spec section 7).
+            if not native_store.fetch_url(url, scratch_path, timeout=600):
                 raise ProviderUnavailable(
-                    "%s: listed archive %s answered status %d - refused, "
-                    "never a partial mosaic"
-                    % (definition.get("code"), url, response.status_code))
-            with open(scratch_path, "wb") as handle:
-                handle.write(response.content)
-            total_bytes += len(response.content)
+                    "%s: listed archive %s answered status 404 - refused, "
+                    "never a partial mosaic" % (definition.get("code"), url))
+            total_bytes += os.path.getsize(scratch_path)
             scratch_paths.append(scratch_path)
             handler = "/vsi7z/" if suffix.lower() == ".7z" else "/vsizip/"
             members = list(self._raster_members(handler + scratch_path))

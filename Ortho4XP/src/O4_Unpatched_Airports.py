@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 
 __all__ = [
     "STALE_SUFFIX", "STRICT_ENV", "UNPATCHED_SIDECAR", "PATCH_FAMILY",
@@ -139,6 +140,12 @@ def may_continue(failure) -> bool:
                for rec in failure.failures)
 
 
+#: One read-modify-write of the sidecar at a time: the object stage may run
+#: BESIDE the masks and imagery steps in this process (#1264,
+#: ``O4_Object_Stage_Beside``), and each restates its own key.
+_SIDECAR_LOCK = threading.RLock()
+
+
 def _sidecar_path(build_dir: str) -> str:
     return os.path.join(build_dir, UNPATCHED_SIDECAR)
 
@@ -186,11 +193,12 @@ def _read_all(build_dir: str) -> dict:
 def _write_key(build_dir: str, key: str, value) -> None:
     """Rewrite ONE key of the sidecar, keeping the others (the same file
     carries the tile's other closing facts)."""
-    data = _read_all(build_dir)
-    data[key] = value
-    with open(_sidecar_path(build_dir), "w", encoding="utf-8",
-              newline="\n") as handle:
-        json.dump(data, handle)
+    with _SIDECAR_LOCK:
+        data = _read_all(build_dir)
+        data[key] = value
+        with open(_sidecar_path(build_dir), "w", encoding="utf-8",
+                  newline="\n") as handle:
+            json.dump(data, handle)
 
 
 #: Sidecar key of the base-elevation cells read from a FALLBACK source
@@ -287,6 +295,11 @@ def read_inset_sources(tile) -> list:
 #: tile pane's "Elevation" row): one row ``{"name"}``, the source's display
 #: name -- the fallback's where the tile's own cell came from one.
 BASE_SOURCE_KEY = "base_elevation_source"
+#: The tile attribute the row is published on: NOT the sidecar key's name,
+#: which is a setting's (#2343: the row shadowed the app's
+#: ``base_elevation_source`` on the tile, the vector step's record held it,
+#: and every rebuild read "setting changed").
+_BASE_SOURCE_ATTR = "base_elevation_names"
 
 
 def record_base_source(tile, name: str) -> list:
@@ -295,8 +308,7 @@ def record_base_source(tile, name: str) -> list:
     :func:`record_substitutions`.  Never fatal."""
     rows = [{"name": str(name)}] if name else []
     try:
-        return _publish_rows(tile, "base_elevation_source", BASE_SOURCE_KEY,
-                             rows)
+        return _publish_rows(tile, _BASE_SOURCE_ATTR, BASE_SOURCE_KEY, rows)
     except (AttributeError, TypeError):        # a slotted stand-in tile
         return rows
 
@@ -304,7 +316,7 @@ def record_base_source(tile, name: str) -> list:
 def read_base_source(tile) -> str:
     """The base elevation's name of the tile on disk, ``""`` when the
     build recorded none (a tile built before #2033)."""
-    rows = _read_rows(tile, "base_elevation_source", BASE_SOURCE_KEY)
+    rows = _read_rows(tile, _BASE_SOURCE_ATTR, BASE_SOURCE_KEY)
     return str(rows[0].get("name") or "") if rows and isinstance(
         rows[0], dict) else ""
 
@@ -339,14 +351,22 @@ def record_degraded(tile, source: str, rows) -> list:
     ``{"code", "detail", ...words}`` with a DEGRADED ``O4_Tile_Failures``
     code — replacing that part's earlier rows; the final ``BuildDone``
     names them as warnings (:func:`read_degraded`).  Never fatal."""
+    with _SIDECAR_LOCK:
+        return _record_degraded(tile, source, rows)
+
+
+def _record_degraded(tile, source: str, rows) -> list:
     rows = [dict(row) for row in rows or () if isinstance(row, dict)]
     own = getattr(tile, "degraded_outputs", None)
-    if own is None:
-        own = {}
-        build_dir = getattr(tile, "build_dir", None)
-        if build_dir:
-            on_disk = _read_all(build_dir).get(DEGRADED_KEY)
-            own = dict(on_disk) if isinstance(on_disk, dict) else {}
+    own = {} if own is None else own
+    build_dir = getattr(tile, "build_dir", None)
+    if build_dir:
+        # the other parts' rows on disk, written since this tile last read
+        # them (a part running beside this one, #1264)
+        on_disk = _read_all(build_dir).get(DEGRADED_KEY)
+        if isinstance(on_disk, dict):
+            for part, part_rows in on_disk.items():
+                own.setdefault(part, part_rows)
     own[str(source)] = rows
     try:
         tile.degraded_outputs = own

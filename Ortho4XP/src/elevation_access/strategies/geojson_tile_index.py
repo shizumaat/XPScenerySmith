@@ -10,13 +10,13 @@ import datetime
 import json
 import os
 
-import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
 from elevation_access.definitions import (
     _bounding_boxes_intersect,
     _coverage_bbox_intersects,
     _geojson_geometry_bounding_box,
+    provider_cache_path,
 )
 from elevation_access.footprints import read_cached_json
 from elevation_access.gdal_support import has_gdal
@@ -24,6 +24,7 @@ from elevation_access.layered_warp import (
     hidden_sources_record,
     warp_sources_skipping_hidden,
 )
+from elevation_access.needed_area import box_needed
 from elevation_access.registry import register_access_strategy
 from elevation_access.vertical_units import _raster_vertical_unit
 from elevation_access.warp import _geotiff_has_valid_data
@@ -56,10 +57,7 @@ class GeojsonTileIndexStrategy:
     supports_wide_area = True
 
     def index_path(self, definition):
-        return os.path.join(
-            FNAMES.Elevation_dir,
-            definition["code"].lower() + "_geojson_tile_index.json",
-        )
+        return provider_cache_path(definition, "_geojson_tile_index.json")
 
     def _tile_entries(self, definition):
         import requests
@@ -117,6 +115,8 @@ class GeojsonTileIndexStrategy:
             entry
             for entry in entries
             if _bounding_boxes_intersect(entry["bbox"], bounding_box_wgs84)
+            # #2335: an index tile outside the needed area is not fetched
+            and box_needed(entry["bbox"])
         ]
         return hits or None
 

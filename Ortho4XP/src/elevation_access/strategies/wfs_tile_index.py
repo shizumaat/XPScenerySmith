@@ -11,6 +11,7 @@ import os
 
 import O4_UI_Utils as UI
 
+from elevation_access import native_store
 from elevation_access.definitions import _coverage_bbox_intersects
 from elevation_access.discovery import (
     discovery_json_payload,
@@ -92,6 +93,11 @@ class WfsTileIndexStrategy:
     campaign progresses; an empty feature set is an honest no-coverage.
     """
 
+    # Coastline band, approach-ring and tile overlay cells too (owner
+    # 2026-11-29T19:36Z; docs/specs/coastline-band-providers.md): a WFS
+    # listing past MAXIMUM_TILES_PER_FETCH answers unavailable.
+    supports_wide_area = True
+
     MAXIMUM_TILES_PER_FETCH = 120
 
     def _feature_query_url(self, definition, bounding_box_wgs84):
@@ -160,8 +166,6 @@ class WfsTileIndexStrategy:
         target_resolution_m,
         destination_path,
     ):
-        import requests
-
         if not has_gdal:
             return None
         sources = self.discover(definition, bounding_box_wgs84)
@@ -172,16 +176,15 @@ class WfsTileIndexStrategy:
         for (number, entry) in enumerate(sources):
             temporary_path = destination_path + ".tile%d.tif" % number
             try:
-                response = requests.get(
-                    _rescale_wms_tile_url(
-                        entry["url"], definition, target_resolution_m),
-                    timeout=300)
-                if response.status_code != 200:
+                if not native_store.fetch_url(
+                        _rescale_wms_tile_url(
+                            entry["url"], definition, target_resolution_m),
+                        temporary_path, timeout=300):
                     continue
-                with open(temporary_path, "wb") as handle:
-                    handle.write(response.content)
                 temporary_paths.append(temporary_path)
             except Exception as error:
+                if UI.red_flag:
+                    raise
                 UI.vprint(
                     1,
                     "   WARNING: could not download elevation tile",

@@ -322,7 +322,22 @@ final class BuildModel: ObservableObject {
     // MARK: Scan state (what exists on disk / in X-Plane)
 
     @Published private(set) var built: [TileCoord: O4TileInfo] = [:] {
-        didSet { adoptArrivedTileConfig() }
+        didSet {
+            adoptArrivedTileConfig()
+            // A scan that reads the flipped Favorite ends its override.
+            favoriteFlips = favoriteFlips.filter { built[$0.key]?.pinned != $0.value }
+        }
+    }
+    /// Favorite stars flipped by a click and not yet read back by a scan
+    /// (#2228): the star answers the click at once, and goes back only if
+    /// the engine refuses. Read through `isFavorite`. Python:
+    /// `O4_Qt_Map.set_favorite`.
+    @Published var favoriteFlips: [TileCoord: Bool] = [:]
+
+    /// The Favorite state every star and filter shows: the click's flip
+    /// until a scan reads it, else the tile's record.
+    func isFavorite(_ coord: TileCoord) -> Bool {
+        favoriteFlips[coord] ?? (built[coord]?.pinned == true)
     }
     @Published private(set) var installed: Set<TileCoord> = []
     /// What the World pack draws on each tile it knows (#2024, the scan's
@@ -524,6 +539,13 @@ final class BuildModel: ObservableObject {
                            uniquingKeysWith: { _, new in new })
         installed = Set(cached.installed.filter { $0.count == 2 }
             .map { TileCoord(lat: $0[0], lon: $0[1]) })
+        // The World states too (#2301): a built tile draws by its World
+        // state, so without them every tile read Full until the scan's
+        // last phase and the World borders filled in tile by tile.
+        if worldTiles.isEmpty {
+            worldTiles = Dictionary(cached.world.map { (TileCoord(lat: $0.lat, lon: $0.lon), $0.tile) },
+                                    uniquingKeysWith: { _, new in new })
+        }
         refreshConflictTiles()
     }
 
@@ -806,8 +828,15 @@ final class BuildModel: ObservableObject {
             return
         }
         // Sources arrive from the engine session (loadImagerySources);
-        // until then the map keeps what it has, at the current data root.
+        // until then the map draws last session's list for this engine
+        // (#2301: its imagery waited for the engine to boot), at the
+        // current data root.
+        if imagerySources.isEmpty,
+           let cached = ImagerySourcesCache.load(engineVersion: located.version) {
+            imagerySources = cached
+        }
         imagery.configure(sources: imagerySources, dataRoot: dataRootURL)
+        imagery.setProvider(mapPreviewProvider)
         engine = located
         usesProtocol = OrthoEngineClient.engineSupportsProtocol(located)
         reloadGlobalConfig()
@@ -889,6 +918,9 @@ final class BuildModel: ObservableObject {
             let sources = await client.imagerySources()
             guard let self, self.client === client else { return }
             self.imagerySources = sources
+            if let version = self.engine?.version {
+                ImagerySourcesCache.save(sources, engineVersion: version)
+            }
             self.imagery.configure(sources: sources, dataRoot: self.dataRootURL)
             self.imagery.setProvider(self.mapPreviewProvider)
             if !self.imageryStatusChecked, !sources.isEmpty {
@@ -914,6 +946,7 @@ final class BuildModel: ObservableObject {
     private func sessionExited(_ status: Int32) {
         guard client != nil else { return }
         client = nil
+        imageryFollow.sessionEnded()
         if expectedEngineStop {
             expectedEngineStop = false
             console.append("=== Build stopped. ===")
@@ -1130,10 +1163,17 @@ final class BuildModel: ObservableObject {
             scanPhase = ""
             syncConsoleView()
             if let base = tileBaseFolder {
-                TileScanCache.save(
+                // Encoded off the main thread: a World install is ~18,000 rows.
+                let contents = TileScanCache.Contents(
                     built: Array(built.values),
                     installed: installed.map { [$0.lat, $0.lon] },
-                    workingDir: base.path, customSceneryDir: customSceneryPath)
+                    world: worldTiles.map { .init(lat: $0.key.lat, lon: $0.key.lon,
+                                                  tile: $0.value) })
+                let (workingDir, sceneryDir) = (base.path, customSceneryPath)
+                Task.detached(priority: .utility) {
+                    TileScanCache.save(contents, workingDir: workingDir,
+                                       customSceneryDir: sceneryDir)
+                }
             }
             refreshConflictTiles()
             refreshCustomizedTiles()
@@ -1357,6 +1397,7 @@ final class BuildModel: ObservableObject {
             let swapped = !Set(worldTilesWaiting?.waiting ?? []).isSubset(of: Set(waiting.waiting))
             worldTilesWaiting = waiting
             if swapped { rescan() }    // a waiting tile went in: the map shows it
+            raisePublishFailures(waiting.failed)   // #2226: never silent
         case .aircraftPosition(let position):
             fly.show(position)         // the Fly map's aircraft (#2001)
         case .flightStatus(let status):
@@ -2133,6 +2174,32 @@ final class BuildModel: ObservableObject {
     private var runIssueLog = O4RunIssueLog()
 
     private var reopenedIssues = 0
+    /// #2226: the World-pack refusals already raised (`tile|utc`).
+    private var raisedPublishFailures = Set<String>()
+
+    /// #2226: a built tile the World pack refused is raised once — its
+    /// three sentences on the console, and in the run's report while a run
+    /// is on, else a report of its own (Qt:
+    /// `O4_Qt_Tile_Failures.publish_failure_events`).
+    private func raisePublishFailures(_ failed: [O4WorldPublishFailure]) {
+        let fresh = failed.filter { !raisedPublishFailures.contains($0.key) }
+        guard !fresh.isEmpty else { return }
+        raisedPublishFailures.formUnion(fresh.map(\.key))
+        let tiles = fresh.map { entry -> O4TileIssues in
+            entry.failure.consoleLines(isWarning: true).forEach { console.append($0, tile: entry.tile) }
+            let lat = Int(entry.tile.prefix(3)) ?? 0
+            let lon = Int(entry.tile.dropFirst(3)) ?? 0
+            return O4TileIssues(tileKey: entry.tile, lat: lat, lon: lon, built: true,
+                                failures: [], warnings: [entry.failure])
+        }
+        if isBuilding {
+            tiles.forEach { runIssueLog.add($0) }
+            return
+        }
+        reopenedIssues += 1
+        let report = O4RunIssues(id: -reopenedIssues, tiles: tiles)
+        if linkFixes.isIdle { runIssues = report } else { deferredRunIssues = report }
+    }
 
     /// #1341: a finished row's gold (or red) status was clicked — show
     /// that tile's end-of-build messages again, with the report buttons.
@@ -2375,13 +2442,14 @@ final class BuildModel: ObservableObject {
     /// (Adjust…'s Apply) the checked rows and Optimise `steps` too; nil
     /// (Not now, Cancel) sends nothing.
     func answerPackAdjustPrompt(action: String?, items: [String] = [],
-                                steps: [String]? = nil) {
+                                steps: [String]? = nil, objects: [String: Bool]? = nil) {
         if let adjust = packAdjustPrompt, let action {
             client?.packAdjust(packRoot: adjust.packRoot, action: action,
                                lat: adjust.lat, lon: adjust.lon,
                                items: action == "never" ? nil : items,
                                shown: adjust.choices.map(\.key),
-                               steps: action == "change" ? steps : nil)
+                               steps: action == "change" ? steps : nil,
+                               objects: action == "change" ? objects : nil)
         }
         packAdjustPrompt = packAdjustQueue.isEmpty ? nil : packAdjustQueue.removeFirst()
     }
@@ -2579,8 +2647,9 @@ final class BuildModel: ObservableObject {
     }
 
     /// The user's answer to the question on screen: "install" (the checked
-    /// airports) or "never" sends `gateway_airports` with every airport
-    /// shown; nil (Not now) sends nothing.
+    /// airports), "never" or "later" (Not now: a patch waiting on the answer
+    /// goes on, #2212) sends `gateway_airports` with every airport shown;
+    /// nil sends nothing.
     func answerGatewayAirportsPrompt(action: String?, icaos: [String] = []) {
         if let offer = gatewayAirportsPrompt, let action {
             client?.gatewayAirports(action: action, lat: offer.lat, lon: offer.lon,

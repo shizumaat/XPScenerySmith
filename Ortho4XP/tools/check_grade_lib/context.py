@@ -173,6 +173,8 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     "pad_airside_renode": "pad_airside_renode_ll",
     # jetway-strip spec §2 (6): the strips, their levels, vertices, clamps
     "jetway_strips": "jetway_strips_ll",
+    # RULINGS 2026-11-25g: the terminal frontages' bands (``frontage_level``)
+    "terminal_frontages": "terminal_frontages_ll",
     # unit-platform spec §4 (5): the platforms, their planes and relief
     "platforms": "platforms_ll",
     # flat-pad spec v2 §5a: the hard rows the feasibility LP relaxed
@@ -232,6 +234,10 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     # the ROUTE, so a census without it judges the chord law the ruling
     # withdrew.  A patch with no key reads exactly as before.
     "road_route_frame": "road_route_frame_ll",
+    # THE ROAD LEAVING A LOT (owner RULINGS 2026-11-25e (2), #2283): LAW
+    # INPUT -- the lot pairs the road law prices, with the bound the build's
+    # release gave them (``pipeline/lot_neck.neck_pair_bounds``)
+    "lot_neck_pairs": "lot_neck_pairs_ll",
     # §37 (9) (RULINGS 2026-09-13be): the core ribbon's altitude at each
     # coverage exit — LAW INPUT, the value the solve PINNED.
     "road_coverage_join": "road_coverage_join_ll",
@@ -242,6 +248,9 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     # RULINGS 2026-11-20a (1): the pack placements left under a generated
     # deck -- LAW INPUT for ``pack_bridge_under_deck``
     "pack_bridge_under_deck": "pack_bridge_under_deck",
+    # #2239 / #2241: trench floor vertices pinched to a deck -- LAW INPUT for
+    # ``deck_floor_pinch``
+    "deck_floor_pinch": "deck_floor_pinch",
     # issue #623 THE GROUND ENVELOPE: ``[lowest, highest]`` lawful elevation
     # of the map (``auto_patch_v2/solve/ground_band.py``) — LAW INPUT for
     # ``sentinel_elevation``.  A patch with no key is read against its own
@@ -702,6 +711,8 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     ctx["pad_airside_renode_ll"] = data.get("pad_airside_renode")
     # jetway-strip spec §2 (6) (absent before the strip law: nothing)
     ctx["jetway_strips_ll"] = data.get("jetway_strips") or None
+    # RULINGS 2026-11-25g (absent before the frontage law: nothing)
+    ctx["terminal_frontages_ll"] = data.get("terminal_frontages") or None
     # unit-platform spec §4 (5) (absent before the platform: nothing)
     ctx["platforms_ll"] = data.get("platforms") or None
     # flat-pad spec v2 §5a (absent before the feasibility check: nothing)
@@ -730,6 +741,7 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     ctx["pad_relief_ll"] = data.get("pad_relief") or None
     # §37 (7): absent on any patch built before it (the chord law)
     ctx["road_route_frame_ll"] = data.get("road_route_frame") or None
+    ctx["lot_neck_pairs_ll"] = data.get("lot_neck_pairs") or None
     ctx["road_coverage_join_ll"] = data.get("road_coverage_join") or None
     ctx["deck_anchors"] = data.get("deck_anchors") or None
     # ... and every hidden row the WRITTEN pack still draws (the family's
@@ -737,6 +749,7 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     from check_grade_lib.families.pack_bridge_under_deck import written_pack_records
     ctx["pack_bridge_under_deck"] = [*(data.get("pack_bridge_under_deck") or ()),
                                      *written_pack_records(osm_path)] or None
+    ctx["deck_floor_pinch"] = data.get("deck_floor_pinch") or None
     ctx["ground_envelope"] = data.get("ground_envelope") or None
     ctx["crown_centerline_ll"] = data.get("crown_centerline") or None
     ctx["pair_caps_ll"] = data.get("pair_caps") or None

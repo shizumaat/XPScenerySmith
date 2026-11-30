@@ -16,7 +16,9 @@ user can choose to hide or not".  Four kinds (:class:`_Kind`), one each:
   — the objects that model terrain where quality elevation models the
   same ground (``auto_patch_v2.airport.terrain_model`` /
   ``pack_terrain``); TICKED when asked since owner 2026-11-15T13:12Z
-  (``adjust_stage.UNCHECKED``), and the one kind whose answer the tile's
+  (``adjust_stage.UNCHECKED``) and, with no answer, HIDDEN by the build
+  since owner 2026-11-25 (#2285, ``pack_choice.TERRAIN_DEFAULT``: its
+  Undo is remembered as "never"), and the one kind whose answer the tile's
   mesh reads (``adjust_edit.TILE_ROWS``).  Its witness needs the build's
   DEM: a build remembers the resources it offered (``TERRAIN_FOUND``) and
   the check outside a build reads them back;
@@ -59,6 +61,7 @@ from auto_patch_v2.airport.pack_choice import relative as _relative
 from . import pack_rewrite as _PR
 
 __all__ = ["ACTIONS", "STORE", "PHOTOS", "GROUND", "TERRAIN", "GENERIC", "KINDS",
+           "terrain_models", "terrain_answers", "terrain_object_rows",
            "check_all",
            "scanned", "drape_stage", "drape_choice"]
 
@@ -76,12 +79,16 @@ class _Kind(_t.NamedTuple):
 
 PHOTOS = _Kind("drapes", _PC.Store(_PC.DRAPE_CHOICES), "draped photo")
 GROUND = _Kind("ground", _PC.Store(_PC.GROUND_CHOICES), "draped ground texture")
-TERRAIN = _Kind("terrain", _PC.Store(_PC.TERRAIN_CHOICES), "terrain object")
+#: #2285: with no answer a pack hides its offer (``pack_choice.TERRAIN_DEFAULT``)
+TERRAIN = _Kind("terrain", _PC.TERRAIN_STORE, "terrain object")
 GENERIC = _Kind("generic", _PC.Store(_PC.GENERIC_CHOICES),
                 "generic X-Plane ground texture")
 KINDS = (PHOTOS, GROUND, TERRAIN, GENERIC)
 #: the terrain objects a build offered, per pack (any string value)
 _FOUND = _PC.Store(_PC.TERRAIN_FOUND, lambda v: isinstance(v, str) and bool(v))
+#: every terrain object a build recognised, and the per-object answers (#2272)
+_MODELS = _PC.Store(_PC.TERRAIN_MODELS, lambda v: isinstance(v, str) and bool(v))
+_OBJECTS = _PC.Store(_PC.TERRAIN_OBJECTS, lambda v: isinstance(v, str) and bool(v))
 #: the photos' answers (the name ``adjust_stage`` and older callers read)
 STORE = PHOTOS.store
 
@@ -227,14 +234,58 @@ def scanned(scenery_dir: str, lat: int, lon: int) -> list[str]:
 
 def terrain_paths(pack_root: str, paths: _t.Iterable[str] | None = None
                   ) -> tuple[str, ...]:
-    """The terrain objects offered for the pack: ``paths`` (a build's,
-    remembered now) or, with ``None``, the last build's."""
+    """The terrain objects the row hides for the pack: the offer --
+    ``paths`` (a build's, remembered now) or, with ``None``, the last
+    build's -- as the user's per-object answers move it (#2272,
+    ``pack_terrain.offered``); with every object the build recognised
+    where the pack hides them all (RULINGS 2026-11-25l,
+    ``pack_choice.hides_all``)."""
     from auto_patch_v2.airport import pack_terrain as _pt
     if paths is None:
-        return _pt.decode(_FOUND.choice(pack_root))
+        found = _pt.decode(_FOUND.choice(pack_root))
+    else:
+        found = tuple(sorted(set(paths)))
+        _FOUND.remember(pack_root, _pt.encode(found))
+    if _PC.hides_all(pack_root):
+        return tuple(sorted(set(found) | set(terrain_models(pack_root))))
+    return _pt.offered(found, terrain_answers(pack_root))
+
+
+def terrain_models(pack_root: str, paths: _t.Iterable[str] | None = None
+                   ) -> tuple[str, ...]:
+    """Every terrain object a build recognised in the pack (#2272):
+    ``paths`` (a build's, remembered now) or, with ``None``, the last
+    build's."""
+    from auto_patch_v2.airport import pack_terrain as _pt
+    if paths is None:
+        return _pt.decode(_MODELS.choice(pack_root))
     paths = tuple(sorted(set(paths)))
-    _FOUND.remember(pack_root, _pt.encode(paths))
+    _MODELS.remember(pack_root, _pt.encode(paths))
     return paths
+
+
+def terrain_answers(pack_root: str, ticks: _t.Mapping[str, bool] | None = None
+                    ) -> dict[str, str]:
+    """The terrain row's per-object answers (#2272): with ``ticks`` (path
+    -> hidden, the Adjust… answer) remembered now -- a tick agreeing with
+    the build's offer is no answer -- else read."""
+    from auto_patch_v2.airport import pack_terrain as _pt
+    if ticks is None:
+        return _PC.terrain_answers(pack_root)
+    answers = _pt.answers_for(ticks, _pt.decode(_FOUND.choice(pack_root)))
+    _OBJECTS.remember(pack_root, _pt.encode_answers(answers))
+    return answers
+
+
+def terrain_object_rows(pack_root: str) -> list[dict]:
+    """The terrain row's ``objects`` (#2272, ``pack_terrain.object_rows``):
+    each ``hidden`` where the pack hides them all (``pack_choice.hides_all``)."""
+    from auto_patch_v2.airport import pack_terrain as _pt
+    rows = _pt.object_rows(terrain_models(pack_root), _pt.decode(_FOUND.choice(pack_root)),
+                           terrain_answers(pack_root))
+    if _PC.hides_all(pack_root):
+        rows = [dict(r, hidden=True) for r in rows]
+    return rows
 
 
 def _edge_photos(pack_root: str, lat: int, lon: int, read_only: bool
@@ -382,7 +433,8 @@ def drape_choice(pack_root: str, action: str, lat: int | None = None,
         kind.store.remember(pack_root, "never")
         return "never", []
     if action == "undo":
-        kind.store.remember(pack_root, "")
+        # a kind that hides by default (#2285) remembers the undo as "never"
+        kind.store.remember(pack_root, "never" if kind.store.default == "update" else "")
         files = undo(pack_root, lat, lon, kind)
         return ("undone" if files else "none"), files
     kind.store.remember(pack_root, "update")

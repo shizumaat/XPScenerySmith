@@ -374,6 +374,18 @@ CATALOGUE = {
         "its new scenery file could not be put in place.",
         "The finished file could not be moved into the tile's folder.",
         "retry"),
+    # a BUILT tile the World pack refused or could not take (#2226,
+    # ``o4_engine.world_publish_failed``): the pack keeps its previous
+    # version, so X-Plane does not show the new build
+    "world_publish_failed": Entry(
+        "it did not go into X-Plane: the World pack kept its previous "
+        "version of the tile.",
+        "{reason}", "retry", severity="degraded", domain="scenery"),
+    "world_publish_no_space": Entry(
+        "it did not go into X-Plane: the World pack kept its previous "
+        "version of the tile.",
+        "There was no room left on the disk to copy it into the World "
+        "pack.", "disk", severity="degraded", domain="scenery"),
     # the tile's folder in Custom Scenery is a link whose target is
     # missing — a drive not mounted (#668, ``O4_Unmounted_Links``)
     "output_link_unmounted": Entry(
@@ -456,6 +468,9 @@ EXCEPTION_CODES = {
     # a patch library command (#1699 phase 2) that cannot be done: said in
     # its own words by the command; the reuse gate never raises it
     "LibraryRefused": "unexpected_error",
+    # a Favorite the engine refused (#2228): the Qt window puts the star
+    # back and prints the engine's words; never raised inside a build step
+    "PinRefused": "unexpected_error",
     # the X-Plane Gateway could not be read (#1989): said in its own words
     # by the gateway_airports command and the build's log; never raised
     # inside a build step
@@ -477,8 +492,10 @@ EXCEPTION_CODES = {
     "ElevationTransportRefused": "elevation_download_failed",
     "ElevationAbsentRefused": "elevation_download_failed",
     "ProviderQueryError": "elevation_download_failed",
+    "ProviderOutage": "elevation_download_failed",
     "ProviderUnavailable": "elevation_download_failed",
     "TransientFetchError": "elevation_download_failed",
+    "TransferAbandoned": "elevation_download_failed",
     "AltFrameRefused": "elevation_cache_bad",
     "ColdDemFrame": "airport_elevation_missing",
     "ColdTile": "airport_elevation_missing",

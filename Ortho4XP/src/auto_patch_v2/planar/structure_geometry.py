@@ -617,7 +617,8 @@ def ring_for(c, axis_fn, ss: list[float], half: float, rim_off: float, inward: X
         if g is not None and getattr(g, "rim_fn", None) is not None and ss:
             want = min(min(g.rim_fn(s)) for s in ss)
         gm = geometry_from_trench(axis_fn, ss, half, want, grid,
-                                  c.trench, c.footprint, half_fn)
+                                  c.trench, c.footprint, half_fn,
+                                  getattr(c, "under_cover", ()) or None)
         if gm is not None:
             return gm
     return geometry(axis_fn, ss, half, rim_off, inward, grid, g.capped, g.far_capped,
@@ -625,7 +626,7 @@ def ring_for(c, axis_fn, ss: list[float], half: float, rim_off: float, inward: X
 
 
 def geometry_from_trench(axis_fn, ss: list[float], half: float, standoff: float, grid: float,
-                         trench, footprint, half_fn=None) -> "RampGeometry | None":
+                         trench, footprint, half_fn=None, covered=None) -> "RampGeometry | None":
     """§33 (6) B: THE RING IS THE OBJECT'S OWN TRENCH POLYGON (owner
     RULINGS 2026-09-15g; Fable / RULINGS 2026-09-15x), not an axis offset.
 
@@ -697,7 +698,10 @@ def geometry_from_trench(axis_fn, ss: list[float], half: float, standoff: float,
         # (``rim_standoff`` = ``max(t, ring_floor_m)``), so a further grid
         # step only ate the wall: the eroded floor ring stood a whole
         # 0.5 m inside the object's own inner face.
-        inside = _one_polygon(outer.buffer(-standoff, join_style="mitre"))
+        inside = outer.buffer(-standoff, join_style="mitre")
+        if covered and len(covered) > 2:
+            outer, inside, ramp = _under_cover(outer, inside, ramp, covered)
+        inside = _one_polygon(inside)
         if inside is None:
             return None
         walled = _one_polygon(ramp.intersection(inside))
@@ -711,6 +715,62 @@ def geometry_from_trench(axis_fn, ss: list[float], half: float, standoff: float,
         return None
     return RampGeometry(axis, nrm, left, right, ramp, wall, outer, [], [], [], [],
                         list(outer.exterior.coords), [])
+
+
+def _under_cover(outer, inside, ramp, covered):
+    """``(outer, inside, ramp)`` of a shell cut back to its cover's sides
+    (#2239 / #2241, spec cyyz-decks-r3 R2 / R3; ``geom/deck_plan``): the
+    wall the shell models stands OUTSIDE its deck, so between the cover's
+    two prolonged sides the floor is the footprint less the two safe bands
+    (``DeckPlan.floor``), mouth to mouth, never the footprint eroded by the
+    wall's thickness (MEASURED CYYZ T: the floor ring 0.7071 m inside the
+    rim shared the pavement's snapped stations and pinched the floor up to
+    the deck); and beyond each mouth the cut ends SQUARE -- the strip
+    between the prolonged sides out to the trench's farthest reach is
+    the cut's (``DeckPlan.mouth_zone``), its floor between the bands, so no
+    rim closes across an open mouth (MEASURED: outline vertices no ground
+    face shared took the DEM, 161.13-165.70 against the floor's 160.00)."""
+    from ..geom.deck_plan import plan
+    cover, band, sides = covered[:3]
+    polys = [g for g in getattr(cover, "geoms", [cover]) if g.geom_type == "Polygon"]
+    dp = plan(list(max(polys, key=lambda g: g.area).exterior.coords)[:-1], sides[0],
+              sides[1], band) if polys and len(sides) == 2 else None
+    if dp is None:
+        return outer, inside, ramp
+    strip = dp.strip()
+    # squared at the TRENCH's farthest reach: the footprint's (its wing
+    # walls' band) stood 11-13 m past the object's own outline at CYYZ T and
+    # the cut left it (census ``object_cut_offset`` 1 -> 35, §33 (6))
+    mouth = dp.mouth_zone(ramp)
+    bands = unary_union(dp.bands())
+    outer = _one_polygon(unary_union([outer, mouth])) or outer
+    floor = unary_union([ramp, mouth]).intersection(outer).intersection(strip).difference(bands)
+    inside = unary_union([inside.difference(strip), floor])
+    ramp = unary_union([ramp, floor])
+    return outer, inside, ramp
+
+
+def mouth_zone_of(c) -> tuple:
+    """The rings of corridor ``c``'s MOUTH ZONE (:func:`_under_cover`: the
+    square strip beyond its cover's mouths that its cut owns), ``()`` for a
+    corridor under no cover.  Its own reader, so the Tunnel record carries
+    the zone the ring took (owner 2026-11-27T04:08Z: the zone is exempt from
+    §33 (6) "the cut leaves its object")."""
+    from ..geom.deck_plan import plan
+    covered = getattr(c, "under_cover", ()) or ()
+    trench = _one_polygon(getattr(c, "trench", None)) if len(covered) > 2 else None
+    if trench is None:
+        return ()
+    cover, band, sides = covered[:3]
+    polys = [g for g in getattr(cover, "geoms", [cover]) if g.geom_type == "Polygon"]
+    dp = plan(list(max(polys, key=lambda g: g.area).exterior.coords)[:-1], sides[0],
+              sides[1], band) if polys and len(sides) == 2 else None
+    if dp is None:
+        return ()
+    zone = dp.mouth_zone(trench)
+    return tuple(tuple((float(x), float(y)) for x, y in g.exterior.coords[:-1])
+                 for g in getattr(zone, "geoms", [zone])
+                 if g.geom_type == "Polygon" and not g.is_empty)
 
 
 def _one_polygon(geom):

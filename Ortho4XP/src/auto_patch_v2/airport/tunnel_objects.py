@@ -68,13 +68,16 @@ import time
 import typing as _t
 
 import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
+from ..geom.deck_plan import safe_band
 from ..law import Law
 from ..model.airport import Airport
 from ..model.frame import XY, rotated_rectangle
+from . import cover_rim as _cover_rim
 from . import frame_entry as _fe
 from . import obj8 as _obj8
 from . import object_cut as _object_cut
@@ -196,6 +199,12 @@ class Corridor:
     #: generator pins the trench to it inside the walls; empty = the floor
     #: is ``floor_z`` (and the design line) everywhere.
     profile: tuple[tuple[float, float], ...] = ()
+    #: #2239: ``(cover, band, sides)`` where the footprint was cut back to
+    #: its cover's sides (``airport/cover_rim``): between the two sides
+    #: (prolonged) the floor stands ``band`` (``geom/deck_plan.safe_band``)
+    #: inside each, never the wall's thickness, and the cut ends square
+    #: beyond the mouths (``planar/structure_geometry``); ``()`` elsewhere
+    under_cover: tuple = ()
 
 
 @_dc.dataclass
@@ -286,11 +295,18 @@ def _axis_crossing_mask(v: np.ndarray, tris: np.ndarray, a: XY, b: XY, wall_m: f
     if tris.shape[0] == 0:
         return out
     axis = LineString([a, b])
-    for k, t in enumerate(tris.tolist()):
-        pts = [(float(v[i][0]), float(v[i][2])) for i in t]
-        tri = Polygon(pts)
-        if tri.area > 1e-9 and tri.intersection(axis).length > wall_m:
-            out[k] = True
+    # the same polygons and the same per-triangle GEOS calls, in bulk
+    # (#2206); a triangle whose plan box misses the axis's meets it nowhere
+    pts = v[tris][:, :, [0, 2]].astype(float)
+    lo, hi = pts.min(axis=1), pts.max(axis=1)
+    near = ((lo[:, 0] <= max(a[0], b[0])) & (hi[:, 0] >= min(a[0], b[0]))
+            & (lo[:, 1] <= max(a[1], b[1])) & (hi[:, 1] >= min(a[1], b[1])))
+    idx = np.nonzero(near)[0]
+    if idx.size:
+        tri = shapely.polygons(pts[idx])
+        ok = shapely.area(tri) > 1e-9
+        idx, tri = idx[ok], tri[ok]
+        out[idx[shapely.length(shapely.intersection(tri, axis)) > wall_m]] = True
     return out
 
 
@@ -359,7 +375,7 @@ def signature(geom: _obj8.ObjGeometry, genuine: _t.Sequence[_obj8.Component], la
     skirt = -y_low                        # a FULL wall's skirt: below the seat
     horiz = ny >= ob.plate_normal_y_min
     pts = v[np.unique(tris.reshape(-1))]
-    hull = Polygon([(float(x), float(z)) for x, z in zip(pts[:, 0], pts[:, 2])]).convex_hull
+    hull = Polygon(pts[:, [0, 2]].astype(float)).convex_hull
     if hull.geom_type != "Polygon":
         return "the solids' plan hull is degenerate (a line)"
     ra = _rect_axis(hull)
@@ -462,9 +478,9 @@ def signature(geom: _obj8.ObjGeometry, genuine: _t.Sequence[_obj8.Component], la
                 f"along the corridor axis, a plate's worth: >= plate_min_area_m2 "
                 f"{ob.plate_min_area_m2:.0f}): a building or a deck, not a wall skirt")
     # THE PLATE IN PLAN (round 2 §3.1): the walls' footprint
-    faces = [Polygon([(float(v[i][0]), float(v[i][2])) for i in t])
-             for t in tris[in_bin].tolist()]
-    plate = _fe.union([f for f in faces if f.area > 1e-9], "tunnel_objects.crest").buffer(0)
+    faces = shapely.polygons(v[tris[in_bin]][:, :, [0, 2]].astype(float))
+    plate = _fe.union(faces[shapely.area(faces) > 1e-9].tolist(),
+                      "tunnel_objects.crest").buffer(0)
     if plate.is_empty:
         return "the crest plate has no plan area"
     # A CREST NEEDS A WALL UNDER IT (RULINGS 2026-09-09w (2)): the very
@@ -858,6 +874,24 @@ def shell_corridor(cut, airport: Airport, tunnel_ways, law: Law) -> "Corridor | 
     footprint = _object_cut.largest_polygon(_fe.union([band, trench], "tunnel_objects.band"))
     if footprint is None:
         return "the shell's footprint has no valid plan area"
+    # #2239: the rim never stands past the cover's sides along the trench
+    # (``airport/cover_rim``) -- the deck's end lines meet the ground they
+    # are driven onto from -- and the road under the cover is never cut back
+    covered = getattr(cut, "covered", None)
+    fp2, tr2, moved = _cover_rim.under_cover(footprint, trench, axis2, covered, 2.0 * mean_t)
+    under: tuple = ()
+    if moved:
+        fp2, tr2 = _object_cut.largest_polygon(fp2), _object_cut.largest_polygon(tr2)
+        if fp2 is not None and tr2 is not None:
+            footprint, trench = fp2, tr2
+            band = _object_cut.largest_polygon(band.intersection(fp2)) or band
+            # spec cyyz-decks-r3 R2 / R3: the floor is the cover's plan between
+            # its two sides' safe bands, mouth to mouth (``geom/deck_plan``)
+            sides = _cover_rim.side_lines(covered, axis2)
+            under = (covered, safe_band(law), tuple(tuple(s) for s in sides)) if sides else ()
+            notes.append(f"the footprint stood {moved:.1f} m2 past its cover's sides: cut back "
+                         f"to them, the floor ring_floor_m inside under the cover (#2239, "
+                         f"airport/cover_rim)")
     depth = float(mouth_dem - cut.floor_z)
     width = 2.0 * sum((s.half_l + s.half_r) / 2.0 for s in sts2) / len(sts2)
     notes.append(f"depth {depth:.2f} m = ground {mouth_dem:.2f} − the AUTHORED floor "
@@ -868,7 +902,7 @@ def shell_corridor(cut, airport: Airport, tunnel_ways, law: Law) -> "Corridor | 
                     mouth_dem, float(cut.floor_z), band, trench, footprint,
                     cut.ends[mouth], mouth_dem, 0.0, tuple(notes), depth, False,
                     cut.floor_y, tuple(sorted(set(bores[0]) | set(bores[1]))),
-                    _floor_profile(cut.floor_line, axis2))
+                    _floor_profile(cut.floor_line, axis2), under_cover=under)
 
 
 def _floor_profile(line, axis) -> tuple[tuple[float, float], ...]:
