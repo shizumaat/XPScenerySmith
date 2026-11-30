@@ -46,6 +46,15 @@ its own record counts there, never twice).  Admission (:func:`admits`)::
   when no other session holds a reservation and the pressure is not
   critical — a lane only when no X-Plane and no pressure warning either.
 
+WHAT IS HELD (#2307/#2159, the 2026-11-27 13-tile run).  A tree is measured
+by its physical FOOTPRINT (:func:`process_table`), never its resident size:
+compression shrank resident sizes to a few hundred megabytes, and every
+grown booking read "not yet in use" again.  And macOS' available memory
+counts resident pages as available
+(``O4_Parallel_Utils.available_ignores_resident``): ``free`` above is that
+reading less what the recorded trees and X-Plane hold, so a build's memory
+leaves the room as it grows instead of only its booking shrinking.
+
 Every wait names who holds memory (:func:`note_wait`: "X-Plane 24 GB, app
 build 30 GB, lane lessa5 18 GB").
 
@@ -92,7 +101,7 @@ else:
 __all__ = ["BUDGET", "ENV_DIR", "ENV_LABEL", "ENV_ROLE", "ENV_SESSION",
            "ENV_STEP_RESERVED", "XPLANE_NAMES", "Reservation", "Snapshot",
            "Verdict", "admission", "admits", "claim", "held_tiles", "hold_tile",
-           "holders_text", "ledger_dir", "note_wait", "pressure_refuses",
+           "holders_text", "ledger_dir", "lent_step", "note_wait", "pressure_refuses",
            "process_table", "yields_to_app",
            "reserve", "role", "session_id", "snapshot"]
 
@@ -193,8 +202,9 @@ _TABLE_LOCK = threading.Lock()
 
 
 def process_table() -> list:
-    """``[(pid, ppid, rss KiB, executable)]`` of every process, read now,
-    or ``[]`` (Windows, or ``ps`` failed).  Each reading also serves the
+    """``[(pid, ppid, KiB, executable)]`` of every process, read now, or
+    ``[]`` (Windows, or ``ps`` failed); the size is the footprint where
+    the platform says it (module doc), else the resident size.  Each reading also serves the
     ledger's own gates for ``table_s``."""
     table = _read_process_table()
     with _TABLE_LOCK:
@@ -219,7 +229,10 @@ def _read_process_table() -> list:
     for line in output.splitlines():
         fields = line.split(None, 3)
         if len(fields) >= 3 and all(f.isdigit() for f in fields[:3]):
-            rows.append((int(fields[0]), int(fields[1]), int(fields[2]),
+            size = _PU.process_footprint_gigabytes(int(fields[0]))
+            rows.append((int(fields[0]), int(fields[1]),
+                         int(fields[2]) if size is None
+                         else int(size * _KIB_PER_GIB),
                          fields[3].strip() if len(fields) > 3 else ""))
     return rows
 
@@ -340,6 +353,9 @@ class Reservation:
                  pid: int = 0, base_gb: float = 0.0):
         self.path, self._fd = path, fd
         self.gigabytes = float(gigabytes) if fd is not None else 0.0
+        #: what it was admitted with: what :meth:`top_up` added comes down
+        #: again to this, never below
+        self.admitted_gb = self.gigabytes
         #: the process whose tree the lease covers, and its size when the
         #: lease began (what :meth:`top_up` measures growth from)
         self.pid, self.base_gb = int(pid), float(base_gb)
@@ -364,6 +380,7 @@ class Reservation:
         gigabytes = max(0.0, float(gigabytes))
         if self._fd is None or gigabytes >= self.gigabytes - 0.05:
             return
+        self.admitted_gb = min(self.admitted_gb, gigabytes)
         self._rewrite(gigabytes)
 
     def _rewrite(self, gigabytes: float) -> bool:
@@ -413,12 +430,18 @@ class Reservation:
         top-up was needed (or nothing could be measured); else the verdict
         — granted, this record's lease grew in place; refused, it did not,
         and the caller waits if it can or says so and goes on (a running
-        step is never stopped)."""
+        step is never stopped).  A lease that topped up and whose tree has
+        SHRUNK since comes down again — never under what it was admitted
+        with, which the tree may still grow into for the first time."""
         measured = self.lease_and_growth(table)
         if measured is None:
             return None
         leased, grown = measured
         if grown + BUDGET["lease_margin_gb"] < leased:
+            spare = leased - grown - BUDGET["lease_step_gb"]
+            lower = max(self.admitted_gb, self.gigabytes - spare)
+            if lower < self.gigabytes - 0.05:
+                self._rewrite(lower)
             return None
         want = grown + BUDGET["lease_step_gb"] - leased
         with admission():
@@ -470,10 +493,12 @@ def _body(gigabytes: float, **extra) -> dict:
 
 
 def reserve(gigabytes: float, what: str, pid: "int | None" = None,
-            table=None) -> Reservation:
+            table=None, step: bool = False) -> Reservation:
     """Reserve ``gigabytes`` for ``what`` on the machine ledger: the memory
     process ``pid`` (default: this one) and its tree grow into from now.
-    Held until released, or until the holding process exits."""
+    Held until released, or until the holding process exits.  ``step``: a
+    tile step's own lease, which is not counted while the step only waits
+    on airport builds that book their own (:func:`lent_step`)."""
     gigabytes = max(0.0, float(gigabytes))
     if gigabytes <= 0.0:
         return Reservation()
@@ -482,13 +507,20 @@ def reserve(gigabytes: float, what: str, pid: "int | None" = None,
     stop = {int(r.get("pid", 0)) for r in _live_records("r")} - {pid}
     base = _tree_gigabytes(pid, table, stop)
     held = _write_record("r", _body(gigabytes, what=str(what), pid=pid,
-                                    base_gb=base or 0.0))
+                                    base_gb=base or 0.0, step=bool(step)))
     if held.gigabytes > 0.0 and not os.environ.get(_ENV_ANNOUNCED):
         os.environ[_ENV_ANNOUNCED] = "1"   # once per process tree
         _say("Machine memory ledger %s: %s reserves %s GB for %s; holding "
              "now: %s." % (ledger_dir(), _label(), _gb(gigabytes), what,
                            holders_text(snapshot())))
     return held
+
+
+def lent_step() -> Reservation:
+    """This process's step only waits on builds that book their own memory
+    (``O4_Machine_Slots.lend``): until released, what its step's lease has
+    not grown into is nobody's and is not counted."""
+    return _write_record("l", _body(0.0, pid=os.getpid()))
 
 
 def hold_tile(lat: int, lon: int) -> Reservation:
@@ -660,7 +692,8 @@ def _open_admit_lock():
 
 @dataclass
 class Snapshot:
-    """One reading of the machine: free memory, every session's live
+    """One reading of the machine: free memory (less what the builds and
+    X-Plane hold, where the probe still counts it: module doc), every session's live
     outstanding reservations, X-Plane, the pressure and the app's room."""
 
     free_gb: float
@@ -675,20 +708,23 @@ class Snapshot:
 
 
 def _groups(records: list, table) -> list:
-    """``[(rows, outstanding GB, grown GB)]``, one per session and covered
-    process."""
+    """``[(rows, outstanding GB, grown GB, held GB)]``, one per session and
+    covered process."""
     groups: dict = {}
     for body in records:
         key = (body.get("session", "?"), int(body.get("pid", 0)))
         groups.setdefault(key, []).append(body)
     roots = {pid for _, pid in groups}
+    lent = {int(r.get("pid", 0)) for r in _live_records("l")}
     out = []
     for (_, pid), rows in groups.items():
-        reserved = sum(float(r.get("gb", 0.0)) for r in rows)
+        reserved = sum(float(r.get("gb", 0.0)) for r in rows
+                       if not (pid in lent and r.get("step")))
         now = _tree_gigabytes(pid, table, roots - {pid})
         base = min(float(r.get("base_gb", 0.0)) for r in rows)
         grown = max(0.0, now - base) if now is not None else 0.0
-        out.append((rows, max(0.0, reserved - grown), grown))
+        out.append((rows, max(0.0, reserved - grown), grown,
+                    now or 0.0))
     return out
 
 
@@ -696,7 +732,7 @@ def _sessions(groups: list) -> dict:
     """``{session: {role, label, gb, largest_gb}}`` — what each session
     holds (the larger of its reservations and their growth)."""
     sessions: dict = {}
-    for rows, _outstanding, grown in groups:
+    for rows, _outstanding, grown, _held in groups:
         head = rows[0]
         row = sessions.setdefault(head.get("session", "?"), {
             "role": head.get("role", "cli"), "label": head.get("label", "?"),
@@ -728,16 +764,21 @@ def snapshot() -> Snapshot:
         table = _table()
         _sweep()
         groups = _groups(_live_records("r"), table)
-        hit = (time.monotonic(), dict(
+        xplane = _xplane_gigabytes(table)
+        held = sum(g[3] for g in groups) + (xplane or 0.0)
+        hit = (time.monotonic(), held, dict(
             outstanding_gb=sum(g[1] for g in groups),
             dev_outstanding_gb=sum(g[1] for g in groups
                                    if g[0][0].get("role", "cli") != "app"),
-            sessions=_sessions(groups), xplane_gb=_xplane_gigabytes(table),
+            sessions=_sessions(groups), xplane_gb=xplane,
             wants=[w for w in _live_records("want") if _want_live(w)]))
         with _CACHE_LOCK:
             _CACHE[key] = hit
-    return Snapshot(free_gb=_PU.machine_available_memory_gigabytes(),
-                    pressure=_PU.machine_memory_pressure(), **hit[1])
+    free = _PU.machine_available_memory_gigabytes()
+    if _PU.available_ignores_resident():
+        free = max(0.0, free - hit[1])
+    return Snapshot(free_gb=free, pressure=_PU.machine_memory_pressure(),
+                    **hit[2])
 
 
 def _want_live(body: dict) -> bool:

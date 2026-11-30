@@ -25,7 +25,8 @@ __all__ = ["run"]
 
 
 def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
-        on_wait=None, poll_s: float = 0.5, label=None, drop=None) -> None:
+        on_wait=None, poll_s: float = 0.5, label=None, drop=None,
+        gb=None, defer=None) -> None:
     """Run every task in its own worker, at most ``width`` at once and
     never more than the session's free slots.
 
@@ -35,6 +36,10 @@ def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
     still running when this exits abnormally); ``on_tick()`` once per poll;
     ``on_wait()`` once, the first time nothing of this run can start;
     ``label(task)`` names the holder of the task's slot (#2267);
+    ``gb(task)`` is what its slot books (default: the flat worker's) — a
+    task that has no room does not hold back a smaller one after it;
+    ``defer(task)`` true passes over a task for now — another tile builds
+    its airport: it waits in the queue, holding no slot and no memory;
     ``drop(task)`` true leaves a task not yet started out (its caller
     no longer wants it, #412 2b), asked each poll."""
     queue = list(tasks)
@@ -44,20 +49,31 @@ def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
         while queue or running:
             if drop is not None:
                 queue = [t for t in queue if not drop(t)]
-            while queue and len(running) < width:
+            refused = None                      # the least that had no room
+            for task in list(queue):
+                if len(running) >= width:
+                    break
+                need = gb(task) if gb is not None else None
+                size = _SLOTS.BUDGET["worker_gb"] if need is None else need
+                if refused is not None and size >= refused:
+                    continue
+                if defer is not None and defer(task):
+                    continue
                 held = _SLOTS.try_take(
-                    1, what=label(queue[0]) if label is not None else "")
+                    1, what=label(task) if label is not None else "",
+                    **({} if need is None else {"gb": need}))
                 if not held.count:
                     _SLOTS.want_slot()          # pools yield to it (#2267)
-                    break
-                task = queue.pop(0)
+                    refused = size
+                    continue
+                queue.remove(task)
                 try:
                     executor, future = start(task)
                 except BaseException:
                     held.release()
                     raise
                 running[future] = (executor, held, task)
-            if not queue or len(running) >= width:
+            if refused is None or len(running) >= width:
                 _SLOTS.want_slot(False)         # nothing of it waits now
             if queue and not running and not said and on_wait is not None:
                 said = True
@@ -69,7 +85,8 @@ def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
                 done = ()
                 # Nothing of this run can start: say who holds the memory
                 # (the machine ledger; logged when its holders change).
-                _SLOTS.note_memory_wait(1, None, "an airport build")
+                if refused is not None:
+                    _SLOTS.note_memory_wait(1, refused, "an airport build")
                 time.sleep(poll_s)
             if on_tick is not None:
                 on_tick()
