@@ -92,6 +92,83 @@ def test_the_size_is_the_nearest_height():
     assert PT._size_for(FIR, 40).endswith("fir_tall.for")
 
 
+def _with_triangles(text: str, at: int, *more: str) -> str:
+    """``text`` with one stray triangle (``IDX`` rows) after ``at`` rows."""
+    head, _, tail = text.partition("IDX ")
+    idx = ("IDX " + tail).splitlines()[:-1]
+    n = len(idx)
+    idx[at:at] = [f"IDX {i}" for i in more]
+    return (head.replace(f" 0 0 {n}\n", f" 0 0 {len(idx)}\n") + "\n".join(idx)
+            + f"\nTRIS 0 {len(idx)}\n")
+
+
+@pytest.mark.parametrize("trees,at,flat", [
+    (40, 0, True), (40, 84, True),      # a sliver, first or mid-list
+    (1, 0, False),                      # a big share of what it draws
+])
+def test_a_few_stray_triangles_do_not_make_it_a_3d_tree(tmp_path, trees, at, flat):
+    """#2300 (3S7 ``deciduous_8bushes_8ft.obj``, 108 quads, 10 strays): a
+    stray shifts no later quad and is in no tree."""
+    text = _with_triangles(_billboards([(10 * i, 0, 10) for i in range(trees)]),
+                           at, "0", "4", "2")
+    ft = PT.flat_trees(str(_write(tmp_path / "bush_group.obj", text)))
+    assert (len(ft.trees) if ft else 0) == (trees if flat else 0)
+
+
+def test_a_buried_plate_is_not_what_the_object_draws(tmp_path):
+    """#2300 (3S7 ``Tree_group_4mixed.obj``): a flat plate under the
+    object's own ground is never seen."""
+    text = _billboards([(0, 0, 10), (9, 0, 10)])
+    plate = [f"VT {x} {{y}} {z} 0 1 0 0 0" for x, z in ((0, 0), (99, 0), (99, 99), (0, 99))]
+    for y, want in ((-2, 2), (2, 0)):
+        t = text.replace("IDX 0\n", "\n".join(plate).format(y=y) + "\nIDX 0\n", 1)
+        t = t.replace("POINT_COUNTS 16 ", "POINT_COUNTS 20 ")
+        t = _with_triangles(t, 24, "16", "17", "18", "16", "18", "19")
+        ft = PT.flat_trees(str(_write(tmp_path / f"tree_{want}.obj", t)))
+        assert (len(ft.trees) if ft else 0) == want
+
+
+def test_two_half_billboards_and_the_one_they_cross_are_one_tree(tmp_path):
+    """#2300: 3S7's bush is a whole quad crossed by two halves."""
+    vt, idx = [], []
+    for x in (0, 30):
+        for (ax, az, bx, bz) in ((x - 2, 0, x, 0), (x, 0, x + 2, 0), (x, -2, x, 2)):
+            n = len(vt)
+            vt += [f"VT {ax} 2 {az} 0 1 0 0 1", f"VT {bx} 2 {bz} 0 1 0 1 1",
+                   f"VT {bx} 0 {bz} 0 1 0 1 0", f"VT {ax} 0 {az} 0 1 0 0 0"]
+            idx += [n, n + 1, n + 2, n, n + 2, n + 3]
+    text = (f"I\n800\nOBJ\nTEXTURE t.png\nPOINT_COUNTS {len(vt)} 0 0 {len(idx)}\n"
+            + "\n".join(vt) + "\n" + "\n".join(f"IDX {i}" for i in idx)
+            + f"\nTRIS 0 {len(idx)}\n")
+    t = _with_triangles(text, 0, "0", "1", "0")
+    ft = PT.flat_trees(str(_write(tmp_path / "bushes.obj", t)))
+    assert sorted((round(x), round(z)) for x, z, _h in ft.trees) == [(0, 0), (30, 0)]
+
+
+def test_a_box_of_upright_faces_is_no_crossed_billboard(tmp_path):
+    """#2300 (a wooden pole or post: four faces around its centre)."""
+    t = _with_triangles(_billboards([(0, 0, 10), (0.4, 0.4, 10)], width=0.4),
+                        0, "0", "4", "2")
+    assert PT.flat_trees(str(_write(tmp_path / "wood_pole.obj", t))) is None
+
+
+def test_a_palm_of_fronds_or_a_palm_tower_is_no_billboard(tmp_path):
+    """#2300 (MisterX ``3D_Trees/Palm_Tree_2.obj``, Doha's ``PalmTower``):
+    quads that do not span their tree, with a stray, stay a 3D object."""
+    n = 40
+    text = _billboards([(0, 0, 10)])
+    vt = "".join(f"VT {x} {y} 0 0 1 0 0 0\n" for k in range(n)
+                 for x, y in ((-1, k / 4), (1, k / 4), (1, k / 4 + 2), (-1, k / 4 + 2)))
+    idx = [i for k in range(n) for b in (8 + 4 * k,)
+           for i in (b, b + 1, b + 2, b, b + 2, b + 3)]
+    t = text.replace("IDX 0\n", vt + "IDX 0\n", 1).replace(
+        "POINT_COUNTS 8 ", f"POINT_COUNTS {8 + 4 * n} ")
+    t = _with_triangles(t, 12, *map(str, idx))
+    assert PT.flat_trees(str(_write(tmp_path / "palm_a.obj", t))) is not None
+    t = _with_triangles(t, 0, "0", "4", "2")
+    assert PT.flat_trees(str(_write(tmp_path / "palm_b.obj", t))) is None
+
+
 # ── A PACK'S OWN .for ───────────────────────────────────────────────────
 
 def _for(rows, spacing="5 5") -> str:
