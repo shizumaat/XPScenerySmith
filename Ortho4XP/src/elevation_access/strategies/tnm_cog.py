@@ -13,7 +13,11 @@ import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 
 from elevation_access.acquisition_order import order_newest_acquired
-from elevation_access.base import ProviderUnavailable, TransientFetchError
+from elevation_access.base import (
+    ProviderQueryError,
+    ProviderUnavailable,
+    TransientFetchError,
+)
 from elevation_access.definitions import _parse_boolean, _parse_float
 from elevation_access.discovery import (
     raise_transient_discovery_failure,
@@ -29,7 +33,14 @@ from elevation_access.fetch_slots import (
     provider_fetch_slots,
 )
 from elevation_access.gdal_support import gdal, has_gdal
+from elevation_access.image_catalog import catalog_sources
 from elevation_access.las_tiles import _las_airport_label, _las_size_text
+from elevation_access.provider_outage import (
+    ProviderOutage,
+    asking_provider,
+    is_outage,
+    outage_code,
+)
 from elevation_access.registry import register_access_strategy
 from elevation_access.vertical_units import _raster_vertical_unit
 from elevation_access.warp import (
@@ -360,8 +371,38 @@ class TnmCloudOptimizedGeoTiffStrategy:
     supports_wide_area = True
 
     def discover(self, definition, bounding_box_wgs84):
-        import requests
+        """The products over the box, newest published first: the TNM
+        listing's, or while that is in an outage the image catalog's
+        (``catalog_query_url``, #2325).  Each has its own outage record
+        beside the provider's, so either is asked once per outage."""
+        if not definition.get("catalog_query_url"):
+            return self._discover_listed(definition, bounding_box_wgs84)
+        service = outage_code(definition)
+        try:
+            with asking_provider("%s product search" % service):
+                return self._discover_listed(definition, bounding_box_wgs84)
+        except TransientFetchError as error:
+            if not (isinstance(error, ProviderOutage) or is_outage(error)):
+                raise
+            try:
+                with asking_provider("%s image catalog" % service):
+                    sources = catalog_sources(definition, bounding_box_wgs84)
+            except (ProviderQueryError, TransientFetchError):
+                raise error from None
+            if not sources:
+                # No answer about THIS product; the provider's other
+                # rungs are still asked (a raised 5xx would rest them).
+                raise ProviderOutage(
+                    service, {"reason": str(error)}) from None
+            self.last_listing = list(sources)
+            UI.vprint(1, "    [insets] %s: the product search is down - %d "
+                      "product(s) read from the image catalog (#2325)."
+                      % (definition.get("code"), len(sources)))
+            sources.sort(key=lambda source: source["publication_date"],
+                         reverse=True)
+            return sources
 
+    def _discover_listed(self, definition, bounding_box_wgs84):
         (west, south, east, north) = bounding_box_wgs84
         template = definition.get("discovery_url_template", "")
         url = (
@@ -376,7 +417,10 @@ class TnmCloudOptimizedGeoTiffStrategy:
         # about this request, or a catalog with no usable items) returns
         # None and is recorded durably.
         items = tnm_listing_items(url, "TNM discovery",
-                                  code=definition.get("code"))
+                                  code=("%s product search"
+                                        % outage_code(definition)
+                                        if definition.get("catalog_query_url")
+                                        else definition.get("code")))
         if items is None:
             return None
         sources = []
@@ -832,6 +876,8 @@ class TnmCloudOptimizedGeoTiffStrategy:
                 "native_resolution_m"),
             "resolution_m": target_resolution_m,
         }
+        if sources[0].get("listed_by"):
+            provenance["listed_by"] = sources[0]["listed_by"]
         if from_source:
             provenance.update(
                 _source_units_provenance(used or sources, excluded,

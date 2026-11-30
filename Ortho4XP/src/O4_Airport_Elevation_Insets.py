@@ -1284,7 +1284,15 @@ def fetch_inset(
     # replaces building-contaminated pixels by interpolated ground; the
     # pass and its summary live with the fetch so every consumer of the
     # cached inset (composite source, bake, probes) sees corrected values.
+    # A raster of one value everywhere (open sea) has nothing to mask, and
+    # the footprints cost a read of the whole area's OSM buildings (#2331:
+    # minutes per sea cell off a metropolis).
     if provenance is not None and definition.get(
+        SURFACE_MODEL_BUILDING_MASKING
+    ) and geotiff_is_constant_value(destination_path):
+        provenance[SURFACE_MODEL_BUILDING_MASKING] = {
+            "skipped": "one value everywhere", "footprint_count": 0}
+    elif provenance is not None and definition.get(
         SURFACE_MODEL_BUILDING_MASKING
     ):
         provenance[SURFACE_MODEL_BUILDING_MASKING] = (
@@ -1308,7 +1316,8 @@ def _fetch_masking_provider_fill(strategy, definition, bounding_box_wgs84,
     approach-ring and coastline-band cells -- so the rule is one.  So is
     THE OUTAGE RECORD (#2306): a provider another build heard down is
     not asked (:mod:`elevation_access.provider_outage`)."""
-    with ea_provider_outage.asking_provider(definition.get("code")):
+    with ea_provider_outage.asking_provider(
+            ea_provider_outage.outage_code(definition)):
         provenance = strategy.fetch(definition, bounding_box_wgs84,
                                     target_resolution_m, destination_path)
     if provenance is not None:
@@ -2859,7 +2868,8 @@ def discover_inset(definition, bounding_box_wgs84):
     strategy_factory = ACCESS_STRATEGIES.get(definition.get("access_strategy"))
     if strategy_factory is None:
         return None
-    with ea_provider_outage.asking_provider(definition.get("code")):
+    with ea_provider_outage.asking_provider(
+            ea_provider_outage.outage_code(definition)):
         return strategy_factory().discover(definition, bounding_box_wgs84)
 
 
@@ -4520,7 +4530,7 @@ def ladder_recheck(lat, lon, icao, provider_code, bounding_box,
             continue
         try:
             with ea_provider_outage.asking_provider(
-                    rung_definition.get("code")):
+                    ea_provider_outage.outage_code(rung_definition)):
                 sources = factory().discover(rung_definition, bounding_box)
         except Exception as error:
             if ea_refusal_rest.is_refusal(error):

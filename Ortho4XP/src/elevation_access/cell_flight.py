@@ -123,17 +123,18 @@ def finer_held(path, needed, box):
 
 
 def obtain_cell(path, fetch, box, resolution_m, constant, needed=None,
-                refresh=False, partial=None):
+                refresh=False, partial=None, sparse=None):
     """Make the cell raster ``path`` present: ``(outcome, detail)``.
 
     ``fetch(destination)`` asks the provider (a provenance record, or
     ``None`` for no coverage); ``constant(raster)`` says a raster is one
-    value everywhere.  ``partial``: another cache's raster of this very
+    value everywhere.  ``sparse(raster)`` says it holds too little to answer
+    the need (no coverage, #2315).  ``partial``: another cache's raster of this very
     cell, the merge's start when ``path`` is not there.  ``detail`` of an
     ``OK`` is the provenance, or ``None`` when another flight wrote it."""
     def work(destination):
         return _fetch_missing(path, destination, fetch, box, resolution_m,
-                              constant, needed, refresh, partial)
+                              constant, needed, refresh, partial, sparse)
 
     if _write_refused_by_armed_guard(path):
         # A harness build is not a refresh event: what is held stands.
@@ -185,7 +186,7 @@ def obtain_cell(path, fetch, box, resolution_m, constant, needed=None,
 
 
 def _fetch_missing(path, destination, fetch, box, resolution_m, constant,
-                   needed, refresh, partial):
+                   needed, refresh, partial, sparse=None):
     """The flight's work: the finer held cell, else what is missing from
     the provider, merged with what is held."""
     base = None
@@ -206,6 +207,9 @@ def _fetch_missing(path, destination, fetch, box, resolution_m, constant,
         with needing(area) as need:
             detail = fetch(destination)
         if detail is None and base is None:
+            return (NO_DATA, None)
+        if base is None and sparse is not None and sparse(destination):
+            os.remove(destination)
             return (NO_DATA, None)
         fresh = (destination if detail is not None
                  and not constant(destination) else None)
