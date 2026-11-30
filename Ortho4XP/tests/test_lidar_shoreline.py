@@ -72,7 +72,7 @@ def test_an_airport_on_a_lidar_coast_takes_the_lidar_line():
     import inspect
 
     assert "airport" not in inspect.getsource(LS).lower().replace(
-        "airport patch", "")
+        "airport patch", "").replace("o4_airport_elevation_insets", "")
     values, valid = _lidar(57)
     _, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert to_land[:, 50:58].all()
@@ -211,3 +211,106 @@ def test_the_product_exists_before_any_coastline_consumer():
     assert build.index("= load_airports_and_prepare_dem(tile)") < \
         build.index("run_auto_patch_generation(")
     assert "_constrained_shore" in LS._MEMOS
+
+
+# --- RULINGS 2026-11-30a: a surface model never sets the shoreline -------
+
+PROVIDERS = {
+    "GROUND": {"code": "GROUND"},
+    "GROUND_DSM": {"code": "GROUND_DSM", "stereo_surface_model": True},
+    "RADAR": {"code": "RADAR", "surface_model_building_masking": True},
+}
+
+
+@pytest.mark.parametrize("name, sets", [
+    ("cell_03_07_ground_1m_1.00m.tif", True),
+    ("cell_03_07_ground_dsm_2m_2.00m.tif", False),   # the longest code
+    ("cell_03_07_radar_2.00m.tif", False),
+    ("cell_03_07_unknown_1m_1.00m.tif", False),      # nobody's: OSM stands
+])
+def test_only_a_ground_model_cell_sets_the_shore(name, sets):
+    assert LS._sets_the_shore(os.path.join("band", name), PROVIDERS) is sets
+
+
+def test_the_shipped_surface_models_are_excluded():
+    import O4_Airport_Elevation_Insets as INSETS
+
+    INSETS.initialize_elevation_providers_dict(os.path.join(
+        os.path.dirname(os.path.dirname(__file__)), "Providers", "Elevation"))
+    out = {code for code in INSETS.elevation_providers_dict
+           if not LS._sets_the_shore("cell_00_00_%s_x.tif" % code.lower(),
+                                     INSETS.elevation_providers_dict)}
+    assert out == {"ARCTICDEM2M", "COPERNICUSGLO30"}
+
+
+def _band_of(tmp_path, monkeypatch, names):
+    """``_derive`` over a band of two cells side by side (edge at lon
+    0.10): 5 m land reaching 16 m past an OSM shore along lat 0.975."""
+    import O4_Airport_Elevation_Insets as INSETS
+    import O4_Vector_Map as VMAP
+    from osgeo import gdal, osr
+    from shapely import geometry
+
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(4326)
+    step = P / LS.GEO.lat_to_m
+    files = []
+    for k, name in enumerate(names):
+        path = str(tmp_path / name)
+        raster = gdal.GetDriverByName("GTiff").Create(
+            path, 200, 100, 1, gdal.GDT_Float32)
+        raster.SetGeoTransform((20.1 + (k - 1) * 200 * step, step, 0.0,
+                                10.975 + 50 * step, 0.0, -step))
+        raster.SetProjection(srs.ExportToWkt())
+        band = raster.GetRasterBand(1)
+        band.SetNoDataValue(-32768.0)
+        values = numpy.full((100, 200), 5.0)
+        values[:42, :] = -32768.0              # the sea, north of the shore
+        band.WriteArray(values)
+        band = raster = None
+        files.append(path)
+    vrt = str(tmp_path / "band.vrt")
+    gdal.BuildVRT(vrt, files).FlushCache()
+    line = geometry.MultiLineString([[(0.0, 0.975), (1.0, 0.975)]])
+    monkeypatch.setattr(VMAP, "cached_coastline_multilinestring",
+                        lambda tile: (line, False))
+    monkeypatch.setattr(VMAP, "sea_area_from_coastline",
+                        lambda *a: geometry.box(0.0, 0.975, 1.0, 1.0))
+    monkeypatch.setattr(INSETS, "elevation_providers_dict", PROVIDERS)
+    return LS._derive(types.SimpleNamespace(lat=10, lon=20), vrt)
+
+
+def test_a_surface_model_band_derives_no_product(tmp_path, monkeypatch):
+    assert _band_of(tmp_path, monkeypatch, [
+        "cell_00_00_ground_dsm_2.00m.tif", "cell_01_00_radar_2.00m.tif",
+    ]) is None
+
+
+def test_a_surface_model_band_leaves_the_osm_coast(tmp_path, monkeypatch):
+    """The whole step: a product of an earlier rule is removed, none is
+    written, the coastline is returned untouched."""
+    from shapely import geometry
+
+    (tmp_path / LS.PRODUCT_NAME).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(LS, "_band_key", lambda tile: ("band.vrt", "k"))
+    monkeypatch.setattr(LS, "_derive", lambda tile, vrt: None)
+    tile = types.SimpleNamespace(lat=10, lon=20, build_dir=str(tmp_path))
+    assert LS.ensure_lidar_shoreline(tile) is None
+    assert not (tmp_path / LS.PRODUCT_NAME).exists()
+    line = geometry.MultiLineString([[(0.0, 0.5), (1.0, 0.5)]])
+    assert LS.apply_lidar_shoreline(line, tile) is line
+    assert LS.product_identity(tile) == ""
+
+
+def test_a_ground_neighbour_sets_the_shore_up_to_the_cell_edge(
+        tmp_path, monkeypatch):
+    both = _band_of(tmp_path, monkeypatch, [
+        "cell_00_00_ground_2.00m.tif", "cell_01_00_ground_2.00m.tif"])
+    _, land = _band_of(tmp_path, monkeypatch, [
+        "cell_00_00_ground_2.00m.tif", "cell_01_00_radar_2.00m.tif"])
+    assert not land.is_empty
+    edge = P / LS.GEO.lat_to_m
+    assert land.bounds[2] <= 0.1 + edge < both[1].bounds[2]
+    assert land.area == pytest.approx(both[1].area / 2, rel=0.05)
+    west = both[1].intersection(land.envelope)
+    assert land.symmetric_difference(west).area < 0.02 * land.area
