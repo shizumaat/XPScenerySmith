@@ -1141,6 +1141,7 @@ def _band_cell_sources(lat, lon, column, row, rung, level_m,
         sources, rung.resolution_m if level_m is None else level_m,
         lambda source: source["source_rung"].native_resolution_m,
         lambda source: _stands_in(source["code"]),
+        lambda source: os.path.isfile(source["path"]),
     )
 
 
@@ -2441,13 +2442,12 @@ def _approach_ring_cell(
                 lat, lon, column, row, rung, reach_ring, definition["code"],
                 source_rung,
             ))
-        # #2335: the ring's class picks the source closest to it without
-        # being coarser, before the ladder's priority.
-        sources.extend(LADDER.prefer_requested_level(
+        for (rank, source) in enumerate(_ring_source_order(
+                rung_sources, rung.resolution_m, lambda source: False)):
+            source["fetch_rank"] = (len(sources), rank)
+        sources.extend(_ring_source_order(
             rung_sources, rung.resolution_m,
-            lambda source: source["source_rung_native_m"],
-            lambda source: _stands_in(source["provider"]),
-        ))
+            lambda source: approach_ring_cell_source(source) is not None))
     chosen = _ring_cell_choice(sources, outcomes or {})
     if chosen is not None:
         return dict(chosen, sources=sources)
@@ -2464,6 +2464,15 @@ def _approach_ring_cell(
         "band_path": None,
         "stem": None,
     }
+
+
+def _ring_source_order(rung_sources, class_m, held):
+    """One rung's sources (#2335): the data ``held`` first, then the one
+    closest to the ring's class without being coarser, before priority."""
+    return LADDER.prefer_requested_level(
+        rung_sources, class_m,
+        lambda source: source["source_rung_native_m"],
+        lambda source: _stands_in(source["provider"]), held)
 
 
 def _ring_cell_source_entry(lat, lon, column, row, rung, reach_ring, code,
@@ -2834,6 +2843,8 @@ def _ring_cell_walk(cell, outcomes, refresh):
     import O4_Airport_Elevation_Insets as INSETS
 
     sources = list(cell.get("sources") or [cell])
+    if refresh:         # asked again: what is held decides nothing
+        sources.sort(key=lambda source: source.get("fetch_rank", (0, 0)))
     stems = [source["stem"] for source in sources]
     if not refresh and cell["stem"] in stems:
         sources = sources[stems.index(cell["stem"]):]

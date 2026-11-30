@@ -59,7 +59,8 @@ def test_an_auto_tier_takes_the_source_closest_to_its_class(ladder):
 def test_auto_leaves_the_ladder_order_alone():
     entries = [FINE, ONE, COARSE]
     assert LADDER.prefer_requested_level(
-        entries, None, lambda d: float(d["native_resolution_m"])) == entries
+        entries, None, lambda d: float(d["native_resolution_m"]),
+        lambda d: False, lambda d: False) == entries
 
 
 def test_coarser_sources_follow_finest_first_and_unknown_last():
@@ -67,18 +68,26 @@ def test_coarser_sources_follow_finest_first_and_unknown_last():
     ordered = LADDER.prefer_requested_level(
         entries, 0.25,
         lambda d: (float(d["native_resolution_m"])
-                   if "native_resolution_m" in d else None))
+                   if "native_resolution_m" in d else None),
+        lambda d: False, lambda d: False)
     assert [d["code"] for d in ordered] == [
         "FINE50CM", "ONE1M", "COARSE30", "UNKNOWN"]
 
 
-def test_a_global_or_surface_model_never_beats_a_ground_survey(monkeypatch):
-    """A 30 m ring cell: a 10 m survey before the global 30 m model."""
+def test_held_data_goes_before_a_download_and_the_closest_is_downloaded(monkeypatch):
+    """RULINGS 2026-11-30e, a 30 m ring cell."""
     import O4_Airport_Elevation_Insets as INSETS
     monkeypatch.setattr(INSETS, "elevation_providers_dict", {
         "SURVEY": {"country": "USA"}, "GLOBE": {"country": "GLOBAL"},
         "STEREO": {"country": "GRL", INSETS.STEREO_SURFACE_MODEL: True}})
-    entries = [("GLOBE", 30.0), ("STEREO", 2.0), ("SURVEY", 10.0)]
-    ordered = LADDER.prefer_requested_level(
-        entries, 30.92, lambda e: e[1], lambda e: LEVEL._stands_in(e[0]))
-    assert [code for code, _native in ordered] == ["SURVEY", "GLOBE", "STEREO"]
+    entries = [("GLOBE", 30.0), ("STEREO", 2.0), ("SURVEY", 10.0), ("COARSE", 90.0)]
+
+    def order(*held):
+        return [code for code, _native in LADDER.prefer_requested_level(
+            entries, 30.92, lambda e: e[1], lambda e: LEVEL._stands_in(e[0]),
+            lambda e: e[0] in held)]
+    assert order() == ["GLOBE", "SURVEY", "STEREO", "COARSE"]
+    assert order("SURVEY")[0] == "SURVEY"
+    assert order("GLOBE", "SURVEY")[0] == "SURVEY"       # the survey is kept
+    assert order("GLOBE")[0] == "GLOBE"
+    assert order("COARSE")[0] == "GLOBE"                 # too coarse for the level
