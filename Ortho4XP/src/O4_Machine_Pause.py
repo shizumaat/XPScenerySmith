@@ -13,6 +13,9 @@ it does next.  Python waiting in a loop keeps all its other threads: the
 heartbeat, the feeder, and the thread that ends the process when its
 parent dies.
 
+Between two calls of :func:`checkpoint` the build's own computation is safe
+too, and ``O4_Machine_Interrupt`` looks there.
+
 A safe point is the thread that runs the build (:func:`serve`), holding no
 lock another process waits for (:func:`holding` marks every such block), so
 a paused build keeps only its own machine slot and its airport's flight

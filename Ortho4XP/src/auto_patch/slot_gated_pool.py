@@ -68,10 +68,11 @@ def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
                 if defer is not None and defer(task):
                     continue
                 what = label(task) if label is not None else ""
-                held = gate.take(what) if planned else _SLOTS.try_take(
+                by_plan = planned and what in gate.jobs
+                held = gate.take(what) if by_plan else _SLOTS.try_take(
                     1, what=what, **({} if need is None else {"gb": need}))
                 if not held.count:
-                    if not planned or gate.wants_slot:
+                    if not by_plan or gate.wants_slot:
                         _SLOTS.want_slot()      # pools yield to it (#2267)
                     refused = size if refused is None else min(size, refused)
                     continue
@@ -101,6 +102,8 @@ def run(tasks, *, width: int, start, on_done, teardown, on_tick=None,
                 on_tick()
             for future in done:
                 executor, held, task = running.pop(future)
+                if gate is not None:
+                    gate.ended(held)
                 try:
                     teardown(executor, future, task)
                 finally:

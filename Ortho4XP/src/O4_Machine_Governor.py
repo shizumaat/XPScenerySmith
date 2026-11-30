@@ -25,6 +25,7 @@ footprint (Windows, Linux) there is no governor and no plan: the flat
 admission stands alone."""
 from __future__ import annotations
 
+import contextlib
 import os
 
 import O4_Machine_Memory as _MEM
@@ -79,6 +80,7 @@ class Governor:
 
     def __init__(self) -> None:
         self._request = None               # the ledger record, held
+        self._turn = None                  # the session's governor lock
         self._alone = ""
         #: what the builds that are parked now are: ``{id: row}``
         self.parked: dict = {}
@@ -89,6 +91,9 @@ class Governor:
         """Read the machine, decide, and state the request."""
         if not _governs():
             return
+        if not self._my_turn():
+            self._show([r for r in _MEM.snapshot().builds if r["begun"]], False)
+            return
         with _MEM.admission():             # one reading, nothing between
             snap = _MEM.snapshot()
             rows = [r for r in snap.builds if r["begun"]]
@@ -96,6 +101,25 @@ class Governor:
             asked, self._alone, hold = _decide(
                 rows, _free_room(snap), pressed, self._alone)
             self._request = _MEM.ask_pause(self._request, asked, hold)
+        self._show(rows, hold)
+
+    def _my_turn(self) -> bool:
+        """ONE governor a session (a second run in it, a flight's): two
+        would each leave another build to go on alone, and ask all."""
+        if self._turn is None:
+            try:
+                os.makedirs(_MEM.ledger_dir(), exist_ok=True)
+                self._turn = _SLOTS.try_os_lock(self._lock_path())
+            except OSError:
+                self._turn = None
+        return self._turn is not None
+
+    @staticmethod
+    def _lock_path() -> str:
+        return os.path.join(_MEM.ledger_dir(),
+                            "governor-%s.lock" % _MEM.session_id())
+
+    def _show(self, rows, hold: bool) -> None:
         parked = {r["id"]: r for r in rows if r["parked"]}
         self._say(parked, {r["id"] for r in rows}, hold)
         self.parked = parked
@@ -119,6 +143,11 @@ class Governor:
         request, self._request = self._request, None
         if request is not None:
             request.release()
+        turn, self._turn = self._turn, None
+        if turn is not None:
+            with contextlib.suppress(OSError):   # Windows: an open file
+                os.remove(self._lock_path())
+            _SLOTS.release_os_lock(turn)
         self.parked, self.tiles = {}, frozenset()
 
 

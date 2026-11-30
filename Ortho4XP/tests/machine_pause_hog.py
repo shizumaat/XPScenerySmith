@@ -43,6 +43,37 @@ def hog(out, peak_mb, seconds, ident, job=None):
     return done
 
 
+#: a build's computation between two safe points, in a module of its own
+_SPIN = """
+def spin(seconds, inside):
+    end = clock() + seconds
+    while clock() < end:
+        inside()
+"""
+
+
+def quiet(out, seconds, ident, how):
+    """A build that calls no safe point for ``seconds``: ``compute`` only
+    computes; ``lock`` holds a lock others wait for; ``wait`` stands in a
+    module that waits (``subprocess``)."""
+    import O4_Machine_Interrupt as INTERRUPT
+    INTERRUPT.ENTRIES = INTERRUPT.ENTRIES | {("__main__", "quiet")}
+    where = {"__name__": "subprocess" if how == "wait" else "auto_patch_v2.x",
+             "clock": time.monotonic}
+    exec(compile(_SPIN, "spin", "exec"), where)
+    events = []
+    job = {"id": ident, "icao": ident, "tile": [1, 2], "est": seconds,
+           "gb": 0.1, "points": [], "starts": {}}
+    with BUILDS.Running(job, on_park=lambda: events.append("park"),
+                        on_resume=lambda s: events.append("resume")):
+        if how == "lock":
+            with PAUSE.holding():
+                where["spin"](seconds, int)
+        else:
+            where["spin"](seconds, int)
+    Path(out).write_text(json.dumps(events), encoding="utf-8", newline="\n")
+
+
 def worker(out, job, peak_mb, seconds):
     """An airport worker's task (``driver._build_write_verify_one``)."""
     return hog(out, peak_mb, seconds, job["id"], job)
@@ -85,6 +116,8 @@ if __name__ == "__main__":
     what, args = sys.argv[1], sys.argv[2:]
     if what == "hog":
         hog(args[0], float(args[1]), float(args[2]), args[3])
+    elif what == "quiet":
+        quiet(args[0], float(args[1]), *args[2:])
     elif what == "parent":
         parent(*args)
     else:

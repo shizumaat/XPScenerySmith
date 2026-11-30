@@ -234,6 +234,60 @@ def test_stop_while_paused_ends_the_build(ledger, start):
     request.release()
 
 
+@posix
+@footprints
+def test_a_build_that_only_computes_is_paused_without_a_safe_point(ledger, start):
+    """Minutes of computation between two safe points: the interrupt finds
+    it, it parks, and it goes on to its end."""
+    request = MEMORY.ask_pause(None, ["q1"], False)
+    hog = start("quiet", ledger / "out", 2.0, "q1", "compute")
+    _until(lambda: _parked("q1"))
+    time.sleep(2.5)                        # its 2 s would be over
+    assert hog.poll() is None and _parked("q1")
+    request.release()
+    assert hog.wait(timeout=30) == 0
+    events = json.loads((ledger / "out").read_text(encoding="utf-8"))
+    assert events == ["park", "resume"]
+
+
+@posix
+@footprints
+@pytest.mark.parametrize("how", ("lock", "wait"))
+def test_the_interrupt_parks_no_build_that_holds_or_waits(ledger, start, how):
+    request = MEMORY.ask_pause(None, ["q2"], False)
+    hog = start("quiet", ledger / "out", 2.0, "q2", how)
+    assert hog.wait(timeout=60) == 0
+    assert json.loads((ledger / "out").read_text(encoding="utf-8")) == []
+    request.release()
+
+
+def _frames(*names):
+    frame = None
+    for name, function in names:
+        frame = SimpleNamespace(f_globals={"__name__": name}, f_back=frame,
+                                f_code=SimpleNamespace(co_name=function))
+    return frame
+
+
+@pytest.mark.parametrize("names, safe", (
+    ((("auto_patch.engine_v2", "build_write_verify_one_v2"),
+      ("auto_patch_v2.pipeline.build", "build"), ("shapely.ops", "union")), True),
+    ((("auto_patch_v2.airport.pool", "_run"), ("auto_patch_v2.x", "f")), True),
+    ((("auto_patch_v2.pipeline.build", "build"),), False),     # no build's
+    ((("auto_patch.engine_v2", "build_write_verify_one_v2"),
+      ("auto_patch_v2.airport.dsf_mesh", "stream_text"),
+      ("subprocess", "wait")), False),
+    ((("auto_patch.engine_v2", "build_write_verify_one_v2"),
+      ("auto_patch_v2.airport.pool", "share"), ("enum", "x")), False),
+    ((("auto_patch.engine_v2", "build_write_verify_one_v2"),
+      ("O4_Machine_Memory", "admission")), False),
+    ((("auto_patch.engine_v2", "build_write_verify_one_v2"),
+      ("auto_patch.engine_v2", "_out")), False)))
+def test_where_the_interrupt_may_park(names, safe):
+    import O4_Machine_Interrupt as INTERRUPT
+    assert INTERRUPT._computing(_frames(*names)) is safe
+
+
 @pytest.fixture
 def small_room(ledger, monkeypatch):
     """A private machine: 10 GB nobody else uses, ``room`` of it (GB) to
@@ -557,6 +611,63 @@ def test_only_builds_of_the_governors_session_are_asked(ledger, monkeypatch):
     _as(monkeypatch, "other", "app")
     assert MEMORY.paused_builds() == set()
     request.release()
+
+
+def test_one_governor_a_session(ledger, monkeypatch):
+    """A second run of the session shows the pauses and asks for none;
+    it governs once the first has closed."""
+    monkeypatch.setattr(PU, "process_footprint_gigabytes", lambda pid, **kw: 1.0)
+    first, second = GOVERNOR.Governor(), GOVERNOR.Governor()
+    first.poll()
+    second.poll()
+    assert first._request is not None and second._request is None
+    first.close()
+    second.poll()
+    assert second._request is not None and len(MEMORY._requests()) == 1
+    second.close()
+    assert MEMORY._requests() == []
+
+
+def test_a_build_nothing_is_known_of_takes_its_slot_as_before(governed):
+    import concurrent.futures as futures
+
+    from auto_patch import slot_gated_pool
+    gate = BUILDS.Gate({"x": _job("X", 10, 1.0), "unknown": None})
+    began = []
+
+    def start(task):
+        began.append(task)
+        done = futures.Future()
+        done.set_result(task)
+        return None, done
+    slot_gated_pool.run(["unknown", "x"], width=1, start=start, label=str,
+                        gate=gate, on_done=lambda *a: None, gb=lambda t: 1.0,
+                        teardown=lambda *a: None, poll_s=0.01)
+    assert sorted(began) == ["unknown", "x"]
+
+
+def test_two_builds_of_one_queue_start_in_one_poll(governed):
+    """The one just started still stands in the queue's record: it is not
+    counted twice (70 GB for 39 + 30 of 78.8)."""
+    gate = BUILDS.Gate({"a": _job("A", 200, 39.0), "b": _job("B", 100, 30.0)})
+    gate.wait(["a", "b"])
+    held = [gate.take("a"), gate.take("b")]
+    assert [h.count for h in held] == [1, 1]
+    for h in held:
+        h.release()
+    gate.close()
+
+
+def test_a_build_being_torn_down_is_no_plans(governed):
+    gate = BUILDS.Gate({"a": _job("A", 100, 30.0)})
+    gate.wait(["a"])
+    held = gate.take("a")
+    assert len(MEMORY.snapshot().builds) == 1
+    gate.ended(held)
+    snap = MEMORY.snapshot()
+    assert snap.builds == [] and MEMORY._counted_outstanding(snap) == 0.0
+    held.release()
+    gate.close()
 
 
 def test_a_lane_or_an_ungated_session_governs_nothing(ledger, monkeypatch):

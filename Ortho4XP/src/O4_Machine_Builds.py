@@ -24,6 +24,7 @@ import threading
 import time
 
 import O4_Build_Peaks as _PEAKS
+import O4_Machine_Interrupt as _INTERRUPT
 import O4_Machine_Memory as _MEM
 import O4_Machine_Pause as _PAUSE
 import O4_Machine_Plan as _PLAN
@@ -113,7 +114,9 @@ class Gate:
                 and job["id"] not in self._answer[1]:
             return _SLOTS.Held([])
         with _MEM.admission():             # plan and reserve as one
-            snap, queued = _MEM.snapshot(), _queued()
+            snap = _MEM.snapshot()
+            begun = {r["id"] for r in snap.builds}     # still in its queue's
+            queued = [j for j in _queued() if j["id"] not in begun]  # record
             ids = _may_start(snap, queued)
             self._answer = (time.monotonic(), ids)
             if job["id"] in ids:
@@ -136,6 +139,13 @@ class Gate:
                 k: v for k, v in job.items() if k != "starts"})
         return held
 
+    @staticmethod
+    def ended(held: "_SLOTS.Held") -> None:
+        """The build of ``held`` is done and its process is being ended: it
+        is no plan's any more (its record would read as one just begun)."""
+        if held._reservation is not None:
+            held._reservation.restate(build=None, gb=0.0)
+
     def close(self) -> None:
         record, self._record = self._record, None
         if record is not None:
@@ -152,10 +162,22 @@ def _asked(build: str):
 
 
 def follow() -> None:
-    """A pool worker of a build pauses with it (in its boot)."""
+    """A pool worker of a build pauses with it (in its boot): at its tasks'
+    safe points and, within a second, wherever they only compute."""
     build = os.environ.get(_MEM.ENV_BUILD, "")
-    if build:
-        _PAUSE.serve(_asked(build))
+    if not build:
+        return
+    asked = _asked(build)
+    _PAUSE.serve(asked)
+    _INTERRUPT.install()
+
+    def watch() -> None:
+        while True:
+            time.sleep(_PEAKS.SAMPLE_S)
+            with contextlib.suppress(Exception):
+                if asked():
+                    _INTERRUPT.kick()
+    threading.Thread(target=watch, daemon=True, name="o4-pause-watch").start()
 
 
 class Running:
@@ -168,7 +190,7 @@ class Running:
                  on_resume=None) -> None:
         self.job, self._on_park, self._on_resume = job, on_park, on_resume
         self.sampler = _PEAKS.Peaks(pids, on_sample=self._tick)
-        self._record = None
+        self._record = self._asked = None
         self._at = 0.0
         self._lock = threading.Lock()      # the sampler and the build state
 
@@ -178,7 +200,9 @@ class Running:
         if self.job and _MEM.role() == "app":
             os.environ[_MEM.ENV_BUILD] = self.job["id"]
             self._state()
-            _PAUSE.serve(_asked(self.job["id"]), self._parks, self._resumes)
+            self._asked = _asked(self.job["id"])
+            _PAUSE.serve(self._asked, self._parks, self._resumes)
+            _INTERRUPT.install()
         return self
 
     def __exit__(self, *exc) -> None:
@@ -193,6 +217,8 @@ class Running:
     def _tick(self) -> None:
         if self._record is not None and time.monotonic() - self._at >= STATE_S:
             self._state()
+        if self._asked is not None and self._asked():
+            _INTERRUPT.kick()
 
     def _parks(self) -> None:
         self._state()
@@ -239,7 +265,8 @@ def phase(stage: str) -> None:
     for build in _CURRENT[:1]:
         with contextlib.suppress(Exception):
             build.sampler.phase(stage)
-            build._tick()
+            if build._record is not None:
+                build._state()
     _PAUSE.checkpoint()
 
 
