@@ -42,7 +42,7 @@ import statistics
 import time
 
 __all__ = ["STORE_DIRECTORY", "record", "note_phases", "predict_each", "longest_first",
-           "booking_gigabytes",
+           "booking_gigabytes", "job",
            "wall_seconds", "size_km"]
 
 STORE_DIRECTORY = os.path.join(
@@ -123,8 +123,11 @@ PEAK_MARGIN = 1.15
 #: 2026-11-30 (43 s - 5507 s, 0.6 - 16.8 GB); an airport's extent predicts
 #: its peak far worse (0.25 - 8.5 times)
 COLD_GB, COLD_POWER = 0.5, 0.4
-#: and its process's peak footprint (``{ICAO: GB}``)
+#: and its process's peak footprint (``{ICAO: GB}``), what its tree held
+#: in each phase (``O4_Build_Peaks``) and the seconds it was paused
 _PENDING_PEAK: dict = {}
+_PENDING_PROFILE: dict = {}
+_PENDING_PAUSED: dict = {}
 
 
 def note_phases(icao, wall_s):
@@ -141,6 +144,11 @@ def note_phases(icao, wall_s):
         peak = given.pop("peak_gb", None)
         if icao and _finite(peak):
             _PENDING_PEAK[str(icao).upper()] = float(peak)
+        phases = given.pop("phase_peak_gb", None)
+        if icao and phases:
+            _PENDING_PROFILE[str(icao).upper()] = phases
+        if icao and _finite(given.get("paused")):
+            _PENDING_PAUSED[str(icao).upper()] = float(given["paused"])
         clocks = {str(k): round(float(v), 2) for k, v in given.items()
                   if k != "total" and _finite(v)}
         if icao and clocks:
@@ -158,6 +166,10 @@ def record(icao, seconds, size=None, store=None, now=None):
     try:
         if not icao or not _finite(seconds):
             return
+        # paused time is not the airport's (RULINGS 2026-11-30g)
+        paused = _PENDING_PAUSED.pop(str(icao).upper(), 0.0)
+        if seconds > paused:
+            seconds = float(seconds) - paused
         entry = {"finished_at": float(now if now is not None else time.time()),
                  "engine": "v2", "source": "app",
                  "phase_seconds": _PENDING_PHASES.pop(str(icao).upper(), {}),
@@ -168,6 +180,9 @@ def record(icao, seconds, size=None, store=None, now=None):
         peak = _PENDING_PEAK.pop(str(icao).upper(), None)
         if _finite(peak):
             entry["peak_gb"] = peak
+        profile = _PENDING_PROFILE.pop(str(icao).upper(), None)
+        if profile:
+            entry["phase_peak_gb"] = profile
         if _finite(size):
             entry["features"] = {"size_km": round(float(size), 3)}
         records = (_load(icao, store) + [entry])[-RECORDS_KEPT:]
@@ -302,5 +317,51 @@ def booking_gigabytes(icao, store=None):
                        COLD_GB * float(seconds) ** COLD_POWER)
         room = PU.machine_memory_gigabytes() - SLOTS.headroom_gigabytes()
         return min(need, max(1.0, room / 2.0))
+    except Exception:
+        return None
+
+
+def _profile(icao, store=None):
+    """``(points, starts, seconds)`` of the recorded build of ``icao`` that
+    held the most: ``points`` ``[[work seconds, GB], …]`` of its process
+    tree, ``starts`` the work second each phase began (a running build's
+    place is read from its phase, so a fast or slow phase never shifts the
+    ones after it); ``None`` with no such record."""
+    best = None
+    for r in _load(icao, store):
+        try:
+            rows = [(str(stage), float(s), [float(g) for g in gbs])
+                    for stage, s, gbs in r.get("phase_peak_gb") or ()]
+            peak = max(max(gbs) for _stage, _s, gbs in rows)
+        except (TypeError, ValueError):
+            continue
+        if best is None or peak >= best[0]:
+            best = (peak, rows)
+    if best is None:
+        return None
+    points, starts, at = [], {}, 0.0
+    for stage, seconds, gbs in best[1]:
+        starts.setdefault(stage, round(at, 2))
+        for k, gb in enumerate(gbs):
+            points.append([round(at + seconds * k / len(gbs), 2), gb])
+            points.append([round(at + seconds * (k + 1) / len(gbs), 2), gb])
+        at += seconds
+    return points, starts, at
+
+
+def job(icao, store=None):
+    """What the machine's memory plan (``O4_Machine_Plan``) knows of one
+    build before it starts: ``est`` its work seconds, ``gb`` the flat
+    booking (:func:`booking_gigabytes`), and the recorded ``points`` and
+    ``starts`` (:func:`_profile`), empty with none.  Never raises."""
+    try:
+        gb = booking_gigabytes(icao, store)
+        if gb is None:
+            return None
+        profile = _profile(icao, store)
+        points, starts, est = profile or ([], {}, 0.0)
+        return {"icao": str(icao), "gb": round(float(gb), 2), "points": points,
+                "starts": starts, "est": round(est or _predict(
+                    icao, size_km(icao), store=store), 1)}
     except Exception:
         return None

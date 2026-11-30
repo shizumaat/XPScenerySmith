@@ -46,7 +46,7 @@ import weakref
 
 __all__ = ["MemoryCeilingError", "Reading", "WORKER_CEILING_GB", "BUILD_RAM_SHARE",
            "SYSTEM_FREE_FLOOR", "COPY_MARGIN", "CHECK_S",
-           "breach", "check", "register", "describe", "system_free_fraction",
+           "breach", "check", "register", "worker_pids", "describe", "system_free_fraction",
            "room_for_copy"]
 
 #: one worker's resident ceiling, GiB (4 x ``pool.WORKER_ALLOWANCE_GB``)
@@ -266,12 +266,16 @@ def register(pool: _t.Any) -> None:
     _POOLS.add(pool)
 
 
+def worker_pids() -> list[int]:
+    """The worker processes this build has running now."""
+    return [p for pool in list(_POOLS) for p in pool.pids()]
+
+
 def describe() -> str:
     """The build's memory as a phrase (:meth:`Reading.text`), or ``""``
     where it cannot be read.  Never raises."""
     try:
-        pids = [p for pool in list(_POOLS) for p in pool.pids()]
-        r = _read(pids)
+        r = _read(worker_pids())
         return r.text() if r.parent_gb > 0 else ""
     except Exception:
         return ""
