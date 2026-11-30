@@ -63,9 +63,11 @@ that safe:
   predecessor's inputs, so no step chains onto a record of another lineage;
 - the mesh step's record lists, as its outputs, the pack DSFs its object
   stage rewrote (``pack_dsfs``, journalled).  A Stop puts those packs back
-  (``O4_Stopped_Build``), which changes their content, so the next build
-  reruns the mesh step and reuses the vector step (whose input is the
-  pristine pack, ``provenance.pack_dsf_input_identity``);
+  (``O4_Stopped_Build``), which changes their content: the next build
+  reuses the mesh (its file is a function of the vector step's) and runs
+  the OBJECT STAGE over it (:func:`object_stage_stale`); a pack the user
+  replaced reruns the vector step, whose input is the pristine pack
+  (``provenance.pack_dsf_input_identity``);
 - the mesh step HANDS OFF its object stage (#1901, ``O4_Step_Code.
   HANDED_OFF``): the mesh step's code key leaves the object stage out,
   its record holds the object stage's own code digest
@@ -117,7 +119,7 @@ __all__ = ["REUSABLE_STEPS", "BUNDLE_TRUSTED_KEYS", "stale_reason",
            "predicted_reuse", "record", "forget_from", "reused_label",
            "edit_only_changes", "committed_entry", "adopt_bundle_record",
            "bundle_absent_outputs", "live_settings", "code_identity",
-           "object_stage_stale"]
+           "object_stage_stale", "terrain_cut_ids"]
 
 # 2026-10-14: pack DSFs keyed as the build's input and scenery_packs.ini
 # by content (#615 self-invalidation); a 2026-10-13 record reads as none.
@@ -332,24 +334,51 @@ def _patch_inputs(tile) -> dict:
     return inputs
 
 
-def _scenery_packs_state(tile) -> str:
+def _scenery_packs_state(tile, known=None):
     """What the vector step reads from ``scenery_packs.ini``: the enabled
-    packs in order and the disabled ones — not the file's size and mtime,
-    which the app's own pack reconcile and X-Plane's launch rewrite with
-    nothing changed for this tile.  The tile's own pack (the folder this
-    build writes, which the app lists when it installs it) is left out:
-    the build's own install must not make its earlier steps stale."""
-    import O4_Scenery_Packs as PACKS
-    ini = os.path.join(str(_setting(tile, "custom_scenery_dir") or ""),
-                       PACKS.INI_FILENAME)
-    if not os.path.isfile(ini):
-        return "absent"
+    packs in order and the disabled ones THIS TILE CAN READ
+    (``O4_Step_Packs``) — not the file's size and mtime, which the app's
+    own pack reconcile and X-Plane's launch rewrite with nothing changed
+    for this tile.  The tile's own pack (the folder this build writes,
+    which the app lists when it installs it) is left out: the build's own
+    install must not make its earlier steps stale.  ``known``: the value a
+    record holds."""
+    import O4_Step_Packs as STEPPACKS
     own = {FNAMES.tile_dir(tile.lat, tile.lon),
            os.path.basename(os.path.normpath(str(tile.build_dir or "")))}
-    enabled, disabled = PACKS.parse_ini(ini)
-    text = json.dumps([[n for n in enabled if n not in own],
-                       sorted(n for n in disabled if n not in own)])
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return STEPPACKS.rows(str(_setting(tile, "custom_scenery_dir") or ""),
+                          tile.lat, tile.lon, own, known)
+
+
+#: ``{sidecar path: ((mtime_ns, size), what the vector step reads of it)}``
+_SIDECARS: dict = {}
+
+
+def _sidecar_rows(path: str) -> str:
+    """The digest of what the vector step reads from one patch sidecar
+    (``O4_Vector_Map.road_bridge_deck_pins`` / ``road_join_yield_pins``);
+    ``""`` when it states neither (or cannot be read: the step skips it)."""
+    try:
+        stat = os.stat(path)
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        held = _SIDECARS.get(path)
+        if held is None or held[0] != stamp:
+            with open(path, encoding="utf-8") as handle:
+                doc = json.load(handle)
+            read = {key: doc.get(key) for key in
+                    ("road_bridge_decks", "road_join_yield") if doc.get(key)}
+            held = _SIDECARS[path] = (stamp, _digest(read) if read else "")
+        return held[1]
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _patch_sidecars(tile) -> dict:
+    """The patch sidecars the vector step reads, by what it reads of them."""
+    rows = {os.path.basename(path): _sidecar_rows(path)
+            for path in glob.glob(os.path.join(glob.escape(
+                FNAMES.patch_dir(tile.lat, tile.lon)), "*.patch.osm.axes.json"))}
+    return {name: digest for name, digest in sorted(rows.items()) if digest}
 
 
 def _osm_files(tile) -> list:
@@ -377,7 +406,11 @@ def _inset_cifp_files(tile) -> list:
 
 #: Input keys added after records were cut: a record without one reads as
 #: equal (owner RULINGS 2026-11-13o -- a new key alone reruns no step).
-_KEYS_EQUAL_WHEN_ABSENT = ("inset_cifp",)
+_KEYS_EQUAL_WHEN_ABSENT = ("inset_cifp", "patch_sidecars")
+
+#: Input keys a step does not hand on: what it did with them is in its
+#: output files, and no later step reads them.
+_NOT_HANDED_ON = ("code", "patch_sidecars")
 
 
 def _terrain_cut(tile) -> list:
@@ -400,6 +433,13 @@ def _terrain_cut(tile) -> list:
     return sorted(out)
 
 
+def terrain_cut_ids(rows) -> list:
+    """The terrain models a record's :func:`_terrain_cut` rows name, sorted
+    (the perimeter rows name none)."""
+    return sorted(row.rpartition(":")[0] for row in rows or ()
+                  if not row.startswith("perimeter:"))
+
+
 # Keys a record written by an older engine may hold that are no longer
 # part of a step's key: ``engine`` (the engine version, #1248 — a release
 # that leaves a step's code alone must not rebuild it; the ``code``
@@ -420,17 +460,21 @@ def code_identity(step: str) -> dict:
             "auto_patch_cfg": provenance.config_digest()}
 
 
-def _inputs(tile, step: str, previous_digest: str, osm_files=None) -> dict:
+def _inputs(tile, step: str, previous_digest: str, osm_files=None,
+            known=None) -> dict:
     """``osm_files``: the OSM cache files the vector step found when it
     ran (None: list them now).  A file a LATER step fetched into the
     folder (the masks step's reef and tidal-flat layers) is not one the
-    vector step read, and does not make it stale."""
+    vector step read, and does not make it stale.  ``known``: the inputs
+    of the record these are compared with."""
     inputs = {"step": step, "previous": previous_digest,
               "settings": live_settings(tile, step)}
     inputs.update(code_identity(step))
     if step == "vector":
         inputs["osm"] = _content(_CONTENT_KEYS["osm"](tile, osm_files))
-        inputs["scenery_packs"] = _scenery_packs_state(tile)
+        inputs["scenery_packs"] = _scenery_packs_state(
+            tile, (known or {}).get("scenery_packs"))
+        inputs["patch_sidecars"] = _patch_sidecars(tile)
         inputs["patches"] = _patch_inputs(tile)
         inputs["insets"] = _content(_CONTENT_KEYS["insets"](tile, osm_files))
         inputs["terrain_cut"] = _terrain_cut(tile)
@@ -591,11 +635,11 @@ def _outputs_digest(rows) -> str:
 
 def _handed_on(entry: dict) -> str:
     """What a step hands the next one: its output content and its inputs
-    without its code digest (a change of code reaches the next step only
-    through the files it writes).  The pack DSFs the mesh step's object
+    without :data:`_NOT_HANDED_ON` (a change of code reaches the next step
+    only through the files it writes).  The pack DSFs the mesh step's object
     stage rewrote are left out (#1901): no later step reads them."""
     inputs = {k: v for k, v in (entry.get("inputs") or {}).items()
-              if k != "code"}
+              if k not in _NOT_HANDED_ON}
     return _digest({"outputs": _handed_outputs_digest(entry),
                     "inputs": inputs})
 
@@ -629,8 +673,9 @@ def _object_stage_code() -> "str | None":
 
 def object_stage_stale(tile) -> str | None:
     """Over a REUSED mesh step (#1901): None when the object stage's code
-    is the one the mesh step's record was cut under and its last run
-    fitted every airport's objects (#2186), else why it must run again —
+    is the one the mesh step's record was cut under, the packs it wrote
+    are as it left them and its last run fitted every airport's objects
+    (#2186), else why it must run again —
     its own per-airport reuse (``object_stage_reuse``) then decides
     airport by airport.  Never raises (an unreadable record means
     "run it")."""
@@ -641,6 +686,15 @@ def object_stage_stale(tile) -> str | None:
             return "the object stage has no code identity"
         if entry.get("object_code") != live:
             return "the object stage's code changed"
+        # a Stop put the packs back, or a pack was installed again
+        from auto_patch import provenance
+        packs = list(entry.get("pack_dsfs") or ())
+        known = [row for row in entry.get("outputs") or ()
+                 if row and row[0] in set(packs)]
+        if provenance.content_identity_digest(
+                provenance.content_identity_list(packs, known)) != \
+                provenance.content_identity_digest(known):
+            return "a pack it wrote was put back or changed"
         # #2186: a run that left objects unfitted is not done — its
         # warning says "build the tile again", so the next build must
         import O4_Object_Stage as OBJECT_STAGE
@@ -700,27 +754,37 @@ def stale_reason(tile, step: str) -> str | None:
         if retry:
             return "airport(s) left without a patch last time: " + \
                 ", ".join(retry[:4])
-        live = _inputs(tile, step, _previous_digest(doc, step),
-                       entry.get("osm_files"))
-        recorded = {k: v for k, v in (entry.get("inputs") or {}).items()
-                    if k not in _RETIRED_KEYS}
-        if live.get("band_source") == "pending":
-            return "its bathymetry band has cells to fetch again"
-        trusted = _trusted(entry)
-        for key in sorted(set(live) | set(recorded)):
-            if key in _KEYS_EQUAL_WHEN_ABSENT and key not in recorded:
-                continue
-            if key not in trusted and live.get(key) != recorded.get(key) \
-                    and not _legacy_equal(tile, key, recorded.get(key),
-                                          entry.get("osm_files")):
-                return _changed_words(key, live.get(key), recorded.get(key))
-        rows = _outputs(tile, step, entry.get("pack_dsfs") or (),
-                        entry.get("outputs") or (), _excused(tile, entry))
-        if _outputs_digest(rows) != entry.get("outputs_digest"):
+        why = _changed_input(tile, step, doc, entry)
+        if why:
+            return why
+        # The pack DSFs are the object stage's (:func:`object_stage_stale`).
+        rows = _outputs(tile, step, (), entry.get("outputs") or (),
+                        _excused(tile, entry))
+        if _outputs_digest(rows) != _handed_outputs_digest(entry):
             return "its output files changed or are missing"
         return None
     except Exception as error:                    # never fatal: just run it
         return "its record could not be checked (%s)" % (error,)
+
+
+def _changed_input(tile, step: str, doc: dict, entry: dict) -> str | None:
+    """The first input of ``step`` that is not as ``entry`` recorded it, in
+    a few words, or None."""
+    recorded = {k: v for k, v in (entry.get("inputs") or {}).items()
+                if k not in _RETIRED_KEYS}
+    live = _inputs(tile, step, _previous_digest(doc, step),
+                   entry.get("osm_files"), recorded)
+    if live.get("band_source") == "pending":
+        return "its bathymetry band has cells to fetch again"
+    trusted = _trusted(entry)
+    for key in sorted(set(live) | set(recorded)):
+        if key in _KEYS_EQUAL_WHEN_ABSENT and key not in recorded:
+            continue
+        if key not in trusted and live.get(key) != recorded.get(key) \
+                and not _legacy_equal(tile, key, recorded.get(key),
+                                      entry.get("osm_files")):
+            return _changed_words(key, live.get(key), recorded.get(key))
+    return None
 
 
 def predicted_reuse(tile, steps=REUSABLE_STEPS) -> tuple:
@@ -748,6 +812,7 @@ def _changed_words(key, live, recorded) -> str:
             "auto_patch_cfg": "the auto-patch configuration changed",
             "osm": "the OpenStreetMap data changed",
             "scenery_packs": "scenery_packs.ini changed",
+            "patch_sidecars": "a patch's road levels changed",
             "patches": "an airport's apt.dat, CIFP or pack changed",
             "insets": "the airport elevation insets changed",
             "inset_cifp": "an inset airport's CIFP changed"}.get(
@@ -776,14 +841,9 @@ def edit_only_changes(tile) -> tuple:
         if retry:
             return None, ("airport(s) left without a patch last time: "
                           + ", ".join(retry[:4]))
-        live = _inputs(tile, "vector", _previous_digest(doc, "vector"),
-                       entry.get("osm_files"))
-        recorded = entry.get("inputs") or {}
-        for key in sorted(set(live) | set(recorded)):
-            if live.get(key) != recorded.get(key) and not _legacy_equal(
-                    tile, key, recorded.get(key), entry.get("osm_files")):
-                return None, _changed_words(key, live.get(key),
-                                            recorded.get(key))
+        why = _changed_input(tile, "vector", doc, entry)
+        if why:
+            return None, why
         known = {row[0]: row for row in entry.get("outputs") or ()}
         rows = {row[0]: row for row in _outputs(tile, "vector", (),
                                                 entry.get("outputs") or ())}

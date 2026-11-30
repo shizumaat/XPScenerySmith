@@ -342,9 +342,9 @@ def test_mesh_records_the_pack_dsfs_its_object_stage_rewrote(tile, tmp_path,
     _write_outputs(tile)
     _complete_build(tile)
     assert REUSE.stale_reason(tile, "mesh") is None
-    dsf.write_bytes(b"a reinstalled pack")
-    assert REUSE.stale_reason(tile, "mesh") == (
-        "its output files changed or are missing")
+    dsf.write_bytes(b"a reinstalled pack")      # the object stage's alone
+    assert REUSE.stale_reason(tile, "mesh") is None
+    assert REUSE.object_stage_stale(tile) is not None
 
 
 def test_a_changed_object_stage_runs_over_the_reused_mesh_alone(
@@ -528,11 +528,101 @@ def _ini(tmp_path, lines):
         line + "\n" for line in lines), encoding="utf-8", newline="\n")
 
 
+def _pack(tmp_path, name, dsf="", apt="", library=False):
+    """A Custom Scenery pack holding what the arguments name."""
+    root = tmp_path / "Custom Scenery" / name
+    for rel, text in (("Earth nav data/" + dsf, "dsf" if dsf else ""),
+                      ("Earth nav data/apt.dat", apt),
+                      ("library.txt", "A\n800\nLIBRARY\n" if library else "")):
+        if text:
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _apt(icao, lat, lon):
+    return ("I\n1000 Version\n\n1 10 0 0 %s Somewhere\n"
+            "100 45.00 1 0 0.25 0 2 0 09 %.6f %.6f 0 0 2 0 0 0 "
+            "27 %.6f %.6f 0 0 2 0 0 0\n99\n"
+            % (icao, lat, lon, lat, lon + 0.02))
+
+
+@pytest.mark.parametrize("pack, keyed", [
+    ({"dsf": "+20+050/+25+051.dsf"}, True),            # on the tile
+    ({"dsf": "+20+050/+26+052.dsf"}, True),            # beside it
+    ({"dsf": "+20+050/+27+051.dsf"}, False),           # two tiles away
+    ({"apt": _apt("XXXX", 25.5, 51.5)}, True),
+    ({"apt": _apt("XXXX", 45.5, 1.5)}, False),
+    ({"apt": "I\n1000 Version\n99\n"}, True),          # nothing readable
+    ({"library": True}, True),
+    ({}, False)])
+def test_only_the_packs_the_tile_can_read_are_keyed(tile, tmp_path, pack, keyed):
+    """The readers (``O4_Step_Packs``): an apt.dat on or beside the tile, a
+    DSF on or beside it, a library.  Installing, moving or disabling any
+    other pack reruns nothing."""
+    tile.custom_scenery_dir = str(tmp_path / "Custom Scenery")
+    near = "SCENERY_PACK Custom Scenery/Near/"
+    new = "SCENERY_PACK%s Custom Scenery/New/"
+    _pack(tmp_path, "Near", dsf="+20+050/+25+051.dsf")
+    _pack(tmp_path, "New", **pack)
+    _ini(tmp_path, [near])
+    _write_outputs(tile)
+    _complete_build(tile)
+    why = "scenery_packs.ini changed" if keyed else None
+    for lines in ([new % "", near], [near, new % "_DISABLED"]):
+        _ini(tmp_path, lines)
+        assert REUSE.stale_reason(tile, "vector") == why
+
+
+def test_an_unmounted_pack_and_our_own_packs_move_no_key(tile, tmp_path):
+    tile.custom_scenery_dir = str(tmp_path / "Custom Scenery")
+    near = _pack(tmp_path, "Near", dsf="+20+050/+25+051.dsf")
+    lines = ["SCENERY_PACK Custom Scenery/Near/"]
+    _ini(tmp_path, lines)
+    _write_outputs(tile)
+    _complete_build(tile)
+    near.rename(tmp_path / "unmounted")             # a dangling link
+    assert REUSE.stale_reason(tile, "vector") is None
+    (tmp_path / "unmounted").rename(near)
+    # a neighbour tile this app built and listed
+    _pack(tmp_path, "zOrtho4XP_+26+051", dsf="+20+050/+26+051.dsf")
+    _ini(tmp_path, lines + ["SCENERY_PACK Custom Scenery/zOrtho4XP_+26+051/"])
+    assert REUSE.stale_reason(tile, "vector") is None
+    # the World pack may exclude objects: its row stays keyed
+    _ini(tmp_path, ["SCENERY_PACK Custom Scenery/zXPTerrainBuilder World/"]
+         + lines)
+    assert REUSE.stale_reason(tile, "vector") == "scenery_packs.ini changed"
+
+
+def test_the_patch_sidecars_road_levels_are_an_input(tile, tmp_path):
+    """``O4_Vector_Map`` reads two lists of each ``*.patch.osm.axes.json``;
+    the rest of the sidecar, and a record cut before the key, rerun
+    nothing, and the mesh reads none of it."""
+    side = tmp_path / "patches" / "XXXX_edited.patch.osm.axes.json"
+    side.write_text('{"axes": [1]}', encoding="utf-8", newline="\n")
+    _write_outputs(tile)
+    _complete_build(tile)
+    _rewrite(str(side), b'{"axes": [1, 2], "road_bridge_decks": []}')
+    assert _reasons(tile) == {"vector": None, "mesh": None, "masks": None}
+    _rewrite(str(side), b'{"road_bridge_decks": [{"deck_pin_m": 4.0}]}')
+    why = "a patch's road levels changed"
+    assert _reasons(tile) == {"vector": why, "mesh": None, "masks": None}
+    assert REUSE.edit_only_changes(tile) == (None, why)
+    doc = REUSE._read(tile)
+    del doc["committed"]["vector"]["inputs"]["patch_sidecars"]
+    REUSE._write(tile, doc)
+    assert REUSE.stale_reason(tile, "vector") is None
+
+
 def test_scenery_packs_ini_is_read_by_content(tile, tmp_path):
     tile.custom_scenery_dir = str(tmp_path / "Custom Scenery")
     packs = ["SCENERY_PACK Custom Scenery/Airport A/",
              "SCENERY_PACK Custom Scenery/Airport B/"]
     _ini(tmp_path, packs)
+    for name in ("Airport A", "Airport B"):
+        _pack(tmp_path, name, dsf="+20+050/+25+051.dsf")
     _write_outputs(tile)
     _complete_build(tile)
     # The app's reconcile or X-Plane's launch rewrites it, nothing changed.
@@ -744,15 +834,18 @@ def test_a_rerun_with_the_same_output_then_a_stop_keeps_the_later_steps(
     assert _reasons(tile) == {"vector": None, "mesh": None, "masks": None}
 
 
-def test_a_stop_that_puts_the_packs_back_reruns_the_mesh(tile, pack_patch,
-                                                         tmp_path):
+def test_a_stop_that_puts_the_packs_back_reruns_the_object_stage_alone(
+        tile, pack_patch, tmp_path, monkeypatch):
     """The mesh step's object stage rewrote the pack DSF (journalled); the
     build is stopped in the masks step and ``O4_Stopped_Build`` puts the
     pack back.  The mesh record names that DSF as its output, so the next
-    build reruns the mesh — and reuses the vector step, whose input is the
-    pristine pack."""
+    build runs the OBJECT STAGE — over the reused mesh, whose file is as
+    recorded — and reuses the vector step, whose input is the pristine
+    pack."""
+    import O4_Object_Stage as OBJECT_STAGE
     import O4_Stopped_Build as STOPPED
     from auto_patch_v2.airport import pack_journal
+    from o4_engine.session import EngineSession
     from test_auto_patch_freshness import _rebake
     _write_outputs(tile)
     _build_with_object_stage(tile, pack_patch, b"XPLNEDSF-rewrite-1")
@@ -770,14 +863,27 @@ def test_a_stop_that_puts_the_packs_back_reruns_the_mesh(tile, pack_patch,
         pack_journal.end()
     REUSE.record(tile, "mesh")
     assert REUSE.stale_reason(tile, "mesh") is None
+    assert REUSE.object_stage_stale(tile) is None
     REUSE.forget_from(tile, "masks")
     # Stop: the pack goes back as it was before this build.
     STOPPED.settle(tile.build_dir, 25, 51)
     assert pack_patch.dsf.read_bytes() == b"XPLNEDSF-rewrite-1"
     assert _reasons(tile) == {
-        "vector": None,
-        "mesh": "its output files changed or are missing",
+        "vector": None, "mesh": None,
         "masks": "no record of a finished run of it"}
+    assert REUSE.object_stage_stale(tile) == (
+        "a pack it wrote was put back or changed")
+    ran = []
+    monkeypatch.setattr(OBJECT_STAGE, "run", lambda t: ran.append(t) or _rebake(
+        pack_patch, payload=b"XPLNEDSF-rewrite-2") or {})
+    EngineSession._object_stage_over_reused_mesh(tile)
+    EngineSession._object_stage_over_reused_mesh(tile)     # current: no run
+    assert ran == [tile]
+    assert REUSE.object_stage_stale(tile) is None
+    # A mesh file that changed still reruns the mesh.
+    _rewrite(FNAMES.mesh_file(tile.build_dir, 25, 51), b"mesh")
+    assert REUSE.stale_reason(tile, "mesh") == (
+        "its output files changed or are missing")
 
 
 def test_a_process_killed_while_writing_leaves_the_record_whole(

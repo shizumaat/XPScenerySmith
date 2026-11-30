@@ -36,7 +36,10 @@ def store(tmp_path, monkeypatch):
                         lambda name: str(tmp_path / "prefs" / name))
     cut = {"recorded": ["dsf:obj7"], "live": ["dsf:obj7"]}
     monkeypatch.setattr(SR, "committed_entry", lambda tile, step: {
-        "inputs": {"terrain_cut": cut["recorded"]}} if step == "vector" else {})
+        "inputs": {"terrain_cut": SR._terrain_cut(TILE)
+                   if cut["recorded"] is None else cut["recorded"]}} if step == "vector" else {})
+    monkeypatch.setattr(TC, "perimeter_records", lambda folder: [
+        {"icao": "XXXX", "row": 3}])
     monkeypatch.setattr(TC, "cut_records", lambda folder, icaos=None: [
         {"id": i} for i in cut["live"]])
     return cut
@@ -57,6 +60,20 @@ def test_a_mark_is_pending_until_a_build_matches(store):
     assert note["what"] == ("Tile -23-044 was built to match: terrain "
                             "objects hidden in “Pack”.")
     assert note["severity"] == "info"
+
+
+def test_the_debt_clears_with_a_terrain_cut_still_recorded(store):
+    """The vector step's record names each cut as ``id:content``, with the
+    perimeter rows beside them: another pack's cut on the tile must not
+    keep the debt open for ever."""
+    TRP.mark(-23, -44, "/cs/Pack", "Pack", (False,), (True,))
+    store["recorded"], store["live"] = None, ["dsf:obj7", "dsf:obj9@-23-045"]
+    assert len(SR._terrain_cut(TILE)) == 3
+    held = SR._terrain_cut(TILE)
+    store["recorded"], store["live"] = held, ["dsf:obj7"]
+    assert TRP.resolve(TILE) == [], "another answer: still owed"
+    store["live"] = ["dsf:obj7", "dsf:obj9@-23-045"]
+    assert len(TRP.resolve(TILE)) == 1 and TRP._pending() == []
 
 
 def test_an_answer_back_to_the_built_state_drops_the_debt(store):

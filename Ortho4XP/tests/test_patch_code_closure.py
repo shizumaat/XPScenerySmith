@@ -174,6 +174,26 @@ def test_an_edit_outside_the_closure_keeps_the_patch_code_key(tmp_path, path):
     assert CODE.freeze_digest(str(copy)) != whole
 
 
+def test_the_key_tables_and_the_version_move_no_patch_or_step_key(tmp_path):
+    """A key table decides which record is served, never what a patch or a
+    step writes; the engine version is no key (#1248).  Nothing else is
+    left out: every module of :data:`NOT_KEYED` is one of the two, so none
+    imports an engine module that computes."""
+    import O4_Step_Code as STEPCODE
+    copy = _copy_sources(tmp_path / "src")
+
+    def keys():
+        return CODE.patch_freeze_digest(str(copy)), STEPCODE.freeze_digests(str(copy))
+    before = keys()
+    for name in CLOSURE.NOT_KEYED:
+        assert name in STEPCODE.CODE_MODULES["masks"] + STEPCODE.CODE_MODULES["mesh"]
+        assert CLOSURE.imports_of(str(SRC), name) <= CLOSURE.NOT_KEYED, name
+        _append(Path(CLOSURE.source_path(str(copy), name)))
+    assert keys() == before
+    _append(copy / "O4_DEM_Utils.py")
+    assert keys() != before
+
+
 @pytest.mark.parametrize("path", [
     ("auto_patch_v2", "pipeline", "emit_stage.py"),      # a stage
     ("auto_patch_v2", "solve", "project_strip.py"),

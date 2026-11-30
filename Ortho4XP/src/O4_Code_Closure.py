@@ -29,7 +29,7 @@ import os
 import typing as _t
 
 __all__ = ["source_path", "imports_of", "parent_packages", "closure", "digest_of",
-           "modules_digest", "write_digest_file", "read_digest",
+           "modules_digest", "NOT_KEYED", "keyed", "write_digest_file", "read_digest",
            "read_digest_table"]
 
 _HEX = frozenset("0123456789abcdef")
@@ -160,6 +160,24 @@ def digest_of(sources: _t.Iterable[tuple[str, "str | None"]]) -> str | None:
         except OSError:
             return None
     return h.hexdigest()
+
+
+#: Modules every closure holds and the PATCH and STEP digests leave out:
+#: the key tables (they decide which record is served, never what a step
+#: writes; each list is held against its closure by a twin, so a list edit
+#: alone changes no output) and the engine version (a log / stamp /
+#: User-Agent text; not a key since #1248).
+NOT_KEYED: frozenset[str] = frozenset({
+    "O4_Code_Closure", "O4_DDS_Code", "O4_Object_Stage_Code",
+    "O4_Version", "auto_patch.provenance_code",
+    "auto_patch_v2.airport.file_readings_code",
+    "auto_patch_v2.airport.partition_code",
+    "auto_patch_v2.pipeline.stage_code"})
+
+
+def keyed(modules: _t.Iterable[str]) -> tuple[str, ...]:
+    """``modules`` without :data:`NOT_KEYED`, in the order given."""
+    return tuple(name for name in modules if name not in NOT_KEYED)
 
 
 def modules_digest(src_root: str, modules: _t.Iterable[str]) -> str | None:
