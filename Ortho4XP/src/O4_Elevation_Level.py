@@ -1711,21 +1711,25 @@ def bake_overlay_layer_into_alt_dem(
             # the blur one more beyond them
             halo_cells = 3 * feather_cells
 
-        def _read_overlay_rows(row_start, row_stop):
-            """Read overlay rows [row_start, row_stop) clipped to the file."""
+        def _read_overlay_rows(row_start, row_stop, c0, c1):
+            """Overlay rows [row_start, row_stop), clipped to the file, over
+            the overlay columns grid columns [c0, c1) sample."""
             row_start = max(row_start, 0)
             row_stop = min(row_stop, overlay_rows)
             if row_start >= row_stop:
                 return row_start, None
             window = band.ReadAsArray(
-                0, row_start, overlay_columns, row_stop - row_start
+                int(column_index[c0]), row_start,
+                int(column_index[c1 - 1]) + 2 - int(column_index[c0]),
+                row_stop - row_start,
             )
             if window is None:
                 return row_start, None
             return row_start, window.astype(numpy.float32, copy=False)
 
-        def _strip_values_and_valid(row_indices):
-            """Bilinear overlay values + validity for the given grid rows."""
+        def _strip_values_and_valid(row_indices, c0, c1):
+            """Bilinear overlay values + validity for the given grid rows
+            over grid columns [c0, c1)."""
             y_values = grid_y[row_indices]
             row_pixel = (overlay_y_origin - y_values) / overlay_y_step
             row_inside = (row_pixel >= -half_pixel_slack) & (
@@ -1739,21 +1743,22 @@ def bake_overlay_layer_into_alt_dem(
             )
             row_fraction = (row_pixel - row_index).astype(numpy.float32)
             read_start, window = _read_overlay_rows(
-                int(row_index.min()), int(row_index.max()) + 2
+                int(row_index.min()), int(row_index.max()) + 2, c0, c1
             )
             if window is None:
-                shape = (len(row_indices), grid_columns)
+                shape = (len(row_indices), c1 - c0)
                 return (
                     numpy.zeros(shape, dtype=numpy.float32),
                     numpy.zeros(shape, dtype=bool),
                 )
             local_row = row_index - read_start
-            v00 = window[numpy.ix_(local_row, column_index)]
-            v01 = window[numpy.ix_(local_row, column_index + 1)]
-            v10 = window[numpy.ix_(local_row + 1, column_index)]
-            v11 = window[numpy.ix_(local_row + 1, column_index + 1)]
+            local_column = column_index[c0:c1] - column_index[c0]
+            v00 = window[numpy.ix_(local_row, local_column)]
+            v01 = window[numpy.ix_(local_row, local_column + 1)]
+            v10 = window[numpy.ix_(local_row + 1, local_column)]
+            v11 = window[numpy.ix_(local_row + 1, local_column + 1)]
             ry = row_fraction[:, None]
-            rx = column_fraction[None, :]
+            rx = column_fraction[None, c0:c1]
             values = (1.0 - ry) * ((1.0 - rx) * v00 + rx * v01) + ry * (
                 (1.0 - rx) * v10 + rx * v11
             )
@@ -1772,7 +1777,7 @@ def bake_overlay_layer_into_alt_dem(
             valid = (
                 support_valid
                 & row_inside[:, None]
-                & column_inside[None, :]
+                & column_inside[None, c0:c1]
             )
             return values.astype(numpy.float32), valid
 
@@ -1828,27 +1833,42 @@ def bake_overlay_layer_into_alt_dem(
             strip_stop = min(strip_start + strip_rows, grid_rows)
             halo_start = max(strip_start - halo_cells, 0)
             halo_stop = min(strip_stop + halo_cells, grid_rows)
-            extended_rows = numpy.arange(halo_start, halo_stop)
-            values_ext, valid_ext = _strip_values_and_valid(extended_rows)
-            if shore_boxes:
-                values_ext, valid_ext = _shore_fill_strip(
-                    values_ext, valid_ext, shore_boxes, shore_sea,
-                    grid_x, grid_y, halo_start, halo_stop, x_step, y_step,
-                    feather_cells)
-            if region_wkt is not None and valid_ext.any():
+            # #2321: only the columns the layer can cover in this strip are
+            # read, sampled and blurred (the layer is a ring or a shore
+            # strip on a whole-degree grid); every other cell keeps the
+            # base, bit for bit.
+            region_mask = None
+            reach = column_inside
+            if region_wkt is not None:
                 # The exact ring-union mask: a layer is blended only
                 # inside its own region, and the blurred hand-back below
                 # feathers it to whatever already sits in ``alt_dem``
                 # over ``feather_m`` INSIDE the region edge.
-                valid_ext = valid_ext & _region_strip_mask(
-                    region_wkt,
-                    grid_x,
-                    grid_y,
-                    halo_start,
-                    halo_stop,
-                    x_step,
-                    y_step,
-                )
+                region_mask = _region_strip_mask(
+                    region_wkt, grid_x, grid_y, halo_start, halo_stop,
+                    x_step, y_step)
+                reach = reach & region_mask.any(axis=0)
+            if shore_boxes:
+                reach = reach & _boxes_column_mask(
+                    shore_boxes, grid_x, float(grid_y[halo_stop - 1]),
+                    float(grid_y[halo_start]), overlay_y_step,
+                    overlay_x_step)
+            columns = numpy.nonzero(reach)[0]
+            if not len(columns):
+                continue
+            pad = halo_cells + 1
+            c0 = max(int(columns[0]) - pad, 0)
+            c1 = min(int(columns[-1]) + pad + 1, grid_columns)
+            extended_rows = numpy.arange(halo_start, halo_stop)
+            values_ext, valid_ext = _strip_values_and_valid(
+                extended_rows, c0, c1)
+            if shore_boxes:
+                values_ext, valid_ext = _shore_fill_strip(
+                    values_ext, valid_ext, shore_boxes, shore_sea,
+                    grid_x, grid_y, halo_start, halo_stop, x_step, y_step,
+                    feather_cells, c0, c1)
+            if region_mask is not None:
+                valid_ext = valid_ext & region_mask[:, c0:c1]
             if not valid_ext.any():
                 continue
             # Soft hand-back near no-coverage regions: blur the validity
@@ -1872,7 +1892,8 @@ def bake_overlay_layer_into_alt_dem(
                 tile.lat + 1.0 - strip_y
             ) * metres_per_degree_latitude
             row_edge_m = numpy.minimum(edge_south, edge_north)
-            edge_m = numpy.minimum(row_edge_m[:, None], column_edge_m[None, :])
+            edge_m = numpy.minimum(
+                row_edge_m[:, None], column_edge_m[None, c0:c1])
             if feather_m > 0:
                 edge_weight = numpy.clip(edge_m / feather_m, 0.0, 1.0)
             else:
@@ -1883,7 +1904,7 @@ def bake_overlay_layer_into_alt_dem(
             if not (weight > 0).any():
                 continue
 
-            window = base_dem.alt_dem[strip_start:strip_stop]
+            window = base_dem.alt_dem[strip_start:strip_stop, c0:c1]
             base_nodata = window == base_dem.nodata
             ring = (weight > 0) & (weight < 1) & valid & ~base_nodata
             if ring.any() and len(ring_samples) < 40:
@@ -1896,7 +1917,7 @@ def bake_overlay_layer_into_alt_dem(
                     numpy.where(valid, values, window),
                     blended,
                 )
-            base_dem.alt_dem[strip_start:strip_stop] = blended.astype(
+            base_dem.alt_dem[strip_start:strip_stop, c0:c1] = blended.astype(
                 base_dem.alt_dem.dtype
             )
             blended_any = True
@@ -1940,26 +1961,41 @@ def _renormalized_bilinear(corners, rx, ry, nodata):
     return values.astype(numpy.float32), valid
 
 
+def _boxes_column_mask(boxes, grid_x, south, north, y_pixel, x_pixel):
+    """Boolean mask of the grid columns a ``(west, south, east, north)`` box
+    meeting the rows ``[south, north]`` can give a value: the box grown by
+    two source pixels (the bilinear support)."""
+    mask = numpy.zeros(len(grid_x), dtype=bool)
+    for (west, box_south, east, box_north) in boxes:
+        if box_south - 2 * y_pixel > north or box_north + 2 * y_pixel < south:
+            continue
+        mask |= ((grid_x >= west - 2 * x_pixel)
+                 & (grid_x <= east + 2 * x_pixel))
+    return mask
+
+
 def _shore_fill_strip(values, valid, boxes, sea_wkt, grid_x, grid_y,
-                      row_start, row_stop, x_step, y_step, reach_cells):
+                      row_start, row_stop, x_step, y_step, reach_cells,
+                      column_start, column_stop):
     """One strip of :func:`bake_overlay_layer_into_alt_dem`'s ``shore``
-    rule: ``(values, covered)``, computed only over the columns where the
-    footprint has a hole (plus the reach on each side)."""
+    rule over grid columns ``[column_start, column_stop)``: ``(values,
+    covered)``, computed only over the columns where the footprint has a
+    hole (plus the reach on each side)."""
     import O4_Layer_Shore_Fill as SHORE_FILL
 
     inside = SHORE_FILL.footprint_mask(
-        boxes, grid_x, grid_y[row_start:row_stop])
+        boxes, grid_x[column_start:column_stop], grid_y[row_start:row_stop])
     holes = inside & ~valid
     if not holes.any():
         return values, valid
     columns = numpy.nonzero(holes.any(axis=0))[0]
     c0 = max(int(columns[0]) - 3 * reach_cells, 0)
-    c1 = min(int(columns[-1]) + 3 * reach_cells + 1, len(grid_x))
+    c1 = min(int(columns[-1]) + 3 * reach_cells + 1, values.shape[1])
     sea = None
     if sea_wkt is not None:
         sea = _region_strip_mask(
             sea_wkt, grid_x, grid_y, row_start, row_stop, x_step, y_step
-        )[:, c0:c1]
+        )[:, column_start + c0:column_start + c1]
     block_values, block_covered = SHORE_FILL.reconcile(
         values[:, c0:c1], valid[:, c0:c1], inside[:, c0:c1], sea,
         reach_cells)

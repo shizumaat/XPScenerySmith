@@ -883,7 +883,10 @@ def flat_site_substitutions(tile, dico_airports=None,
     # for the claimed-object-placement clustering after the loop.
     anchor_by_icao: dict = {}
     extent_by_icao: dict = {}
-    origin_decisions: dict = {}         # #2219: one composition per origin
+    # #2219: one composition per origin; none for an origin the composing
+    # build already decided (#2321, ``ProductionDem._compose``)
+    origin_decisions: dict = dict(
+        getattr(tile, "flat_site_origin_decisions", None) or {})
     for icao in icaos:
         record, _site = _decide_airport(icao, xplane_root, dem, tile_lat,
                                         tile_lon, water, origin_decisions)
