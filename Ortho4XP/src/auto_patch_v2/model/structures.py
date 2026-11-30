@@ -367,6 +367,10 @@ class Tunnel:
     #: top z, its ref)``: held at that top as the level piece is at the
     #: cover's (``constraints/entrance_skirt``); ``()`` otherwise
     entrance_wing: tuple = ()
+    #: RULINGS 2026-11-30h: a HUNG mouth's back -- its plates' triangles
+    #: ``((x, y, z) x 3, ...)``, absolute: the skirt's level piece is held on
+    #: them (``planar/mouth_back``); ``()`` otherwise
+    mouth_back: tuple = ()
     #: #1737: an ENTRANCE face's TOP -- ``(its top plan's rings, top y, top
     #: y - bottom y)`` (``Portal.top_plan``): where airside pavement abuts the
     #: plan, the top is flush with that pavement's SOLVED level, the floor that

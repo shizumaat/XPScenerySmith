@@ -86,6 +86,7 @@ from shapely.strtree import STRtree
 from ..classify.pad_touch import without_pads
 from ..classify.roles import Cell, Classification, is_runway_shoulder
 from ..geom.deck_plan import wall_inset
+from ..geom.plates import plates_z
 from ..law import Law
 from .deck_lone import lone_decks, lone_floor
 from ..law.reference_code import ref_status, status_by_ref
@@ -155,7 +156,7 @@ from .short_bore import bore_end, short_bore_refusal
 from .entrance_skirt import (entrance_skirt, entrance_top, face_front_mouth, is_entrance_face,
                              host_blade,
                              skirt_refs)
-from .mouth_opening import group_opening, opening_halves
+from .mouth_opening import group_opening, halves_with_road, opening_halves
 from .portal_level import level_to_s, off_road
 from .survey_cut import cutting_of
 from .survey_deck_cut import deck_survey_mouth
@@ -625,6 +626,12 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         # #1917: and it stands on the opening's EDGES, wherever the road runs in it
         span = opening_halves(axis_ln, getattr(pin, "opening_xy", ()) or ()) \
             if opening > 0.0 and deck is None else None
+        beside = None
+        if opening > 0.0 and span is None and getattr(pin, "back", ()) and edge is None:
+            # 30h (4): a road mapped beside a hung mouth's opening -- its ramp
+            # spans both at the face, then runs on the opening's width about it
+            span = (0.5 * opening, 0.5 * opening)
+            beside = halves_with_road(axis_ln, pin.opening_xy, 0.5 * width)
         if opening > 0.0:
             half = max(span) if span else 0.5 * opening
         if deck is not None:
@@ -640,7 +647,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             # RULINGS 2026-11-06c (3): an ENTRANCE face's ramp ends at its front
             axis_ln, moved = (edge_wall_mouth(axis_ln, inward, pin.edge_walls, half)
                               if edge is not None else
-                              face_front_mouth(axis_ln, inward, pin.face_plan, span or half)
+                              face_front_mouth(axis_ln, inward, pin.face_plan,
+                                               beside or span or half)
                               if is_entrance_face(pin) else
                               roof_back_mouth(axis_ln, inward, pin.face_plan)
                               if getattr(pin, "footed", False) else
@@ -865,10 +873,14 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             else dem_z_at(airport, cap_c))
         if k_sk is not None:
             mouth_dem = road_rd.cover        # #1939 R2: the cap stands at the survey's cover
+        if pin is not None and getattr(pin, "back", ()) and edge is None and deck is None:
+            # 30h (2): a hung mouth's cap stands on its back's own plates
+            mouth_dem = plates_z(pin.back, cap_c)
         if math.isnan(mouth_dem):
             stats.refused.append(f"{tid}: no DEM at the mouth")
             continue
-        if c is None and edge is None and deck is None and not face and road_rd is None:
+        if c is None and edge is None and deck is None and not face and road_rd is None \
+                and not getattr(pin, "back", ()):
             # (a mouth the credible survey decides keeps the survey's cover:
             # R1 measured it, #1938 N1 -- ``survey_mouth_note`` says so)
             # THE MOUTH CREST IS THE ROAD'S GROUND, NOT THE OVERBRIDGE'S
@@ -1203,7 +1215,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             # #2062 R3b C / R4: the FRONT FLOOR's target -- as wide as the
             # face's front wall for ``face_front_m``, one square step back
             # to the opening; the lateral fit below stands it clear
-            fh = front_halves(axis_ln, front_pins)
+            fh = beside or front_halves(axis_ln, front_pins)
             if fh is not None and (fh[0] > span[0] + grid or fh[1] > span[1] + grid):
                 front = (max(fh[0], span[0]), max(fh[1], span[1]))
                 # the step back to the opening: a 1:1 taper (a square step
@@ -1620,7 +1632,9 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             outward=(-inward[0], -inward[1]))
         if skirt is not None:
             # (#1689 R5 S2: and the wings' piece, at their own level)
-            s_parts = list(zip(skirt_refs(tid), (skirt[0], skirt[1], *skirt[3:4]), strict=False))
+            hung = bool(getattr(pin, "back", ()))
+            s_parts = list(zip(skirt_refs(tid, hung), (skirt[0], skirt[1], *skirt[3:4]),
+                               strict=False))
             s_all = unary_union([geom_s for _r, geom_s in s_parts])
             wall_geom = wall_geom.difference(s_all)
             skirt_of[tid] = [q for q in _parts(s_all)]
@@ -1709,7 +1723,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                             tuple(pin.anchor_xy),
                                             2.0 * float(tn.object.bore_end_tolerance_m))
                     if skirt is not None:
-                        extra["entrance_skirt"] = (skirt[2], *skirt_refs(tid)[:2])
+                        extra["entrance_skirt"] = (skirt[2], *skirt_refs(tid, hung)[:2])
+                        extra["mouth_back"] = pin.back
                     top = entrance_top(pin)
                     if top:
                         extra["entrance_top"] = top

@@ -21,13 +21,14 @@ from ..law import Law
 from ..law.design_schema import BEND_CLASSES
 from ..law.tables import design as design_law, role_side
 from ..model.constraints import ConstraintSet, Diff
+from ..model.mouth_back import level_pieces
 from ..model.planar import PlanarMap
 from .design_report import DesignReport
 from .feasibility import _carries_a_column, apron_hard_rows
 from .flex import _held_at_ref
 from .assembly_memo import sheet_geometry
 from .rows import (_law_sides, _plane_rows, _plane_targets, _reduce, _Reduction,
-                   _role_bodies, _role_bodies_faced, _Rows, _shape_bodies,
+                   _role_bodies_faced, _Rows, _shape_bodies,
                    _sheet_components, _Side, _zone_weights,
                    apply_level_belt)
 from .design_edge import cross_section_rows, membrane_rows
@@ -599,7 +600,15 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # plane of the road along the walled plate's edge, read over the plate's
     # own lidar step, held the safety area 1.8 m under the plate
     at_grade = getattr(planar, "rsa_at_grade", None) or frozenset()
-    for vs in _role_bodies(planar, gs_roles, red, welded):
+    # RULINGS 2026-11-30h (3): a road that climbs over a tunnel mouth follows
+    # its own profile (``road_fit``), never one plane over the whole body
+    over_mouth = frozenset(v for _t, vs in level_pieces(planar) for v in vs)
+    for vs, fids in _role_bodies_faced(planar, gs_roles, red, welded):
+        if over_mouth and any(v in over_mouth for f in fids
+                              for v in planar.ring_vertices(planar.faces[f].ring)):
+            vs = [v for v in vs if v not in pref]
+            if len(vs) < 3:
+                continue
         if at_grade:
             vs = [v for v in vs if v not in at_grade]
             if len(vs) < 3:

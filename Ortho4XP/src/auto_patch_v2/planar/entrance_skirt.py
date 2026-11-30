@@ -39,11 +39,12 @@ from shapely.geometry import LineString
 from shapely.ops import substring, unary_union
 
 from ..airport.portal_objects import _station
+from ..geom.plates import plates_plan
 from ..model.frame import XY
 from .mouth_opening import axis_left_normal
 
 __all__ = ["face_front_mouth", "is_entrance_face", "entrance_skirt", "entrance_top",
-           "host_blade", "skirt_refs"]
+           "back_road_zone", "host_blade", "skirt_refs"]
 
 _MITRE = dict(join_style="mitre", mitre_limit=2.0)
 #: plan samples along the skirt's ring for the bank width (metres)
@@ -273,6 +274,8 @@ def entrance_skirt(pin, ramp, cells, polys, law, dem_z, stand_off: float,
     wings' top)``."""
     if not _states_top(pin):
         return None
+    if getattr(pin, "back", ()):
+        return mouth_back(pin, ramp, cells, polys, stand_off)
     ob = law.tables.structures.tunnel.object
     band, cap = float(ob.entrance_skirt_m), float(ob.entrance_bank_max_m)
     slope = float(law.tables.emit.design.bank_slope)
@@ -328,6 +331,39 @@ def entrance_skirt(pin, ramp, cells, polys, law, dem_z, stand_off: float,
     return inner, unary_union([bank, strip]), level, outer, top
 
 
+def mouth_back(pin, ramp, cells, polys, stand_off: float):
+    """``(level piece, no bank, its highest level)`` of a HUNG mouth's back
+    (RULINGS 2026-11-30h (2); ``airport/hung_face``): its plates' plan, clear
+    of the ramp by ``stand_off`` (its own wall) and of the airside pavement.
+    No band and no bank: the adjacent ground welds to the plates' own edge
+    and beside them the wings' banks are the pack's.  ``None`` with none."""
+    plan = plates_plan(pin.back)
+    keep = [ramp.buffer(stand_off, **_MITRE)]
+    keep += [p for c, p in zip(cells, polys, strict=False)
+             if c.side == "airside" and p.intersects(plan)]
+    core = plan.difference(unary_union(keep)).buffer(0)
+    if core.is_empty:
+        return None
+    return core, core.difference(core), max(q[2] for t in pin.back for q in t)
+
+
+#: the ref head of a hung mouth's level piece (:func:`mouth_back`)
+BACK_REF = "mouth_back:"
+
+
+def back_road_zone(cells, polys, law) -> tuple[_t.Any, float]:
+    """``(zone, step)``: where the roads' and the adjacent ground's rings
+    carry a vertex every ``step`` (``[tunnel.object] face_front_m``) -- within
+    ``entrance_bank_max_m`` of a hung mouth's level piece, so the ground that
+    welds to it is not one chord 70 m long past it (GEML -319 north: the
+    strip's edge 1.5 m low between two vertices 35 m either side).  ``(None,
+    step)`` without one."""
+    ob = law.tables.structures.tunnel.object
+    backs = [p for c, p in zip(cells, polys, strict=False) if c.ref.startswith(BACK_REF)]
+    return (unary_union(backs).buffer(float(ob.entrance_bank_max_m)) if backs else None,
+            float(ob.face_front_m))
+
+
 def host_blade(pin, outer, skirt_parts, law):
     """The blade a pinned ramp cuts its HOST pads with: its footprint
     ``outer`` -- and for a TALL roofed portal (:func:`_states_top`, no
@@ -346,10 +382,12 @@ def host_blade(pin, outer, skirt_parts, law):
     return unary_union([outer, plan.buffer(band, **_MITRE), *skirt_parts])
 
 
-def skirt_refs(tid: str) -> tuple[str, str, str]:
-    """The refs of a tunnel's skirt faces: its level piece, its bank and
-    its wings' level piece (#1689 R5 S2)."""
-    return f"entrance_skirt:{tid}", f"entrance_bank:{tid}", f"entrance_wing:{tid}"
+def skirt_refs(tid: str, back: bool = False) -> tuple[str, str, str]:
+    """The refs of a tunnel's skirt faces: its level piece (``back``: a hung
+    mouth's, :func:`mouth_back`), its bank and its wings' level piece (#1689
+    R5 S2)."""
+    level = f"{BACK_REF if back else 'entrance_skirt:'}{tid}"
+    return level, f"entrance_bank:{tid}", f"entrance_wing:{tid}"
 
 
 def entrance_top(pin) -> tuple:

@@ -24,6 +24,7 @@ import typing as _t
 
 from ..law.tables import role_side
 from ..model.constraints import Source
+from .mouth_back import back_pins
 
 __all__ = ["skirt_pins"]
 
@@ -64,6 +65,8 @@ def skirt_pins(planar, airport, law, tn, faces_by_ref: _t.Mapping[str, _t.Sequen
     wing = getattr(tn, "entrance_wing", ())
     wings = ring_vs(wing[1]) - core if wing else set()
     n = 0
+    if getattr(tn, "mouth_back", ()):
+        return back_pins(planar, law, tn, core, vertex_faces, pin, inputs)
     for v, z in [(v, top) for v in sorted(core)] + [(v, float(wing[0])) for v in sorted(wings)]:
         if not airside(v):
             if held is not None:

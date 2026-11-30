@@ -43,10 +43,12 @@ from shapely.strtree import STRtree
 from ..model.frame import XY
 from . import frame_entry as _fe
 from . import obj8 as _obj8
+from .hung_face import hung_face
 from .obj8_clip import _bulk_polys
 from .object_cut import _face_normals_y, _plan_area, _plan_segments
 
-__all__ = ["TrenchObject", "read_trench_objects", "covered_candidates", "mouth_portals"]
+__all__ = ["TrenchObject", "read_trench_objects", "covered_candidates", "mouth_portals",
+           "solids_over"]
 
 
 @_dc.dataclass(frozen=True)
@@ -88,6 +90,33 @@ def _outline(g: _obj8.ObjGeometry, q: float, idx: "np.ndarray | None" = None):
     return u if not u.is_empty else None
 
 
+def _solid_plan(o: _obj8.PlacedObject, cache: _obj8.ResourceCache, law,
+                outlines: "dict[str, object]"):
+    """The placed plan of ``o``'s solids (:func:`_outline`; ``outlines``
+    memoises the authored one per resource), or ``None``."""
+    if o.path not in outlines:
+        g = cache.geometry(o.resolved)
+        outlines[o.path] = None if g is None else _outline(g, _fe.quantum(law))
+    a = outlines[o.path]
+    return None if a is None else _fe.enter(
+        [a], _obj8.placement_affine(o.xy, o.heading_deg), _fe.quantum(law))[0]
+
+
+def solids_over(objects: _t.Iterable[_obj8.PlacedObject], cache: _obj8.ResourceCache, law
+                ) -> _t.Callable[[_t.Any], _t.Any]:
+    """``over(region)``: the part of ``region`` (a plan polygon) the solids
+    of the pack's placements stand over (their placed plans)."""
+    placed = [o for o in objects if o.resolved is not None and hasattr(o.plan_bbox, "intersects")]
+    outlines: dict[str, object] = {}
+
+    def over(region):
+        plans = [_solid_plan(o, cache, law, outlines) for o in placed
+                 if o.plan_bbox.intersects(region)]
+        return shapely.union_all(np.array([p.intersection(region) for p in plans
+                                           if p is not None], dtype=object))
+    return over
+
+
 def read_trench_objects(objects: _t.Sequence[_obj8.PlacedObject],
                         cache: _obj8.ResourceCache, law, road_ways,
                         taken: _t.AbstractSet[str] = frozenset()
@@ -123,14 +152,7 @@ def read_trench_objects(objects: _t.Sequence[_obj8.PlacedObject],
             # airport's 78 tunnel ends; ``entrance_shade`` took their plans
             # out of every cluster pad they covered (pads 50 -> 86 here).
             continue
-        if o.path not in outlines:
-            g = cache.geometry(o.resolved)
-            outlines[o.path] = None if g is None else _outline(g, _fe.quantum(law))
-        a = outlines[o.path]
-        if a is None:
-            continue
-        placed = _fe.enter([a], _obj8.placement_affine(o.xy, o.heading_deg),
-                           _fe.quantum(law))[0]
+        placed = _solid_plan(o, cache, law, outlines)
         if placed is None:
             continue
         at = tuple((ends[j][0], ends[j][1]) for j in near
@@ -381,6 +403,42 @@ def _wall_plan(o, g, xy: XY, r: float):
     return None if u.is_empty or u.area <= 0.0 else u
 
 
+#: the least share of a decked bore the pack's solids stand over
+DECKED_SHARE = 0.5
+
+
+def _decked_bores(tunnel_ways, objects, cache: _obj8.ResourceCache, law
+                  ) -> _t.Callable[[int], bool]:
+    """``decked(way id)``: the pack's solids stand over half the mapped bore
+    or more, one lane either side of its line (the deck is read, never
+    assumed: ``planar/pinned_span``, #2348); read once per bore asked for."""
+    from shapely.geometry import LineString
+    half = float(law.tables.structures.tunnel.lane_width_m)
+    lines = {int(w.id): LineString(w.points) for w in tunnel_ways if len(w.points) >= 2}
+    over = solids_over(objects, cache, law)
+    held: dict[int, bool] = {}
+
+    def decked(wid: int) -> bool:
+        if wid not in held:
+            band = lines[wid].buffer(half, cap_style="flat")
+            held[wid] = not band.is_empty and over(band).area >= DECKED_SHARE * band.area
+        return held[wid]
+    return decked
+
+
+def _ground_ahead(hung, into: XY, r: float, dem_z) -> "float | None":
+    """The surveyed road IN FRONT of a hung face: the median DEM out along
+    the bore from its front, over ``r``, down the opening's middle."""
+    (x0, y0), (x1, y1) = hung.edges
+    mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+    s = min((qx - mx) * into[0] + (qy - my) * into[1]
+            for g in getattr(hung.front, "geoms", [hung.front]) for qx, qy in g.exterior.coords)
+    zs = [float(dem_z(mx + into[0] * (s - k), my + into[1] * (s - k)))
+          for k in range(1, int(math.ceil(r)) + 1)]
+    zs = [z for z in zs if not math.isnan(z)]
+    return float(np.median(zs)) if zs else None
+
+
 def mouth_portals(trenches: _t.Sequence[TrenchObject], objects: _t.Sequence[_obj8.PlacedObject],
                   cache: _obj8.ResourceCache, law, tunnel_ways, dem_z) -> list:
     """#1747 (owner ruling 2026-11-03 "yes"; RULINGS 2026-11-03e (15), Q-A
@@ -440,6 +498,7 @@ def mouth_portals(trenches: _t.Sequence[TrenchObject], objects: _t.Sequence[_obj
     clear = float(law.tables.structures.tunnel.clearance_m)
     bores = {int(w.id) for w in tunnel_ways}
     by_id = {o.id: o for o in objects}
+    decked = _decked_bores(tunnel_ways, objects, cache, law)
     out = []
     for t in trenches:
         n0 = len(out)
@@ -506,6 +565,20 @@ def mouth_portals(trenches: _t.Sequence[TrenchObject], objects: _t.Sequence[_obj
                     walled, floor, plan = re_walled, re_floor, re_plan
                     if plan is not None:
                         cover, top = floor - bottom, 0.0
+            # 30h (2)/(4), #2348: a face HUNG under its object's datum states its
+            # own foot and the ground behind it (``airport/hung_face``), unless
+            # the pack decks the bore (a bridge, 2026-11-20o / #2348)
+            hung = None if not walled or cover is not None or misread \
+                else hung_face(o, g, xy, end_into, 2.0 * tol, law)
+            if hung is not None and decked(int(wid)):
+                hung = None
+            if hung is not None:
+                front = _ground_ahead(hung, end_into, 2.0 * tol, dem_z)
+                floor, bottom = zero + hung.foot_y, hung.foot_y
+                if front is not None and seat + hung.top_y - front >= max(floor_min, clear) \
+                        and floor < front - floor_min:
+                    floor, bottom = front, front - seat     # 20e, on the road in front
+                width, edges = hung.width_m, hung.edges
             reach, foot = _wall_feet(o, g, xy, end_into, law)
             out.append(Portal(o.id, o.path, (float(xy[0]), float(xy[1])), int(wid),
                               ground - floor, 0.0, (float(xy[0]), float(xy[1])),
@@ -516,9 +589,14 @@ def mouth_portals(trenches: _t.Sequence[TrenchObject], objects: _t.Sequence[_obj
                               bottom_y=float(bottom) if walled else None,
                               wall_reach_m=reach, foot_grade=foot,
                               opening_misread=misread, wall_reseat=reseat,
-                              face_plan=None if cover is None else _face_top(
+                              face_plan=hung.front if hung is not None else
+                              None if cover is None else _face_top(
                                   plan, xy, end_into, 2.0 * tol),
-                              face_top_z=None if cover is None else float(cover),
+                              face_top_z=zero + hung.top_y if hung is not None else
+                              None if cover is None else float(cover),
+                              back=() if hung is None else tuple(
+                                  tuple((x, y, zero + h) for x, y, h in tri)
+                                  for tri in hung.plates),
                               top_plan=None if cover is None else plan))
             faces.append((len(out) - 1, xy, end_into, bottom, top))
         out[n0:] = _with_fronts(out[n0:], faces, o, g, t, 2.0 * tol, law, n0)
