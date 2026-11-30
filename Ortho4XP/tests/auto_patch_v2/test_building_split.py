@@ -4,7 +4,6 @@ split's classes on a synthetic plan."""
 from __future__ import annotations
 
 import numpy as np
-
 from auto_patch_v2.airport.building_split import Params, PieceTable, split
 from auto_patch_v2.geom import plan_lattice as pl
 from auto_patch_v2.geom.underside_map import supercover
@@ -14,7 +13,7 @@ PRM = Params(0.5, 1, 2.5, 0.9, 0.5, 0.95, 2.5)
 
 def _cells(xy, step=0.5):
     _t, i, a, b = supercover(np.asarray(xy, float), step)
-    return {(int(r), int(j)) for r, s, e in zip(i, a, b) for j in range(s, e + 1)}
+    return {(int(r), int(j)) for r, s, e in zip(i, a, b, strict=True) for j in range(s, e + 1)}
 
 
 def test_supercover_marks_every_cell_a_triangle_meets():

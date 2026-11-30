@@ -305,7 +305,7 @@ def supercover(xy: np.ndarray, step: float, chunk: int = 2_000_000
         live = np.isfinite(xlo)
         t, row, xlo, xhi = t[live], row[live], xlo[live], xhi[live]
         for o, a in zip(out, (t, row, np.floor(xlo / step).astype(np.int64),
-                              np.floor(xhi / step).astype(np.int64))):
+                              np.floor(xhi / step).astype(np.int64)), strict=True):
             o.append(a)
         k0 = k1
     return tuple(np.concatenate(o) for o in out)

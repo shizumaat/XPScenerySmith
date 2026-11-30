@@ -376,7 +376,7 @@ def split(t: PieceTable, prm: Params, contacts=None, trace: bool = False) -> Spl
     n_sheet = 0
     if len(hp):
         at = np.flatnonzero(np.r_[True, hp[1:] != hp[:-1]])
-        for s0, e0 in zip(at, np.r_[at[1:], len(hp)]):
+        for s0, e0 in zip(at, np.r_[at[1:], len(hp)], strict=True):
             if e0 - s0 >= 2:
                 n_sheet += 1
                 kind[hp[s0]] = 3
@@ -407,7 +407,7 @@ def split(t: PieceTable, prm: Params, contacts=None, trace: bool = False) -> Spl
         joined = False
         if len(pr):
             at = np.flatnonzero(np.r_[True, pr[1:, 0] != pr[:-1, 0]])
-            for s0, e0 in zip(at, np.r_[at[1:], len(pr)]):
+            for s0, e0 in zip(at, np.r_[at[1:], len(pr)], strict=True):
                 for r2 in pr[s0 + 1:e0, 1].tolist():
                     if forest.union(int(pr[s0, 1]), int(r2)):
                         joined = True
@@ -432,7 +432,8 @@ def split(t: PieceTable, prm: Params, contacts=None, trace: bool = False) -> Spl
     final[kind == 4] = root[attached_root[kind == 4]]
     if trace:
         counts["trace"] = {"wall_region": dict(zip(t.pid[wsel].tolist(),
-                                                   piece_region[wsel].tolist())),
+                                                   piece_region[wsel].tolist(),
+                                                   strict=True)),
                            "joins": log, "region_root": root.tolist()}
     out = _finish(t, prm, wall, kind, final, root, (bg, bi, ba, bb), counts)
     stamp("record")
@@ -471,7 +472,7 @@ def _finish(t, prm, wall, kind, final, root, runs, counts) -> Split:
     blds = []
     if len(g2):
         at = np.flatnonzero(np.r_[True, g2[1:] != g2[:-1]])
-        for s0, e0 in zip(at, np.r_[at[1:], len(g2)]):
+        for s0, e0 in zip(at, np.r_[at[1:], len(g2)], strict=True):
             b = int(g2[s0])
             if b < 0:
                 continue
@@ -517,7 +518,7 @@ def from_placed(parts: _t.Sequence[_t.Any], member_deck: _t.Sequence[bool],
         tx.append(tri[:, :, [0, 2]])
         tt.append(tri[:, :, 1].max(1))
         to.append(np.full(len(tri), k, dtype=np.int64))
-    a = list(zip(*rows)) if rows else [()] * 9
+    a = list(zip(*rows, strict=True)) if rows else [()] * 9
     return PieceTable(np.asarray(a[0], np.int64), np.asarray(a[1], np.int64),
                       np.asarray(a[2], np.int64), np.asarray(a[3], float),
                       np.asarray(a[4], bool), np.asarray(a[5], bool), np.asarray(a[6], bool),

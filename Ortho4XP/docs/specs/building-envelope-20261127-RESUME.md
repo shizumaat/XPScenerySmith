@@ -72,3 +72,56 @@ map — needs a fresh capture to read.
    owner-approved (22:57Z).
 
 Not done: stops 2-5; no captures taken; KEGE mapping unread.
+
+# 2026-11-30 — lane lenv (branch `claude/lenv`, base `af01c6437`): STOPPED AT THE MEASUREMENT
+
+## Stop 1 identity: DONE
+
+`tools/pack_stage_profile.py ICAO --runs 1 --cache off`, base `af01c6437` vs this
+branch (merge of `claude/lenvelope`): partition / connectors / clusters / objects /
+readings digests EQUAL at KEGE, BIKF, LGAV, OMDB, LEMD, KMCI, RJTT, KATL.  Pack stage
+only: no patch was compared (nothing downstream reads `buildings`).  The split
+costs 1.6 / 2.8 / 3.5 / 9.9 s in the LEMD / KMCI / KATL / RJTT builds.
+
+## What stops 2-4 are worth: UNDER 15 % everywhere, so not written
+
+Warm patch-only builds (per-file readings on file, partition cache missed, stage
+cache off), main process sampled every 50 ms; one run each beside other lanes, so
+shares, not timings.  RJTT with `--allow-degraded-dem` (45 approach-ring cells
+uncached): its DEM values mean nothing, its times do.
+
+| | KMCI | LEMD | KATL | RJTT |
+|---|---:|---:|---:|---:|
+| patch build, s (verify included) | 716 | 763 | 973 | 1,292 |
+| pack stage, s | 87.5 (12.2 %) | 28.2 (3.7 %) | 130.9 (13.4 %) | 120.3 (9.3 %) |
+| all work in the part-level functions of stops 2-4, s | 103.5 (14.5 %) | 29.7 (3.9 %) | 88.4 (9.1 %) | 70.0 (5.4 %) |
+| contact / connectors / clusters | 10.2 / 7.7 / 7.1 | 1.4 / 1.7 / 1.4 | 7.8 / 6.2 / 9.5 | 11.1 / 1.7 / 3.4 |
+| undersides / seats+perimeter / groups+feet+skirt | 7.8 / 5.4 / 11.8 | 3.0 / 0.8 / 7.2 | 7.5 / 2.5 / 11.7 | 9.8 / 1.0 / 12.1 |
+| part outlines, storeys, D3 readers (stop 4) | 53.6 | 14.2 | 43.2 | 31.0 |
+| REMOVED, estimated by fold shares, less the split, s | 58 (8.1 %) | 13 (1.7 %) | 44 (4.5 %) | 18 (1.4 %) |
+| planar pack reads (stop 5, kept by stops 2-4), s | 143 (20.0 %) | 159 (20.8 %) | 59 (6.1 %) | 209 (16.2 %) |
+
+The third row is a ceiling: exterior pieces and the one envelope per building still
+have to be read.  The fold shares are the stop-0 table's (contacts in one building,
+clusters folded, interior + attached of solid) with the spec's §1 group shares; the
+connector share (0.85), LEMD's group share (0.52) and the underside share (0.1) are
+assumptions.  The skirt and outline savings of spec §8 are already taken by the
+per-file readings (#2176).  Whole functions, terrain work included (cluster pads, the
+storeys' ground buffers), are 20.7 / 7.4 / 13.4 / 8.7 % at KMCI / LEMD / KATL / RJTT
+(RJTT less the 73 s of mouth wings, which spec row B4 keeps); that work stays.
+NOT measured: the object stage (body cutting after the mesh), outside the patch.
+
+## Where the time is instead
+
+- `unit_storey.unit_levels` runs three times per build (classify/frontage_wall,
+  planar/unit_levels_read, pipeline/frontage_publication): 47 / 43 / 42 s at
+  KMCI / KATL / RJTT.  Whether the three answer the same question was not checked.
+- `tunnel_objects.read_corridors` 91 s and `wall_family.read_wall_corridors` 50 s of
+  LEMD's 763; door wells 54 s at RJTT.
+- `mouth_group._solids` 69.5 s of RJTT's 1,292 (`pipeline/rebake_inputs._mouth_wings`).
+
+## If resumed
+
+Stops 2-4 are unwritten; the case for them is 27h's motion law (contained pieces),
+not time.  Until a stop reads `PackPartition.buildings`, stop 1 only adds the
+split's seconds to every partition-cache miss.  No mover table: no stop changed a surface.

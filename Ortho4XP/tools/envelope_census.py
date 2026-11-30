@@ -67,7 +67,7 @@ def piece_table(airport, law, cache):
                              bool(p.feet), ytop, ylo + off))
                 info.append((ui, mi, p))
             mix += 1
-    a = list(zip(*rows)) if rows else [()] * 9
+    a = list(zip(*rows, strict=True)) if rows else [()] * 9
     t = PieceTable(np.asarray(a[0], np.int64), np.asarray(a[1], np.int64),
                    np.asarray(a[2], np.int64), np.asarray(a[3], float),
                    np.asarray(a[4], bool), np.asarray(a[5], bool), np.asarray(a[6], bool),
@@ -89,8 +89,9 @@ def _shape(p, ml: float, mo: float):
     ``placement_contact.rings_touch`` reads it) with the area they close;
     its box where it has none."""
     import shapely
-    from shapely.geometry import LineString, box as _box
     from auto_patch_v2.airport.contents import _poly
+    from shapely.geometry import LineString
+    from shapely.geometry import box as _box
     gs = [LineString([(b * mo, a * ml) for a, b in list(r) + [r[0]]])
           for r in p.rings or () if len(r) >= 3]
     a = _poly(p.rings or (), [p.box], ml, mo)
@@ -147,7 +148,7 @@ def _leaf_why(c, s, table) -> str:
         qq, r, n = _pl.overlaps(i, a, b, s.runs[:, 0], s.runs[:, 1], s.runs[:, 2])
         tot = int((b - a + 1).sum())
         per = collections.Counter()
-        for bid, m in zip(s.runs[r, 3].tolist(), n.tolist()):
+        for bid, m in zip(s.runs[r, 3].tolist(), n.tolist(), strict=True):
             per[bid] += m
         if len(per) < 2:
             continue

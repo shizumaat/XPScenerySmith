@@ -193,7 +193,8 @@ def roofed_fill(i: np.ndarray, j0: np.ndarray, j1: np.ndarray, lab: np.ndarray, 
         counts["roofed"] += len(roof)
         if len(roof):
             hi_, hj0, hj1 = _mask_runs(np.isin(hl, roof), a0, b0)
-            for o, v in zip(out, (hi_, hj0, hj1, np.full(len(hi_), c, dtype=np.int64))):
+            cs = np.full(len(hi_), c, dtype=np.int64)
+            for o, v in zip(out, (hi_, hj0, hj1, cs), strict=True):
                 o.append(v)
     counts["unroofed"] = counts["holes"] - counts["roofed"]
     i, j0, j1, lab = (np.concatenate(o) for o in out)
