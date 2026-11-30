@@ -252,6 +252,73 @@ def test_a_grid_of_small_tiles_is_photo_sized_by_its_extent(pack):
         "the grid's 885 m extent makes its tiles a photo (#2036)"
 
 
+#: one photo cut 3 x 2 by WED, its last column and its first row short:
+#: four tile sizes, at most two of one, the (0, 0) offset left out of a name
+_CUT = {"cut_5k": (0, 0), "cut_5k+2k+0k": (1, 0), "cut_5k+4k+0k": (2, 0),
+        "cut_5k+0k+2k": (0, 1), "cut_5k+2k+2k": (1, 1), "cut_5k+4k+2k": (2, 1)}
+
+
+def _cut_photo(names=tuple(_CUT), at=(51.002, 24.996),
+               shift: float = 0.0) -> str:
+    """The dump rows of a photo cut into tiles of unequal sizes (#2340);
+    ``shift`` slides the upper row so that no whole edge is shared."""
+    xs, ys = (0.0, 0.004, 0.008, 0.010), (0.0, 0.002, 0.006)
+    out = []
+    for i, n in enumerate(names):
+        c, r = _CUT[n]
+        x0, x1 = (at[0] + v + shift * r for v in xs[c:c + 2])
+        y0, y1 = (at[1] + v for v in ys[r:r + 2])
+        out.append(f"BEGIN_POLYGON {i} 65535 4\nBEGIN_WINDING\n" + "\n".join(
+            f"POLYGON_POINT {x:.9f} {y:.9f} {float(x == x1):.1f} {float(y == y1):.1f}"
+            for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+            + "\nEND_WINDING\nEND_POLYGON\n")
+    return "PROPERTY sim/west 51\n" + "".join(
+        f"POLYGON_DEF Ortho/{n}.pol\n" for n in names) + "".join(out)
+
+
+def _cut_files(pack) -> None:
+    (pack / "Ortho").mkdir(exist_ok=True)
+    for n in _CUT:
+        (pack / f"Ortho/{n}.pol").write_text(
+            "A\n850\nDRAPED_POLYGON\nLOAD_CENTER 25.0 51.0 2000 2048\n"
+            f"TEXTURE_NOWRAP {n}.dds\nSCALE 1443 1385\nLAYER_GROUP beaches 1\n",
+            encoding="utf-8", newline="")
+        (pack / f"Ortho/{n}.dds").write_bytes(_dds(True))
+
+
+@pytest.mark.parametrize("missing, hidden", [
+    ((), True), (("cut_5k+4k+2k",), True),
+    (("cut_5k+4k+0k", "cut_5k"), True),                     # a tee of four
+    (("cut_5k", "cut_5k+2k+0k", "cut_5k+4k+0k"), False),    # one row of three
+])
+def test_one_photo_cut_into_unequal_tiles_is_one_grid(pack, missing, hidden):
+    _cut_files(pack)
+    names = tuple(n for n in _CUT if n not in missing)
+    found = {m.path for m in _found(pack, _cut_photo(names))}
+    assert found == ({f"Ortho/{n}.pol" for n in names} if hidden else set())
+
+
+def test_unequal_tiles_that_share_no_whole_edge_are_no_grid(pack):
+    _cut_files(pack)
+    assert _found(pack, _cut_photo(shift=0.001)) == ()
+
+
+def test_a_cut_photo_far_from_the_airport_is_kept(pack):
+    _cut_files(pack)
+    assert _found(pack, _cut_photo(at=(51.5, 25.5))) == ()
+
+
+def test_detail_over_a_cut_photo_stays(pack):
+    _cut_files(pack)
+    cut = _cut_photo()
+    veils = "".join(f"POLYGON_DEF grid/Veil{n}.pol\n" for n in range(1, 7))
+    at = cut.index("BEGIN_POLYGON")
+    dump = cut[:at] + veils + cut[at:] + "".join(
+        _polygon(6 + k, 0.0, w) for k, (_p, _t, w) in enumerate(GRID))
+    found = {m.path for m in _found(pack, dump)}
+    assert found == {f"Ortho/{n}.pol" for n in _CUT}, "#1946"
+
+
 def test_a_lone_small_tile_is_no_photo(pack):
     small = _small_grid(pack, rows=1, cols=1)
     assert _found(pack, _dump(DEFS[:9] + small)) == (), \
