@@ -3085,7 +3085,8 @@ class _FakeTileSession:
 
         for (token, (status, body)) in self._responses.items():
             if token in url:
-                return types.SimpleNamespace(status_code=status, text=body)
+                return types.SimpleNamespace(
+                    status_code=status, content=body.encode("utf-8"))
         return types.SimpleNamespace(status_code=404, text="")
 
 
