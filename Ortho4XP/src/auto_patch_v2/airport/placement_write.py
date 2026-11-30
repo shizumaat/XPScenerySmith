@@ -505,7 +505,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     # OBJECT_MSL frame's deck, moves with that frame instead of converting
     msl, conversions = deck_riders_of_pack(dump, pack_root, splits, msl,
                                            conversions, surface, elevated_m,
-                                           msl_counts, _auth, ground_rider_law)
+                                           msl_counts, _auth, ground_rider_law, gantry,
+                                           getattr(rebake_plan, "pack_root", ""))
     # #1639: a lifted row whose lift now buries its feet stands on them
     msl = msl + _mf.lifted_feet_seats(
         dump, (_taken | frozenset(m.index for m in msl)
@@ -535,7 +536,8 @@ def deck_riders_of_pack(dump: _t.Any, pack_root: str, splits: _t.Sequence,
                         msl: tuple, conversions: tuple, surface: _t.Callable,
                         contact_m: float, counts: dict,
                         authored: _t.Sequence[tuple] = (),
-                        ground_law: _t.Any = None) -> tuple[tuple, tuple]:
+                        ground_law: _t.Any = None, gantry: _t.Sequence = (),
+                        installed_root: str = "") -> tuple[tuple, tuple]:
     """``(msl, conversions)`` with the pack's own STOCK ``OBJECT_MSL`` rows
     (a resource that does not resolve inside the pack: the plan never sees
     it) that stand on a re-seated frame's deck moved with that frame
@@ -544,10 +546,13 @@ def deck_riders_of_pack(dump: _t.Any, pack_root: str, splits: _t.Sequence,
     ``OBJECT_AGL`` frame's at the zero its riders put it
     (``ground_frame_riders``, #1837; ``authored`` =
     ``adapted_riders.authored_zeros``; ``ground_law`` its
-    ``ground_frame_riders.Law``, ``None`` disarms it).  ``contact_m`` 0
+    ``ground_frame_riders.Law``, ``None`` disarms it; the rows of a seated
+    ``gantry`` stand on its posts, their legs read from the library of the
+    ``installed_root`` pack's install, ``gantry_posts``).  ``contact_m`` 0
     disarms both."""
     from ..model.placement import KIND_MSL
     from . import frame_riders as _dr
+    from .gantry_posts import reads_leg
     from .ground_frame_riders import ground_rider_seats
     stock = [c.index for c in conversions if c.kind_before == KIND_MSL
              and not os.path.isfile(os.path.join(pack_root or "", c.resource))]
@@ -561,7 +566,9 @@ def deck_riders_of_pack(dump: _t.Any, pack_root: str, splits: _t.Sequence,
         riders += ground_rider_seats(
             rows, [i for i in stock if i not in done], pack_root,
             _dr._written_zeros(rows, splits, msl, conversions, surface), surface,
-            contact_m, ground_law, authored, counts)
+            contact_m, ground_law, authored, counts,
+            frozenset(g.index for g in gantry),
+            reads_leg(pack_root, installed_root or pack_root, contact_m) if gantry else None)
     moved = frozenset(r.index for r in riders)
     return (tuple(msl) + riders,
             tuple(c for c in conversions if c.index not in moved))
