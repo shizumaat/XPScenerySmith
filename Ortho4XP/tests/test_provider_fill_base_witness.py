@@ -3,10 +3,9 @@ country's mountains.  The border is mostly shore, so the border step is
 silent; the base land tells the two apart."""
 
 import numpy
-import pytest
-
 import O4_DEM_Utils as DEM
 import O4_Land_Witness as LAND
+import pytest
 from elevation_access import provider_fill as PF
 
 SIZE = 300
