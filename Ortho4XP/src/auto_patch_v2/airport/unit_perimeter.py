@@ -24,7 +24,8 @@ map (``airport/unit_underside``) whose zero the build KNOWS before the mesh
   where a station stands more than :data:`GAP_M` off (problem spots only).
 
 A footless map, a unit S3 calls an exception, a unit the seat refused and
-a unit a row of which another rule seats (``taken``) are not graded.  ``D``
+a unit a row of which another rule seats (``taken``: :func:`held_rows`) are
+not graded: their zero is not the one guessed here.  ``D``
 is read as the seat reads it (``underside_seat._unit_pad`` over the solved
 pads).
 
@@ -42,7 +43,9 @@ nearest target station ``k`` at plan distance ``d`` (within ``REACH_M``):
 the shoulder ``W`` and linear to 0 at ``REACH_M`` (Q3: a wall-like step
 becomes a bank).  Inside a group's plan only the shoulder of its own
 stations moves (the object covers the rest); a point inside ANOTHER
-group's plan never moves for this one's stations.
+group's plan never moves for this one's stations.  A posting at a HOLD
+point (``airport/mouth_road_hold``: the road out of a bore's mouth) is
+never raised.
 
 THE CUT-OUTS (:func:`cut_ceiling`, 25m (3), spec G5): every below-grade
 interior's cells (``geom/underside_map.interior_cells``) bound our ground
@@ -60,7 +63,7 @@ import numpy as np
 from ..geom.terrain_deck import UNDER_M
 from ..geom.underside_map import interior_cells
 
-__all__ = ["GAP_M", "REACH_M", "Perimeter", "perimeters", "field",
+__all__ = ["GAP_M", "REACH_M", "Perimeter", "perimeters", "field", "held_rows",
            "cut_ceiling", "off_interval", "from_dict", "Index", "projector"]
 
 #: a station this far off its interval is a gap (m; 25n (1))
@@ -76,7 +79,8 @@ class Perimeter:
     frame metres, ``lo``/``hi`` the interval (MSL), ``airside``, ``far``;
     ``plan_e``/``plan_n`` the ground-contact plan's cell centres and
     ``step`` their size; ``cut_*`` the interiors' cells (frame metres,
-    ceiling MSL, open or not)."""
+    ceiling MSL, open or not); ``hold_*`` the mouth road points it never
+    raises (``airport/mouth_road_hold``: frame metres, half width)."""
 
     unit: str
     row: str
@@ -95,6 +99,9 @@ class Perimeter:
     cut_n: np.ndarray
     cut_z: np.ndarray
     cut_open: np.ndarray
+    hold_e: np.ndarray = _dc.field(default_factory=lambda: np.zeros(0))
+    hold_n: np.ndarray = _dc.field(default_factory=lambda: np.zeros(0))
+    hold_half: np.ndarray = _dc.field(default_factory=lambda: np.zeros(0))
 
     def to_dict(self, to_ll: _t.Callable) -> dict[str, _t.Any]:
         """The JSON record (``lat``/``lon`` 7 dp, heights 3 dp) the tile
@@ -109,6 +116,7 @@ class Perimeter:
         sla, slo = ll(self.e, self.n)
         pla, plo = ll(self.plan_e, self.plan_n)
         cla, clo = ll(self.cut_e, self.cut_n)
+        hla, hlo = ll(self.hold_e, self.hold_n)
         return {"unit": self.unit[:120], "row": self.row, "z0": round(self.z0, 3),
                 "why": self.why, "step": round(self.step, 3),
                 "stations": {"lat": sla, "lon": slo,
@@ -118,7 +126,9 @@ class Perimeter:
                              "far": np.asarray(self.far, bool).astype(int).tolist()},
                 "plan": {"lat": pla, "lon": plo},
                 "cut": {"lat": cla, "lon": clo, "z": np.round(self.cut_z, 3).tolist(),
-                        "open": np.asarray(self.cut_open, bool).astype(int).tolist()}}
+                        "open": np.asarray(self.cut_open, bool).astype(int).tolist()},
+                **({"hold": {"lat": hla, "lon": hlo,
+                             "half": np.round(self.hold_half, 2).tolist()}} if hla else {})}
 
 
 def from_dict(d: _t.Mapping[str, _t.Any], to_xy: _t.Callable) -> Perimeter:
@@ -134,11 +144,14 @@ def from_dict(d: _t.Mapping[str, _t.Any], to_xy: _t.Callable) -> Perimeter:
     e, n = xy(st)
     pe, pn = xy(pl)
     ce, cn = xy(ct)
+    hd = d.get("hold") or {"lat": (), "lon": (), "half": ()}
+    he, hn = xy(hd)
     return Perimeter(str(d["unit"]), str(d["row"]), float(d["z0"]), str(d["why"]), e, n,
                      np.asarray(st["lo"], float), np.asarray(st["hi"], float),
                      np.asarray(st.get("airside", [0] * len(e)), bool),
                      np.asarray(st["far"], bool), pe, pn, float(d["step"]), ce, cn,
-                     np.asarray(ct["z"], float), np.asarray(ct["open"], bool))
+                     np.asarray(ct["z"], float), np.asarray(ct["open"], bool),
+                     he, hn, np.asarray(hd["half"], float))
 
 
 def projector(frame: _t.Any) -> tuple[_t.Callable, _t.Callable]:
@@ -209,6 +222,21 @@ def _zero(m: _t.Any, D: "float | None", g: np.ndarray) -> "tuple[float, str] | N
             return None             # problem spots only (Q1)
         return z0, "no pad"
     return None
+
+
+def held_rows(objects: _t.Iterable[_t.Any], *others: _t.Iterable[str]) -> set[str]:
+    """THE ROWS ANOTHER RULE SEATS (#2363 R1; 25m (2): a group is graded at
+    the zero it is WRITTEN at): the ids of ``others`` (the plates, the
+    portals' and entrances' seats, the free decks) and every loaded row of
+    a deck family -- seated by its deck's end lines, its end ground or its
+    connected group (§16e, 10-22n, 10-22o), none of them the zero of a pad
+    under its floor.  MEASURED RJTT: ``T3TRAIN`` graded at 2.37, written at
+    6.57; ``taxibge`` at 12.89, written at 0.89; ``tunnel6`` at 0.27,
+    written at -4.91."""
+    from .underside_seat import DECK_KINDS
+    out = {str(i) for ids in others for i in ids}
+    return out | {str(o.id) for o in objects
+                  if str(getattr(o, "deck_kind", "") or "") in DECK_KINDS}
 
 
 def perimeters(airport: _t.Any, pads: _t.Sequence[_t.Any],
@@ -296,6 +324,9 @@ class Index:
                                          + [np.zeros(0, int)]).astype(int)
         allp = np.concatenate(pe + [np.zeros((0, 2))])
         self.plan_tree = cKDTree(allp) if len(allp) else None
+        hold = np.concatenate([np.c_[p.hold_e, p.hold_n] for p in pers] + [np.zeros((0, 2))])
+        self.hold_half = np.concatenate([p.hold_half for p in pers] + [np.zeros(0)])
+        self.hold_tree = cKDTree(hold) if len(hold) else None
         self.plan_half = np.concatenate([np.full(len(a), 0.5 * p.step * np.sqrt(2.0))
                                          for a, p in zip(pe, pers, strict=True)]
                                         + [np.zeros(0)])
@@ -311,12 +342,25 @@ class Index:
         return out
 
 
+    def held(self, x: np.ndarray, y: np.ndarray, pad_m: float) -> np.ndarray:
+        """The points within a hold point's half width and ``pad_m`` of it."""
+        out = np.zeros(len(x), bool)
+        if self.hold_tree is not None and len(x):
+            reach = float(self.hold_half.max()) + pad_m
+            for i, ks in enumerate(self.hold_tree.query_ball_point(np.c_[x, y], reach)):
+                out[i] = any(np.hypot(*(self.hold_tree.data[k] - (x[i], y[i])))
+                             <= self.hold_half[k] + pad_m for k in ks)
+        return out
+
+
 def field(pers: _t.Sequence[Perimeter], x: np.ndarray, y: np.ndarray, g: np.ndarray,
           shoulder_m: float, reach_m: float = REACH_M,
-          index: "Index | None" = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+          index: "Index | None" = None, posting_m: float = 0.0
+          ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(G', station, d)``: THE FIELD (module doc) at frame points ``(x, y)``
     with ground ``g``, the index into the :class:`Index` stations each point
-    read (``-1``: none within reach, or held by a plan) and its distance."""
+    read (``-1``: none within reach, or held by a plan) and its distance.
+    ``posting_m``: the raster's posting diagonal, the reach of a hold."""
     x, y, g = (np.asarray(a, float) for a in (x, y, g))
     out, which = g.copy(), np.full(len(x), -1)
     ix = index if index is not None else Index(pers)
@@ -333,6 +377,9 @@ def field(pers: _t.Sequence[Perimeter], x: np.ndarray, y: np.ndarray, g: np.ndar
     t = np.minimum(np.maximum(g, ix.lo[kk]), ix.hi[kk])
     out[use] = g[use] + w[use] * (t[use] - g[use])
     which[use] = kk[use]
+    up = np.flatnonzero(out > g)
+    up = up[ix.held(x[up], y[up], posting_m)]
+    out[up] = g[up]
     return out, which, d
 
 

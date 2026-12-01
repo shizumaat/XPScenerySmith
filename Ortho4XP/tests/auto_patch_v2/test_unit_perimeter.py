@@ -192,3 +192,89 @@ def test_the_cut_stage_grades_a_record_in_its_own_frame():
            "plan": {"lat": [], "lon": []}, "cut": {"lat": [], "lon": [], "z": [], "open": []}}
     moved = _tcs._grade_perimeters(r, [rec])
     assert moved > 0 and r.sample(np.array([lon]), np.array([lat]))[0] == pytest.approx(2.0)
+
+
+# #2363 R1: the rows another rule seats, the road out of a bore's mouth
+def test_held_rows_are_the_plates_seats_and_deck_families():
+    o = lambda i, k="": types.SimpleNamespace(id=i, deck_kind=k)      # noqa: E731
+    objs = [o("a"), o("b", "flag"), o("c", "signature"), o("d", "candidate")]
+    assert _up.held_rows(objs, {"p1"}, ["f1"]) == {"b", "c", "p1", "f1"}
+
+
+def _way(pts, **tags):
+    return types.SimpleNamespace(points=pts, tags={"highway": "motorway", **tags}, id=1)
+
+
+def _law():
+    from auto_patch_v2.law import Law
+    return Law.load()
+
+
+def test_mouth_roads_are_the_ways_a_bore_hands_on():
+    from auto_patch_v2.airport import mouth_road_hold as _mh
+    bore = _way([(0, 0), (0, 100)], tunnel="yes")
+    out = _way([(0, 100), (0, 200)])
+    beside = _way([(30, 100), (30, 200)])
+    deck = _way([(0, 0), (0, -50)], bridge="yes")
+    roads = _mh.mouth_roads([bore, out, beside, deck], _law())
+    assert [list(r.coords) for r, _h in roads] == [[(0, 100), (0, 200)]]
+    assert _mh.mouth_roads([out, beside], _law()) == []
+
+
+def test_a_mouth_road_is_never_raised_and_its_bank_is():
+    from auto_patch_v2.airport import mouth_road_hold as _mh
+    from shapely.geometry import LineString
+    p = _per([40.0, 40.0], [0.0, 20.0], [5.0, 5.0], [6.0, 6.0])
+    roads = [(LineString([(25.0, -10.0), (25.0, 30.0)]), 4.0)]
+    ground = lambda x, y: np.where(np.abs(np.asarray(x) - 25.0) < 8.0, 0.0, 5.5)   # noqa: E731
+    q, = _mh.with_holds([p], roads, ground, 10.0)
+    assert len(q.hold_half) == len(q.hold_e) > 0
+    x, y = np.array([25.0, 33.0, 10.0]), np.array([10.0] * 3)
+    out, _w, _d = _up.field([q], x, y, np.zeros(3), 10.0, posting_m=2.0)
+    assert out[0] == 0.0 and out[1] > 1.0       # the bed holds, the bank rises
+    # a road already at the perimeter's level holds nothing
+    assert len(_mh.with_holds([p], roads, lambda a, b: np.full(len(a), 5.0), 10.0)[0].hold_e) == 0
+
+
+def test_a_hold_never_stops_a_lowering():
+    import dataclasses as _dc
+    p = _dc.replace(_per([0.0], [0.0], [1.0], [2.0]), hold_e=np.zeros(1), hold_n=np.zeros(1),
+                    hold_half=np.full(1, 5.0))
+    out, _w, _d = _up.field([p], np.array([1.0]), np.zeros(1), np.array([9.0]), 10.0)
+    assert out.tolist() == [2.0]
+
+
+def test_hold_round_trip():
+    import dataclasses as _dc
+    to_xy, to_ll = _up.projector(types.SimpleNamespace(crs="+proj=tmerc +lat_0=49 +lon_0=6"))
+    p = _dc.replace(_per([10.0], [5.0], [1.0], [3.0]), hold_e=np.array([4.0]),
+                    hold_n=np.array([3.0]), hold_half=np.array([5.25]))
+    q = _up.from_dict(json.loads(json.dumps(p.to_dict(to_ll))), to_xy)
+    assert q.hold_e.tolist() == pytest.approx([4.0], abs=0.02)
+    assert q.hold_half.tolist() == [5.25]
+    assert "hold" not in _per([10.0], [5.0], [1.0], [3.0]).to_dict(to_ll)
+
+
+def _perimeter_run(monkeypatch, objects, seated):
+    """``rebake_inputs._perimeters`` on one map of row ``r1``."""
+    from auto_patch_v2.pipeline import rebake_inputs as _ri
+    seen = {}
+
+    def perimeters(airport, pads, zeros, storey, taken):
+        seen["taken"] = taken
+        return [] if "r1" in taken else [_per([0.0], [0.0], [1.0], [2.0])]
+    monkeypatch.setattr(_up, "perimeters", perimeters)
+    airport = types.SimpleNamespace(
+        icao="XXXX", undersides={"u": types.SimpleNamespace(unit="u", key=("r1",))}, osm_ways=(),
+        dem=types.SimpleNamespace(z_many=lambda x, y: np.zeros(len(x))),
+        frame=types.SimpleNamespace(origin=(49.0, 6.0), crs="+proj=tmerc +lat_0=49 +lon_0=6"))
+    return _ri._perimeters(airport, _law(), (), objects, [], {"t"}, seated, 3.0), seen["taken"]
+
+
+def test_the_build_grades_no_group_another_rule_seats(monkeypatch, capsys):
+    recs, taken = _perimeter_run(monkeypatch, (), {"r2"})
+    assert len(recs) == 1 and taken == {"t", "r2"}
+    recs, _taken = _perimeter_run(monkeypatch, (), {"r1"})
+    assert recs == [] and "not graded" in capsys.readouterr().out
+    deck = types.SimpleNamespace(id="r1", deck_kind="flag")
+    assert _perimeter_run(monkeypatch, (deck,), set())[0] == []

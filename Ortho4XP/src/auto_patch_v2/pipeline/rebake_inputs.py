@@ -620,24 +620,52 @@ def _structure_ids(pm) -> set[str]:
 
 
 def _underside_seats(airport, surf, objects, taken, touch_m: float,
-                     storey_m: float) -> tuple[list, list]:
-    """``(seats, perimeters)``: ``airport/underside_seat.seat_records`` on the
+                     storey_m: float) -> "tuple[list, _t.Sequence | None]":
+    """``(seats, pads)``: ``airport/underside_seat.seat_records`` on the
     solved surface's object pads (read as the object stage reads them,
-    ``placement_read``), and the perimeter records our ground is graded to
-    (``airport/unit_perimeter``, RULINGS 2026-11-25m (2): each group at the
-    zero it is written at)."""
+    ``placement_read``); ``None`` pads where nothing is read."""
     if not getattr(airport, "undersides", None) or surf is None:
-        return [], []
+        return [], None
     from ..airport import underside_seat as _us
-    from ..airport import unit_perimeter as _up
     from ..airport.placement_read import pads_rims_from_graded_doc
     pads, _rims = pads_rims_from_graded_doc(surf.to_dict())
-    seats = (_us.seat_records(airport, pads, objects, taken, touch_m, storey_m)[0]
-             if objects else [])
+    return (_us.seat_records(airport, pads, objects, taken, touch_m, storey_m)[0]
+            if objects else []), pads
+
+
+def _perimeters(airport, law, pads, objects, seats, taken, seated, storey_m: float) -> list:
+    """The perimeter records our ground is graded to (``airport/
+    unit_perimeter``, RULINGS 2026-11-25m (2): each group at the zero it is
+    WRITTEN at).  ``seats``: :func:`_underside_seats`'s records; ``taken``:
+    the rows seated before them; ``seated``: the rows the plates, portals,
+    entrances and free decks seat after them (#2363 R1 (a)).  The roads out
+    of the bores' mouths are held (``airport/mouth_road_hold``, (b))."""
+    if pads is None:
+        return []
+    from ..airport import mouth_road_hold as _mh
+    from ..airport import unit_perimeter as _up
+    from ..airport.terrain_fill import posting_shoulder_m
+    from ..airport.underside_composite import dem_many
+    icao = str(getattr(airport, "icao", ""))
     zeros = {str(r["unit"]): float(r["zero"]) for r in seats if not r.get("rider")}
+    held = _up.held_rows(objects, seated)
+    pers = _up.perimeters(airport, pads, zeros, storey_m, taken={str(t) for t in taken} | held)
+    out = [m for m in airport.undersides.values() if any(str(r) in held for r in m.key)]
+    for m in sorted(out, key=lambda q: q.key):
+        print(f"[{icao}] perimeter grade: {str(m.unit)[:60]} "
+              f"({next(str(r) for r in m.key if str(r) in held)}) not graded: another rule "
+              f"seats it (#2363 R1)")
+    post = getattr(airport.dem, "posting_m", None)
+    shoulder = posting_shoulder_m(post() if callable(post) else None,
+                                  float(airport.frame.origin[0]))
+    pers = _mh.with_holds(pers, _mh.mouth_roads(getattr(airport, "osm_ways", ()), law),
+                          dem_many(airport.dem), shoulder)
+    n = sum(1 for p in pers if len(p.hold_half))
+    if n:
+        print(f"[{icao}] perimeter grade: {n} group(s) never raise the road out of a bore's "
+              f"mouth ({sum(len(p.hold_half) for p in pers)} point(s), #2363 R1)")
     to_ll = _up.projector(airport.frame)[1]
-    return seats, [p.to_dict(to_ll) for p in _up.perimeters(
-        airport, pads, zeros, storey_m, taken={str(t) for t in taken})]
+    return [p.to_dict(to_ll) for p in pers]
 
 
 def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None) -> dict[str, _t.Any]:
@@ -701,11 +729,11 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None) -> dict[
         if objects and shells else []
     # RULINGS 2026-11-25m (4) (spec U13): an admitted unit is written whole at
     # its underside zero ``D - t`` -- no other seat moves a row of it
-    under_seats, perimeters = _underside_seats(
-        airport, surf, objects, excluded | {str(r["id"]) for r in storey_seats}
-        | {str(r["id"]) for r in model_seats} | {str(r["id"]) for r in floor_seats}
-        | {str(r["id"]) for r in _ts.seat_records(airport)} | _structure_ids(pm), TOUCH_M,
-        float(law.tables.structures.building_pad.low_level_min_step_m))
+    storey_m = float(law.tables.structures.building_pad.low_level_min_step_m)
+    taken = (excluded | {str(r["id"]) for r in storey_seats}
+             | {str(r["id"]) for r in model_seats} | {str(r["id"]) for r in floor_seats}
+             | {str(r["id"]) for r in _ts.seat_records(airport)} | _structure_ids(pm))
+    under_seats, pads = _underside_seats(airport, surf, objects, taken, TOUCH_M, storey_m)
     storey_seats = storey_seats + under_seats
     shelled = {str(r["id"]) for r in storey_seats}
     excluded |= shelled
@@ -762,7 +790,9 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None) -> dict[
     return {
         "free_decks": free_decks,
         # RULINGS 2026-11-25m (2): the tile raster's half of the grade
-        "perimeters": perimeters,
+        "perimeters": _perimeters(airport, law, pads, objects, under_seats, taken,
+                                  {*plates, *free_decks,
+                                   *(str(r.get("id")) for r in authored)}, storey_m),
         "tunnel_objects": plates,
         # one authority per row (``terrain_shaped.row_seats``): a storey
         # shell's row takes its shell's seat alone
