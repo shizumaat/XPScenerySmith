@@ -78,6 +78,13 @@ KINDS: dict[str, tuple[str, ...]] = {
              "tables.structures.basin.contact_band_m",
              "tables.structures.basin.min_solid_thickness_m"),
     "terrain_shape": (),
+    "fixed_body": ("tables.structures.base_profile",
+                   "tables.structures.building_pad.min_area_m2",
+                   "tables.structures.building_pad.low_level_min_step_m",
+                   "tables.structures.basin.contact_band_m",
+                   "tables.structures.basin.floor_plate_normal_y_min",
+                   "tables.emit.cockpit.visual_m",
+                   "tables.emit.within_shape.pad_slope_max"),
     # the foot numbers ``contact.part_attrs`` reads are in the entry's key
     "part": (),
 }

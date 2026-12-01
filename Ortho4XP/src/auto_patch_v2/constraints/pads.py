@@ -68,6 +68,7 @@ being one plane (``pad_flat`` rows 5 -> 38) and was REFUTED and deleted
 """
 from __future__ import annotations
 
+import math
 import typing as _t
 
 from shapely.geometry import LineString, Point, Polygon
@@ -82,7 +83,7 @@ from ..model.constraints import Diff, Linear, Row, Source
 from ..model.islands import courtyard_faces
 from ..model.planar import (PlanarMap, is_bank_ref, is_collar_ref, is_late_ref, is_osm_ribbon_ref,
                             platform_ref_of)
-from .pad_relief import pad_relief_offsets, pad_slope_offsets
+from .pad_relief import pad_relief_offsets, pad_slope_feet, pad_slope_offsets
 from .precedence import view
 
 __all__ = ["pad_flats", "pad_slope_ceiling", "rigid_roles",
@@ -1102,12 +1103,42 @@ def _sloped_plane_rows(planar: PlanarMap, law: Law, airport: Airport | None) -> 
         if group and all(v in plane for v in group):
             have = by_ref.setdefault(str(ref), [])
             have.extend(v for v in group if v not in have)
+    feet = pad_slope_feet(planar, law, airport)
+    air = airside_vertices(planar, law) if feet else frozenset()
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
     rows: list[Row] = []
     for ref, vs in sorted(by_ref.items()):
         src = Source(GEN, PLANE_RULING + " (owner RULINGS 2026-11-19o (1): a pad on a "
                      "sloped base is one plane)", (ref, "sloped"))
         rows.extend(coplanar_rows(xy, vs, src) or ())
+        if ref in feet:
+            rim = [v for v in vs if v in air]
+            rows.extend(_feet_rows(xy, vs, rim, feet[ref], Source(
+                GEN, PLANE_RULING + " (#2274: a fixed-on-ground body's feet)", (ref, "feet")),
+                float(law.tables.emit.design.hard_tol_m)))
+    return rows
+
+
+def _feet_rows(xy: dict, vs: list[int], rim: list[int], field, src: Source,
+               tol: float) -> list[Row]:
+    """A FIXED-ON-GROUND BODY'S FEET (#2274, ``geom/seat_plane``): X-Plane
+    stands the body rigid on the ground at one point, so the pad's one
+    plane, read at each foot over the plane at that point, stays between
+    the foot's ``low`` and ``high``.  Read off the pad's airside ``rim``
+    where that spans a plane: stage 1 solves it, and stage 2 only continues
+    its plane.  ``tol`` (the bar a hard row settles at)
+    comes off both, so the settled plane keeps them."""
+    from .platform import plane_weights
+    at = plane_weights(xy, vs, rim)
+    if at is None:
+        return []
+    zero = dict(at(field.x0, field.y0))
+    rows: list[Row] = []
+    for x, y, low, high in field.feet:
+        terms = tuple((v, k - zero[v]) for v, k in at(x, y))
+        rows.append(Linear(tuple((v, -k) for v, k in terms), None, -low - tol, src))
+        if math.isfinite(high):
+            rows.append(Linear(terms, None, high - tol, src))
     return rows
 
 

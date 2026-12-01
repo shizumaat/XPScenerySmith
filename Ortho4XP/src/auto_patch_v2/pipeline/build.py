@@ -424,6 +424,10 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     elif _ground:
         lrep.pack_ground_no_mesh = _pack_ground.notice(
             icao, _ground, getattr(airport.pack, "name", "") or "")
+    # #2274: the buildings the pack's .agp rows drape, seated by their ground
+    from ..airport import fixed_body as _fixed_body
+    airport = _fixed_body.attach_fixed_bodies(airport, law, ocache)
+    _say("  " + _fixed_body.log_line(icao, airport.fixed_bodies), out)
     # issue #516: the sunken ramps' ground, beside the clusters it trims
     from ..airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law, ocache)
