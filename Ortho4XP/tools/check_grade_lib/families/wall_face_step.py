@@ -86,23 +86,39 @@ def check_wall_face_step(wall_lines, nodes, ways, rims, ll_to_m) -> List[Violati
     return out
 
 
+#: a cut's rings stand this near the lines published for it (a tunnel's refs are
+#: every tunnel's)
+DROP_NEAR_M = 4.0
+
+
 def drop_rings(wall_lines, nodes, ways, rims):
-    """``(floor points, rim points)`` of every walled cut of ``wall_lines``:
-    the two ends of one drop stand a wall apart BY LAW, so ``hairline_pair``
-    reads no pair between them (spec section 4 row 14)."""
+    """``(floor points, rim points)`` of every walled cut of ``wall_lines``,
+    beside its published lines: the two ends of one drop stand a wall apart BY
+    LAW and follow the wall's own corners, so ``hairline_pair`` reads no pair
+    between them and no short segment of theirs (spec section 4 row 14)."""
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
     out = []
     for floor, wall in sorted({(r.get("floor"), r.get("ref")) for r in wall_lines or ()}):
+        recs = [r for r in wall_lines if (r.get("floor"), r.get("ref")) == (floor, wall)]
+        k = math.cos(math.radians(float(recs[0]["face"][0][0])))
+
+        def xy(q, k=k):
+            return float(q[1]) * 111320.0 * k, float(q[0]) * 111320.0
+        near = unary_union([LineString([xy(q) for q in r[key]]).buffer(DROP_NEAR_M)
+                            for r in recs for key in ("face", "high")
+                            if len(r.get(key) or ()) > 1])
         low = {nodes[n] for w in ways if floor and w.ref.split("#")[0] == floor
                for n in w.nids if n in nodes}
         high = {nodes[n] for w in rims if w.ref == wall for n in w.nids if n in nodes}
-        out.append((low, high))
+        out.append(tuple({p for p in g if near.contains(Point(xy(p)))} for g in (low, high)))
     return out
 
 
-def one_drop(drops, p, a, b) -> bool:
-    """Are a vertex and an edge the two ends of one cut's drop?"""
-    return any((p in low and a in high and b in high)
-               or (p in high and a in low and b in low) for low, high in drops)
+def one_drop(drops, *points) -> bool:
+    """Are the points (a vertex and an edge's ends, or a segment's) all of one
+    cut's drop?"""
+    return any(all(p in low or p in high for p in points) for low, high in drops)
 
 
 def across_wall(wall_lines, ll_to_m):

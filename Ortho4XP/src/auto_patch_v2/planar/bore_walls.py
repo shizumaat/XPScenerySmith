@@ -273,11 +273,10 @@ def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> Bo
 
 def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tuple], band: float):
     """``(ramp, outer, the outline its faces are read along)`` of an object
-    corridor whose mouth line ``mouth``
-    stands before the far edge of a deck a faced bore runs under, its floor
-    run on ``inward`` between the bore's faces to the ring and its rim ``band``
-    outside it (``far``: :func:`widened`'s of each); ``None`` where it does
-    not."""
+    corridor whose mouth line ``mouth`` stands before the far edge of a deck a
+    faced bore runs under, its floor run on ``inward`` between the bore's faces
+    to the ring and its rim ``band`` outside it (``far``: :func:`widened`'s of
+    each); ``None`` where it does not."""
     far = list(far)
     if not far or math.dist(*mouth) <= TOUCH_M:
         return None

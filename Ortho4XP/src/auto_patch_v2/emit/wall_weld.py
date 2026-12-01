@@ -296,6 +296,8 @@ class _Weld(RingJogs):
             self._inside(name, floors, rims, place, before)
             refused = len(self.rep.refused)
             self._simple_all(name, place, before)
+            if walled:
+                self._off_others(name, (*floors, *rims), place, before)
             if not walled or len(self.rep.refused) == refused:
                 break
         lost = [(a - b, size) for (a, size), (b, _s) in zip(

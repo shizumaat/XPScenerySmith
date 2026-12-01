@@ -125,7 +125,13 @@ def test_the_weld_moves_the_rings_and_no_height():
     drops = WF.drop_rings(lines, nodes, ways, rims)
     low, high = drops[0]
     p, (a, b) = next(iter(low)), [nodes[i] for i in rims[0].nids[:2]]
-    assert WF.one_drop(drops, p, a, b) and not WF.one_drop(drops, p, a, p)
+    # ...nor a segment of the cut's own rings; another way's point is no end of it
+    assert WF.one_drop(drops, p, a, b) and WF.one_drop(drops, a, b)
+    assert not WF.one_drop(drops, p, a, (45.4, 7.4))
+    # (a tunnel's refs are every tunnel's: only what stands beside the lines)
+    far = dataclasses.replace(ways[0], nids=["9", *ways[0].nids])
+    low, _high = WF.drop_rings(lines, {**nodes, "9": (45.42, 7.41)}, [far], rims)[0]
+    assert (45.42, 7.41) not in low and p in low
     assert not WF.one_drop([], p, a, b)
 
 

@@ -43,6 +43,35 @@ class RingJogs:
             along[a, b] = list(dict.fromkeys(ks))
         self._remove(i)
 
+    def _off_others(self, name: str, keys: _t.Sequence[_Key], place: dict, before: dict) -> None:
+        """No vertex the weld moved or put in stands beside an edge of another
+        ring, nearer than ``s`` and not on it (the mesh fills such a gap with
+        slivers): what was put in goes, a move is taken back, each named."""
+        mine = {i for k in keys for i in self.seqs[k]
+                if i in place or any(i in new for new in self.extra.values())}
+        if not mine:
+            return
+        box = LineString([*(self.xy(i) for i in mine), self.xy(next(iter(mine)))]).buffer(1.0)
+        x0, y0, x1, y1 = box.bounds
+        edges, lines = [], []
+        for k in self.seqs:
+            for e in self.closed_edges(k):
+                (ax, ay), (bx, by) = map(self.xy, e)
+                if max(ax, bx) >= x0 and min(ax, bx) <= x1 and max(ay, by) >= y0 \
+                        and min(ay, by) <= y1:
+                    edges.append(e)
+                    lines.append(LineString([(ax, ay), (bx, by)]))
+        tree = STRtree(lines)
+        bad = set()
+        for i in mine:
+            p = Point(self.xy(i))
+            if any(i not in edges[int(h)] and 1e-6 < lines[int(h)].distance(p)
+                   for h in tree.query(p, predicate="dwithin", distance=0.5 * self.s)):
+                bad.add(i)
+        for e in [e for e, new in self.extra.items() if bad & set(new)]:
+            self._take_out(name, e)
+        self._undo(name, sorted(bad & set(place)), place, before)
+
     def _own(self, ids: _t.Sequence[int], j: int, run: _t.Collection[int] = ()) -> bool:
         """Is the vertex ``ids[j]`` the ring's alone -- or, in a walled cut, do
         all the rings that carry it run by it between the same two others?"""

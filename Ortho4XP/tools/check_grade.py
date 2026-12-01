@@ -8905,7 +8905,7 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
     for a, b, w in segs:
         pa, pb = xy(a), xy(b)
         length = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
-        if length < spacing:
+        if length < spacing and not _fam_wall_face.one_drop(drops, a, b):
             out.append(_row(w, w, a[0], a[1], length, "short"))
     # THE ADJUDICATION (instruments report, the law adjudicates): a row
     # above the DEGENERATE FLOOR is ordinary layout - measured, printed,
