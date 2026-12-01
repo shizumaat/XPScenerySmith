@@ -137,6 +137,7 @@ class _Weld(RingJogs):
         self.wall_m = float(law.tables.structures.tunnel.object.hull_min_length_m)
         #: no vertex of a walled cut goes further; one of an object's floor no
         #: further than its band and the reader's reach outside it
+        self.bank = float(law.tables.emit.design.bank_slope)
         self.thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
         self.reach = 2.0 * self.thick
         #: the rim vertices of the cut no surface carries: no neighbour bounds
@@ -235,12 +236,14 @@ class _Weld(RingJogs):
                    if walled and self._bare(rims, Outline(outline, faces), k, f)}
         rises = [r for k, f in enumerate(faces) for r in rises_of(crested.get(k, f), k)
                  ] if walled else faces
-        self.bare = {i for i in high - self.ends if crested and self.carriers[i] <= set(rims)}
+        self.bare = {i for i in high - self.ends if walled and any(f.crest for f in faces)
+                     and self.carriers[i] <= set(rims)}
         outs = {"floor": Outline(outline, faces), "rim": Outline(outline, rises)}
         along = {"floor": self._assign(floors, outs["floor"], True),
                  "rim": self._assign(rims, outs["rim"], False)}
         lines = {("floor", k): Line(f.low, f.closed) for k, f in enumerate(faces)}
         lines.update({("rim", k): Line(r.high, r.closed) for k, r in enumerate(rises)})
+        self.wide = {("rim", j) for j, r in enumerate(rises) if r.k in crested} if walled else set()
         place = self._placed({}, lines, along, outs["rim"], name)
         if walled:
             for i in [i for i in place if self.carriers[i] & self.fixed or i in self.stay]:
@@ -315,7 +318,8 @@ class _Weld(RingJogs):
                            for (kind, k), line in lines.items() if id(line) in on}
         if walled:
             self.rep.flush.update(self._on_high(name, rims, faces, rises, lines, place))
-            self._level_rim({*floors, *rims}, crested)
+            self._level_rim({*floors, *rims}, [(r.high, faces[r.k].crest) for r in rises
+                                               if faces[r.k].crest])
         self.welded.append([floor_ref, wall_ref, [i for _k, i in floors], [i for _k, i in rims],
                             [[list(self.to_ll(*q)) for q in (
                                 *f.low, *reversed(self._rise_end(f, k, rims, along, rises)))]
@@ -341,28 +345,30 @@ class _Weld(RingJogs):
         pts = (*end(a, 0, 1), *line.simplify(self.s / 4.0).coords, *end(b, -1, -2))
         return _dc.replace(face, high=pts, flush=None)
 
-    def _level_rim(self, own: _t.Collection[_Key], crested: _t.Mapping) -> None:
-        """The bare rim vertices on a crested stretch at the ground outside: the
-        nearest face's edge square to the wall, no further than the rise (a
-        bank of 1:1), and no higher than the wall's outer top edge."""
+    def _level_rim(self, own: _t.Collection[_Key], highs: _t.Sequence) -> None:
+        """The bare rim vertices on HIGH (``highs``: the lines and their walls'
+        outer top edges) at the ground outside: the nearest face's edge square to
+        the wall, no further than the class's own bank would run for the rise,
+        and no higher than the wall's outer top edge."""
         rings = [(a, b) for k in self.seqs if k[0] != "break" and k not in own
                  for a, b in self.closed_edges(k)]
         tree = STRtree([LineString([self.xy(a), self.xy(b)]) for a, b in rings]) \
-            if crested else None
-        for k, face in crested.items():
-            high = LineString(face.high)
+            if highs else None
+        for pts, crest in highs:
+            high = LineString(pts)
             for i in self.bare:
                 p = self.xy(i)
                 if high.distance(Point(p)) > self.s:
                     continue
-                top = min(face.crest, key=lambda c: math.dist(c[:2], p))[2]
+                top = min(crest, key=lambda c: math.dist(c[:2], p))[2]
                 u, rise = float(high.project(Point(p))), top - self.z[i]
                 if rise <= 0.0:
                     continue
                 (ax, ay), (bx, by) = (high.interpolate(q).coords[0] for q in (
                     max(0.0, u - self.s), min(high.length, u + self.s)))
                 n = math.hypot(bx - ax, by - ay)
-                ray = LineString([p, (p[0] + (by - ay) / n * rise, p[1] - (bx - ax) / n * rise)])
+                run = rise / self.bank
+                ray = LineString([p, (p[0] + (by - ay) / n * run, p[1] - (bx - ax) / n * run)])
                 got = []
                 for h in tree.query(ray, predicate="intersects"):
                     a, b = rings[int(h)]
@@ -387,6 +393,7 @@ class _Weld(RingJogs):
                     continue
                 way = math.dist(line.point(u), self.xy(i))
                 if self.walled and way > (2.0 * self.thick if kind == "rim" and i in self.bare
+                                          and (kind, k) in self.wide
                                           else self.reach):
                     far[i] = way        # (no wall of this vertex's)
                     continue
