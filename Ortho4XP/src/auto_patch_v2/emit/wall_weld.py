@@ -152,6 +152,8 @@ class _Weld:
         #: the edges' inserted vertices, and what each moved vertex is
         self.extra: dict[tuple[int, int], list[int]] = {}
         self.moved: dict[int, XY] = {}
+        #: the vertices where the cut's rim runs end on its floor (an open end)
+        self.ends: set[int] = set()
         #: per welded cut its refs, floor faces and rim breaklines
         self.welded: list[list] = []
         #: the edges whose middle runs along no walled stretch
@@ -199,6 +201,8 @@ class _Weld:
         if not floors or not rims:
             return
         self.rep.cuts += 1
+        low, high = ({i for k in keys for i in self.seqs[k]} for keys in (floors, rims))
+        self.ends = low & high
         runs = any(self.seqs[k][0] != self.seqs[k][-1] for k in rims)
         self.welded.append([floor_ref, wall_ref, [i for _k, i in floors], [i for _k, i in rims],
                             [[list(self.to_ll(*q)) for q in (*f.low, *reversed(f.high))]
@@ -324,13 +328,16 @@ class _Weld:
 
     def _drop(self, floors: _t.Sequence[_Key], place: dict, along: dict) -> None:
         """A floor vertex that stands on its line where the one before it
-        does, or behind it, is redundant (a lattice staircase)."""
+        does, or behind it, is redundant (a lattice staircase, or a jog of
+        the planar ring across its wall)."""
         for key in floors:
             while True:
                 ids = self.seqs[key]
                 n = len(ids)
-                ways = [self._way(place, ids[k], ids[(k + 1) % n])
-                        if (ids[k], ids[(k + 1) % n]) in along else None for k in range(n)]
+                steps = [(ids[k], ids[(k + 1) % n]) for k in range(n)]
+                ways = [self._way(place, *e) for e in steps]
+                ways = [w if w is None or e in along or abs(w) <= 2.0 * self.ring_floor else None
+                        for w, e in zip(ways, steps, strict=True)]
                 sign = math.copysign(1.0, sum(w for w in ways if w is not None) or 1.0)
                 bad = [k for k in range(n) if ways[k] is not None
                        and ways[k] * sign < 2.0 * self.s]
@@ -368,6 +375,8 @@ class _Weld:
                 ks = along.get((a, b))
                 if (a, b) in self.extra or (b, a) in self.extra:
                     continue
+                if {a, b} <= self.ends or (kind == "rim" and self.ends & {a, b}):
+                    continue            # across an open end, no wall
                 pa, pb = place.get(a), place.get(b)
                 if not ks:
                     if kind == "floor" and (pts := self._open_side(a, b, pa, pb, place)):
@@ -388,7 +397,7 @@ class _Weld:
         corner the lattice took back from a wall's end runs out along the
         wall to the class's band (``ring_floor``) from that end."""
         def out(i: int, at, q: XY) -> list[XY]:
-            if at is None or at[1].closed:
+            if at is None or at[1].closed or i in self.ends:
                 return []
             line, u = at[1], at[2]
             end = line.nearest_end(q)
@@ -471,12 +480,14 @@ class _Weld:
             self.carriers[i] = set(carriers)
         self.rep.inserted += len(new)
 
-    def _simple(self, ids: _t.Sequence[int], key: _Key) -> bool:
+    def _simple(self, ids: _t.Sequence[int], key: _Key, written: bool = False) -> bool:
+        """Is the ring simple (``written``: at the coordinates the patch has)?"""
         if key[0] == "break":
             if ids[0] != ids[-1]:
                 return True
             ids = ids[:-1]
-        return ring_is_simple([self.xy(i) for i in ids])
+        pts = [self.xy(i) for i in ids]
+        return ring_is_simple([self.to_ll(*q) for q in pts] if written else pts)
 
     def _join_floors(self, floors: _t.Sequence[_Key], place: dict) -> None:
         """Two floors of the cut that end on one line a lattice apart share
@@ -549,7 +560,7 @@ class _Weld:
         keys = {k for i in place for k in self.carriers[i]} | {
             k for new in self.extra.values() for i in new for k in self.carriers[i]}
         for key in sorted(keys):
-            while not self._simple(self.seqs[key], key):
+            while not self._simple(self.seqs[key], key, True):
                 ids = set(self.seqs[key])
                 groups = [e for e, new in self.extra.items() if ids & set(new)]
                 moved = sorted(ids & set(place))

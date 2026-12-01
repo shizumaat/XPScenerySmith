@@ -296,10 +296,12 @@ def _outline_stations(ring: _t.Sequence[XY], step_m: float):
 def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
                  floor_at: _t.Callable[[float, float], float],
                  ground_at: _t.Callable[[float, float], float], step_m: float,
-                 depth_m: float, reach_m: float, drawn_floor: bool = True
+                 depth_m: float, reach_m: float, drawn_floor: bool = True, within: bool = False
                  ) -> list[FaceHit | None]:
     """The wall of every station of the cut's outline ``ring`` (module doc),
-    ``None`` where no face covers the drop."""
+    ``None`` where no face covers the drop.  ``within``: the outline is the
+    object's own edge, and no outside stands past it (a deck's slab runs on
+    over the ground)."""
     out: list[FaceHit | None] = []
     for edge, t, p, n in _outline_stations(ring, step_m):
         g = float(ground_at(*p))
@@ -311,6 +313,8 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
             out.append(None)
             continue
         foot_s, out_s, lean, foot_z, top, ids = got
+        if within:
+            out_s = min(out_s, max(foot_s, 0.0))
         nrm = tris.front[ids[0]][:2]
         tang = np.array([-nrm[1], nrm[0]]) / max(float(math.hypot(*nrm)), 1e-12)
         along = np.array([-n[1], n[0]])

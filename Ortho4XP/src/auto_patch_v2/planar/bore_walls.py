@@ -26,7 +26,7 @@ import math
 import typing as _t
 
 import numpy as np
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from ..airport.cut_faces import TOUCH_M, _read_face, cut_triangles
@@ -63,36 +63,54 @@ def _stations(line: LineString, step: float) -> list[tuple[float, np.ndarray, np
 
 
 def _side(tris, stations, sign: float, half: float, first: _t.Callable, floor, ground, law
-          ) -> list["tuple[float, float] | None"]:
-    """``(foot, outside)`` across the axis on one side per station, or
-    ``None`` (module doc)."""
+          ) -> list["tuple[float, float, bool] | None"]:
+    """``(foot, outside, does the ground stand over the floor there)`` across
+    the axis on one side per station, or ``None`` (module doc).  A wall runs
+    on where its ground falls to the floor."""
     ob = law.tables.structures.tunnel.object
     depth = float(ob.wall_face_max_thickness_m)
-    out: list[tuple[float, float] | None] = []
+    least = float(law.tables.structures.cutout.ring_floor_m)
+    out: list[tuple[float, float, bool] | None] = []
     last = None
     for k, (_s, p, left) in enumerate(stations):
         n = left * sign
         step = 0.0 if not k else math.dist(p, stations[k - 1][1])
         reach = first(p, n) if last is None else last - half + _ALONG * step + TOUCH_M
-        got = None
+        got, drop = None, False
         edge = p + n * half
         if reach > 0.0:
             f, g = floor(*edge), ground(*(p + n * (half + reach)))
-            if not math.isnan(g) and g > f:
-                got = _read_face(tris, edge, n, f, g, depth, reach, False, False)
+            if not math.isnan(g):
+                drop = g > f
+                got = _read_face(tris, edge, n, f, max(g, f + least), depth, reach, False, False)
         if got is not None and last is not None \
                 and abs(got[0] + half - last) > _ALONG * step + TOUCH_M:
             got = None
         last = None if got is None else got[0] + half
-        out.append(None if got is None else (got[0] + half, got[1] + half))
+        out.append(None if got is None else (got[0] + half, got[1] + half, drop))
     return out
 
 
-def _runs(left, right) -> list[list[int]]:
-    """The stretches of stations with a face on both sides."""
+def _runs(left: list, right: list, under: _t.Sequence[bool]) -> list[list[int]]:
+    """The stretches of stations with a face on both sides; under a deck,
+    where one wall ends before the other (a mouth at a skew), its line runs
+    on beside it."""
+    both = [a is not None and b is not None and (a[2] or b[2])
+            for a, b in zip(left, right, strict=True)]
+    for side, other in ((left, right), (right, left)):
+        for ks in (range(len(both)), range(len(both) - 1, -1, -1)):
+            at = None
+            for k in ks:
+                if both[k]:
+                    at = side[k]
+                elif at is not None and under[k] and side[k] is None \
+                        and other[k] is not None:
+                    side[k] = at
+                else:
+                    at = None
     out: list[list[int]] = [[]]
     for k, (a, b) in enumerate(zip(left, right, strict=True)):
-        if a is not None and b is not None:
+        if a is not None and b is not None and (a[2] or b[2]):
             out[-1].append(k)
         elif out[-1]:
             out.append([])
@@ -133,7 +151,8 @@ def read(objects: _t.Iterable, cache, law, axis: LineString, inward: XY, back_m:
     stations = _stations(line, float(ob.wall_sample_m))
     sides = [_side(tris, stations, s, half_m, first, floor, ground, law) for s in (1.0, -1.0)]
     floors, rims, length = [], [], 0.0
-    for run in _runs(*sides):
+    under = [deck is not None and deck.distance(Point(p)) <= TOUCH_M for _s, p, _n in stations]
+    for run in _runs(*sides, under):
         size = stations[run[-1]][0] - stations[run[0]][0]
         if size < float(ob.hull_min_length_m):
             continue
@@ -150,22 +169,30 @@ def read(objects: _t.Iterable, cache, law, axis: LineString, inward: XY, back_m:
     return BoreWalls(one[0], one[1], length)
 
 
-def under_deck(walls: BoreWalls, db, across: XY, band: float) -> BoreWalls:
-    """``walls`` as the cut under pack deck ``db`` takes them: under the ring
-    the rim is the deck's side and the floor stands ``band`` clear of it
-    (``geom/deck_plan``), beyond its mouths the faces are the lines."""
-    from shapely.affinity import translate
-
+def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> BoreWalls:
+    """``walls`` as the cut under pack deck ``db`` takes them: nothing stands
+    beside the deck past its end edges (``geom/deck_end_edge``), the floor
+    ``band`` clear of there; beyond its mouth ``outward`` the faces are the
+    lines, beyond the far one the cut is another's."""
     from ..geom.deck_end_edge import end_edge
-    from ..geom.deck_plan import plan
     ring = Polygon(db.ring).buffer(0.0)
+    c = ring.centroid
     big = 10.0 * math.sqrt(max(ring.area, 1.0))
-    zone = unary_union([translate(ring, s * big * across[0], s * big * across[1])
-                        for s in (-1.0, 1.0)] + [ring]).convex_hull
-    dp = plan(list(ring.exterior.coords)[:-1], end_edge(db.ring, db.seats_a),
-              end_edge(db.ring, db.seats_b), band)
-    inner = ring.buffer(-band, join_style="mitre") if dp is None else dp.floor()
-    floor = unary_union([walls.floor.difference(zone),
-                         walls.floor.intersection(zone).intersection(inner)])
-    rim = unary_union([walls.rim.difference(zone), walls.rim.intersection(ring)])
-    return BoreWalls(floor, rim, walls.length_m)
+    beside = []
+    for line in (end_edge(db.ring, db.seats_a), end_edge(db.ring, db.seats_b)):
+        if len(line) >= 2:
+            mx, my = LineString(line).centroid.coords[0]
+            k = math.copysign(big, (mx - c.x) * across[0] + (my - c.y) * across[1])
+            beside.append(Polygon([*line, *((x + k * across[0], y + k * across[1])
+                                            for x, y in reversed(line))]).buffer(0.0))
+    off = unary_union(beside)
+
+    def own(g, past):
+        """``g`` off ``past`` and without what stands beyond the far mouth."""
+        g = g.difference(past)
+        out = [q for q in getattr(g.difference(ring), "geoms", [g.difference(ring)])
+               if not q.is_empty and (q.centroid.x - c.x) * outward[0]
+               + (q.centroid.y - c.y) * outward[1] > 0.0]
+        return unary_union([g.intersection(ring), *out])
+    return BoreWalls(own(walls.floor, off.buffer(band, join_style="mitre")),
+                     own(walls.rim, off), walls.length_m)

@@ -115,19 +115,25 @@ def _corner(a: _Run, oa: float, b: _Run, ob: float, reach: float) -> np.ndarray 
 
 def _step(a: _Run, ia: float, b: _Run, ib: float, oa: float, ob: float, s: float
           ) -> list[np.ndarray]:
-    """The two points of a joint where the lines step; one, the further
-    behind, where the step is under 2 ``s`` (the DSF holds no such edge)."""
+    """The two points of a joint where the lines step.  Where the step is
+    under 2 ``s`` (the DSF holds no such edge) the line further behind runs
+    on that far along the other; one point, the further behind, where the
+    other is too short for it."""
     pa, pb = a.point(ia, oa), b.point(ib, ob)
     if math.dist(pa, pb) >= 2.0 * s:
         return [pa, pb]
+    behind = float((pa - pb) @ (a.n + b.n)) >= 0.0
+    run, at = (b, ib + 2.0 * s) if behind else (a, ia - 2.0 * s)
+    if float(a.d @ b.d) > 1.0 - 1e-3 and run.ends[0] + 2.0 * s < at < run.ends[1] - 2.0 * s:
+        return [pa, b.point(at, ob)] if behind else [a.point(at, oa), pb]
     return [pa if float((pa - pb) @ (a.n + b.n)) >= 0.0 else pb]
 
 
 def _join(runs: list[_Run], closed: bool, reach: float, rim: LineString):
     """``(face, low, high)`` of a chain of runs."""
-    face: list[np.ndarray] = []
-    low: list[np.ndarray] = []
-    high: list[np.ndarray] = []
+    face: list[tuple[np.ndarray, np.ndarray]] = []      # (point, its run's direction)
+    low: list[tuple[np.ndarray, np.ndarray]] = []
+    high: list[tuple[np.ndarray, np.ndarray]] = []
     s = runs[0].s
     highs = [r.high() for r in runs]
     n = len(runs)
@@ -146,6 +152,8 @@ def _join(runs: list[_Run], closed: bool, reach: float, rim: LineString):
         else:
             m = (a.point(a.ends[1]) + b.point(b.ends[0])) / 2.0
             ia, ib = a.along(m), b.along(m)
+            if float((b.point(ib) - a.point(ia)) @ (a.d + b.d)) <= 0.0:
+                ia, ib = a.ends[1], b.ends[0]
         low_, high_ = (_step(a, ia, b, ib, s, s, s), _step(a, ia, b, ib, oa, ob, s))
         return [a.point(ia), b.point(ib)], low_, high_
 
@@ -155,26 +163,37 @@ def _join(runs: list[_Run], closed: bool, reach: float, rim: LineString):
                                                   [r.point(*highs[i][0])])
         tail = joints[i] if i < n - 1 or closed else (
             [r.point(r.ends[1])], [r.point(r.ends[1], s)], [r.point(*highs[i][-1])])
-        face += [lead[0][-1], tail[0][0]]
-        low += [lead[1][-1], tail[1][0]]
         a0, a1 = r.along(lead[2][-1]), r.along(tail[2][0])
-        high += [lead[2][-1], *(r.point(*q) for q in highs[i][1:-1] if a0 < q[0] < a1),
-                 tail[2][0]]
+        mid = [r.point(*q) for q in highs[i][1:-1] if a0 < q[0] < a1]
+        for line, got in ((face, [lead[0][-1], tail[0][0]]), (low, [lead[1][-1], tail[1][0]]),
+                          (high, [lead[2][-1], *mid, tail[2][0]])):
+            line += [(q, r.d) for q in got]
     return tuple(_clean(line, closed, rim) for line in (face, low, high))
 
 
-def _clean(line: list[np.ndarray], closed: bool, rim: LineString
+def _clean(line: list[tuple[np.ndarray, np.ndarray]], closed: bool, rim: LineString
            ) -> tuple[tuple[float, float], ...]:
     """The line without repeated points, and without one that stands back
-    along the outline ``rim`` behind the one before it (the line runs one way)."""
+    behind the one before it, along the outline ``rim`` and along its own
+    run (the line runs one way)."""
     out: list[tuple[float, float]] = []
     at = 0.0
-    for q in line:
+    for q, d in line:
         t = float(rim.project(Point(q)))
         ahead = (t - at + rim.length / 2.0) % rim.length - rim.length / 2.0
-        if not out or (math.dist(q, out[-1]) > 1e-6 and ahead >= -TOUCH_M):
+        on = not out or ahead >= -TOUCH_M or float((q - np.asarray(out[-1])) @ d) > -TOUCH_M
+        if on and (not out or math.dist(q, out[-1]) > 1e-6):
             out.append((float(q[0]), float(q[1])))
             at = t
+    # ...nor one it runs out to and straight back from
+    k = 1
+    while 0 < k < len(out) - 1:
+        a, b = np.subtract(out[k], out[k - 1]), np.subtract(out[k + 1], out[k])
+        if float(a @ b) < -(1.0 - 1e-3) * math.hypot(*a) * math.hypot(*b):
+            del out[k]
+            k = max(1, k - 1)
+        else:
+            k += 1
     if closed and out[0] != out[-1]:
         out.append(out[0])
     return tuple(out)
@@ -245,10 +264,11 @@ def _proud(a: _Run, r: _Run, b: _Run, rim: LineString) -> bool:
                      for h in (a.hits[-1], b.hits[0])) - TOUCH_M
 
 
-def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach: float
-                ) -> list[CutFace]:
+def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach: float,
+                least_m: float = 0.0) -> list[CutFace]:
     """The walled stretches of the outline ``ring`` (counter-clockwise; open),
-    one :class:`~model.structures.CutFace` per chain of stations."""
+    one :class:`~model.structures.CutFace` per chain of stations; a run under
+    ``least_m`` long is no wall of it."""
     n = len(hits)
     closed = all(hits)
     start = 0 if closed else next((i for i in range(n) if hits[i] and not hits[i - 1]), None)
@@ -282,7 +302,8 @@ def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach:
             parts = [parts[0][first:] + parts[0][:first]]
     out, rim = [], LineString([*ring, ring[0]])
     for part in parts:
-        runs = _without_posts(_runs(part, s), rim)
+        runs = [r for r in _without_posts(_runs(part, s), rim)
+                if not least_m or r.ends[1] - r.ends[0] >= least_m]
         # at a wall's end a station or two reads what stands there; where the
         # lines cross each other the chain is its runs alone
         for least in (1, 2, 3):
@@ -340,15 +361,16 @@ def _beside(face: _t.Sequence, off: float) -> tuple:
 def cut_faces(airport, region, objects: _t.Iterable, cache, law,
               floor: float | _t.Callable[[float, float], float], *,
               ground: _t.Callable[[float, float], float] | None = None,
-              zeros: _t.Mapping[str, float] | None = None, depth_m: float | None = None
-              ) -> tuple[tuple, list[CutFace]]:
+              zeros: _t.Mapping[str, float] | None = None, depth_m: float | None = None,
+              least_m: float = 0.0, within: bool = False) -> tuple[tuple, list[CutFace]]:
     """``(outline, faces)``: the walled edges of the cut admitted over
     ``region`` (polygon) with its floor at ``floor`` (one level, or the
     cut's own floor per place), read off every placement's solids (module
     doc); the outline counter-clockwise and open, the faces' ``t0`` / ``t1``
     along it.  ``ground``: the outside ground (the DEM); ``zeros``:
     ``airport/cut_faces.cut_triangles``; ``depth_m``: how far inside the
-    outline a wall's face is read (a wall's greatest thickness)."""
+    outline a wall's face is read (a wall's greatest thickness); ``least_m``:
+    :func:`_face_chains`; ``within``: ``airport/cut_faces.read_outline``."""
     ob, cutout = law.tables.structures.tunnel.object, law.tables.structures.cutout
     depth = float(ob.wall_face_max_thickness_m if depth_m is None else depth_m)
     reach = float(cutout.ring_floor_m)
@@ -360,9 +382,9 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     hits = read_outline(outline, tris, floor if own else lambda x, y: floor,
                         ground or airport.dem.z,
                         float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach,
-                        not own)
+                        not own, within)
     return outline, _face_chains(outline, hits, cell_diagonal_m(float(airport.frame.origin[0])),
-                                depth)
+                                depth, least_m)
 
 
 def note(faces: _t.Sequence[CutFace]) -> str:

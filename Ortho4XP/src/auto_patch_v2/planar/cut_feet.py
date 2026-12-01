@@ -4,8 +4,8 @@ tunnel mouth (here the bridge object) sets the deepest part of the cut, even
 if the retaining walls go deeper.  The central wall and curb running through
 the tunnel must not float").
 
-The floor of a corridor hanging from its own pack deck
-(``constraints/edge_floor._own_deck_seat``) was level at the frame's LOWEST
+The floor of a corridor level under its own pack deck, which it hangs from
+(``constraints/edge_floor._own_deck_seat``), was level at the frame's LOWEST
 solid; the walls and the central wall of a deck that follows a sloping road
 stand on their own feet, up to 0.7 m over it (CYYZ T).  :func:`footed` reads
 the feet of the frame's columns that cover the middle of the cut
@@ -25,7 +25,8 @@ import typing as _t
 import numpy as np
 from shapely.geometry import LineString, Point
 
-from ..airport.cut_faces import cut_triangles
+from ..airport.cut_faces import TOUCH_M, cut_triangles
+from .deck_walls import _REACH_FRAC
 
 __all__ = ["footed", "at_mouth"]
 
@@ -35,24 +36,29 @@ def _own_decks(decks: _t.Sequence, tn) -> list:
     return [db for db in decks or () if mine & {str(db.object_id), *map(str, db.members)}]
 
 
-def _feet(tris, axis: LineString, half: float, bottom: float, top: float, step: float
-          ) -> list[tuple[float, float]]:
+def _feet(tris, axis: LineString, half: float, bottom: float, top: float, step: float,
+          grade: float) -> list[tuple[float, float]]:
     """``(s, the highest foot)`` of the columns covering the middle between
-    ``bottom`` and ``top`` across the corridor, every ``step``."""
+    ``bottom`` and ``top`` across the corridor and rising from near the
+    bottom (``deck_walls``: what hangs from the deck stands on nothing),
+    every ``step`` between its ends; one no neighbour runs on from at
+    ``grade`` (a wall's end at a skew) is no foot of the cut."""
     out = []
-    mid = 0.5 * (bottom + top)
+    mid, near = 0.5 * (bottom + top), bottom + _REACH_FRAC * (top - bottom)
     n = max(1, int(axis.length // step))
-    for k in range(n + 1):
+    for k in range(1, n):               # (its ends cut a wall's end at a skew)
         s = axis.length * k / n
         a, b = (np.array(axis.interpolate(q).coords[0])
                 for q in (max(0.0, s - 0.5), min(axis.length, s + 0.5)))
         d = (b - a) / max(float(np.hypot(*(b - a))), 1e-12)
         sec = tris.section(axis.interpolate(s).coords[0], (-d[1], d[0]), -half, half, top)
         low = [float(sec.segs[c, 0, 1].min()) for c in sec.columns() if sec.at(c, mid)]
-        low = [z for z in low if z <= mid]
+        low = [z for z in low if z <= near]
         if low:
             out.append((s, max(low)))
-    return out
+    return [a for k, a in enumerate(out) if any(
+        abs(a[1] - b[1]) <= grade * abs(a[0] - b[0]) + TOUCH_M
+        for b in out[max(0, k - 1):k] + out[k + 1:k + 2])]
 
 
 def footed(tunnels: _t.Sequence, objects, cache, law, decks) -> tuple[list, list[str]]:
@@ -65,7 +71,9 @@ def footed(tunnels: _t.Sequence, objects, cache, law, decks) -> tuple[list, list
     for tn in tunnels:
         own = _own_decks(decks, tn)
         axis = LineString(tn.axis) if len(tn.axis) >= 2 else None
-        if not own or axis is None or cache is None or axis.length < float(ob.wall_sample_m):
+        if not own or axis is None or cache is None \
+                or axis.length < float(ob.hull_min_length_m) \
+                or tn.climb_from_s < axis.length - float(ob.wall_sample_m):
             out.append(tn)
             continue
         ids = {str(i) for db in own for i in (db.object_id, *db.members)}
@@ -75,7 +83,8 @@ def footed(tunnels: _t.Sequence, objects, cache, law, decks) -> tuple[list, list
         tris = cut_triangles([by_id[i] for i in sorted(ids & by_id.keys())], cache, law,
                              axis.buffer(half), dict.fromkeys(ids, 0.0))
         got = [] if tris is None else _feet(tris, axis, half, bottom, top,
-                                            float(ob.wall_sample_m))
+                                            float(ob.wall_sample_m),
+                                            float(law.tables.structures.tunnel.ramp_max_grade))
         if len(got) < 2:
             out.append(tn)
             continue
