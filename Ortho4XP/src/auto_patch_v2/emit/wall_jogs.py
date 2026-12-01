@@ -89,8 +89,8 @@ class RingJogs:
 
     def _bridge(self, key: _Key, place: dict, along: dict, lows: _t.Sequence[Line]) -> None:
         """What a ring of a walled cut has between two vertices on one line,
-        abreast of it (a rim: in front of one of ``lows``), is a lattice's jog:
-        the line runs on there."""
+        abreast of it (a rim: in front of one of ``lows``, or nearer it than
+        HIGH), is a lattice's jog: the line runs on there."""
         k = 0
         while k < len(self.seqs[key]):
             ids = self.seqs[key]
@@ -100,7 +100,7 @@ class RingJogs:
             run, a, b = ids[k + 1:j], ids[k], ids[j] if j < n else None
             way = self._way(place, a, b) if run and b is not None and a in place else None
             if way and all(self._abreast(place, a, way, i) for i in run) \
-                    and (all(any(self._before(m, self.xy(i)) for m in lows) for i in run)
+                    and (all(self._nearer_low(place, a, i, lows) for i in run)
                          if lows else self._fills(ids, run)) \
                     and all(self._own(ids, k + 1 + q, tuple(run)) for q in range(len(run))):
                 ks = [x for e in pairwise(ids[k:j + 1]) for x in along.pop(e, ())]
@@ -108,6 +108,11 @@ class RingJogs:
                 for i in run:
                     self._remove(i)
             k += 1
+
+    def _nearer_low(self, place: dict, a: int, i: int, lows: _t.Sequence[Line]) -> bool:
+        p = self.xy(i)
+        high = (self.at.get(a) or place[a][1:])[0].ls.distance(Point(p))
+        return any(self._before(m, p) or m.ls.distance(Point(p)) < high for m in lows)
 
     def _fills(self, ids: _t.Sequence[int], run: _t.Sequence[int]) -> bool:
         """Is the floor ring ``ids`` the larger without ``run``?"""
@@ -121,7 +126,7 @@ class RingJogs:
 
     def _abreast(self, place: dict, a: int, way: float, i: int) -> bool:
         line, u = self.at.get(a) or place[a][1:]
-        at = line.place(self.xy(i), self.grid)
+        at = line.place(self.xy(i), 2.0 * self.ring_floor)
         return at is not None and math.dist(line.point(at), self.xy(i)) <= self.reach \
             and -self.grid <= line.ahead(u, at) * math.copysign(1.0, way) <= abs(way) + self.grid
 
@@ -185,6 +190,45 @@ class RingJogs:
         size = math.hypot(x1 - x0, y1 - y0) or 1.0
         off = ((x1 - x0) * (p[1] - y0) - (y1 - y0) * (p[0] - x0)) / size
         return self.s <= off <= self.reach
+
+    def _joints(self, floors: _t.Sequence[_Key], rims: _t.Sequence[_Key], lines: _t.Mapping,
+                place: dict) -> None:
+        """Where two cuts meet (a bore under a deck and the one beyond it) the
+        vertex their floors share just past the end of a line, and the rim's
+        next to it, go to that end: the other cut's line starts there."""
+        role = {f.id: f.role for f in self.surface.faces}
+        done: set[int] = set()
+
+        def to_end(kind: str, i: int) -> None:
+            p, best = self.xy(i), None
+            for (of, _k), line in lines.items():
+                u = line.place(p, 2.0 * self.ring_floor) if of == kind else None
+                if u is None or line.closed or self.ring_floor < u < line.length - self.ring_floor:
+                    continue
+                way = math.dist(line.point(line.nearest_end(p)), p)
+                if way <= self.reach and (best is None or way < best[0]):
+                    best = (way, line, line.nearest_end(p))
+            if best is None or any(place[j][1] is best[1] and place[j][2] == best[2]
+                                   for j in done):
+                return
+            _way, line, end = best
+            for j, (of, m, u) in list(place.items()):
+                if m is line and abs(u - end) < self.grid:
+                    place[j] = (of, m, abs(end - self.grid))
+            place[i] = (kind, line, end)
+            done.add(i)
+
+        def free(i: int) -> bool:
+            return i not in place and i not in self.held and not self.carriers[i] & self.fixed
+        for i in sorted({i for k in floors for i in self.seqs[k] if free(i)}):
+            if any(k not in floors and k[0] == "ring" and role[k[1]] in (
+                    "tunnel_ramp", "tunnel_trench") for k in self.carriers[i]):
+                to_end("floor", i)
+        for key in rims:
+            ids = self.seqs[key]
+            for end, i in ((ids[0], ids[1]), (ids[-1], ids[-2])):
+                if end in done and free(i):
+                    to_end("rim", i)
 
     def _side_by_side(self, rims: _t.Sequence[_Key], place: dict) -> None:
         """Rim vertices of a walled cut abreast of one place of their line stand

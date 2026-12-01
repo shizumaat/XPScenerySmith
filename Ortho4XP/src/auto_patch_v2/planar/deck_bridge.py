@@ -100,13 +100,12 @@ XY = tuple[float, float]
 
 
 def with_cuts(decks: _t.Sequence[DeckBridge], tunnels) -> tuple[DeckBridge, ...]:
-    """...and ``faced`` where the corridor under it runs between faces the pack
-    draws (``planar/bore_walls``): it stands on no bank (``model/deck_bank``).
-
-    ``decks`` with ``cut`` read off the corridors once they are cut: a
+    """``decks`` with ``cut`` read off the corridors once they are cut: a
     deck whose end line a trench seats on (``Tunnel.edge_seats``, its own
     deck's or the one it runs on under) is cut — ``walls`` (its frame
-    models walls under it) or ``bank``; every other is ``none``."""
+    models walls under it) or ``bank``; every other is ``none``.  And ``faced``
+    where the corridor under it runs between faces the pack draws (``planar/
+    bore_walls``): it stands on no bank (``model/deck_bank``)."""
     cut = {tuple(tuple(p) for p in st) for t in tunnels if getattr(t, "deck_bridge", "")
            for _o, st, _d in getattr(t, "edge_seats", ()) or ()}
     faced = {t.deck_bridge for t in tunnels if getattr(t, "faced", False)}
@@ -850,7 +849,7 @@ def deck_cut(db: DeckBridge, axis: LineString, ramp, outer, inset: float,
              other: "DeckBridge | None" = None,
              band: "tuple[float, float] | None" = None, bank_run: float = 0.0,
              roads=None, uncut=None, rim_off: float = 0.0, rim_inset: "float | None" = None,
-             lone: bool = False, faced=None):
+             lone: bool = False):
     """``(ramp, outer)`` of a corridor under ``db`` (module doc): clipped to
     its own side of the deck's midline (the mouth line — the bore's other
     mouth cuts the rest, so no end cap stands across the trench) and,
@@ -859,9 +858,7 @@ def deck_cut(db: DeckBridge, axis: LineString, ramp, outer, inset: float,
     ``inset`` inside its edge — the bank from the road edge up to the deck
     (Q-A as ruled) — or, under a WALLED deck, the floor runs to the walls'
     inner faces and the rim stands ``inset`` behind them
-    (:func:`_walled_trench`, RULINGS 2026-10-30f (3)); ``faced`` (``planar/
-    bore_walls.BoreWalls``, #2238): the faces read along the bore where the
-    frame's own wall lines state no pair.  ``band`` is this
+    (:func:`_walled_trench`, RULINGS 2026-10-30f (3)).  ``band`` is this
     corridor's LANE of the deck — ``(lo, hi)`` across the road
     (``planar/deck_bores.lane_band``): the bank stops halfway to the next
     carriageway's own cut.  No bank stands across the road at the deck's
@@ -888,8 +885,6 @@ def deck_cut(db: DeckBridge, axis: LineString, ramp, outer, inset: float,
     # #2239 R2: a walled rim stands ``rim_inset`` behind the walls
     # (``geom/deck_plan.wall_inset``), the bank ring ``inset`` inside the edge
     walled = _walled_trench(db, inset if rim_inset is None else rim_inset, other)
-    if walled is None and faced is not None:
-        walled = (faced.floor, faced.rim)       # #2238: the faces read along the bore
     rim = None
     if walled is not None:
         # 30f (3): the floor runs to the walls' inner faces, the rim stands

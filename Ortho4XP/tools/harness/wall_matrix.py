@@ -302,8 +302,16 @@ def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor
     low, rim = (shapely.set_precision(g, grid) for g in (low, rim))
     m.face("tunnel_trench", "basin_floor:0", low, GROUND - DEEP)
     if c.outside == "airside":
-        m.face("apron", "pav0", shapely.set_precision(
-            rim.buffer(8.0, join_style="mitre"), grid).difference(rim), GROUND)
+        # (no apron lies across a bore's mouth)
+        apron = shapely.set_precision(rim.buffer(8.0, join_style="mitre"), grid).difference(rim)
+        if c.kind == "bore":
+            u, v = HALF_W + max(safe_band(law), c.thick) - 0.5, HALF_L - 0.5
+            for w in (v, -v - 30.0):
+                apron = apron.difference(Polygon(_turn(
+                    [(-u, w), (u, w), (u, w + 30.0), (-u, w + 30.0)], c.rotate, at)))
+            apron = shapely.set_precision(apron, grid)
+        for part in getattr(apron, "geoms", [apron]):
+            m.face("apron", "pav0", part, GROUND)
     if c.kind == "floor":
         ids = m.ring(rim.exterior.coords, GROUND)
         runs = [(*ids, ids[0])]
@@ -422,7 +430,10 @@ def run(some, level: int = 3, far=(0.0, 0.0)) -> list[dict]:
                    reach_m=max((r["reach_m"] for r in rows), default=0.0),
                    outside_cm=max((abs(r["outside_cm"]) for r in rows), default=0.0),
                    why=bad[0]["fails"] if bad else [])
-        row["ok"] = bool(rows) and not bad and not row["refused"] and not row["lifted"]
+        # (a corner refused beside an apron's end is named, and no fault where
+        # every cut is drawn right)
+        row["ok"] = bool(rows) and not bad and not row["lifted"] \
+            and (kept or not row["refused"])
     return out
 
 

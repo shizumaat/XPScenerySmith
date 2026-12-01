@@ -268,6 +268,8 @@ class _Weld(RingJogs):
                              outs["rim"])
                 for i in [i for i in place if self.carriers[i] & self.fixed]:
                     self.held[i] = place.pop(i)
+        if walled:
+            self._joints(floors, rims, lines, place)
         self._to_corners(place)
         if walled:
             self._side_by_side(rims, place)
@@ -601,7 +603,7 @@ class _Weld(RingJogs):
         new = []
         for p, r in zip(pts, run[1:-1], strict=True):
             i, self.next_id = self.next_id, self.next_id + 1
-            self._xy[i] = p
+            self._xy[i], self.ll[i] = p, self.to_ll(*p)
             f = r / run[-1] if run[-1] > 0.0 else 0.0
             self.z[i] = self.z[a] + f * (self.z[b] - self.z[a])
             new.append(i)
@@ -735,7 +737,7 @@ class _Weld(RingJogs):
                 verts.append(_dc.replace(v, ll=self.to_ll(*self.moved[v.id]))
                              if v.id in self.moved else v)
         for new in self.extra.values():
-            verts += [SurfaceVertex(i, self.to_ll(*self._xy[i]), self.z[i])
+            verts += [SurfaceVertex(i, self.to_ll(*self.xy(i)), self.z[i])
                       for i in new if i in live]
         faces = tuple(_dc.replace(f, ring=tuple(self.seqs["ring", f.id]),
                                   holes=tuple(tuple(self.seqs[f"hole{k}", f.id])
