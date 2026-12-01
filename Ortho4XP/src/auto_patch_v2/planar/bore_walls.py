@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from ..airport.cut_faces import TOUCH_M, _read_face, cut_triangles
 from ..airport.object_cut import largest_polygon
 
-__all__ = ["BoreWalls", "far_end", "read", "to_deck", "under_deck"]
+__all__ = ["BoreWalls", "at_ends", "read", "to_deck", "under_deck"]
 
 #: a face runs along the road within this of it (``deck_walls._ALONG_DEG``)
 _ALONG = math.tan(math.radians(20.0))
@@ -207,21 +207,23 @@ def read(objects: _t.Iterable, cache, law, axis: LineString, inward: XY, back_m:
     return BoreWalls(one[0], one[1], length, start)
 
 
-def far_end(walls: BoreWalls, db, paved, band: float, ramp, outer):
-    """``(ramp, outer, (ring, floor past it, pavement))`` of a lone deck's cut:
-    the map's own (the mapped road's width: so the airside is the same cells)
-    run out to the faces along the ring's far edge, where the cut beyond it
-    goes on between them (:func:`to_deck`), the floor ``2 band`` and the rim
-    ``band`` clear of the pavement ``paved`` beside the deck."""
+def at_ends(walls: BoreWalls, db, paved, band: float, ramp, outer, lone: bool):
+    """``(ramp, outer, (ring, floor past its far edge, pavement))`` of the cut
+    under pack deck ``db``: the map's own (the mapped road's width: so the
+    airside is the same cells) run out to the faces beyond the ring and along
+    its edge there -- at the far edge too of a ``lone`` deck, where the cut
+    beyond goes on between them (:func:`to_deck`) --, the floor ``2 band`` and
+    the rim ``band`` clear of the pavement ``paved`` beside the deck."""
     ring = Polygon(db.ring).buffer(0.0)
     beside = ring.boundary if paved is None else paved.difference(ring)
-    at = walls.beyond.buffer(2.0 * band).intersection(ring).intersection(walls.floor)
-    floor = _clear(at, beside, 2.0 * band)
-    if floor is not None:
-        rim = floor.buffer(band, join_style="mitre").intersection(ring)
-        ramp, outer = (largest_polygon(unary_union([g, q])) or g for g, q in (
-            (ramp, floor), (outer, rim.difference(beside.buffer(band)))))
-    return ramp, outer, (ring, walls.beyond, beside)
+    near, far = walls.floor.difference(ring), walls.beyond if lone else None
+    past = near if far is None else unary_union([near, far])
+    floor = unary_union([near, past.buffer(2.0 * band).intersection(ring).intersection(
+        walls.floor)]).difference(beside.buffer(2.0 * band))
+    rim = floor.buffer(band, join_style="mitre").difference(beside.buffer(band))
+    rim = unary_union([rim.intersection(ring), rim.intersection(walls.rim.difference(ring))])
+    # (a lone deck's far half may stand apart from its near one)
+    return (unary_union([ramp, floor]), unary_union([outer, rim, floor]), (ring, far, beside))
 
 
 def _clear(g, of, by: float):
@@ -271,7 +273,7 @@ def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tupl
     """``(ramp, outer)`` of an object corridor whose mouth line ``mouth``
     stands before the far edge of a deck a faced bore runs under, its floor
     run on ``inward`` between the bore's faces to the ring and its rim ``band``
-    outside it (``far``: :func:`far_end`'s of each); ``None`` where it does
+    outside it (``far``: :func:`at_ends`'s of each); ``None`` where it does
     not."""
     far = list(far)
     if not far or math.dist(*mouth) <= TOUCH_M:
