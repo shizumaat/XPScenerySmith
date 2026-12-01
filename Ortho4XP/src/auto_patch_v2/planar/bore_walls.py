@@ -272,7 +272,8 @@ def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> Bo
 
 
 def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tuple], band: float):
-    """``(ramp, outer)`` of an object corridor whose mouth line ``mouth``
+    """``(ramp, outer, the outline its faces are read along)`` of an object
+    corridor whose mouth line ``mouth``
     stands before the far edge of a deck a faced bore runs under, its floor
     run on ``inward`` between the bore's faces to the ring and its rim ``band``
     outside it (``far``: :func:`widened`'s of each); ``None`` where it does
@@ -294,14 +295,14 @@ def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tupl
         # (the stations may stop short of where the corridor's floor starts)
         if between.area <= 0.0 or between.distance(line) > 2.0 * band or line.intersects(ring):
             continue
-        between = _clear(unary_union([between, line]).convex_hull.difference(ring), beside,
-                         2.0 * band)
+        full = unary_union([between, line]).convex_hull.difference(ring)
+        between = _clear(full, beside, 2.0 * band)
         if between is None:
             continue
-        rim = between.buffer(band, join_style="mitre").difference(
-            unary_union([ring, beside.buffer(band)])).intersection(behind)
-        got = [unary_union([g, q]).buffer(0.0) for g, q in ((ramp, between), (outer, rim))]
-        got[1] = largest_polygon(got[1])
-        if got[0].geom_type == "Polygon" and got[1] is not None:
-            return got[0], got[1]
+        rims = [g.buffer(band, join_style="mitre").difference(ring).intersection(behind)
+                for g in (between, full)]
+        got = [largest_polygon(unary_union([g, q]).buffer(0.0)) for g, q in (
+            (ramp, between), (outer, rims[0].difference(beside.buffer(band))), (outer, rims[1]))]
+        if all(g is not None for g in got):
+            return got[0], got[1], got[2]
     return None

@@ -1559,7 +1559,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         joined = None if c is None or g.capped else to_deck(
             ramp, outer, (left[0], right[0]), inward, far_faced, w_inset)
         if joined is not None:
-            ramp, outer = joined
+            ramp, outer = joined[:2]
         elif c is not None and not g.capped and g.mouth_strip:
             # an OPEN mouth: a one-spacing strip beyond the mouth line
             # cuts the covering ground back (09-01c/e; 09-08a)
@@ -1852,8 +1852,9 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         # #2356: the outline the pack's faces are read along (``walled_cuts``)
         if faces is not None or (c is not None and c.objects):
             # (under a deck the airside's edge keeps the map's rim off them)
-            read_on = outer if faces is None or deck is None else \
-                largest_polygon(unary_union([outer, faces.rim])) or outer
+            read_on = outer if joined is None else joined[2]
+            if faces is not None and deck is not None:
+                read_on = largest_polygon(unary_union([outer, faces.rim])) or outer
             extra.update(outline=tuple((float(x), float(y))
                                        for x, y in read_on.exterior.coords[:-1]),
                          faced=faces is not None)

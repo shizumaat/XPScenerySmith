@@ -184,10 +184,14 @@ class _Weld:
         self.fixed = {k for k in self.seqs if k[0] != "break" and k[1] in paved}
         #: ...and the vertices it left there, with the line each is abreast of
         self.held: dict[int, tuple[str, _Line, float]] = {}
+        #: the place on its line of a rim vertex that went only part of the way
+        self.at: dict[int, tuple[_Line, float]] = {}
         self.walled = False
         #: how far the cut's floor runs on LOW; the least length of a wall
         self.low_m = 0.0
         self.wall_m = float(law.tables.structures.tunnel.object.hull_min_length_m)
+        #: no vertex goes further (``planar/walled_cuts`` reads no face further)
+        self.reach = 2.0 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
         #: the vertices where the cut's rim runs end on its floor (an open end)
         self.ends: set[int] = set()
         #: per welded cut its refs, floor faces and rim breaklines
@@ -294,49 +298,59 @@ class _Weld:
         runs = any(self.seqs[k][0] != self.seqs[k][-1] for k in rims)
         area = self._floor_area(floors)
         before_cut = self._state()
-        self.walled, self.held = walled, {}
+        self.walled, self.held, self.at = walled, {}, {}
         rises = [r for k, f in enumerate(faces) for r in _rises(f, k)] if walled else faces
         outs = {"floor": _Outline(outline, faces), "rim": _Outline(outline, rises)}
         along = {"floor": self._assign(floors, outs["floor"], True),
                  "rim": self._assign(rims, outs["rim"], False)}
-        place: dict[int, tuple[str, _Line, float]] = {}
-        front = self._in_front(rims) if walled else None
-        lines = {("floor", k): _Line(*_short_of(f, front, 2.0 * self.s))
-                 for k, f in enumerate(faces)}
+        lines = {("floor", k): _Line(f.low, f.closed) for k, f in enumerate(faces)}
         lines.update({("rim", k): _Line(r.high, r.closed) for k, r in enumerate(rises)})
-        for (kind, k), line in lines.items():
-            for i in sorted({i for e, ks in along[kind].items() if k in ks for i in e}):
-                u = line.place(self.xy(i), self.grid / math.sqrt(2.0))
-                if u is None:
-                    continue
-                way = math.dist(line.point(u), self.xy(i))
-                # (the edge across an open end has two walls: the nearer is a
-                # vertex's own)
-                if i in place and (not walled or place[i][0] != kind or way >= math.dist(
-                        place[i][1].point(place[i][2]), self.xy(i))):
-                    continue
-                # a rim vertex past the wall's end is its neighbour's
-                # edge's; a floor's corner stands inside both
-                if (kind == "floor" or outs["rim"].face_at(self.xy(i))[0] == k
-                        or way < 2.0 * self.s):
-                    place[i] = (kind, line, u)
+        place = self._placed({}, lines, along, outs["rim"])
         if walled:
             for i in [i for i in place if self.carriers[i] & self.fixed]:
                 self.held[i] = place.pop(i)
             self._yield(place, {id(lines["rim", j]): lines["floor", r.k]
                                 for j, r in enumerate(rises)})
+            front = self._in_front(rims, place, outs["floor"])
+            short = {("floor", k): line for k, f in enumerate(faces)
+                     if (line := _short_of(f, front.get(k, ()), 2.0 * self.s)) is not None}
+            if short:
+                lines.update(short)
+                place = {i: at for i, at in place.items() if at[0] != "floor"}
+                self._placed(place, {q: m for q, m in lines.items() if q[0] == "floor"}, along,
+                             outs["rim"])
+                for i in [i for i in place if self.carriers[i] & self.fixed]:
+                    self.held[i] = place.pop(i)
         self._to_corners(place)
+        if walled:
+            self._side_by_side(rims, place)
         self._one_each(place)
+        self.lines = lines
         before = dict(self.moved)
         for i, (_k, line, u) in place.items():
             self.moved[i] = line.point(u)
+        if walled:
+            lows = [m for (kind, _k), m in lines.items() if kind == "floor"]
+            for key in (*floors, *rims):
+                self._bridge(key, place, along["floor" if key in floors else "rim"],
+                             () if key in floors else lows)
+            for key in rims:
+                self._drop_past(key, place, along["rim"], lows)
         self._drop(floors, place, along["floor"])
-        self._refuse_folds(name, place, before)
+        if walled:
+            self._drop(rims, place, along["rim"], lows)
+        back = self._refuse_folds(name, place, before)
+        if walled:
+            self._without_jogs(name, rims, back, along["rim"], lows)
         for kind, keys in (("floor", floors), ("rim", rims)):
             self._insert(name, kind, keys, along[kind], place, lines, outs[kind])
         self._join_floors(floors, place)
-        self._inside(name, floors, rims, place, before)
-        self._simple_all(name, place, before)
+        while True:
+            self._inside(name, floors, rims, place, before)
+            refused = len(self.rep.refused)
+            self._simple_all(name, place, before)
+            if not walled or len(self.rep.refused) == refused:
+                break
         lost = [(a - b, size) for (a, size), (b, _s) in zip(
             area, self._floor_area(floors), strict=True)]
         if walled and any(d > 0.5 * self.grid * size for d, size in lost):
@@ -421,15 +435,48 @@ class _Weld:
                         got = (r.x, r.y)
                 if got is not None:
                     place[i] = ("rim", _Line([p, got], False), math.dist(p, got))
+                    self.at[i] = (line, u)
                     break
 
-    def _in_front(self, rims: _t.Sequence[_Key]):
-        """The edges of the cut's rim a pavement or a pad carries: they stay,
-        and where one stands in front of a face the floor ends at it."""
-        fixed = {e for k in self.fixed for a, b in self.closed_edges(k) for e in ((a, b), (b, a))}
-        kept = [LineString([self.xy(i) for i in e]) for k in rims for e in self.closed_edges(k)
-                if e in fixed]
-        return unary_union(kept) if kept else None
+    def _in_front(self, rims: _t.Sequence[_Key], place: dict, out: "_Outline"
+                  ) -> dict[int, list[LineString]]:
+        """Per stretch the edges of the cut's rim along it that run to a vertex
+        a pavement or a pad carries: where one stands in front of a face the
+        floor ends at it."""
+        def at(i: int) -> XY:
+            return place[i][1].point(place[i][2]) if i in place else self.xy(i)
+        got: dict[int, list[LineString]] = {}
+        for key in rims:
+            for a, b in self.closed_edges(key):
+                if (self.carriers[a] | self.carriers[b]) & self.fixed:
+                    edge = LineString([at(a), at(b)])
+                    if edge.length > 0.0:
+                        mid = edge.interpolate(0.5, normalized=True)
+                        got.setdefault(out.face_at((mid.x, mid.y))[0], []).append(edge)
+        return got
+
+    def _placed(self, place: dict, lines: _t.Mapping, along: _t.Mapping, rim_out: "_Outline"
+                ) -> dict:
+        """``place`` with the place of every vertex beside one of ``lines``."""
+        for (kind, k), line in lines.items():
+            for i in sorted({i for e, ks in along[kind].items() if k in ks for i in e}):
+                u = line.place(self.xy(i), self.grid / math.sqrt(2.0))
+                if u is None:
+                    continue
+                way = math.dist(line.point(u), self.xy(i))
+                # (the edge across an open end has two walls: the nearer is a
+                # vertex's own)
+                if self.walled and way > self.reach:
+                    continue            # (no wall of this vertex's)
+                if i in place and (not self.walled or place[i][0] != kind or way >= math.dist(
+                        place[i][1].point(place[i][2]), self.xy(i))):
+                    continue
+                # a rim vertex past the wall's end is its neighbour's
+                # edge's; a floor's corner stands inside both
+                if (kind == "floor" or rim_out.face_at(self.xy(i))[0] == k
+                        or way < 2.0 * self.s):
+                    place[i] = (kind, line, u)
+        return place
 
     def _floor_area(self, floors: _t.Sequence[_Key]) -> list[tuple[float, float]]:
         """``(area, perimeter)`` of each floor ring as it stands."""
@@ -500,7 +547,7 @@ class _Weld:
             for _d, i in sorted(got)[1:]:
                 place.pop(i)
 
-    def _refuse_folds(self, name: str, place: dict, before: dict) -> None:
+    def _refuse_folds(self, name: str, place: dict, before: dict) -> dict:
         keys = sorted({k for i in place for k in self.carriers[i]})
         rings = {k: self.seqs[k] for k in keys
                  if k[0] != "break" or self.seqs[k][0] == self.seqs[k][-1]}
@@ -509,7 +556,29 @@ class _Weld:
         was = {i: self._as_ll(before[i] if i in before else self._map_xy(i))
                for k in rings for i in rings[k]}
         back = refuse_moves_that_fold(rings, {}, moved, was, lambda i: self.ll[i])
+        refused = {i: place[i] for i in back if i in place}
         self._undo(name, back, place, before)
+        return self._one_by_one(name, refused, place) if self.walled else refused
+
+    def _one_by_one(self, name: str, refused: dict, place: dict) -> dict:
+        """What of ``refused`` (all the moves of a ring that folds under them
+        together) folds none by itself after all is put back."""
+        left, more = dict(refused), True
+        while more:
+            more = False
+            for i, at in list(left.items()):
+                was = self.moved.get(i)
+                self.moved[i] = at[1].point(at[2])
+                if all(self._simple(self.seqs[k], k) for k in self.carriers[i]):
+                    place[i] = left.pop(i)
+                    lat, lon = self.ll[i]
+                    self.rep.refused.remove(f"{name} {at[0]} {lat:.7f},{lon:.7f}")
+                    more = True
+                elif was is None:
+                    self.moved.pop(i)
+                else:
+                    self.moved[i] = was
+        return left
 
     @staticmethod
     def _as_ll(q: XY) -> tuple[float, float]:
@@ -527,48 +596,177 @@ class _Weld:
             lat, lon = self.ll[i]
             self.rep.refused.append(f"{name} {kind} {lat:.7f},{lon:.7f}")
 
-    def _drop(self, floors: _t.Sequence[_Key], place: dict, along: dict) -> None:
-        """A floor vertex that stands on its line where the one before it
-        does, or behind it, is redundant (a lattice staircase, or a jog of
-        the planar ring across its wall); in a walled cut, one nearer it than
-        the lattice's own spacing."""
-        least = self.grid * (1.0 - 1e-3) if self.walled else 2.0 * self.s
-        for key in floors:
+    def _drop(self, keys: _t.Sequence[_Key], place: dict, along: dict,
+              lows: _t.Sequence[_Line] = ()) -> None:
+        """A vertex of the rings ``keys`` (a floor's; a walled cut's rim's) that
+        stands on its line where the one before it does, or behind it, is redundant (a lattice staircase, or a jog of
+        the planar ring across its wall); of a walled cut's floor, and of its rim
+        that stood in front of a face, one nearer it than the lattice's own spacing."""
+        for key in keys:
+            shut = key[0] != "break"
+            least = self.grid * (1.0 - 1e-3) if self.walled and shut else 2.0 * self.s
             while True:
                 ids = self.seqs[key]
                 n = len(ids)
-                steps = [(ids[k], ids[(k + 1) % n]) for k in range(n)]
+                steps = [(ids[k], ids[(k + 1) % n]) for k in range(n if shut else n - 1)]
                 ways = [self._way(place, *e) for e in steps]
                 ways = [w if w is None or e in along or abs(w) <= 2.0 * self.ring_floor else None
                         for w, e in zip(ways, steps, strict=True)]
                 sign = math.copysign(1.0, sum(w for w in ways if w is not None) or 1.0)
-                bad = [k for k in range(n) if ways[k] is not None
-                       and ways[k] * sign < least]
+                bad = [k for k in range(len(steps)) if ways[k] is not None
+                       and ways[k] * sign < (least if shut or not any(
+                           self._before(m, self._map_xy(i)) for i in steps[k] for m in lows)
+                           else self.grid * (1.0 - 1e-3))]
                 pick = next((j for k in bad for j in ((k + 1) % n, k)
-                             if len(self.carriers[ids[j]]) == 1
-                             and not self._on_corner(place, ids[j])), None)
+                             if self._own(ids, j) and not self._on_corner(place, ids[j])), None)
                 if pick is None or n <= 4:
                     break
-                i, a, b = ids[pick], ids[pick - 1], ids[(pick + 1) % n]
-                both = [*along.pop((a, i), ()), *along.pop((i, b), ())]
-                if both:
-                    along[a, b] = list(dict.fromkeys(both))
-                self.seqs[key] = ids[:pick] + ids[pick + 1:]
-                self.carriers.pop(i)
+                i = ids[pick]
+                self._cut_short(key, pick, along)
                 place.pop(i)
-                self.moved.pop(i, None)
-                self.rep.dropped += 1
 
     @staticmethod
     def _on_corner(place: dict, i: int) -> bool:
         _k, line, u = place[i]
         return any(u == at for at, _q in line.corners)
 
-    @staticmethod
-    def _way(place: dict, a: int, b: int) -> float | None:
-        if a not in place or b not in place or place[a][1] is not place[b][1]:
-            return None
-        return place[a][1].ahead(place[a][2], place[b][2])
+    def _remove(self, i: int) -> None:
+        for k in self.carriers.pop(i):
+            self.seqs[k] = [j for j in self.seqs[k] if j != i]
+        self.moved.pop(i, None)
+        self.held.pop(i, None)
+        self.at.pop(i, None)
+        self.rep.dropped += 1
+
+    def _bridge(self, key: _Key, place: dict, along: dict, lows: _t.Sequence[_Line]) -> None:
+        """What a ring of a walled cut has between two vertices on one line,
+        abreast of it (a rim: in front of one of ``lows``), is a lattice's jog:
+        the line runs on there."""
+        k = 0
+        while k < len(self.seqs[key]):
+            ids = self.seqs[key]
+            n, j = len(ids), k + 1
+            while j < n and ids[j] not in place and ids[j] not in self.held:
+                j += 1
+            run, a, b = ids[k + 1:j], ids[k], ids[j] if j < n else None
+            way = self._way(place, a, b) if run and b is not None and a in place else None
+            if way and all(self._abreast(place, a, way, i) for i in run) \
+                    and (all(any(self._before(m, self.xy(i)) for m in lows) for i in run)
+                         if lows else self._fills(ids, run)) and all(self._own(ids, k + 1 + q, tuple(run)) for q in range(len(run))):
+                ks = [x for e in pairwise(ids[k:j + 1]) for x in along.pop(e, ())]
+                along[a, b] = list(dict.fromkeys(ks or self.line_of(place, a)))
+                for i in run:
+                    self._remove(i)
+            k += 1
+
+    def _fills(self, ids: _t.Sequence[int], run: _t.Sequence[int]) -> bool:
+        """Is the floor ring ``ids`` the larger without ``run``?"""
+        left = [i for i in ids if i not in run]
+        return len(left) >= 4 and Polygon([self.xy(i) for i in left]).area > Polygon(
+            [self.xy(i) for i in ids]).area
+
+    def line_of(self, place: dict, i: int) -> list[int]:
+        line = (self.at.get(i) or place[i][1:])[0]
+        return [k for (_kind, k), m in self.lines.items() if m is line]
+
+    def _abreast(self, place: dict, a: int, way: float, i: int) -> bool:
+        line, u = self.at.get(a) or place[a][1:]
+        at = line.place(self.xy(i), self.grid)
+        return at is not None and math.dist(line.point(at), self.xy(i)) <= self.reach \
+            and -self.grid <= line.ahead(u, at) * math.copysign(1.0, way) <= abs(way) + self.grid
+
+    def _cut_short(self, key: _Key, j: int, along: dict) -> None:
+        """``seqs[key][j]`` goes; its two edges are one."""
+        ids = self.seqs[key]
+        a, i, b = ids[j - 1], ids[j], ids[(j + 1) % len(ids)]
+        ks = [*along.pop((a, i), ()), *along.pop((i, b), ())]
+        if ks:
+            along[a, b] = list(dict.fromkeys(ks))
+        self._remove(i)
+
+    def _without_jogs(self, name: str, rims: _t.Sequence[_Key], back: _t.Mapping, along: dict,
+                      lows: _t.Sequence[_Line]) -> None:
+        """A rim vertex whose move would fold a ring, left in front of LOW, goes
+        where the ring runs on without it; every other stays, and no line runs
+        on to or from it."""
+        for i, at in back.items():
+            key = next((k for k in rims if i in self.seqs[k]), None)
+            if key is not None and self._own(self.seqs[key], j := self.seqs[key].index(i)) \
+                    and any(self._before(low, self.xy(i)) for low in lows):
+                self._cut_short(key, j, along)
+                lat, lon = self.ll[i]
+                self.rep.refused.remove(f"{name} rim {lat:.7f},{lon:.7f}")
+            else:
+                self.held[i] = at
+
+    def _drop_past(self, key: _Key, place: dict, along: dict, lows: _t.Sequence[_Line]) -> None:
+        """A rim's jog round the end of its line, in front of LOW, goes."""
+        for step in (1, -1):
+            k = 0 if step > 0 else len(self.seqs[key]) - 1
+            while 0 <= k < len(self.seqs[key]):
+                ids, j = self.seqs[key], k + step
+                if ids[k] in place and 0 < j < len(ids) - 1 and ids[j] not in place \
+                        and ids[j] not in self.held and self._own(ids, j) \
+                        and any(self._before(low, self.xy(ids[j])) for low in lows):
+                    self._cut_short(key, j, along)
+                    k -= step < 0
+                else:
+                    k += step
+
+    def _before(self, low: _Line, p: XY) -> bool:
+        """Does ``p`` stand on the cut's side of LOW (the wall is on its right),
+        no further past its end than the lattice's step?"""
+        u = low.place(p, self.grid)
+        if low.closed or u is None or low.length <= 0.0:
+            return False
+        (x0, y0), (x1, y1) = (low.point(q) for q in (
+            max(0.0, u - self.grid), min(low.length, u + self.grid)))
+        size = math.hypot(x1 - x0, y1 - y0) or 1.0
+        off = ((x1 - x0) * (p[1] - y0) - (y1 - y0) * (p[0] - x0)) / size
+        return self.s <= off <= self.reach
+
+    def _side_by_side(self, rims: _t.Sequence[_Key], place: dict) -> None:
+        """Rim vertices of a walled cut abreast of one place of their line stand
+        ``2 s`` apart on it, in their rim's own order."""
+        at: dict[tuple[int, float], list[int]] = {}
+        for i, (kind, line, u) in place.items():
+            if kind == "rim" and i not in self.at:
+                at.setdefault((id(line), round(u / self.s)), []).append(i)
+        for got in at.values():
+            if len(got) < 2:
+                continue
+            line, u = place[got[0]][1:]
+
+            def toward(i: int, line=line, u=u, got=tuple(got)) -> float:
+                near = {x for k in rims for e in self.closed_edges(k) if i in e for x in e}
+                ways = [line.ahead(u, place[x][2]) for x in near - set(got)
+                        if x in place and place[x][1] is line]
+                return sum(ways)
+            for k, i in enumerate(sorted(got, key=lambda i: (toward(i), i))):
+                to = u + 2.0 * self.s * (k - (len(got) - 1) / 2.0)
+                if not line.closed:
+                    to = min(max(to, 0.0), line.length)
+                place[i] = ("rim", line, to)
+
+    def _own(self, ids: _t.Sequence[int], j: int, run: _t.Collection[int] = ()) -> bool:
+        """Is the vertex ``ids[j]`` the ring's alone -- or, in a walled cut, do
+        all the rings that carry it run by it between the same two others?"""
+        if len(self.carriers[ids[j]]) == 1:
+            return not run or len(ids) - len(run) >= 4
+        if not self.walled or not 0 < j < len(ids) - 1 or self.carriers[ids[j]] & self.fixed:
+            return False
+        ends = {ids[j - 1], ids[j + 1]}
+        if run and any(self.seqs[k].count(ids[j]) != 1 or len(self.seqs[k]) - len(run) < 4
+                       for k in self.carriers[ids[j]]):
+            return False
+        return all({x for e in self.closed_edges(k) if ids[j] in e for x in e} - {ids[j]} == ends
+                   and self.seqs[k].count(ids[j]) == 1 and len(self.seqs[k]) > 4
+                   for k in self.carriers[ids[j]])
+
+    def _way(self, place: dict, a: int, b: int) -> float | None:
+        (la, ua), (lb, ub) = (self.at.get(i) or (place[i][1:] if i in place else (None, 0.0))
+                              for i in (a, b))
+        return None if la is None or la is not lb else la.ahead(ua, ub)
 
     def _insert(self, name: str, kind: str, keys: _t.Sequence[_Key], along: dict, place: dict,
                 lines: dict, out: "_Outline") -> None:
@@ -629,7 +827,14 @@ class _Weld:
         gap = 2.0 * self.s
         own = LineString([self._map_xy(a), self._map_xy(b)])
 
-        def back(q: XY, way: float) -> XY:
+        def back(q: XY, way: float) -> list[XY]:
+            p = own_at(q, way)
+            # (the rim's own edge may stand in front of LOW there)
+            return [] if self.walled and not floor and any(
+                self._before(m, p) for (kind, _k), m in self.lines.items() if kind == "floor"
+            ) else [p]
+
+        def own_at(q: XY, way: float) -> XY:
             # a floor whose line stands further in than its own edge goes
             # round the wall's end a band's width clear of the rim's return
             t = float(own.project(Point(q)))
@@ -643,15 +848,15 @@ class _Weld:
                 continue
             if pa and pa[1] is line:
                 got = line.to_end(pa[2], self.xy(b), gap)
-                pts += [*got, back((got or [self.xy(a)])[-1], 1.0)]
+                pts += [*got, *back((got or [self.xy(a)])[-1], 1.0)]
             elif pb and pb[1] is line:
                 got = line.to_end(pb[2], self.xy(a), gap)[::-1]
-                pts += [back((got or [self.xy(b)])[0], -1.0), *got]
+                pts += [*back((got or [self.xy(b)])[0], -1.0), *got]
             else:
                 u, v = line.nearest_end(self.xy(a)), line.nearest_end(self.xy(b))
                 if u != v:
-                    pts += [back(line.point(u), -1.0), line.point(u),
-                            *line.to_end(u, self.xy(b), gap), back(line.point(v), 1.0)]
+                    pts += [*back(line.point(u), -1.0), line.point(u),
+                            *line.to_end(u, self.xy(b), gap), *back(line.point(v), 1.0)]
         kept: list[XY] = []
         for q in pts:
             if math.dist(q, (kept or [self.xy(a)])[-1]) >= gap:
@@ -834,37 +1039,33 @@ class _Outline:
         return None, (q.x, q.y)
 
 
-def _short_of(face, front, gap: float) -> tuple[tuple, bool]:
-    """``(line, closed)``: LOW of the stretch, and where a rim that stays
-    (``front``) stands within ``gap`` of it or in front of it, ``gap`` short of
-    that (:meth:`_Weld._in_front`)."""
+def _short_of(face, front: _t.Sequence[LineString], gap: float) -> "_Line | None":
+    """LOW of the stretch, ``gap`` short of the rim edges ``front`` where those
+    stand in front of it, or ``None`` where none does (:meth:`_Weld._in_front`)."""
     own = LineString(face.low)
-    if front is None or front.is_empty or face.closed:
-        return face.low, face.closed
-    depth = 2.0 * gap + max((own.distance(Point(q)) for g in getattr(front, "geoms", [front])
-                             for q in g.coords if own.distance(Point(q)) <= _FRONT_M), default=0.0)
-    cut = own.buffer(depth, single_sided=True, join_style="mitre")      # (the cut's side)
-    behind = own.buffer(-_FRONT_M, single_sided=True, join_style="mitre")
-    near = front.intersection(unary_union([cut, behind.buffer(gap)]))
-    if near.intersection(own.buffer(gap)).is_empty and near.intersection(cut).is_empty:
-        return face.low, False
-    # what the rim that stays and all behind it take off the cut's side
-    taken = unary_union([near.buffer(gap, join_style="mitre")] + [
-        Polygon([*g.coords, *(tuple(own.interpolate(own.project(Point(q))).coords[0])
-                              for q in reversed(g.coords))]).buffer(0.0)
-        for g in getattr(near.intersection(cut), "geoms", [near.intersection(cut)])
-        if g.geom_type == "LineString" and len(g.coords) >= 2])
+    if not front or face.closed:
+        return None
+    cut = own.buffer(_FRONT_M, single_sided=True, join_style="mitre")      # (the cut's side)
+    seen = unary_union(front).intersection(cut.union(own.buffer(gap)))
+    seen = [g for g in getattr(seen, "geoms", [seen]) if g.geom_type == "LineString"]
+    if not seen:
+        return None
+    # what the rim and all behind it, to LOW, take off the cut's side
+    def foot(q) -> XY:
+        return tuple(own.interpolate(own.project(Point(q))).coords[0])
+    taken = unary_union([q.buffer(gap, cap_style="square", join_style="mitre") for q in seen] + [
+        Polygon([*q.coords, *(foot(c) for c in reversed(q.coords))]).buffer(0.0) for q in seen])
     left = cut.difference(taken)
     left = max(getattr(left, "geoms", [left]), key=lambda g: g.area)
     edge = left.exterior.difference(cut.exterior.difference(own.buffer(1e-6)).buffer(1e-6))
     edge = linemerge(edge) if edge.geom_type != "LineString" else edge
     edge = max(getattr(edge, "geoms", [edge]), key=lambda g: g.length)
-    if edge.length < gap:
-        return face.low, False
+    if edge.length < 2.0 * gap or edge.hausdorff_distance(own) <= 1e-6:
+        return None
     pts = list(edge.coords)
     if own.project(Point(pts[0])) > own.project(Point(pts[-1])):
         pts.reverse()
-    return tuple(LineString(pts).simplify(gap / 8.0).coords), False
+    return _Line(tuple(LineString(pts).simplify(gap / 4.0).coords), False)
 
 
 #: how far behind LOW a rim that stays is read (a pavement's edge)

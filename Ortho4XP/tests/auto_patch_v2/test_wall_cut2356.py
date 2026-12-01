@@ -261,17 +261,23 @@ def test_the_halves_of_a_faced_bore_end_on_the_ring():
     assert floor.intersection(far).area < 1e-9 and floor.distance(far) < 1e-9
     # the pack's own corridor starts square to the road, past the ring's corner
     ramp, outer = box(-5.0, -40.0, 5.0, -13.0), box(-6.4, -40.0, 6.4, -13.0)
-    joined = BW.to_deck(ramp, outer, ((-5.0, -13.0), (5.0, -13.0)), (0.0, 1.0),
-                        [(far, floor)], band)
+    pave = LineString([(-30.0, 0.0), (-29.0, 0.0)])
+    at = ((-5.0, -13.0), (5.0, -13.0)), (0.0, 1.0)
+    joined = BW.to_deck(ramp, outer, *at, [(far, floor, pave)], band)
     gap = box(-5.0, -13.0, 5.0, 10.0).difference(far)
     beyond = [q for q in getattr(gap, "geoms", [gap]) if q.centroid.y < 0.0]
     assert beyond and all(joined[0].buffer(1e-6).contains(q) for q in beyond)
     assert joined[0].intersection(far).area < 1e-9
     assert joined[1].buffer(1e-6).contains(joined[0])
+    # the map's floor stays clear of a pavement beside it, the faces are read on
+    beside = box(6.0, -14.0, 9.0, 0.0)
+    short = BW.to_deck(ramp, outer, *at, [(far, floor, beside)], band)
+    assert short[0].difference(ramp).distance(beside) > 2.0 * band - 1e-6
+    assert short[2].area > short[1].area + 1.0
     # ...and one that stands elsewhere is as it was
     ramp, outer = box(-5.0, -40.0, 5.0, -33.0), box(-6.4, -40.0, 6.4, -33.0)
     assert BW.to_deck(ramp, outer, ((-5.0, -33.0), (5.0, -33.0)), (0.0, 1.0),
-                      [(far, floor)], band) is None
+                      [(far, floor, pave)], band) is None
 
 
 def _bore(monkeypatch, tris, half=3.0):
