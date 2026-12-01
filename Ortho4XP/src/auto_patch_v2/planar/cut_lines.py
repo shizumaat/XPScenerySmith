@@ -414,9 +414,9 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
               floor: float | _t.Callable[[float, float], float], *,
               ground: _t.Callable[[float, float], float] | None = None,
               zeros: _t.Mapping[str, float] | None = None, depth_m: float | None = None,
-              least_m: float = 0.0, within=None, open_m: float | None = None, drawn_floor: bool = True,
-              inside_m: float | None = None, bare_m: float | None = None, roof=None,
-              own: tuple[float, float] | None = None, wrong: list | None = None
+              least_m: float = 0.0, within=None, open_m: float | None = None,
+              drawn_floor: bool = True, inside_m: float | None = None, bare_m: float | None = None,
+              roof=None, own: tuple[float, float] | None = None, wrong: list | None = None
               ) -> tuple[tuple, list[CutFace], list[CutFace]]:
     """``(outline, faces, drawn)``: the walled edges of the cut admitted over
     ``region`` (polygon) with its floor at ``floor`` (one level, or the

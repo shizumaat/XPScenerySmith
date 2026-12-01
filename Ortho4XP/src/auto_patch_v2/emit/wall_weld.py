@@ -243,10 +243,11 @@ class _Weld:
     def _state(self) -> tuple:
         """What a cut's weld may change (the sequences are replaced, never
         written in place)."""
-        rep = {k: type(v)(v) if isinstance(v, (list, set, dict)) else v for k, v in vars(self.rep).items()}
+        rep = {k: type(v)(v) if isinstance(v, (list, set, dict)) else v
+               for k, v in vars(self.rep).items()}
         return (dict(self.seqs), {i: set(k) for i, k in self.carriers.items()}, dict(self.z),
-                dict(self.extra), dict(self.moved), set(self.open_mid), set(self.ends), list(self.welded),
-                self.next_id, rep)
+                dict(self.extra), dict(self.moved), set(self.open_mid), set(self.ends),
+                list(self.welded), self.next_id, rep)
 
     def _restore(self, state: tuple) -> None:
         (self.seqs, self.carriers, self.z, self.extra, self.moved, self.open_mid, self.ends,
@@ -838,7 +839,8 @@ def _wall_lines(taken: _t.Iterable, to_ll: _t.Callable[[float, float], tuple],
                 ) -> list[dict]:
     """Sidecar ``wall_lines``: every walled stretch of every cut, on the
     lines it was welded to (``lined``: only those something of the cut was
-    moved onto; ``flush``: the parts of HIGH a rim went onto), as the census reads it (``wall_face_step``,
+    moved onto; ``flush``: the parts of HIGH a rim went onto), as the census reads it
+    (``wall_face_step``,
     ``hairline_pair``, the step families): the foot of the face, the wall's
     side of it and where its rise ends, as ``[lat, lon]``."""
     def ll(line):

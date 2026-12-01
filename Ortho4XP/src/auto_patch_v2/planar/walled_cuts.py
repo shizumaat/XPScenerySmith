@@ -170,8 +170,8 @@ def _object_floor_cuts(airport, near: Near, cache, law, floors, refused: list
             wrong: list = []
             got = cut_faces(airport, solid, near.at(solid.buffer(2.0 * band)), cache,
                             law, floor, zeros=zeros, inside_m=inside,
-                            least_m=float(ob.wall_sample_m), bare_m=_bare_m(law), own=(band, inside - band),
-                            wrong=wrong)
+                            least_m=float(ob.wall_sample_m), bare_m=_bare_m(law),
+                            own=(band, inside - band), wrong=wrong)
             if wrong:
                 lat, lon = airport.frame.transformers()[1](*wrong[0])
                 refused.append(f"{fl.id}: {len(wrong)} station(s) read a face outside its floor "

@@ -213,7 +213,8 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
               inside_m: float | None = None, own: tuple[float, float] | None = None):
     """The wall of the section through ``p`` along the outward unit ``n``, or
     ``None``: ``(s foot, s outside, lean, foot z, top z, triangles)`` (the top
-    its outside's, where it has one), ``s`` along ``n`` from ``p``.  Read from ``depth_m`` inside ``p`` to
+    its outside's, where it has one), ``s`` along ``n``
+    from ``p``.  Read from ``depth_m`` inside ``p`` to
     ``reach_m`` outside it; a solid thicker than ``depth_m`` has no outside.
     ``inside`` False: what stands inside ``p`` is no wall of the cut (``p``
     is the edge of the road in it).  ``drawn_floor``: the drop starts at the
@@ -332,7 +333,8 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
     """The wall of every station of the cut's outline ``ring`` (module doc),
     ``None`` where no face covers the drop.  ``within`` (geometry): there the
     outline is the object's own edge, and no outside stands past it (a deck's
-    slab runs on over the ground); off it ``open_m`` is the ``depth_m``.  ``wrong`` is given the place of every face ``own``
+    slab runs on over the ground); off it ``open_m`` is the ``depth_m``.
+    ``wrong`` is given the place of every face ``own``
     (:func:`_read_face`) says is no wall of the cut."""
     out: list[FaceHit | None] = []
     for edge, t, p, n in _outline_stations(ring, step_m):
