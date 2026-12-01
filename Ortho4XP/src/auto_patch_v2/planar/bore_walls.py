@@ -36,8 +36,9 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from ..airport.cut_faces import TOUCH_M, _read_face, cut_triangles
+from ..airport.object_cut import largest_polygon
 
-__all__ = ["BoreWalls", "read", "to_deck", "under_deck"]
+__all__ = ["BoreWalls", "faced_edge", "read", "to_deck", "under_deck"]
 
 #: a face runs along the road within this of it (``deck_walls._ALONG_DEG``)
 _ALONG = math.tan(math.radians(20.0))
@@ -54,8 +55,8 @@ class BoreWalls:
     rim: Polygon
     length_m: float
     start: XY = (0.0, 0.0)
-    #: floor and rim past the deck's far edge
-    beyond: tuple = ()
+    #: the floor past the deck's far edge
+    beyond: Polygon | None = None
 
 
 def _stations(line: LineString, step: float) -> list[tuple[float, np.ndarray, np.ndarray]]:
@@ -206,6 +207,23 @@ def read(objects: _t.Iterable, cache, law, axis: LineString, inward: XY, back_m:
     return BoreWalls(one[0], one[1], length, start)
 
 
+def faced_edge(db, paved, outer, band: float):
+    """The airside pavement ``paved`` a deck cut face to face carries along its
+    END edges, ``band`` wide inside its ring (``deck_bridge.
+    deck_edge_pavement``'s, wide enough that no rim the map holds comes near
+    the pavement's own edge): the cut stops short of it, so the airside is
+    the same cells (the emitted rings go on to the walls, ``emit/wall_weld``).
+    Less ``outer``, the corridor's own footprint; ``None`` for none."""
+    from ..geom.deck_end_edge import end_edge
+    if paved is None or paved.is_empty:
+        return None
+    ends = [LineString(line).buffer(band, cap_style="flat", join_style="mitre") for line in (
+        end_edge(db.ring, db.seats_a), end_edge(db.ring, db.seats_b)) if len(line) >= 2]
+    edge = unary_union(ends).intersection(Polygon(db.ring).buffer(0.0)).intersection(paved)
+    edge = edge if outer is None else edge.difference(outer)
+    return None if edge.is_empty or edge.area <= 0.0 else edge
+
+
 def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> BoreWalls:
     """``walls`` as the cut under pack deck ``db`` takes them: nothing stands
     beside the deck past its end edges (``geom/deck_end_edge``), the floor
@@ -241,15 +259,16 @@ def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> Bo
     floor, rim = (unary_union([g, corner]) if not corner.is_empty else g
                   for g in (walls.floor, walls.rim))
     return BoreWalls(own(floor, off.buffer(band, join_style="mitre")), own(rim, off),
-                     walls.length_m, walls.start, tuple(
-                         unary_union(past_ring(g, -1.0)) for g in (walls.floor, walls.rim)))
+                     walls.length_m, walls.start,
+                     largest_polygon(unary_union(past_ring(walls.floor.difference(off), -1.0))))
 
 
-def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tuple]):
+def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tuple], band: float):
     """``(ramp, outer)`` of an object corridor whose mouth line ``mouth``
     stands before the far edge of a deck a faced bore runs under, its floor
-    and rim run on ``inward`` between the bore's faces to the ring (``far``:
-    ``(ring, floor, rim)`` of each, module doc); ``None`` where it does not."""
+    run on ``inward`` between the bore's faces to the ring and its rim ``band``
+    outside it (``far``: ``(ring, floor)`` of each, module doc); ``None``
+    where it does not."""
     far = list(far)
     if not far or math.dist(*mouth) <= TOUCH_M:
         return None
@@ -261,13 +280,16 @@ def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tupl
     a, b = (x0 - lx * big, y0 - ly * big), (x1 + lx * big, y1 + ly * big)
     behind = Polygon([a, b, (b[0] + ux * big, b[1] + uy * big),
                       (a[0] + ux * big, a[1] + uy * big)]).buffer(TOUCH_M, join_style="mitre")
-    for ring, floor, rim in far:
+    line = LineString(mouth)
+    for ring, floor in far:
         between = floor.intersection(behind)
-        if between.area <= 0.0 or between.distance(ring) > TOUCH_M \
-                or between.distance(ramp) > TOUCH_M:
+        # (the stations may stop short of where the corridor's floor starts)
+        if between.area <= 0.0 or between.distance(line) > 2.0 * band or line.intersects(ring):
             continue
-        got = [unary_union([g, q]).buffer(0.0) for g, q in (
-            (ramp, between), (outer, rim.intersection(behind)))]
-        if all(g.geom_type == "Polygon" for g in got):
+        between = unary_union([between, line]).convex_hull.difference(ring)
+        rim = between.buffer(band, join_style="mitre").difference(ring).intersection(behind)
+        got = [unary_union([g, q]).buffer(0.0) for g, q in ((ramp, between), (outer, rim))]
+        got[1] = largest_polygon(got[1])
+        if got[0].geom_type == "Polygon" and got[1] is not None:
             return got[0], got[1]
     return None

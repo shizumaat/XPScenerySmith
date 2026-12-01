@@ -257,13 +257,12 @@ def test_the_halves_of_a_faced_bore_end_on_the_ring():
     walls = BW.BoreWalls(box(-5.0, -20.0, 5.0, 30.0), box(-6.4, -20.0, 6.4, 30.0), 50.0,
                          (0.0, -20.0))
     got = BW.under_deck(walls, deck, (1.0, 0.0), safe_band(LAW), (0.0, 1.0))
-    floor, rim = got.beyond
-    far = Polygon(ring)
+    floor, far, band = got.beyond, Polygon(ring), safe_band(LAW)
     assert floor.intersection(far).area < 1e-9 and floor.distance(far) < 1e-9
     # the pack's own corridor starts square to the road, past the ring's corner
     ramp, outer = box(-5.0, -40.0, 5.0, -13.0), box(-6.4, -40.0, 6.4, -13.0)
     joined = BW.to_deck(ramp, outer, ((-5.0, -13.0), (5.0, -13.0)), (0.0, 1.0),
-                        [(far, floor, rim)])
+                        [(far, floor)], band)
     gap = box(-5.0, -13.0, 5.0, 10.0).difference(far)
     beyond = [q for q in getattr(gap, "geoms", [gap]) if q.centroid.y < 0.0]
     assert beyond and all(joined[0].buffer(1e-6).contains(q) for q in beyond)
@@ -272,7 +271,7 @@ def test_the_halves_of_a_faced_bore_end_on_the_ring():
     # ...and one that stands elsewhere is as it was
     ramp, outer = box(-5.0, -40.0, 5.0, -33.0), box(-6.4, -40.0, 6.4, -33.0)
     assert BW.to_deck(ramp, outer, ((-5.0, -33.0), (5.0, -33.0)), (0.0, 1.0),
-                      [(far, floor, rim)]) is None
+                      [(far, floor)], band) is None
 
 
 def _bore(monkeypatch, tris, half=3.0):

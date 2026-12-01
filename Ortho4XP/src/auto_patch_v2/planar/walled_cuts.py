@@ -170,7 +170,9 @@ def _object_floor_cuts(airport, near: Near, cache, law, floors, refused: list
             wrong: list = []
             got = cut_faces(airport, solid, near.at(solid.buffer(2.0 * band)), cache,
                             law, floor, zeros=zeros, inside_m=inside,
-                            least_m=float(ob.wall_sample_m), bare_m=_bare_m(law),
+                            least_m=float(ob.wall_sample_m),
+                            # (a walled pit's rim is a building's: it stays)
+                            bare_m=-math.inf if fl.authored else _bare_m(law),
                             own=(band, inside - band), wrong=wrong)
             if wrong:
                 lat, lon = airport.frame.transformers()[1](*wrong[0])

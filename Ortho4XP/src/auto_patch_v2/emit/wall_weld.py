@@ -35,6 +35,7 @@ import typing as _t
 from itertools import pairwise
 
 from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..geom.dsf_cell import cell_diagonal_m
@@ -184,6 +185,9 @@ class _Weld:
         #: ...and the vertices it left there, with the line each is abreast of
         self.held: dict[int, tuple[str, _Line, float]] = {}
         self.walled = False
+        #: how far the cut's floor runs on LOW; the least length of a wall
+        self.low_m = 0.0
+        self.wall_m = float(law.tables.structures.tunnel.object.hull_min_length_m)
         #: the vertices where the cut's rim runs end on its floor (an open end)
         self.ends: set[int] = set()
         #: per welded cut its refs, floor faces and rim breaklines
@@ -220,6 +224,7 @@ class _Weld:
                      isinstance(cut, WalledCut))
             return len(self.rep.refused) - had
         own = weld(cut.faces)
+        length = self.low_m
         if not drawn:
             return self._keep(cut, "not the same stretches there")
         shift = max(f.shift_m for f in drawn)
@@ -228,7 +233,9 @@ class _Weld:
         engine = self._state()
         self._restore(before)
         worse = weld(drawn)
-        if worse > own:
+        # (of a walled cut, the lines more of its floor was put on: to a
+        # wall's length)
+        if self.low_m < length - self.wall_m if isinstance(cut, WalledCut) else worse > own:
             self._restore(engine)
             return self._keep(cut, f"X-Plane's lines {shift:.2f} m away, {worse} refusal(s) "
                                    f"there against {own}")
@@ -281,6 +288,7 @@ class _Weld:
         if not floors or not rims:
             return
         self.rep.cuts += 1
+        self.low_m = 0.0
         low, high = ({i for k in keys for i in self.seqs[k]} for keys in (floors, rims))
         self.ends = low & high
         runs = any(self.seqs[k][0] != self.seqs[k][-1] for k in rims)
@@ -313,6 +321,8 @@ class _Weld:
         if walled:
             for i in [i for i in place if self.carriers[i] & self.fixed]:
                 self.held[i] = place.pop(i)
+            self._yield(place, {id(lines["rim", j]): lines["floor", r.k]
+                                for j, r in enumerate(rises)})
         self._to_corners(place)
         self._one_each(place)
         before = dict(self.moved)
@@ -338,6 +348,10 @@ class _Weld:
         self.rep.lined |= {(name, rises[k].k if walled and kind == "rim" else k)
                            for (kind, k), line in lines.items() if id(line) in on}
         if walled:
+            low_ = unary_union([line.ls for (kind, _k), line in lines.items() if kind == "floor"]
+                               ).buffer(self.s)
+            self.low_m = sum(low_.intersection(LineString([self.xy(a), self.xy(b)])).length
+                             for k in floors for a, b in self.closed_edges(k))
             self.rep.flush.update(self._on_high(name, rims, faces, rises, lines, place))
         self.welded.append([floor_ref, wall_ref, [i for _k, i in floors], [i for _k, i in rims],
                             [[list(self.to_ll(*q)) for q in (
@@ -376,6 +390,36 @@ class _Weld:
                     if 0.0 < u < low.length and low.distance(Point(q)) <= 4.0 * self.ring_floor:
                         out.append(q)
         return sorted(out, key=lambda q: low.project(Point(q)))
+
+    def _yield(self, place: dict, low_of: _t.Mapping[int, _Line]) -> None:
+        """HIGH yields to a pavement's or a pad's edge: a rim vertex whose way
+        to its line meets one goes as far as ``2 s`` short of it, behind LOW
+        (``s`` of both where there is no more room), or stays."""
+        edges = [LineString([self.xy(i) for i in e]) for k in sorted(self.fixed)
+                 for e in self.closed_edges(k)]
+        tree = STRtree(edges)
+        for i, (kind, line, u) in list(place.items()):
+            p, q = self.xy(i), line.point(u)
+            way = LineString([p, q])
+            if kind != "rim" or way.length <= 0.0 or not len(
+                    tree.query(way, predicate="dwithin", distance=2.0 * self.s)):
+                continue
+            self.held[i] = place.pop(i)
+            low = low_of[id(line)].ls
+            foot = low.interpolate(low.project(Point(q)))
+            out = (q[0] - foot.x, q[1] - foot.y)
+            for clear in (2.0 * self.s, self.s):
+                got = None
+                for k in range(1, 41):
+                    r = way.interpolate(k / 40.0, normalized=True)
+                    if len(tree.query(LineString([p, r]), predicate="dwithin", distance=clear)):
+                        break
+                    if (r.x - foot.x) * out[0] + (r.y - foot.y) * out[1] > 0.0 \
+                            and low.distance(r) >= clear:
+                        got = (r.x, r.y)
+                if got is not None:
+                    place[i] = ("rim", _Line([p, got], False), math.dist(p, got))
+                    break
 
     def _floor_area(self, floors: _t.Sequence[_Key]) -> list[tuple[float, float]]:
         """``(area, perimeter)`` of each floor ring as it stands."""
