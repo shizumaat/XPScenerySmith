@@ -26,7 +26,9 @@ _Key = tuple[str, int]
 class RingJogs:
     """The methods of ``emit/wall_weld._Weld`` for a walled cut's rings."""
 
-    def _remove(self, i: int) -> None:
+    def _remove(self, i: int, beside: int) -> None:
+        """``i`` goes; what was published at it is ``beside``'s from now on."""
+        self.gone[i] = beside
         for k in self.carriers.pop(i):
             self.seqs[k] = [j for j in self.seqs[k] if j != i]
         self.moved.pop(i, None)
@@ -41,7 +43,7 @@ class RingJogs:
         ks = [*along.pop((a, i), ()), *along.pop((i, b), ())]
         if ks:
             along[a, b] = list(dict.fromkeys(ks))
-        self._remove(i)
+        self._remove(i, a)
 
     def _off_others(self, name: str, keys: _t.Sequence[_Key], place: dict, before: dict) -> None:
         """No vertex the weld moved or put in stands beside an edge of another
@@ -68,6 +70,15 @@ class RingJogs:
             if any(i not in edges[int(h)] and 1e-6 < lines[int(h)].distance(p)
                    for h in tree.query(p, predicate="dwithin", distance=0.5 * self.s)):
                 bad.add(i)
+        # ...nor an edge of it beside another ring's vertex
+        ours = {e for k in keys for e in self.closed_edges(k) if mine & set(e)}
+        others = sorted({i for e in edges for i in e} - {i for e in ours for i in e})
+        points = STRtree([Point(self.xy(i)) for i in others])
+        for a, b in sorted(ours):
+            edge = LineString([self.xy(a), self.xy(b)])
+            if any(edge.distance(points.geometries[int(h)]) > 1e-6
+                   for h in points.query(edge, predicate="dwithin", distance=0.5 * self.s)):
+                bad |= {a, b} & mine
         for e in [e for e, new in self.extra.items() if bad & set(new)]:
             self._take_out(name, e)
         self._undo(name, sorted(bad & set(place)), place, before)
@@ -106,7 +117,7 @@ class RingJogs:
                 ks = [x for e in pairwise(ids[k:j + 1]) for x in along.pop(e, ())]
                 along[a, b] = list(dict.fromkeys(ks or self.line_of(place, a)))
                 for i in run:
-                    self._remove(i)
+                    self._remove(i, a)
             k += 1
 
     def _nearer_low(self, place: dict, a: int, i: int, lows: _t.Sequence[Line]) -> bool:
@@ -144,6 +155,10 @@ class RingJogs:
                 self.rep.refused.remove(f"{name} rim {lat:.7f},{lon:.7f}")
             else:
                 self.held[i] = at
+                if at[0] == "rim" and any(
+                        self._before(low, self.xy(i))
+                        or low.ls.distance(Point(self.xy(i))) < 2.0 * self.s for low in lows):
+                    self.stay.add(i)
 
     def _one_by_one(self, name: str, refused: dict, place: dict) -> dict:
         """What of ``refused`` (all the moves of a ring that folds under them
@@ -294,7 +309,7 @@ class RingJogs:
         got: dict[int, list[LineString]] = {}
         for key in rims:
             for a, b in self.closed_edges(key):
-                if (self.carriers[a] | self.carriers[b]) & self.fixed:
+                if (self.carriers[a] | self.carriers[b]) & self.fixed or {a, b} & self.stay:
                     edge = LineString([at(a), at(b)])
                     if edge.length > 0.0:
                         mid = edge.interpolate(0.5, normalized=True)

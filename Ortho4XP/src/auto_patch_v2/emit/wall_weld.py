@@ -78,6 +78,8 @@ class _WeldReport:
     lined: set[tuple[str, int]] = _dc.field(default_factory=set)
     #: ``(cut id, stretch)`` of a walled cut: the parts of HIGH its rim is on
     flush: dict = _dc.field(default_factory=dict)
+    #: per vertex taken out of the rings the one beside it
+    gone: dict[int, int] = _dc.field(default_factory=dict)
     #: per cut on X-Plane's lines, how far those stand from the engine's
     drawn: list[float] = _dc.field(default_factory=list)
     #: the cuts that keep the engine's lines, and why
@@ -130,6 +132,10 @@ class _Weld(RingJogs):
         #: the place on its line of a rim vertex that went only part of the way
         self.at: dict[int, tuple[Line, float]] = {}
         self.walled = False
+        #: the rim vertices of the cut that stay where they are
+        self.stay: set[int] = set()
+        #: per vertex taken out the one beside it
+        self.gone: dict[int, int] = {}
         #: how far the cut's floor runs on LOW; the least length of a wall
         self.low_m = 0.0
         self.wall_m = float(law.tables.structures.tunnel.object.hull_min_length_m)
@@ -203,11 +209,11 @@ class _Weld(RingJogs):
                for k, v in vars(self.rep).items()}
         return (dict(self.seqs), {i: set(k) for i, k in self.carriers.items()}, dict(self.z),
                 dict(self.extra), dict(self.moved), set(self.open_mid), set(self.ends),
-                list(self.welded), self.next_id, rep)
+                list(self.welded), dict(self.gone), self.next_id, rep)
 
     def _restore(self, state: tuple) -> None:
         (self.seqs, self.carriers, self.z, self.extra, self.moved, self.open_mid, self.ends,
-         self.welded, self.next_id, rep) = state
+         self.welded, self.gone, self.next_id, rep) = state
         vars(self.rep).update(rep)
 
     def rings_of(self, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY]
@@ -232,7 +238,21 @@ class _Weld(RingJogs):
     def cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
             faces: _t.Sequence, walled: bool = True) -> None:
         """``walled``: a walled cut (module doc), whose floor's plan is the
-        cut's own (a basin's comes of the wall's lines)."""
+        cut's own (a basin's comes of the wall's lines).  A rim vertex its move
+        of which folds a ring, left beside LOW, stays from the outset of a
+        second try: the floor ends short of it."""
+        before = self._state()
+        self.stay = set()
+        while True:
+            had = set(self.stay)
+            self._cut(name, floor_ref, wall_ref, outline, faces, walled)
+            if not walled or self.stay <= had:
+                return
+            self._restore(before)
+            before = self._state()
+
+    def _cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
+             faces: _t.Sequence, walled: bool) -> None:
         floors, rims = self.rings_of(floor_ref, wall_ref, outline)
         if not floors or not rims:
             return
@@ -254,7 +274,7 @@ class _Weld(RingJogs):
         lines.update({("rim", k): Line(r.high, r.closed) for k, r in enumerate(rises)})
         place = self._placed({}, lines, along, outs["rim"], name)
         if walled:
-            for i in [i for i in place if self.carriers[i] & self.fixed]:
+            for i in [i for i in place if self.carriers[i] & self.fixed or i in self.stay]:
                 self.held[i] = place.pop(i)
             self._yield(place, {id(lines["rim", j]): lines["floor", r.k]
                                 for j, r in enumerate(rises)})
@@ -266,7 +286,7 @@ class _Weld(RingJogs):
                 place = {i: at for i, at in place.items() if at[0] != "floor"}
                 self._placed(place, {q: m for q, m in lines.items() if q[0] == "floor"}, along,
                              outs["rim"])
-                for i in [i for i in place if self.carriers[i] & self.fixed]:
+                for i in [i for i in place if self.carriers[i] & self.fixed or i in self.stay]:
                     self.held[i] = place.pop(i)
         if walled:
             self._joints(floors, rims, lines, place)
@@ -304,6 +324,16 @@ class _Weld(RingJogs):
                 break
         lost = [(a - b, size) for (a, size), (b, _s) in zip(
             area, self._floor_area(floors), strict=True)]
+        if walled:
+            low_ = unary_union([line.ls for (kind, _k), line in lines.items() if kind == "floor"]
+                               ).buffer(self.s)
+            self.low_m = sum(low_.intersection(LineString([self.xy(a), self.xy(b)])).length
+                             for k in floors for a, b in self.closed_edges(k))
+        if walled and 0.0 < self.low_m < self.wall_m:
+            self._restore(before_cut)
+            self.rep.refused.append(f"{name} whole: {self.low_m:.1f} m of it would stand on its "
+                                    f"lines")
+            return
         if walled and any(d > 0.5 * self.grid * size for d, size in lost):
             # the wall's line runs inside the cut's own floor: more than the
             # lattice rounded would be filled -- no wall of this cut
@@ -315,10 +345,6 @@ class _Weld(RingJogs):
         self.rep.lined |= {(name, rises[k].k if walled and kind == "rim" else k)
                            for (kind, k), line in lines.items() if id(line) in on}
         if walled:
-            low_ = unary_union([line.ls for (kind, _k), line in lines.items() if kind == "floor"]
-                               ).buffer(self.s)
-            self.low_m = sum(low_.intersection(LineString([self.xy(a), self.xy(b)])).length
-                             for k in floors for a, b in self.closed_edges(k))
             self.rep.flush.update(self._on_high(name, rims, faces, rises, lines, place))
         self.welded.append([floor_ref, wall_ref, [i for _k, i in floors], [i for _k, i in rims],
                             [[list(self.to_ll(*q)) for q in (
@@ -781,6 +807,7 @@ def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
         if taken is not None:
             taken.append((c, faces))
     done = weld.result()
+    weld.rep.gone.update(weld.gone)
     return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: weld.welded})
 
 
@@ -850,7 +877,13 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
     done = _weld_to_walls(surface, cuts, law, rep, taken)
     out(rep.line(airport.icao))
     now = {v.id: v.ll for v in done.vertices}
-    moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): now[v.id]
-             for v in surface.vertices if now.get(v.id, v.ll) != v.ll}
+
+    def at(i: int):
+        """Where vertex ``i`` stands, or the one it was taken out beside."""
+        while i not in now and i in rep.gone:
+            i = rep.gone[i]
+        return now.get(i)
+    moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): at(v.id)
+             for v in surface.vertices if at(v.id) not in (None, v.ll)}
     return _Walled(done, _wall_lines(taken, airport.frame.transformers()[1], rep.lined, rep.flush),
                    moves)

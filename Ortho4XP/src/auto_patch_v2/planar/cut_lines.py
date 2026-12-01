@@ -501,5 +501,6 @@ def note(faces: _t.Sequence[CutFace]) -> str:
     return (f"pack faces along {run:.0f} m of the outline ({len(faces)} chain(s), thickness "
             + "/".join(f"{f.thickness_m:.2f}" for f in faces)
             + " m median): the drop is inside the wall (RULINGS 2026-12-01b)"
-            + (f"; a wall's top stops up to {bare:.2f} m under its outside ground: a cliff "
-               "stands on its outside line there" if bare > 0.01 else ""))
+            + (f"; a wall's top stops up to {bare:.2f} m under its outside ground: "
+               + ("a cliff stands on its outside line there" if faces[0].flush is None else
+                  "the class's own bank rises behind it there") if bare > 0.01 else ""))
