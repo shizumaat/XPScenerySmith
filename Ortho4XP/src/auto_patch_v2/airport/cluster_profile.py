@@ -29,8 +29,8 @@ import typing as _t
 
 import numpy as np
 
-from . import obj8_grade as _og
 from ..geom.place_matrix import xplane_m_per_deg
+from . import obj8_grade as _og
 
 __all__ = ["ProfileLaw", "cluster_base_profile", "profile_job",
            "compose_job", "compose_jobs"]

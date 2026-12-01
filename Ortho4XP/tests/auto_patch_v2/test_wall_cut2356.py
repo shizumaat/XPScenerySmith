@@ -20,13 +20,13 @@ sys.path[:0] = [str(O4 / "tools" / "harness"), str(O4 / "tools")]
 import drawn_walls  # noqa: E402
 import wall_matrix as WM  # noqa: E402
 from auto_patch_v2.airport import cut_rise  # noqa: E402
-from auto_patch_v2.airport.terrain_cut import projector  # noqa: E402
 from auto_patch_v2.airport.cut_faces import _CutTriangles, _read_face  # noqa: E402
+from auto_patch_v2.airport.terrain_cut import projector  # noqa: E402
 from auto_patch_v2.emit import wall_weld as WW  # noqa: E402
 from auto_patch_v2.geom.deck_plan import safe_band  # noqa: E402
 from auto_patch_v2.geom.dsf_cell import cell_diagonal_m  # noqa: E402
-from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.geom.place_matrix import OBJECT_METRES, place  # noqa: E402
+from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.model.frame import Frame  # noqa: E402
 from auto_patch_v2.model.structures import Tunnel  # noqa: E402
 from auto_patch_v2.planar import bore_walls as BW  # noqa: E402

@@ -78,10 +78,10 @@ import shapely
 from shapely import STRtree
 from shapely.ops import unary_union
 
-from ..geom.place_matrix import place
 from ..geom import author_ground as _ag
 from ..geom import shape_class as _shape
 from ..geom.lowest_face import floor_z_at  # noqa: F401  (re-exported)
+from ..geom.place_matrix import place
 from ..model import structures as _ms
 from ..model.floor_ground import has_footprint, owns_ground  # noqa: F401  (re-exported)
 from . import floor_rim as _floor_rim

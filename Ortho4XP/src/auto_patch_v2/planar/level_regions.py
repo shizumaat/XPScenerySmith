@@ -149,7 +149,7 @@ def level_seeds(airport, classification, law, cache=None
         under = None
         if passage is not None:
             from .level_underside import underside_over
-            under = underside_over(u.members, cache, to_xy, passage, y_feet)
+            under = underside_over(u.members, cache, airport.frame.placer(to_xy), passage, y_feet)
         from .low_level import _ring_poly
         plan = valid_area(unary_union([g for p, _xy in parts for rg in p.rings
                                        if (g := _ring_poly(rg, to_xy)) is not None]))

@@ -71,8 +71,8 @@ class DeckFloors:
             box = None
             if m is not None and m.agp.deltas:
                 ml, mo = xplane_m_per_deg(self.lat0)
-                ring = agp_footprint_xy(m.agp.path, PlacedXY(((m.lon - self.lon0) * mo,
-                                                              (m.lat - self.lat0) * ml)), m.heading_deg)
+                at = PlacedXY(((m.lon - self.lon0) * mo, (m.lat - self.lat0) * ml))
+                ring = agp_footprint_xy(m.agp.path, at, m.heading_deg)
                 if ring:
                     box = (min(p[0] for p in ring), min(p[1] for p in ring),
                            max(p[0] for p in ring), max(p[1] for p in ring))

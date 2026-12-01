@@ -133,7 +133,8 @@ def _frame(o, foot, objects: _t.Sequence, seen: _t.AbstractSet[str], cache, law)
     return led
 
 
-def read_portal_floors(portals: _t.Sequence, objects: _t.Sequence, cache, law, ground, taken: _t.AbstractSet[str] = frozenset()
+def read_portal_floors(portals: _t.Sequence, objects: _t.Sequence, cache, law, ground,
+                       taken: _t.AbstractSet[str] = frozenset()
                        ) -> tuple[list, list[str]]:
     """``(floors, notes)``: an ``object_floor.ObjectFloor`` for every
     roofed portal (no tall floor, no entrance face, no hanging walls) with a

@@ -29,8 +29,8 @@ import weakref
 
 import numpy as np
 
-from ..geom.place_matrix import place
 from ..geom import author_ground as _ag
+from ..geom.place_matrix import place
 from . import obj8 as _obj8
 from .object_cut import _face_normals_y
 
