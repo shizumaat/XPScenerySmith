@@ -573,6 +573,10 @@ class PlanarMap:
     #: map WITHHOLDS (stage 1's, ``planar/deck_airside``) -- bridge windows
     #: every trend over it reads blind (``constraints/deck_anchor.deck_holes``)
     withheld_rings: tuple = ()
+    #: #2156 / #2363 THE DECKS OVER WATER (``Airport.water_decks``, whole):
+    #: windows every trend is blind in, their landfalls held at the plate's
+    #: top (``constraints/water_deck``)
+    water_decks: tuple = ()
     #: #2099 R2 THE WING CUTS (``planar/wing_cut``; ``model/wing_cut.WingCut``):
     #: the ground beside a grouped mouth's wings, held on their feet by
     #: ``constraints/wing_cut``

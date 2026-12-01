@@ -814,15 +814,19 @@ def with_deck_anchors(pm: PlanarMap, law: Law, airport: Airport) -> PlanarMap:
     """``pm`` with ``deck_anchors`` derived (``constraints/deck_anchor``)
     from the window-blind re-fit chords — HERE, beside the runway caps,
     because this is the one site that already holds the pins, the chords
-    and the crossings.  A map with no pack deck (``PlanarMap.decks``) is
-    returned as is."""
+    and the crossings.  A deck over water's landfalls (#2156,
+    ``constraints/water_deck``) join them, derived on each map.  A map with
+    neither (``PlanarMap.decks``, ``water_decks``) is returned as is."""
+    from .water_deck import anchors as _water_anchors
+    water = _water_anchors(pm, law, {r: [v for ch in chs for v in ch] for r, chs in
+                                     ridge_chains(view(pm, law)).items()})
     if not getattr(pm, "decks", ()):
-        return pm
+        return _dc.replace(pm, deck_anchors=water) if water else pm
     from .deck_anchor import derive
     chords, _ = _chords(pm, law, airport)
     fitted = _with_seam_knots(_with_knots(chords, runway_crossings(pm, law, airport, chords)),
                               pm, law)
-    return _dc.replace(pm, deck_anchors=derive(pm, law, airport, fitted))
+    return _dc.replace(pm, deck_anchors=derive(pm, law, airport, fitted) + water)
 
 
 def with_runway_chord(pm: PlanarMap, law: Law, airport: Airport,

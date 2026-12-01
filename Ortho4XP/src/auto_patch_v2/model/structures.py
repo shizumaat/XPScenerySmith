@@ -498,6 +498,10 @@ class DeckAnchor:
     #: ``stations``, where the slab falls along the end line
     #: (``constraints/deck_lines.EndLine.tops``); ``()``: ``top_y`` at every one
     station_tops: tuple[float, ...] = ()
+    #: #2156 a DECK OVER WATER's landfall (``constraints/water_deck``): the
+    #: plate's seat is MSL and stated, so EVERY station is pinned at its own
+    #: top, whatever the family, and no solve sets the level
+    absolute: bool = False
 
 
 @_dc.dataclass(frozen=True)

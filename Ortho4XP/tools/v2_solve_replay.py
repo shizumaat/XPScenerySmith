@@ -745,6 +745,11 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     print(_bridged_ground.log_line(icao, (r[2] for r in airport.terrain_models)))
     from auto_patch_v2.airport import ground_shell as _ground_shell
     print(_ground_shell.log_line(icao, (r[2] for r in airport.terrain_models)))
+    # #2156 / #2363: the decks over water, as ``pipeline/build.pack_stage``
+    from auto_patch_v2.airport import water_deck as _water_deck
+    airport, _wd = _water_deck.attach_water_decks(airport, ocache, law)
+    for _ln in _water_deck.log_lines(icao, airport.water_decks, _wd):
+        print(_ln)
     # RULINGS 2026-11-03 (answer 4, #1738): the companion terrain mesh, read
     # as the build's ``pipeline/build.pack_stage`` reads it
     from auto_patch_v2.airport import terrain_mesh_witness as _tmw

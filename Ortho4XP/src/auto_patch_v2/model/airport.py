@@ -579,6 +579,10 @@ class Airport:
     #: reading: written ``OBJECT_MSL`` at the model's no-float seat
     #: (``terrain_model.seat_records``).  Empty = none.
     terrain_models: tuple = ()
+    #: #2156 / #2363 THE DECKS OVER WATER (``model.water_deck.WaterDeck``,
+    #: ``airport/water_deck``): a pack's hard plates standing over the water,
+    #: no ground built under them.  Empty = none (or an older capture).
+    water_decks: tuple = ()
     #: RULINGS 2026-11-25m: THE UNDERSIDE HEIGHT MAPS, one per footprint
     #: unit (``airport/unit_underside``; ``geom.underside_map.UndersideMap``)
     #: keyed by its sorted placement row ids.  A REPORT in step 1 (spec

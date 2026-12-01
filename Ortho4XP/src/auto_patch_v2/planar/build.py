@@ -49,6 +49,7 @@ from .object_floor_cells import floor_mouths, not_floors, object_floor_stage, pi
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
 from .cut_feet import footed
+from .water_deck import cut_water_decks, keep_off
 from .walled_cuts import walled_cuts
 from .structures import StructureStats, build_structures, ramp_targets
 from .covered_ground import CoveredGround, covered_cuts, covered_ground
@@ -348,7 +349,10 @@ def build(airport: Airport, classification: Classification, law: Law,
         if not takes:
             break
         objects, classification = objects_tk, cl_tk
-    classification = cl_ag
+    # #2156 / #2363: no ground under a pack's deck over water
+    classification, _wd_notes = cut_water_decks(cl_ag, airport, law)
+    for _n in _wd_notes:
+        print(f"[{airport.icao}] deck over water: {_n}")
     for _n in [*_tk_notes, *_ag_notes]:
         print(f"[{airport.icao}] hard deck: {_n}")
     tstats.refused.extend(pstats.refused)
@@ -479,6 +483,8 @@ def build(airport: Airport, classification: Classification, law: Law,
                                                        grade_ends=tstats.grade_ends,
                                                        level_seeds=seeds, shells=shells,
                                                        survey_deck=survey_deck, cache=cache)
+    # #2156: the structures' keep-outs replaced the decks over water's
+    classification = keep_off(classification, getattr(airport, "water_decks", ()) or ())
     sstats.hard_decks.extend(deck_notes)
     # a pack deck over a pack object cut frames that cut (owner 2026-11-05
     # §0.5, ``planar/cut_frame``): its floor at the deck's seated zero
@@ -780,6 +786,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                    agp_groups=tuple(getattr(airport, "agp_groups", ()) or ()),
                    decks=tuple(decks),
                    withheld_rings=tuple(tuple(tuple(q) for q in d.ring) for d in held_back),
+                   water_decks=tuple(getattr(airport, "water_decks", ()) or ()),
                    wing_cuts=tuple(wcuts), walled_cuts=walled,
                    terrain_edges=tuple(tuple(ln.coords) for ln in arr.terrain_edges),
                    seam_band_rings=tuple(tuple(b.exterior.coords)
