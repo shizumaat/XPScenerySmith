@@ -1060,6 +1060,7 @@ def smooth_raster_over_airports(
         # Bake airport elevation insets into the raster the mesher reads
         # (see O4_Airport_Elevation_Insets G2 note); no-op when disabled.
         INSETS.bake_airport_insets_into_alt_dem(tile)
+        INSETS.cap_tidal_water(tile)
         INSETS.overlay_flat_site_insets(tile, dico_airports)
         if write_alt_file:
             tile.dem.write_to_file(FNAMES.alt_file(tile))
@@ -1202,6 +1203,7 @@ def smooth_raster_over_airports(
     # Bake airport elevation insets into the raster the mesher reads (see
     # O4_Airport_Elevation_Insets G2 note); no-op when the feature is off.
     INSETS.bake_airport_insets_into_alt_dem(tile)
+    INSETS.cap_tidal_water(tile)
     # THE DEM-ASSEMBLY SUBSTITUTION (docs/specs/flat-site-mode-spec.md
     # section 2.1).  Here, not inside the bake: the bake returns early
     # whenever the inset feature has nothing to do, and this must run on

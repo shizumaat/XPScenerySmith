@@ -2171,6 +2171,9 @@ def compose_tile_dem_from_disk(tile, dico_airports, write_alt_file=True):
     # airport relief through to the mesh. No-op (byte-identical) when no
     # inset covers the tile or the feature is gated off.
     INSETS.densify_tile_dem_for_insets(tile)
+    # #2363: the tidal bodies, read on the pure base (capped after the
+    # last inset, O4_Airport_Utils).
+    INSETS.plan_tidal_water(tile, dico_airports)
     # The tile-wide overlay is base terrain: bake it BEFORE the airport
     # smoothing pass (airport insets keep baking last, after smoothing).
     ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile)
