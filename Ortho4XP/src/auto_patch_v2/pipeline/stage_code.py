@@ -2669,7 +2669,8 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.wall_sides classify.wall_cutback model.wall_reach
     classify.ribbon_mint classify.roles classify.rules classify.sources
     classify.end_pad classify.island_spurs classify.wrap_page
-    classify.taxi_letter classify.taxi_shoulder classify.throat
+    classify.taxi_letter classify.taxi_shoulder
+    classify.throat
      classify.wall_clip constraints constraints.apron constraints.apron_shelf constraints.cut_kerb
     constraints.assembly constraints.ceiling constraints.channel constraints.cluster_pad
     constraints.contiguity constraints.eat
