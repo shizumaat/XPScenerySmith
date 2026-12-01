@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 from auto_patch_v2.classify import load_rules
+from auto_patch_v2.classify.open_default import A1, A3, apron_witness
 from auto_patch_v2.classify.roles import TAXI_FAMILY
 from auto_patch_v2.classify.throat import REST_KEY, THROAT_KEY, split_throats
 from auto_patch_v2.law import Law
@@ -65,3 +66,10 @@ def test_only_a_startup_refused_cell_is_read():
 def test_a_cell_whose_throat_leads_to_no_stand_is_left_whole():
     scored, stats = _run(stands=((500, 500),))
     assert stats["apron_throats"] == 0 and scored[0][1] == "apron"
+
+
+def test_the_rest_is_still_apron_where_no_stand_is_left_on_it():
+    face = box(0, 0, 200, 20)                       # a lane: no lobe, no startup
+    assert apron_witness(face, None, {"n_taxi": 1.0}, None, 0.0, RULES)[0] == A3
+    assert apron_witness(face, None, {"n_taxi": 1.0, REST_KEY: 1.0}, None, 0.0,
+                         RULES)[0] == A1

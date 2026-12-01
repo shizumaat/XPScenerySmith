@@ -47,13 +47,13 @@ from ..geom.parts import line_parts
 from ..law.tables import role_cap
 from .evidence import Chain, polygon_parts
 from .gap_stands import holds_stand
+from .open_default import REST_KEY
 from .rules import Rules
 
-__all__ = ["THROAT_KEY", "split_throats"]
+__all__ = ["REST_KEY", "THROAT_KEY", "split_throats"]
 
-#: the evidence mark of a throat cell and of the apron left beside it
+#: the evidence mark of a throat cell (``REST_KEY``: the apron left beside it)
 THROAT_KEY = "apron_throat"
-REST_KEY = "apron_throat_rest"
 #: the refusal (#262) whose cells this pass reads
 _REFUSED = "startup_refused_corridor"
 
