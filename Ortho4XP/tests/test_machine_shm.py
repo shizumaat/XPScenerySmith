@@ -66,7 +66,7 @@ def owner(folder):
 def _kill(child, tracker):
     """Both at once, tracker first: nobody is left to unlink the block."""
     if child.poll() is None:
-        os.kill(tracker, signal.SIGKILL)
+        os.kill(tracker, getattr(signal, "SIGKILL", signal.SIGTERM))
         child.kill()
     child.wait(10)
 
