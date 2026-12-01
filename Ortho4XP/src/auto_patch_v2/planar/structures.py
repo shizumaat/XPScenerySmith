@@ -149,7 +149,7 @@ from .structure_deck import (PavementDeck, deck_intervals, deck_witness_notes,
                              deck_items, decks_over_climb, emit_decks,
                              object_deck_intervals, pavement_deck_intervals)
 from .front_band import front_halves, halves_fn, lateral_fit
-from .bore_walls import at_ends, to_deck
+from .bore_walls import to_deck, widened
 from .walled_cuts import Near, bore_faces
 from .ramp_carry import DeckReads, carry_of
 from .storey_floor import shell_level_s
@@ -1543,8 +1543,11 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             if faces is not None:
                 # #2238: beyond the deck the cut runs face to face; under it the
                 # emitted rings go on to the faces (``emit/wall_weld``)
-                ramp, outer, beyond = at_ends(faces, deck, deck_paved, w_inset, ramp, outer,
-                                              id(deck) in lone)
+                ramp, outer, beyond = widened(
+                    faces, deck, deck_paved, [
+                        LineString(q.points) for q in classification.cut_lines
+                        if q.kind == "taxi_centerline" and len(q.points) >= 2],
+                    w_inset, ramp, outer, id(deck) in lone)
                 if beyond[1] is not None:
                     far_faced.append(beyond)
         if rt is not None and c is None and level_to is not None and \
