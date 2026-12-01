@@ -305,6 +305,37 @@ def test_the_first_folder_wins_and_partials_are_skipped(tmp_path):
     assert paths[name] == os.path.join(a, name)
 
 
+def test_only_the_photo_x_plane_draws_is_listed(tmp_path):
+    """A rebuild with another source leaves the old source's textures in
+    the World pack; the terrain files say which one X-Plane draws."""
+    tile = WP.tile_name(53, -61)
+    folder = os.path.join(str(tmp_path), "textures", tile)
+    new, old, zone = ("21216_21712_BI16.dds", "21216_21712_GO216.dds",
+                      "21216_21728_GO216.dds")
+    _tile_textures(folder, names=[new, old, zone])
+    for name in (old, zone):               # newer, and still not drawn
+        os.utime(os.path.join(folder, name), (2e9, 2e9))
+
+    def listed():
+        got = LIVE.squares(53, -61, 54, -60, 3000, lambda la, lo: [folder])
+        return sorted(s["key"].split("/")[1] for s in got["squares"])
+
+    assert listed() == sorted([old, zone])           # no terrain file: the newest
+    for ter in (new[:-4] + ".ter", new[:-4] + "_sea_overlay.ter", "cliff_base.ter"):
+        _write(os.path.join(str(tmp_path), "terrain", tile, ter), b"A")
+    assert listed() == [new]
+
+
+def test_an_overlay_terrain_file_alone_names_its_texture(tmp_path):
+    tile = WP.tile_name(53, -61)
+    folder = os.path.join(str(tmp_path), "textures", tile)
+    _tile_textures(folder, names=["21216_21712_BI16.dds"])
+    _write(os.path.join(str(tmp_path), "terrain", tile,
+                        "21216_21712_BI16_water_overlay.ter"), b"A")
+    got = LIVE.squares(53, -61, 54, -60, 3000, lambda la, lo: [folder])
+    assert len(got["squares"]) == 1
+
+
 def test_a_landed_tier_changes_the_stamp(tmp_path):
     folder = str(tmp_path / "t")
     name = _tile_textures(folder, names=["21216_21712_BI16.dds"])[0]
