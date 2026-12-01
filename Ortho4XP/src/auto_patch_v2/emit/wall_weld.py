@@ -11,9 +11,10 @@ lines' own corners are inserted; a floor vertex the line makes redundant goes
 moved vertex keeps its own, an inserted one takes its edge's.
 
 Two floors of one cut the arrangement holds a lattice apart are joined at the
-wall, so LOW has no gap.  A move that would fold a ring is refused
-(``emit/ring_fold``), and so is one that would put a floor outside its rim;
-each is named.  A cut with no face read is not touched.
+wall, so LOW has no gap.  A line that ends inside a side of
+the cut returns there onto the class's own edge.  A move that would fold a
+ring is refused (``emit/ring_fold``), and so is one that would bring a floor
+onto its rim; each is named.  A cut with no face read is not touched.
 """
 from __future__ import annotations
 
@@ -57,7 +58,7 @@ class _WeldReport:
         return (f"[{icao}] wall weld (#2356): {self.cuts} walled cut(s), {self.moved} "
                 f"vertices moved onto their wall's lines, {self.inserted} corner(s) inserted, "
                 f"{self.dropped} dropped, {self.joined} floor seam(s) joined, "
-                f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused[:8]))
+                f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused))
 
 
 class _Line:
@@ -106,6 +107,13 @@ class _Line:
             if gap < d * math.copysign(1.0, way) < abs(way) - gap:
                 got.append((abs(d), q))
         return [q for _d, q in sorted(got)]
+
+    def to_end(self, u: float, q: XY, gap: float) -> list[XY]:
+        """The line's corners from ``u`` to its end nearest ``q``, the end
+        with them; none on a closed line."""
+        end = self.nearest_end(q)
+        return [] if self.closed or abs(end - u) <= gap else [
+            *self.between(u, end, gap), self.point(end)]
 
     def point(self, u: float) -> XY:
         p = self.ls.interpolate(u)
@@ -169,21 +177,21 @@ class _Weld:
         if not floors or not rims:
             return
         self.rep.cuts += 1
-        out = _Outline(outline, faces, self.grid / 2.0)
+        out = _Outline(outline, faces)
         along = {"floor": self._assign(floors, out, True), "rim": self._assign(rims, out, False)}
         place: dict[int, tuple[str, _Line, float]] = {}
-        for kind, got in along.items():
-            for k, f in enumerate(faces):
-                line = _Line(f.low if kind == "floor" else f.high, f.closed)
-                for i in sorted({i for e, at in got.items() if at == k for i in e}):
-                    u = line.place(self.xy(i), self.grid / math.sqrt(2.0))
-                    if u is None or i in place:
-                        continue
-                    # a rim vertex past the wall's end is its neighbour's
-                    # edge's; a floor's corner stands inside both
-                    if (kind == "floor" or out.face_at(self.xy(i), 0.0)[0] == k
-                            or math.dist(line.point(u), self.xy(i)) < 2.0 * self.s):
-                        place[i] = (kind, line, u)
+        lines = {(kind, k): _Line(f.low if kind == "floor" else f.high, f.closed)
+                 for kind in along for k, f in enumerate(faces)}
+        for (kind, k), line in lines.items():
+            for i in sorted({i for e, ks in along[kind].items() if k in ks for i in e}):
+                u = line.place(self.xy(i), self.grid / math.sqrt(2.0))
+                if u is None or i in place:
+                    continue
+                # a rim vertex past the wall's end is its neighbour's
+                # edge's; a floor's corner stands inside both
+                if (kind == "floor" or out.face_at(self.xy(i))[0] == k
+                        or math.dist(line.point(u), self.xy(i)) < 2.0 * self.s):
+                    place[i] = (kind, line, u)
         self._to_corners(place)
         self._one_each(place)
         before = dict(self.moved)
@@ -192,19 +200,19 @@ class _Weld:
         self._drop(floors, place, along["floor"])
         self._refuse_folds(name, place, before)
         for kind, keys in (("floor", floors), ("rim", rims)):
-            self._insert(name, kind, keys, along[kind], place, faces)
+            self._insert(name, kind, keys, along[kind], place, lines, out)
         self._join_floors(floors, place)
         self._inside(name, floors, rims, place, before)
 
     def _assign(self, keys: _t.Sequence[_Key], out: "_Outline", floor: bool
-                ) -> dict[tuple[int, int], int]:
-        """The edges that run along a walled stretch of the outline, with the
-        stretch: an edge of the rim stands on it; one of a floor faces it
+                ) -> dict[tuple[int, int], list[int]]:
+        """The edges that run along walled stretches of the outline, with the
+        stretches in order: an edge of the rim stands on it; one of a floor faces it
         with nothing of the floor between."""
         edges = [(k, e) for k in keys for e in self.closed_edges(k)]
         lines = [LineString([self.xy(a), self.xy(b)]) for _k, (a, b) in edges]
         tree = STRtree(lines)
-        got: dict[tuple[int, int], int] = {}
+        got: dict[tuple[int, int], list[int]] = {}
         for j, (_key, (a, b)) in enumerate(edges):
             pa, pb = self.xy(a), self.xy(b)
             size = math.dist(pa, pb)
@@ -220,7 +228,7 @@ class _Weld:
                         floor and not self._faces_out(p, q, pa, pb, size, j, lines, tree)):
                     on.append((m, k))
             if on:
-                got[a, b] = on[0][1]
+                got[a, b] = list(dict.fromkeys(k for _m, k in on))
             if n // 2 not in (m for m, _k in on):
                 self.open_mid.add((a, b))
         return got
@@ -305,10 +313,9 @@ class _Weld:
                 if pick is None or n <= 4:
                     break
                 i, a, b = ids[pick], ids[pick - 1], ids[(pick + 1) % n]
-                k = along.pop((a, i), None)
-                k2 = along.pop((i, b), None)
-                if k is not None or k2 is not None:
-                    along[a, b] = k2 if k is None else k
+                both = [*along.pop((a, i), ()), *along.pop((i, b), ())]
+                if both:
+                    along[a, b] = list(dict.fromkeys(both))
                 self.seqs[key] = ids[:pick] + ids[pick + 1:]
                 self.carriers.pop(i)
                 place.pop(i)
@@ -327,33 +334,62 @@ class _Weld:
         return place[a][1].ahead(place[a][2], place[b][2])
 
     def _insert(self, name: str, kind: str, keys: _t.Sequence[_Key], along: dict, place: dict,
-                faces: _t.Sequence) -> None:
+                lines: dict, out: "_Outline") -> None:
+        """The corners the lines have between the edges' ends (:meth:`_path`)."""
         for key in keys:
             for a, b in self.closed_edges(key):
-                k = along.get((a, b))
-                if k is None or (a, b) in self.extra or (b, a) in self.extra:
+                ks = along.get((a, b))
+                if not ks or (a, b) in self.extra or (b, a) in self.extra:
                     continue
                 pa, pb = place.get(a), place.get(b)
-                if pa and pb:
-                    if pa[1] is not pb[1] or (a, b) in self.open_mid:
+                if pa and pb and pa[1] is pb[1]:
+                    if (a, b) in self.open_mid:
                         continue        # (the open side between a line's two ends)
-                    line, u, v = pa[1], pa[2], pb[2]
-                    pts = line.between(u, v, 2.0 * self.s)
+                    pts = pa[1].between(pa[2], pb[2], 2.0 * self.s)
                 else:
-                    f = faces[k]
-                    line = (pa or pb or (None, _Line(f.low if kind == "floor" else f.high,
-                                                     f.closed)))[1]
-                    if line.closed:
-                        continue
-                    u = pa[2] if pa else line.nearest_end(self.xy(a))
-                    v = pb[2] if pb else line.nearest_end(self.xy(b))
-                    pts = line.between(u, v, 2.0 * self.s)
-                    if not pa and abs(u - v) > 2.0 * self.s:
-                        pts = [line.point(u)] + pts
-                    if not pb and abs(u - v) > 2.0 * self.s:
-                        pts = pts + [line.point(v)]
+                    pts = self._path(a, b, pa, pb, [lines[kind, k] for k in ks],
+                                     kind == "floor", out)
                 if pts:
                     self._put(name, kind, a, b, pts)
+
+    def _path(self, a: int, b: int, pa, pb, runs: _t.Sequence[_Line], floor: bool,
+              out: "_Outline") -> list[XY]:
+        """The vertices of an edge that runs off a line, onto one, or over
+        whole ones: along each of ``runs`` to its end, and from there back
+        onto the class's own edge (where the planar map put it)."""
+        gap = 2.0 * self.s
+        own = LineString([self._map_xy(a), self._map_xy(b)])
+
+        def back(q: XY, way: float) -> XY:
+            # a floor whose line stands further in than its own edge goes
+            # round the wall's end a band's width clear of the rim's return
+            t = float(own.project(Point(q)))
+            p = own.interpolate(t)
+            if floor and out.ring.distance(Point(q)) > out.ring.distance(p):
+                p = own.interpolate(min(max(t + way * self.ring_floor, 0.0), own.length))
+            return (p.x, p.y)
+        pts: list[XY] = []
+        for line in runs:
+            if line.closed:
+                continue
+            if pa and pa[1] is line:
+                got = line.to_end(pa[2], self.xy(b), gap)
+                pts += [*got, back((got or [self.xy(a)])[-1], 1.0)]
+            elif pb and pb[1] is line:
+                got = line.to_end(pb[2], self.xy(a), gap)[::-1]
+                pts += [back((got or [self.xy(b)])[0], -1.0), *got]
+            else:
+                u, v = line.nearest_end(self.xy(a)), line.nearest_end(self.xy(b))
+                if u != v:
+                    pts += [back(line.point(u), -1.0), line.point(u),
+                            *line.to_end(u, self.xy(b), gap), back(line.point(v), 1.0)]
+        kept: list[XY] = []
+        for q in pts:
+            if math.dist(q, (kept or [self.xy(a)])[-1]) >= gap:
+                kept.append(q)
+        while kept and math.dist(kept[-1], self.xy(b)) < gap:
+            kept.pop()
+        return kept
 
     def _put(self, name: str, kind: str, a: int, b: int, pts: list[XY]) -> None:
         """Insert ``pts`` into the edge ``a``-``b`` of every sequence that
@@ -429,19 +465,39 @@ class _Weld:
 
     def _inside(self, name: str, floors: _t.Sequence[_Key], rims: _t.Sequence[_Key],
                 place: dict, before: dict) -> None:
-        """No floor edge crosses the cut's rim: the moves of a vertex whose
-        edge does are taken back, and it is named."""
-        for _ in range(len(place) + 1):
-            rim = [LineString([self.xy(a), self.xy(b)]) for k in rims
-                   for a, b in self.closed_edges(k)]
-            tree = STRtree(rim)
-            bad = sorted({i for k in floors for e in self.closed_edges(k)
-                          for i in e if i in place
-                          if tree.query(LineString([self.xy(x) for x in e]),
-                                        predicate="intersects").size})
-            if not bad:
+        """No floor edge meets the cut's rim.  Where one does, what was
+        inserted into it is taken out, then the moves of its vertices are
+        taken back -- the floor's first, then the rim's -- and each is
+        named."""
+        while True:
+            edges = [e for k in rims for e in self.closed_edges(k)]
+            tree = STRtree([LineString([self.xy(a), self.xy(b)]) for a, b in edges])
+            floor: set[int] = set()
+            rim: set[int] = set()
+            for e in (e for k in floors for e in self.closed_edges(k)):
+                hit = tree.query(LineString([self.xy(x) for x in e]), predicate="intersects")
+                if hit.size:
+                    floor.update(e)
+                    rim.update(i for h in hit for i in edges[int(h)])
+            for bad in (floor, rim):
+                groups = [e for e, new in self.extra.items() if bad & set(new)]
+                moved = sorted(bad & set(place))
+                for e in groups:
+                    self._take_out(name, e)
+                if not groups and moved:
+                    self._undo(name, moved, place, before)
+                if groups or moved:
+                    break
+            else:
                 return
-            self._undo(name, bad, place, before)
+
+    def _take_out(self, name: str, edge: tuple[int, int]) -> None:
+        new = self.extra.pop(edge)
+        for k in {k for i in new for k in self.carriers.pop(i)}:
+            self.seqs[k] = [i for i in self.seqs[k] if i not in new]
+        self.rep.inserted -= len(new)
+        lat, lon = self.to_ll(*self._xy[new[0]])
+        self.rep.refused.append(f"{name} corner {lat:.7f},{lon:.7f}")
 
     # -- the surface -----------------------------------------------------------
 
@@ -468,21 +524,18 @@ class _Weld:
 class _Outline:
     """A cut's outline with its walled stretches."""
 
-    def __init__(self, outline: _t.Sequence[XY], faces: _t.Sequence, slack: float):
+    def __init__(self, outline: _t.Sequence[XY], faces: _t.Sequence):
         self.ring = LineString([*outline, outline[0]])
         self.length = float(self.ring.length)
-        self.faces, self.slack = faces, slack
+        self.faces = faces
 
-    def face_at(self, p: XY, slack: float | None = None) -> tuple[int | None, XY]:
+    def face_at(self, p: XY) -> tuple[int | None, XY]:
         """The stretch the outline's nearest point to ``p`` stands on (``None``:
-        no face; its ends ``slack`` further), and that point."""
-        slack = self.slack if slack is None else slack
-        pt = Point(p)
-        t = float(self.ring.project(pt))
+        no face), and that point."""
+        t = float(self.ring.project(Point(p)))
         q = self.ring.interpolate(t)
         for k, f in enumerate(self.faces):
-            lo, hi = f.t0 - slack, f.t1 + slack
-            if f.closed or (lo <= t <= hi if f.t0 <= f.t1 else t >= lo or t <= hi):
+            if f.closed or (f.t0 <= t <= f.t1 if f.t0 <= f.t1 else t >= f.t0 or t <= f.t1):
                 return k, (q.x, q.y)
         return None, (q.x, q.y)
 

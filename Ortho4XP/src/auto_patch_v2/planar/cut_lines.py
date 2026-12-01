@@ -123,7 +123,7 @@ def _step(a: _Run, ia: float, b: _Run, ib: float, oa: float, ob: float, s: float
     return [pa if float((pa - pb) @ (a.n + b.n)) >= 0.0 else pb]
 
 
-def _join(runs: list[_Run], closed: bool, reach: float):
+def _join(runs: list[_Run], closed: bool, reach: float, rim: LineString):
     """``(face, low, high)`` of a chain of runs."""
     face: list[np.ndarray] = []
     low: list[np.ndarray] = []
@@ -141,8 +141,11 @@ def _join(runs: list[_Run], closed: bool, reach: float):
         x, xl, xh = (_corner(a, p, b, q, wide) for p, q in ((0.0, 0.0), (s, s), (oa, ob)))
         if x is not None and xl is not None and xh is not None:
             return [x], [xl], [xh]
-        m = (a.point(a.ends[1]) + b.point(b.ends[0])) / 2.0
-        ia, ib = a.along(m), b.along(m)
+        if min(len(a.hits), len(b.hits)) == 1:
+            ia, ib = a.ends[1], b.ends[0]       # no line of its own: station to station
+        else:
+            m = (a.point(a.ends[1]) + b.point(b.ends[0])) / 2.0
+            ia, ib = a.along(m), b.along(m)
         low_, high_ = (_step(a, ia, b, ib, s, s, s), _step(a, ia, b, ib, oa, ob, s))
         return [a.point(ia), b.point(ib)], low_, high_
 
@@ -157,14 +160,21 @@ def _join(runs: list[_Run], closed: bool, reach: float):
         a0, a1 = r.along(lead[2][-1]), r.along(tail[2][0])
         high += [lead[2][-1], *(r.point(*q) for q in highs[i][1:-1] if a0 < q[0] < a1),
                  tail[2][0]]
-    return tuple(_clean(line, closed) for line in (face, low, high))
+    return tuple(_clean(line, closed, rim) for line in (face, low, high))
 
 
-def _clean(line: list[np.ndarray], closed: bool) -> tuple[tuple[float, float], ...]:
+def _clean(line: list[np.ndarray], closed: bool, rim: LineString
+           ) -> tuple[tuple[float, float], ...]:
+    """The line without repeated points, and without one that stands back
+    along the outline ``rim`` behind the one before it (the line runs one way)."""
     out: list[tuple[float, float]] = []
+    at = 0.0
     for q in line:
-        if not out or math.dist(q, out[-1]) > 1e-6:
+        t = float(rim.project(Point(q)))
+        ahead = (t - at + rim.length / 2.0) % rim.length - rim.length / 2.0
+        if not out or (math.dist(q, out[-1]) > 1e-6 and ahead >= -TOUCH_M):
             out.append((float(q[0]), float(q[1])))
+            at = t
     if closed and out[0] != out[-1]:
         out.append(out[0])
     return tuple(out)
@@ -271,22 +281,60 @@ def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach:
             first = len(runs[0].hits)
             parts = [parts[0][first:] + parts[0][:first]]
     out, rim = [], LineString([*ring, ring[0]])
-    for runs in (_runs(p, s) for p in parts):
-        shut = closed and len(runs) > 2
-        runs = _without_posts(runs, rim)
-        part = [h for r in runs for h in r.hits]
-        _run_out(runs, shut)
-        if not shut:
-            runs[0].ends[0] = _reach_end(runs[0], part[0], ring, False)
-            runs[-1].ends[1] = _reach_end(runs[-1], part[-1], ring, True)
-        face, low, high = _join(runs, shut, reach)
-        if len(face) < 2:
-            continue
-        off = [max(0.0, math.dist(h.foot, h.outside)) for h in part]
-        t0, t1 = (rim.project(Point(q)) for q in (face[0], face[-1]))
-        out.append(CutFace(float(t0), float(t1), shut, face, low, high, min(off),
-                           float(np.median(off)), max(h.uncovered_m for h in part)))
+    for part in parts:
+        runs = _without_posts(_runs(part, s), rim)
+        # at a wall's end a station or two reads what stands there; where the
+        # lines cross each other the chain is its runs alone
+        for least in (1, 2, 3):
+            got = _chain([r for r in runs if len(r.hits) >= least], closed, ring, rim, reach)
+            if got is not None:
+                out.append(got)
+                break
     return out
+
+
+def _chain(runs: list[_Run], closed: bool, ring: _t.Sequence, rim: LineString, reach: float
+           ) -> CutFace | None:
+    """The chain of ``runs``, or ``None`` where it is no line or its lines
+    cross themselves or each other."""
+    part = [h for r in runs for h in r.hits]
+    if len(part) < 2:
+        return None                     # one station is no line
+    for r in runs:
+        r.ends = [r.along(r.hits[0].foot), r.along(r.hits[-1].foot)]
+    shut = closed and len(runs) > 2
+    _run_out(runs, shut)
+    if not shut:
+        runs[0].ends[0] = _reach_end(runs[0], part[0], ring, False)
+        runs[-1].ends[1] = _reach_end(runs[-1], part[-1], ring, True)
+    face, low, high = _join(runs, shut, reach, rim)
+    if len(face) < 2 or len(low) < 2 or len(high) < 2:
+        return None
+    if not _apart(low, high):
+        # runs too short for corners of their own: the two lines alongside
+        # the face, HIGH at the least outside any of them has
+        least = min(q for r in runs for _a, q in r.high())
+        low, high = _beside(face, runs[0].s), _beside(face, least)
+        if not _apart(low, high):
+            return None
+    t0, t1 = (float(rim.project(Point(q))) for q in (face[0], face[-1]))
+    off = [max(0.0, math.dist(h.foot, h.outside)) for h in part]
+    return CutFace(t0, t1, shut, face, low, high, min(off), float(np.median(off)),
+                   max(h.uncovered_m for h in part))
+
+
+def _apart(low: _t.Sequence, high: _t.Sequence) -> bool:
+    """Two lines, neither crossing itself or the other."""
+    if len(low) < 2 or len(high) < 2:
+        return False
+    a, b = LineString(low), LineString(high)
+    return a.is_simple and b.is_simple and not a.intersects(b)
+
+
+def _beside(face: _t.Sequence, off: float) -> tuple:
+    """``face`` moved ``off`` to its right, its own crossings taken out."""
+    got = LineString(face).offset_curve(-off, join_style="mitre")
+    return tuple(got.coords) if got.geom_type == "LineString" else ()
 
 
 def cut_faces(airport, region, objects: _t.Iterable, cache, law, floor_z: float
