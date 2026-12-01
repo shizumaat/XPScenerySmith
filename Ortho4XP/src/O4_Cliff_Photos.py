@@ -28,7 +28,7 @@ import sys
 import numpy
 import O4_Geo_Utils as GEO
 
-__all__ = ["SAMPLE_PX", "photo_lookup", "photo_reader"]
+__all__ = ["SAMPLE_PX", "luma_reader", "photo_lookup", "photo_reader"]
 
 #: The size (pixels) photos are read at: 9.5 m a pixel at ZL16.
 SAMPLE_PX = 256
@@ -51,10 +51,10 @@ def _from_jpeg(path):
                                                         SAMPLE_PX)))
 
 
-def _jpeg_path(tile, attrs):
+def _jpeg_path(tile, attrs, drop=None):
     import O4_Imagery_Utils as IMG
     try:
-        folder, name = IMG._source_jpeg_location(tile, *attrs)
+        folder, name = IMG._source_jpeg_location(tile, *attrs, drop=drop)
     except (KeyError, TypeError):       # a combined or unknown provider
         return None
     return os.path.join(folder, name)
@@ -74,17 +74,40 @@ def photo_reader(tile, fetch=None):
     fetch = _downloads_on() if fetch is None else fetch
 
     def read_photo(attrs):
-        jpeg = _jpeg_path(tile, attrs)
-        if jpeg is None:
-            return None
-        if not os.path.isfile(jpeg) and fetch:
-            import O4_Imagery_Utils as IMG
-            try:
-                IMG.build_jpeg_ortho(tile, *attrs)
-            except Exception:       # the imagery step retries and reports
-                return None
-        try:
-            return _from_jpeg(jpeg)
-        except OSError:
-            return None
+        return _read(tile, attrs, _jpeg_path(tile, attrs), fetch, _from_jpeg)
     return read_photo
+
+
+def _read(tile, attrs, jpeg, fetch, decode):
+    if jpeg is None:
+        return None
+    if not os.path.isfile(jpeg) and fetch:
+        import O4_Imagery_Utils as IMG
+        try:
+            IMG.build_jpeg_ortho(tile, *attrs)
+        except Exception:       # the imagery step retries and reports
+            return None
+    try:
+        return decode(jpeg)
+    except OSError:
+        return None
+
+
+def _luma(path):
+    from PIL import Image
+    with Image.open(path) as im:
+        im.draft("L", im.size)
+        return numpy.asarray(im.convert("L"))
+
+
+def luma_reader(tile):
+    """``read(attrs)``: the (s, s) luma of the photo at the texture's own
+    zoom, or None: a build that fetches placeholders reads the full photo
+    when it is held, and never asks for it."""
+    import O4_Imagery_Placeholder as PLACEHOLDER
+    fetch = _downloads_on() and not PLACEHOLDER.drop(tile)
+
+    def read(attrs):
+        return _read(tile, attrs, _jpeg_path(tile, attrs, drop=0), fetch,
+                     _luma)
+    return read

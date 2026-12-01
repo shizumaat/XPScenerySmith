@@ -32,6 +32,7 @@ import O4_Cliff_Bands as BANDS
 import O4_Cliff_Faces as FACES
 import O4_Cliff_Library as LIBRARY
 import O4_Cliff_Photos as PHOTOS
+import O4_Cliff_Rocks as ROCKS
 import O4_Cliff_Shade as SHADE
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
@@ -211,7 +212,7 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
                      "the face search failed (%s)." % (error,))
         return b"", []
     extra = None
-    if arm == "xpface" and len(layout.tris):
+    if arm == "xpface" and (len(layout.tris) or on_rock is not None):
         layout, extra = _over_shadow(tile, layout, xyz, nodes, tri_idx,
                                      land, params, dico_customzl, on_rock)
     UI.vprint(1, "-> Cliff faces: %d region(s), %d overlay triangle(s), "
@@ -296,39 +297,62 @@ def _on_rock(tile, nodes, tri_idx):
     product = LIDAR_SHORE._load_product(tile)
     if product is None or not product["rings"]:
         return None
-    import shapely
     xy = nodes[:, :2] - (tile.lon, tile.lat)
     inside = numpy.zeros(len(xy), dtype=bool)
     for ring in product["rings"]:
-        (west, south, east, north) = ring.bounds
-        box = numpy.flatnonzero((xy[:, 0] >= west) & (xy[:, 0] <= east)
-                                & (xy[:, 1] >= south) & (xy[:, 1] <= north))
-        inside[box] |= shapely.contains_xy(ring, xy[box, 0], xy[box, 1])
+        inside |= ROCKS.inside_ring(ring, xy)
     return inside[tri_idx].any(axis=1)
 
 
 def _over_shadow(tile, layout, xyz, nodes, tri_idx, land, params,
                  dico_customzl, on_rock=None):
     """``(layout, extra)``: ``layout`` carried over the photo's shadow next
-    to its regions (``O4_Cliff_Shade``) and the carried node opacity, or
-    ``(layout, None)`` when no region touches dark photo or the read fails
-    (the DSF is then the bytes without it)."""
-    try:
-        extra, stats = SHADE.shadow_alpha(
-            layout, xyz, nodes[:, :2], tri_idx, land,
-            PHOTOS.photo_lookup(dico_customzl, tile.mesh_zl),
-            PHOTOS.photo_reader(tile),
-            PHOTOS.photo_reader(tile, fetch=False))
-        if extra is not None or stats.rock_regions:
-            layout = FACES.find_cliff_layout(
-                xyz, tri_idx, _without_rock(land, layout, stats), params,
-                extra_alpha=extra, on_rock=on_rock)
-    except Exception as error:
-        UI.vprint(1, "-> Cliff faces over shadow: not read (%s); the "
-                     "overlay ends at the slope ramp." % (error,))
-        return layout, None
-    UI.vprint(1, "-> Cliff faces over shadow: " + stats.line())
+    to its regions (``O4_Cliff_Shade``) and over the rocks the photo does
+    not show (``O4_Cliff_Rocks``), and the carried node opacity, or
+    ``(layout, None)`` when there is neither or the read fails (the DSF is
+    then the bytes without it)."""
+    extra, rest = None, land
+    if len(layout.tris):
+        try:
+            extra, stats = SHADE.shadow_alpha(
+                layout, xyz, nodes[:, :2], tri_idx, land,
+                PHOTOS.photo_lookup(dico_customzl, tile.mesh_zl),
+                PHOTOS.photo_reader(tile),
+                PHOTOS.photo_reader(tile, fetch=False))
+            rest = _without_rock(land, layout, stats)
+            UI.vprint(1, "-> Cliff faces over shadow: " + stats.line())
+        except Exception as error:
+            UI.vprint(1, "-> Cliff faces over shadow: not read (%s); the "
+                         "overlay ends at the slope ramp." % (error,))
+    rocks = whole = None
+    if on_rock is not None:
+        rocks, whole = _over_rocks(tile, nodes, tri_idx, land, dico_customzl)
+    if rocks is not None:
+        extra = rocks if extra is None else numpy.maximum(extra, rocks)
+        rest = rest | (land & whole)
+    if extra is not None or rest is not land:
+        layout = FACES.find_cliff_layout(
+            xyz, tri_idx, rest, params, extra_alpha=extra, on_rock=on_rock,
+            whole=whole)
     return layout, extra
+
+
+def _over_rocks(tile, nodes, tri_idx, land, dico_customzl):
+    """``(alpha, tris)`` (``O4_Cliff_Rocks.rock_alpha``) of the rocks in
+    the sea whose photo shows only water; ``(None, None)`` without one."""
+    product = LIDAR_SHORE._load_product(tile)
+    xy = nodes[:, :2] - (tile.lon, tile.lat)
+    try:
+        rings = ROCKS.photoless_rocks(
+            tile, product, xy[tri_idx[~land]], dico_customzl, tile.mesh_zl,
+            PHOTOS.luma_reader(tile))
+    except Exception as error:
+        UI.vprint(1, "-> Rocks the photo does not show: not read (%s); all "
+                     "of them keep the photo." % (error,))
+        rings = []
+    if not rings:
+        return None, None
+    return ROCKS.rock_alpha(rings, xy, nodes[:, 2], tri_idx)
 
 
 def _without_rock(land, layout, stats):
