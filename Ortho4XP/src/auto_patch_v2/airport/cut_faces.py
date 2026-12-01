@@ -326,25 +326,21 @@ def _outline_stations(ring: _t.Sequence[XY], step_m: float):
 def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
                  floor_at: _t.Callable[[float, float], float],
                  ground_at: _t.Callable[[float, float], float], step_m: float,
-                 depth_m: float, reach_m: float, drawn_floor: bool = True, within=None,
+                 depth_m: float, reach_m: float, drawn_floor: bool = True, within: bool = False,
                  inside_m: float | None = None, own: tuple[float, float] | None = None,
-                 wrong: list | None = None, open_m: float | None = None
-                 ) -> list[FaceHit | None]:
+                 wrong: list | None = None) -> list[FaceHit | None]:
     """The wall of every station of the cut's outline ``ring`` (module doc),
-    ``None`` where no face covers the drop.  ``within`` (geometry): there the
-    outline is the object's own edge, and no outside stands past it (a deck's
-    slab runs on over the ground); off it ``open_m`` is the ``depth_m``.
-    ``wrong`` is given the place of every face ``own``
+    ``None`` where no face covers the drop.  ``within``: the outline is the
+    object's own edge, and no outside stands past it (a deck's slab runs on
+    over the ground).  ``wrong`` is given the place of every face ``own``
     (:func:`_read_face`) says is no wall of the cut."""
     out: list[FaceHit | None] = []
     for edge, t, p, n in _outline_stations(ring, step_m):
         g = float(ground_at(*p))
         inside = p - n * TOUCH_M
-        under = within is not None and within.contains(shapely.Point(p))
-        deep = depth_m if under or open_m is None else open_m
         f = float(floor_at(*inside))
         got = None if math.isnan(g) or math.isnan(f) or g <= f else _read_face(
-            tris, p, n, f, g, deep, reach_m, drawn_floor=drawn_floor, inside_m=inside_m,
+            tris, p, n, f, g, depth_m, reach_m, drawn_floor=drawn_floor, inside_m=inside_m,
             own=own)
         if got is not None and not len(got[5]):
             if wrong is not None:
@@ -354,7 +350,7 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
             out.append(None)
             continue
         foot_s, out_s, lean, foot_z, top, ids = got
-        if under:
+        if within:
             out_s = min(out_s, max(foot_s, 0.0))
         nrm = tris.front[ids[0]][:2]
         tang = np.array([-nrm[1], nrm[0]]) / max(float(math.hypot(*nrm)), 1e-12)

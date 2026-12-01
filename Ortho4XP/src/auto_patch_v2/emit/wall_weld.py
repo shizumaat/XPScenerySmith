@@ -35,7 +35,7 @@ import typing as _t
 from itertools import pairwise
 
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import unary_union
+from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
 from ..geom.dsf_cell import cell_diagonal_m
@@ -300,7 +300,9 @@ class _Weld:
         along = {"floor": self._assign(floors, outs["floor"], True),
                  "rim": self._assign(rims, outs["rim"], False)}
         place: dict[int, tuple[str, _Line, float]] = {}
-        lines = {("floor", k): _Line(f.low, f.closed) for k, f in enumerate(faces)}
+        front = self._in_front(rims) if walled else None
+        lines = {("floor", k): _Line(*_short_of(f, front, 2.0 * self.s))
+                 for k, f in enumerate(faces)}
         lines.update({("rim", k): _Line(r.high, r.closed) for k, r in enumerate(rises)})
         for (kind, k), line in lines.items():
             for i in sorted({i for e, ks in along[kind].items() if k in ks for i in e}):
@@ -420,6 +422,14 @@ class _Weld:
                 if got is not None:
                     place[i] = ("rim", _Line([p, got], False), math.dist(p, got))
                     break
+
+    def _in_front(self, rims: _t.Sequence[_Key]):
+        """The edges of the cut's rim a pavement or a pad carries: they stay,
+        and where one stands in front of a face the floor ends at it."""
+        fixed = {e for k in self.fixed for a, b in self.closed_edges(k) for e in ((a, b), (b, a))}
+        kept = [LineString([self.xy(i) for i in e]) for k in rims for e in self.closed_edges(k)
+                if e in fixed]
+        return unary_union(kept) if kept else None
 
     def _floor_area(self, floors: _t.Sequence[_Key]) -> list[tuple[float, float]]:
         """``(area, perimeter)`` of each floor ring as it stands."""
@@ -822,6 +832,43 @@ class _Outline:
             if f.closed or (f.t0 <= t <= f.t1 if f.t0 <= f.t1 else t >= f.t0 or t <= f.t1):
                 return k, (q.x, q.y)
         return None, (q.x, q.y)
+
+
+def _short_of(face, front, gap: float) -> tuple[tuple, bool]:
+    """``(line, closed)``: LOW of the stretch, and where a rim that stays
+    (``front``) stands within ``gap`` of it or in front of it, ``gap`` short of
+    that (:meth:`_Weld._in_front`)."""
+    own = LineString(face.low)
+    if front is None or front.is_empty or face.closed:
+        return face.low, face.closed
+    depth = 2.0 * gap + max((own.distance(Point(q)) for g in getattr(front, "geoms", [front])
+                             for q in g.coords if own.distance(Point(q)) <= _FRONT_M), default=0.0)
+    cut = own.buffer(depth, single_sided=True, join_style="mitre")      # (the cut's side)
+    behind = own.buffer(-_FRONT_M, single_sided=True, join_style="mitre")
+    near = front.intersection(unary_union([cut, behind.buffer(gap)]))
+    if near.intersection(own.buffer(gap)).is_empty and near.intersection(cut).is_empty:
+        return face.low, False
+    # what the rim that stays and all behind it take off the cut's side
+    taken = unary_union([near.buffer(gap, join_style="mitre")] + [
+        Polygon([*g.coords, *(tuple(own.interpolate(own.project(Point(q))).coords[0])
+                              for q in reversed(g.coords))]).buffer(0.0)
+        for g in getattr(near.intersection(cut), "geoms", [near.intersection(cut)])
+        if g.geom_type == "LineString" and len(g.coords) >= 2])
+    left = cut.difference(taken)
+    left = max(getattr(left, "geoms", [left]), key=lambda g: g.area)
+    edge = left.exterior.difference(cut.exterior.difference(own.buffer(1e-6)).buffer(1e-6))
+    edge = linemerge(edge) if edge.geom_type != "LineString" else edge
+    edge = max(getattr(edge, "geoms", [edge]), key=lambda g: g.length)
+    if edge.length < gap:
+        return face.low, False
+    pts = list(edge.coords)
+    if own.project(Point(pts[0])) > own.project(Point(pts[-1])):
+        pts.reverse()
+    return tuple(LineString(pts).simplify(gap / 8.0).coords), False
+
+
+#: how far behind LOW a rim that stays is read (a pavement's edge)
+_FRONT_M = 2.0
 
 
 class _Rise(_t.NamedTuple):

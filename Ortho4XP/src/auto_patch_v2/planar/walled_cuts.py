@@ -196,16 +196,11 @@ def _tunnel_cuts(airport, near: Near, cache, law, tunnels, decks
             continue
         over = _decks_over(decks, tn)
         roof = unary_union([_side(db) for db in over])
-        # an object corridor's outline is the object's own edge, read within the
-        # band under its deck; beyond the deck the outline runs up to
-        # ``trench_outside_max_m`` outside the wall (#2239: T's approach wall)
-        how = {"depth_m": None} if tn.faced else {
-            "depth_m": safe_band(law), "within": roof if over else region.buffer(reach),
-            "open_m": float(tn.trench_outside_max_m) + 0.5 * reach}
         got = cut_faces(airport, region, near.at(region.buffer(reach)), cache, law,
                         _tunnel_floor(tn, over), ground=_ground_over(airport, over),
-                        zeros=_zeros(over), drawn_floor=False, bare_m=_bare_m(law), roof=roof,
-                        least_m=float(law.tables.structures.tunnel.object.wall_sample_m), **how)
+                        zeros=_zeros(over), depth_m=None if tn.faced else safe_band(law),
+                        within=not tn.faced, drawn_floor=False, bare_m=_bare_m(law), roof=roof,
+                        least_m=float(law.tables.structures.tunnel.object.wall_sample_m))
         out += _cut(law, tn.id, tn.ramp_refs[0], tn.wall_ref, *got)
     return out
 
