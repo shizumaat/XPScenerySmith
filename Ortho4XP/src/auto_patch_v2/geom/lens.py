@@ -12,6 +12,7 @@ from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 from .parts import nonempty_polygon_parts as _parts
+from .valid_area import meet
 
 __all__ = ["lens_to_roads"]
 
@@ -31,8 +32,7 @@ def lens_to_roads(fill: Polygon, strips: _t.Sequence[Polygon], reach_m: float,
     near = [s for s in strips if s.distance(fill) <= reach_m]
     if not near:
         return None
-    S = unary_union([s.intersection(fill.buffer(2.0 * reach_m, join_style=2))
-                     for s in near])
+    S = unary_union([meet(s, fill.buffer(2.0 * reach_m, join_style=2)) for s in near])
     lens = zone.intersection(S.buffer(reach_m, join_style=2))
     half = 0.5 * reach_m
     between = unary_union([fill, S]).buffer(half).buffer(-half)

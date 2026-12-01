@@ -81,3 +81,13 @@ def test_a_road_already_patch_is_never_reminted(law):
     _stats, added = _mint(law, 15.0, extra=(rib,))
     assert added == []
 
+
+def test_a_strip_that_crosses_itself_is_no_dead_build():
+    """LEMD, #2356: GEOS refuses the overlay of a ribbon that crosses itself."""
+    import shapely
+    from auto_patch_v2.geom.valid_area import meet
+    a, b = shapely.box(0, 0, 4, 4), shapely.box(2, 0, 6, 4)
+    assert meet(a, b).area == 8.0
+    bow = shapely.Polygon([(0, 0), (4, 4), (4, 0), (0, 4)])
+    assert not bow.is_valid
+    assert abs(meet(bow, shapely.box(0, 0, 4, 4)).area - 8.0) < 1e-9
