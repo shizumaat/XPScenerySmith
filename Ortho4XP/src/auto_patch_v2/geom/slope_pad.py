@@ -14,11 +14,6 @@ The float is read on the GROUND (the airport's DEM, the frame the pad mint
 works in), at the closed outline's vertices and on a grid inside it: what
 the building would stand on before any grading.  A pad on airside ground
 is still never minted — ``geom.cluster_outlines`` rule 4 clips it first.
-
-A cluster nowhere as thick as a wall may be (``[tunnel.object]
-wall_face_max_thickness_m``, the mouth wing's W1) is a WALL and no building: it
-gets no slope pad (#2356, CYYZ #2239: the retaining wall of taxiway T's cut read
-0.50 m over the DEM of the cut it stands in, and its pad filled the cut to its top).
 """
 from __future__ import annotations
 
@@ -85,19 +80,13 @@ class SlopeWitness:
 
     def __init__(self, dem_z, threshold: float,
                  groups: _t.Mapping[str, tuple[str, Polygon]] | None = None,
-                 z_many=None, wall_m: float = 0.0):
-        self.dem_z, self.z_many, self.wall_m = dem_z, z_many, float(wall_m)
+                 z_many=None):
+        self.dem_z, self.z_many = dem_z, z_many
         self.threshold = float(threshold)
         self._groups = dict(groups or {})
 
-    def float_m(self, u: Polygon) -> float:
-        """The float of the footprint ``u``; a wall's is none (module doc)."""
-        if self.wall_m > 0.0 and u is not None and u.buffer(-0.5 * self.wall_m).is_empty:
-            return 0.0
-        return seat_float_m(u, self.dem_z, self.z_many)
-
     def floats(self, u: Polygon) -> bool:
-        return self.float_m(u) > self.threshold
+        return seat_float_m(u, self.dem_z, self.z_many) > self.threshold
 
     def group_of(self, cid: str) -> "tuple[str, Polygon] | None":
         """``(the group's representative cluster id, its footprint union)``
@@ -105,7 +94,7 @@ class SlopeWitness:
         return self._groups.get(str(cid))
 
     def __getitem__(self, k):          # the ``(fn, threshold)`` spelling
-        return (self.float_m, self.threshold)[k]
+        return ((lambda u: seat_float_m(u, self.dem_z, self.z_many)), self.threshold)[k]
 
 
 _MEMO: list[tuple[int, _t.Any, SlopeWitness]] = []
@@ -183,8 +172,7 @@ def slope_witness(airport: _t.Any, law: _t.Any) -> "SlopeWitness | None":
     z_many = getattr(dem, "z_many", None)
     groups = (_groups(airport, st, dem.z, t, z_many)
               if getattr(airport, "frame", None) is not None else {})
-    w = SlopeWitness(dem.z, t, groups, z_many,
-                     float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+    w = SlopeWitness(dem.z, t, groups, z_many)
     _MEMO.append((id(airport), airport, w))
     del _MEMO[:-2]
     return w
