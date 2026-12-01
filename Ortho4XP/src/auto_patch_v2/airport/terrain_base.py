@@ -54,8 +54,8 @@ the author placed them"):
    lat/lon boxes alone -- a rotated house's box overlaps the next house
    down the hill, and 132 of LGKR's hillside houses kept their authored y
    over the ground, up to 137 m up; :func:`_shares_ground`) and which, in
-   the same frame, reaches from below its base plane up to it, and no part of ANOTHER frame overlapping
-   at all (two frames' heights are doubt, 13r).  MEASURED at LOWS
+   the same frame, reaches from below its base plane up to it, and no part of ANOTHER frame
+   overlapping at all (two frames' heights are doubt, 13r).  MEASURED at LOWS
    (``domiki_lows_34`` 47.7920, 12.9888): an upper storey authored at
    y +3.8 on its own ground floor is a unit with no foot of its own, and
    without this test 13y's reading dropped it 3.97 m through that floor.
