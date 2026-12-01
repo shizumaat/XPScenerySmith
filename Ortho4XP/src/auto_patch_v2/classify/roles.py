@@ -774,8 +774,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     # ── RULINGS 2026-11-30i: the route through a startup-refused apron is
     # taxiway up to the stands (``classify/throat``)
     ids = {c.id for c in _through_routes(ev, rules)}
-    import os  # LANE-TEMP
-    if not os.environ.get('LTHROAT_OFF'): stats.update(split_throats(  # LANE-TEMP
+    stats.update(split_throats(
         scored, TAXI_FAMILY,
         lambda f: [c for c in _ladder_taxi(f) if c.id in ids],   # 03j: never a stand lane
         [p for _rw, p in ev.runway_polys], ev.pavement_union, start_tree, law, rules))
