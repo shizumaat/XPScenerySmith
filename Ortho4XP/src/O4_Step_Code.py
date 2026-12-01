@@ -669,6 +669,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.classify.storey_edge",
     "auto_patch_v2.classify.taxi_letter",
     "auto_patch_v2.classify.taxi_shoulder",
+    "auto_patch_v2.classify.throat",
     "auto_patch_v2.classify.wall_clip",
     "auto_patch_v2.classify.wall_cutback",
     "auto_patch_v2.classify.wrap_page",
