@@ -89,3 +89,13 @@ def test_the_grid_is_the_per_point_grid():
                  if g.contains(Point(x0 + (i + 0.5) * (x1 - x0) / 8,
                                      y0 + (j + 0.5) * (y1 - y0) / 8))]
         assert seen == want
+
+
+def test_a_wall_is_no_building_and_gets_no_slope_pad():
+    """CYYZ #2239: a 1.4 m wall along a cut, over the cut's own DEM."""
+    from auto_patch_v2.geom.slope_pad import SlopeWitness
+    from shapely.geometry import box
+    w = SlopeWitness(lambda x, y: -3.0 if y < 0.0 else 0.0, 0.5, wall_m=2.0)
+    fn, _t = w
+    assert fn(box(-50.0, -0.7, 50.0, 0.7)) == 0.0 and not w.floats(box(-50.0, -0.7, 50.0, 0.7))
+    assert fn(box(-50.0, -1.1, 50.0, 1.1)) > 0.5
