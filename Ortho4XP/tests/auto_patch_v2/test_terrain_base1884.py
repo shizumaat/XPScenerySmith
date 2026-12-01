@@ -265,6 +265,13 @@ def test_a_rotated_neighbour_down_the_hill_is_no_structure_under_it():
         assert (seat is None) is held
     assert TB.seat([house], None, FR[0], 0.0, _law([house, beside], _hill(40.0)),
                    {})[2] == pytest.approx(22.0)
+    # a neighbour that stands on the ground is doubt: its box counts (LOWS
+    # domiki_lows_34, an upper storey beside its ground floor)
+    floor = diamond(5, 9.0, 9.0, 0.0)
+    floor.height_m = 30.0
+    for feet, base in ((((LAT, LON, 1.0),), 1.0), ((), 0.0)):
+        floor.feet, floor.base_y = feet, base
+        assert TB._supported([house], 22.0, FR, {1}, _law([house, floor], _hill(40.0)))
 
 
 def test_site1_a_footless_unit_stands_on_its_walls_base():

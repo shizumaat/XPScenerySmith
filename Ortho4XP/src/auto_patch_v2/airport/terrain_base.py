@@ -50,11 +50,14 @@ the author placed them"):
    found nothing (``placement_file._own_ground_file``) or the unit has no
    foot at all (``footprint_unit._wall_base``'s footless branch) — and NO
    STRUCTURE STANDS UNDER IT (:func:`_supported`): no part outside it whose
-   FOOTPRINT overlaps a wall's (#2250: the footprint rings, never their
-   lat/lon boxes alone -- a rotated house's box overlaps the next house
-   down the hill, and 132 of LGKR's hillside houses kept their authored y
-   over the ground, up to 137 m up; :func:`_shares_ground`) and which, in
-   the same frame, reaches from below its base plane up to it, and no part of ANOTHER frame
+   plan box overlaps a wall's and which, in the same frame, reaches from
+   below its base plane up to it -- a part itself IN THE AIR (no foot, its
+   base over ``elevated_base_m``) only where the FOOTPRINTS overlap
+   (#2250, :func:`_shares_ground`: a rotated house's box overlaps the next
+   house down the hill, itself on the author's terrain, and 132 of LGKR's
+   hillside houses kept their authored y over the ground, up to 143 m up;
+   an upper storey beside a part that stands on the ground is doubt and
+   keeps its box, LOWS ``domiki_lows_34``) -- and no part of ANOTHER frame
    overlapping at all (two frames' heights are doubt, 13r).  MEASURED at LOWS
    (``domiki_lows_34`` 47.7920, 12.9888): an upper storey authored at
    y +3.8 on its own ground floor is a unit with no foot of its own, and
@@ -207,7 +210,8 @@ def _supported(walled: _t.Sequence[_t.Any], b: float, frame: tuple,
         if fr != frame:
             return True
         if (base < b - law.split_tol_m and top >= b - AUTHOR_GROUND_M
-                and any(_shares_ground(part, w, law.split_tol_m) for w in over)):
+                and (getattr(part, "feet", ()) or base <= law.elevated_base_m
+                     or any(_shares_ground(part, w, law.split_tol_m) for w in over))):
             return True
     return False
 
