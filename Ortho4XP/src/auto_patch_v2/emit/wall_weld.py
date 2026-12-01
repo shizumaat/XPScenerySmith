@@ -118,7 +118,7 @@ class _Weld(RingJogs):
         self.s = cell_diagonal_m(float(surface.origin[0]))
         self.grid = float(law.tables.emit.identity.min_distinct_spacing_m)
         self.ring_floor = float(law.tables.structures.cutout.ring_floor_m)
-        self.next_id = max(self.ll, default=-1) + 1
+        self.next_id = self.first_id = max(self.ll, default=-1) + 1
         self._xy: dict[int, XY] = {}
         #: the edges' inserted vertices, and what each moved vertex is
         self.extra: dict[tuple[int, int], list[int]] = {}
@@ -209,11 +209,12 @@ class _Weld(RingJogs):
                for k, v in vars(self.rep).items()}
         return (dict(self.seqs), {i: set(k) for i, k in self.carriers.items()}, dict(self.z),
                 dict(self.extra), dict(self.moved), set(self.open_mid), set(self.ends),
-                list(self.welded), dict(self.gone), self.next_id, rep)
+                list(self.welded), dict(self.gone), self.next_id, dict(self._xy), rep)
 
     def _restore(self, state: tuple) -> None:
         (self.seqs, self.carriers, self.z, self.extra, self.moved, self.open_mid, self.ends,
-         self.welded, self.gone, self.next_id, rep) = state
+         self.welded, self.gone, self.next_id, self._xy, rep) = state
+        self.ll.update({i: self.to_ll(*p) for i, p in self._xy.items() if i >= self.first_id})
         vars(self.rep).update(rep)
 
     def rings_of(self, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY]
