@@ -34,6 +34,8 @@ struct MapCanvasView: View {
     @State private var cursorElevation: String?
     /// The pack outline under the cursor (#1316).
     @State private var cursorPack: String?
+    /// #2226: the hover text over a tile the World pack refused.
+    @State private var cursorRefused = ""
     /// The photo provider of the World tile under the cursor (#2018).
     @State private var cursorPhoto: String?
     @State private var elevationQuery: Task<Void, Never>?
@@ -134,15 +136,20 @@ struct MapCanvasView: View {
                     let photo = O4WorldStateText.photoText(buildModel.worldTiles[
                         BuildModel.TileCoord(lat: Int(floor(point.lat)), lon: Int(floor(point.lon)))])
                     cursorPhoto = photo.isEmpty ? nil : photo
+                    let refused = buildModel.notInstalled(
+                        BuildModel.TileCoord(lat: Int(floor(point.lat)), lon: Int(floor(point.lon))))
+                    cursorRefused = refused.map { $0.badge + "\n" + $0.why } ?? ""
                     queryElevation(lat: point.lat, lon: point.lon)
                 case .ended:
                     NSCursor.arrow.set()
                     cursorText = nil
                     cursorPack = nil
                     cursorPhoto = nil
+                    cursorRefused = ""
                     elevationQuery?.cancel()
                 }
             }
+            .help(cursorRefused)
             .overlay(alignment: .bottomLeading) { cursorReadout }
             .overlay(alignment: .bottomTrailing) {
                 // The one key at the bottom-right, the ZL pill one row
@@ -556,6 +563,24 @@ struct MapCanvasView: View {
         // Progress badges: rings at tile centers during a run.
         for (coord, progress) in buildActivity.badges where visible(coord) {
             drawBadge(context: context, rect: rect(coord), progress: progress)
+        }
+
+        // A built tile the World pack refused (#2226): the orange "!", over
+        // the done badge or alone after the run (Qt:
+        // O4_Qt_Map._draw_not_installed_badge).
+        for failure in buildModel.worldTilesWaiting?.failed ?? [] {
+            let coord = BuildModel.TileCoord(lat: Int(failure.tile.prefix(3)) ?? 0,
+                                             lon: Int(failure.tile.dropFirst(3)) ?? 0)
+            guard visible(coord), buildModel.built[coord] != nil, showsTile(coord, filter) else { continue }
+            let r = rect(coord)
+            let state = buildActivity.badges[coord]?.state
+            guard r.width > 14, state == nil || state == .done else { continue }
+            let radius = min(max(min(r.width, r.height) * 0.18, 9), 22)
+            context.fill(Path(ellipseIn: CGRect(x: r.midX - radius, y: r.midY - radius,
+                                                width: radius * 2, height: radius * 2)),
+                         with: .color(Self.badgeStopped))
+            context.draw(Text("!").font(.system(size: radius, weight: .bold))
+                            .foregroundStyle(.white), at: CGPoint(x: r.midX, y: r.midY))
         }
     }
 

@@ -29,7 +29,10 @@ struct TileWorldRow: View {
     @State private var confirming = false
 
     var body: some View {
-        let status = O4WorldStateText.paneStatus(world)
+        let built = O4WorldStateText.paneStatus(world)
+        // #2226: never "Built" for a tile the World pack refused.
+        let badge = tilesWaiting?.badge(tile: coord.key) ?? ""
+        let status = built.isEmpty || badge.isEmpty ? built : badge
         let waiting = O4WorldStateText.waitingNote(tile: coord.key, tilesWaiting)
         if !status.isEmpty || !waiting.isEmpty {
             VStack(alignment: .leading, spacing: 3) {

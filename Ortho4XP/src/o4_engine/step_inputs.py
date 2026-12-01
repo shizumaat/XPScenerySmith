@@ -18,10 +18,12 @@ vanished WHILE it ran, the +53+010 incident); :func:`run_fed` then
 Decided here, per step, never per file in the step code (a step's start
 already lays back what a tier holds, ``session._recall_from_tier``).  Only a step's
 own inputs from an earlier step count: any other missing file still fails
-as before.  No tile or airport is named here.
+as before -- but a :data:`RERUN_STEPS` step that raised a disk error is run
+once more (#2226).  No tile or airport is named here.
 """
 from __future__ import annotations
 
+import errno
 import os
 import typing as _t
 
@@ -30,6 +32,13 @@ import O4_Step_Reuse as REUSE
 import O4_UI_Utils as UI
 
 __all__ = ["PRODUCER", "required_inputs", "missing_inputs", "run_fed"]
+
+#: steps that only write files the next build writes again, from local
+#: files alone: one that raised a disk error runs once more (#2226)
+RERUN_STEPS = ("masks",)
+#: the disk errors no second run gets past: the user has to act
+_NEEDS_USER = (errno.ENOSPC, errno.EACCES, errno.EPERM,
+               errno.EROFS)
 
 #: the step whose outputs a step reads
 PRODUCER = {"mesh": "vector", "masks": "mesh", "imagery": "mesh"}
@@ -92,6 +101,14 @@ def run_fed(run: _t.Callable[[str], int], tile, step: str,
         if _depth or UI.red_flag or not _ours(error, tile, step):
             raise
         result, vanished = 0, True
+    except OSError as error:
+        if (_depth or UI.red_flag or step not in RERUN_STEPS
+                or error.errno in _NEEDS_USER):
+            raise
+        UI.vprint(0, "   %s step: %s; running it again."
+                  % (_noun(step).capitalize(), error))
+        discard()
+        return run_fed(run, tile, step, recall, discard, _depth + 1)
     if result == 1 or _depth or UI.red_flag or step not in PRODUCER:
         return result
     missing = missing_inputs(tile, step)

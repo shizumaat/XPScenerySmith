@@ -26,13 +26,20 @@ public struct O4WorldTilesWaiting: Sendable, Equatable {
         failed.first { $0.tile == tile }?.failure
     }
 
+    /// What tile `tile` reads in place of "Built" when the World pack
+    /// refused it; "" otherwise. Qt: `O4_World_State_Text.not_installed`.
+    public func badge(tile: String) -> String {
+        failed.first { $0.tile == tile }?.badge ?? ""
+    }
+
     /// Parses a `WorldTilesWaiting` event object.
     public static func parse(_ object: [String: Any]) -> O4WorldTilesWaiting {
         let failed = (object["failed"] as? [[String: Any]] ?? []).compactMap { entry -> O4WorldPublishFailure? in
             guard let tile = entry["tile"] as? String,
                   let failure = O4TileFailure.parseList([entry], defaultSeverity: "degraded").first
             else { return nil }
-            return O4WorldPublishFailure(tile: tile, utc: entry["utc"] as? String ?? "", failure: failure)
+            return O4WorldPublishFailure(tile: tile, utc: entry["utc"] as? String ?? "",
+                                         badge: entry["badge"] as? String ?? "", failure: failure)
         }
         return O4WorldTilesWaiting(
             waiting: (object["waiting"] as? [Any] ?? []).compactMap { $0 as? String },
@@ -46,11 +53,14 @@ public struct O4WorldTilesWaiting: Sendable, Equatable {
 public struct O4WorldPublishFailure: Sendable, Equatable {
     public let tile: String
     public let utc: String
+    /// The engine's word in place of "Built".
+    public let badge: String
     public let failure: O4TileFailure
 
-    public init(tile: String, utc: String = "", failure: O4TileFailure) {
+    public init(tile: String, utc: String = "", badge: String = "", failure: O4TileFailure) {
         self.tile = tile
         self.utc = utc
+        self.badge = badge
         self.failure = failure
     }
 

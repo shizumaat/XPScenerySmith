@@ -28,7 +28,8 @@ __all__ = ["AIRPORT_FAILED_LINE", "REPORT_BUTTON", "SAVE_REPORT_BUTTON",
            "console_lines", "report_phrase", "box_texts", "tile_report",
            "REMOVE_LINK_BUTTON", "REQUEUED_LINE", "BUILD_AGAIN_BUTTON",
            "removable_links", "issues_box", "severity_label", "has_problem",
-           "BUILT_WITH_WARNINGS", "REOPEN_TOOLTIP", "publish_failure_events"]
+           "BUILT_WITH_WARNINGS", "REOPEN_TOOLTIP", "publish_failure_events",
+           "not_installed"]
 
 # --- copy (identical to the mac app's O4TileFailureCopy) ----------------
 REPORT_BUTTON = "Report this problem"
@@ -182,6 +183,23 @@ def publish_failure_events(failed, seen: set) -> list:
         except ValueError:
             continue
         out.append(BuildDone(lat=lat, lon=lon, ok=True, warnings=[entry]))
+    return out
+
+
+def not_installed(failed) -> dict:
+    """#2226: ``WorldTilesWaiting.failed`` by tile, each a ``(badge,
+    tooltip)``: what the Activity row and the map show in place of "done"
+    (Mac: ``BuildModel.notInstalled``)."""
+    import O4_World_Pack as WP
+    import O4_World_State_Text as TEXT
+    out = {}
+    for entry in tuple(failed or ()):
+        name = entry.get("tile", "") if isinstance(entry, dict) else ""
+        try:
+            out[WP.parse_tile(name)] = (TEXT.not_installed(name, failed),
+                                        TEXT.waiting_note(name, (), (), failed))
+        except ValueError:
+            continue
     return out
 
 

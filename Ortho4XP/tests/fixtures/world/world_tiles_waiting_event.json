@@ -19,7 +19,8 @@
    "detail": "+46-115.ter: missing ../a.dds",
    "log_path": "",
    "tile": "+46-115",
-   "utc": "2026-11-26T05:00:00Z"
+   "utc": "2026-11-26T05:00:00Z",
+   "badge": "Built, not installed"
   }
  ]
 }

@@ -93,6 +93,8 @@ import Foundation
         let failed = try #require(waiting.failed.first)
         #expect(failed.tile == "+46-115" && failed.key == "+46-115|2026-11-26T05:00:00Z")
         #expect(failed.failure.code == "world_publish_failed" && failed.failure.severity == "degraded")
+        #expect(waiting.badge(tile: "+46-115") == "Built, not installed")
+        #expect(waiting.badge(tile: "+45+007").isEmpty)
         #expect(waiting.failure(tile: "+46-115")?.what.hasPrefix("Tile +46-115 was built, but it did not go into X-Plane") == true)
         #expect(O4WorldStateText.waitingNote(tile: "+46-115", waiting)
                 .hasSuffix("Build the tile again. If it fails again, press Report this problem."))
