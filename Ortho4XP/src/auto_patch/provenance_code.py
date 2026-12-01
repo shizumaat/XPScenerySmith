@@ -328,6 +328,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "O4_Layer_Shore_Fill",
     "O4_Lidar_Shoreline",
     "O4_Machine_Memory",
+    "O4_Machine_Shm",
     "O4_Machine_Slots",
     "O4_OSM_Extract_Filter",
     "O4_OSM_Extracts",

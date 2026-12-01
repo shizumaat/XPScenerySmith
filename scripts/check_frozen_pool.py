@@ -62,8 +62,12 @@ LINGER_S = 20.0
 
 def _selfcheck_module(repo_root):
     """``O4_Pool_Selfcheck`` loaded BY FILE (its top level is standard
-    library only) — for ``alive`` / ``block_exists`` / the verdict lines."""
+    library and ``O4_Process_Liveness``, beside it) — for ``alive`` /
+    ``block_exists`` / the verdict lines."""
     path = os.path.join(repo_root, "Ortho4XP", "src", "O4_Pool_Selfcheck.py")
+    src = os.path.dirname(path)
+    if src not in sys.path:
+        sys.path.append(src)
     spec = importlib.util.spec_from_file_location("_o4_pool_selfcheck", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
