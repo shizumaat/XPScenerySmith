@@ -13677,6 +13677,9 @@ def run_checks(
         [w for cls in _NO_STEP_POLYLINE_FEATURES
          for w in open_features.get(cls, [])],
         nodes, ll_to_m, terrace_joints_m=terrace_joints_m)
+    # (#2356: the step across a walled drop is the wall's own)
+    _across = _fam_wall_face.across_wall(wall_lines, ll_to_m)
+    no_step_rows = [r for r in no_step_rows if not _across(r.pt_a, r.pt_b)]
     no_step_all = no_step_rows + no_step_rate_rows
     _fam("airside_no_step", no_step_all)
     _pv("AIRSIDE NO-STEP: a pair over cap x DIRECT distance, or a "
@@ -13837,11 +13840,11 @@ def run_checks(
         f"percentiles — RULINGS 2026-09-13 / issue #623, cap 0)", sentinel, top_n)
     within = within + sentinel
 
-    cross = _fam("cross_shape", _check_cross_shape_proximity(
+    cross = _fam("cross_shape", [r for r in _check_cross_shape_proximity(
         vertices, ways, proximity_m, max_grade,
         terrace_joints_m=terrace_joints_m, basin_declared=basin_declared,
         late_unknown=_late_unknown, late_floor_m=_late_floor_m,
-        weld_nodes=_weld_nodes))
+        weld_nodes=_weld_nodes) if not _across(r.pt_a, r.pt_b)])
     _pv(f"CROSS-SHAPE proximity (≤ {proximity_m}m) "
         f"grade > {max_grade_pct}%",
         cross, top_n)
@@ -13864,14 +13867,16 @@ def run_checks(
         near_miss, top_n)
     cross = cross + near_miss
 
-    steps = _fam("vertex_to_edge_step", _check_vertex_to_edge_step(
+    def _not_across(got):
+        return [r for r in got if not _across(r.vert_pt, r.proj_pt)]
+    steps = _fam("vertex_to_edge_step", _not_across(_check_vertex_to_edge_step(
         vertices, edges, ways, edge_search_m, edge_step_m,
         terrace_joints_m=terrace_joints_m,
-        basin_declared=basin_declared))
-    mid_steps = _fam("mid_edge_step", _check_edge_midpoint_step(
+        basin_declared=basin_declared)))
+    mid_steps = _fam("mid_edge_step", _not_across(_check_edge_midpoint_step(
         edges, ways, edge_search_m, edge_step_m,
         terrace_joints_m=terrace_joints_m,
-        basin_declared=basin_declared))
+        basin_declared=basin_declared)))
     # The step split went with the rest of the break machinery (§2): a
     # step near a solver-declared break node used to be dropped from both
     # step checks (at a 2.0 m tolerance, wider than the vertex-pair

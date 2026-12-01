@@ -102,6 +102,34 @@ def one_drop(drops, p, a, b) -> bool:
                or (p in high and a in low and b in low) for low, high in drops)
 
 
+def across_wall(wall_lines, ll_to_m):
+    """``(p, q) -> bool``: does the pair of points stand on the two sides of
+    one walled drop (nearer its face's foot and nearer the line its rise ends
+    on)?  A step between them is the wall's own, by law: the step and no-step
+    families read none there."""
+    from shapely.geometry import LineString, Point
+    from shapely.strtree import STRtree
+    recs = [(LineString([ll_to_m(*q) for q in r["face"]]),
+             LineString([ll_to_m(*q) for q in r["high"]]))
+            for r in wall_lines or () if len(r.get("face") or ()) > 1
+            and len(r.get("high") or ()) > 1]
+    if not recs:
+        return lambda p, q: False
+    tree = STRtree([f for f, _h in recs])
+
+    def across(p, q):
+        seg = LineString([p, q])
+        for k in tree.query(seg.buffer(seg.length + 1.0)):
+            face, high = recs[int(k)]
+            ends = [Point(x) for x in (p, q)]
+            low = [face.distance(x) < high.distance(x) for x in ends]
+            beside = all(0.0 < face.project(x) < face.length for x in ends)
+            if beside and low[0] != low[1]:
+                return True
+        return False
+    return across
+
+
 def _stations(pts):
     """``(point, unit tangent)`` every ``STATION_M`` of a line, centred."""
     total = sum(math.dist(a, b) for a, b in zip(pts, pts[1:], strict=False))

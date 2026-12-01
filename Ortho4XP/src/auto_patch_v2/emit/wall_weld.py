@@ -58,6 +58,8 @@ class _WeldReport:
     dropped: int = 0
     joined: int = 0
     refused: list[str] = _dc.field(default_factory=list)
+    #: ``(cut id, stretch)``: the stretches a vertex was moved onto
+    lined: set[tuple[str, int]] = _dc.field(default_factory=set)
 
     def line(self, icao: str) -> str:
         return (f"[{icao}] wall weld (#2356): {self.cuts} walled cut(s), {self.moved} "
@@ -235,6 +237,8 @@ class _Weld:
         self._join_floors(floors, place)
         self._inside(name, floors, rims, place, before)
         self._simple_all(name, place, before)
+        self.rep.lined |= {(name, k) for (_kind, k), line in lines.items()
+                           if any(m is line for _k, m, _u in place.values())}
 
     def _assign(self, keys: _t.Sequence[_Key], out: "_Outline", floor: bool
                 ) -> dict[tuple[int, int], list[int]]:
@@ -653,15 +657,18 @@ def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
     return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: weld.welded})
 
 
-def _wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple]) -> list[dict]:
-    """Sidecar ``wall_lines``: every walled stretch of every cut as the
-    census reads it (``wall_face_step``, ``hairline_pair``): the foot of the face, the wall's
-    side of it and where its rise ends, as ``[lat, lon]``."""
+def _wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple],
+                lined: _t.Collection | None = None) -> list[dict]:
+    """Sidecar ``wall_lines``: every walled stretch of every cut (``lined``:
+    only those something of the cut was moved onto) as the census reads it
+    (``wall_face_step``, ``hairline_pair``, the step families): the foot of
+    the face, the wall's side of it and where its rise ends, as ``[lat, lon]``."""
     def ll(line):
         return [[round(float(c), 9) for c in to_ll(*q)] for q in line]
     return [{"ref": c.wall_ref, "floor": c.floor_ref, "behind": "right",
              "face": ll(f.face), "high": ll(f.high)}
-            for c in cuts for f in getattr(c, "faces", ())]
+            for c in cuts for k, f in enumerate(getattr(c, "faces", ()))
+            if lined is None or (c.id, k) in lined]
 
 
 @_dc.dataclass(frozen=True)
@@ -713,4 +720,4 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
     now = {v.id: v.ll for v in done.vertices}
     moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): now[v.id]
              for v in surface.vertices if now.get(v.id, v.ll) != v.ll}
-    return _Walled(done, _wall_lines(cuts, airport.frame.transformers()[1]), moves)
+    return _Walled(done, _wall_lines(cuts, airport.frame.transformers()[1], rep.lined), moves)
