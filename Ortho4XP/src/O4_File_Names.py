@@ -725,6 +725,12 @@ def alt_file(tile):
     return _data_file(tile, _iterated(tile, ".alt"))
 
 
+def rock_heights_file(tile):
+    """The coast rocks' own heights (``O4_Rock_Mesh``): the vector step
+    writes them for a tile that draws a rock, the mesh step reads them."""
+    return _data_file(tile, ".rock_heights.json")
+
+
 def alt_unfill_file(tile):
     """The ``.alt``'s sidecar of the terrain composites' planes and fills
     (#2077 round 2 R2, ``auto_patch.terrain_cut_stage.write_unfill``): the

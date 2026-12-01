@@ -1593,8 +1593,8 @@ def build_poly_file(tile):
     # never disagree about where the annulus is.  Purely additive: a seed
     # that gets no area is written exactly as before.
     size_bank_annulus_regions(vector_map, tile)
-    # #2351: the working grid's nodes inside every drawn rock, free of
-    # every edge the welds above settled.
+    # #2351: points inside every drawn rock, free of every edge the welds
+    # above settled, and the heights the mesh step gives them (#2358).
     LIDAR_SHORE.insert_rock_points(vector_map, tile, patches_area)
     # R18-1c: every INTERP_ALT seed must be ENCLOSED by INTERP_ALT edges
     # before the plague ever runs.  Loud refusal, never a silent clip (see
