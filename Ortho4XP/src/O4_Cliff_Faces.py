@@ -224,18 +224,22 @@ def _layout_region(comp, slope, normal, area, nbrs, params, out):
     out["chart"].extend([plan] * len(rest))
 
 
-def _region_floors(comps, areas, steep_area, on_rock, params):
+def _region_floors(comps, areas, steep_area, on_rock, whole, params):
     """Per region the steep area (m2) it is kept from."""
-    if on_rock is None:
-        return [params.min_area_m2] * len(comps)
-    rock_area = numpy.where(on_rock, steep_area, 0.0)
-    return [params.rock_min_area_m2 if 2 * rock_area[c].sum() >= a
-            else params.min_area_m2
-            for c, a in zip(comps, areas, strict=True)]
+    floors = [params.min_area_m2] * len(comps)
+    if on_rock is not None:
+        rock_area = numpy.where(on_rock, steep_area, 0.0)
+        floors = [params.rock_min_area_m2 if 2 * rock_area[c].sum() >= a
+                  else params.min_area_m2
+                  for c, a in zip(comps, areas, strict=True)]
+    if whole is not None:
+        floors = [0.0 if whole[c].any() else floor
+                  for c, floor in zip(comps, floors, strict=True)]
+    return floors
 
 
 def find_cliff_layout(xyz, tri_idx, land, params=None, extra_alpha=None,
-                      on_rock=None):
+                      on_rock=None, whole=None):
     """The cliff overlay of a mesh: ``xyz`` (n, 3) node metres, ``tri_idx``
     (m, 3) node ids, ``land`` (m,) bool, ``params`` a :class:`CliffParams`
     (its defaults when None).  An empty layout when nothing is steep
@@ -243,7 +247,8 @@ def find_cliff_layout(xyz, tri_idx, land, params=None, extra_alpha=None,
     overlay is carried past the slope ramp (``O4_Cliff_Shade``); it adds no
     steep area of its own.  ``on_rock`` (m,) bool marks the triangles on a
     rock in the sea: a region with at least half of its steep area on them
-    is kept from ``rock_min_area_m2`` on."""
+    is kept from ``rock_min_area_m2`` on; ``whole`` (m,) bool marks the
+    triangles whose region is kept however little of it is steep."""
     params = params or CliffParams()
     tri_idx = numpy.asarray(tri_idx).reshape(-1, 3)
     land = numpy.asarray(land, dtype=bool)
@@ -260,7 +265,8 @@ def find_cliff_layout(xyz, tri_idx, land, params=None, extra_alpha=None,
         areas = [float(area[c][slope[c] >= params.slope_lo].sum())
                  for c in comps]
         floors = _region_floors(comps, areas, numpy.where(
-            slope >= params.slope_lo, area, 0.0), on_rock, params)
+            slope >= params.slope_lo, area, 0.0), on_rock, whole,
+                                params)
         kept = sorted((i for i in range(len(comps))
                        if areas[i] >= floors[i]),
                       key=lambda i: -areas[i])[: params.max_regions]
