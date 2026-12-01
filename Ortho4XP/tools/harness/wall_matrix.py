@@ -53,6 +53,7 @@ from auto_patch_v2.emit.wall_weld import _weld_to_walls, _WeldReport  # noqa: E4
 from auto_patch_v2.geom.deck_plan import safe_band  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.model.frame import Frame  # noqa: E402
+from auto_patch_v2.model.structures import WalledCut  # noqa: E402
 from auto_patch_v2.planar import cut_lines  # noqa: E402
 from auto_patch_v2.planar.basin_geometry import _floors_inside, _region_floor, _rim  # noqa: E402
 from auto_patch_v2.planar.structure_geometry import rim_standoff, rim_yield_m  # noqa: E402
@@ -293,7 +294,8 @@ def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor
             assert got is not None
             low, rim = got.floor, got.rim
         shape, faces, seen = cut_lines.cut_faces(airport, rim, (), None, law, floor_z,
-                                                 least_m=float(ob.wall_sample_m))
+                                                 least_m=float(ob.wall_sample_m),
+                                                 bare_m=tb.emit.cockpit.motion_step_m)
     finally:
         cut_lines.cut_triangles, bore_walls.cut_triangles = old
     m = _Map(frame.transformers()[1])
@@ -324,9 +326,8 @@ def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor
                  for k, r in enumerate(runs)]
     surf = GradedSurface("XXXX", "icao", frame.origin, frame.crs, frame.identity_dp,
                          tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
-    return merge_sub_spacing(surf, law), SimpleNamespace(
-        id="cut:0", floor_ref="basin_floor:0", wall_ref="basin_wall:0", outline=shape,
-        faces=tuple(faces), drawn_faces=tuple(seen)), _as_drawn(placed, frame, anchor)
+    return merge_sub_spacing(surf, law), WalledCut(
+        "cut:0", "basin_floor:0", "basin_wall:0", shape, tuple(faces), tuple(seen)), _as_drawn(placed, frame, anchor)
 
 
 def _mesh(surfaces, work, level):
@@ -393,10 +394,10 @@ def run(some, level: int = 3, far=(0.0, 0.0)) -> list[dict]:
                + ROAD_OFF_M * (c.kind == "bore"),
                "lifted": sum(z.get(v.id, v.z) != v.z for v in done.vertices)}
         out.append(row)
-        welded.append((frame, done, solids, row))
+        welded.append((frame, done, solids, row, c, cut))
     with tempfile.TemporaryDirectory() as work:
         drawn = _mesh([w[1] for w in welded], work, level)
-    for frame, done, solids, row in welded:
+    for frame, done, solids, row, c, cut in welded:
         site = ds.Frame(*frame.origin)
         to_ll = frame.transformers()[1]
         flat = np.array([to_ll(x, y) for x, y in solids[:, :, :2].reshape(-1, 2)])
@@ -410,6 +411,10 @@ def run(some, level: int = 3, far=(0.0, 0.0)) -> list[dict]:
         corner, drawn_walls.CORNER_M = drawn_walls.CORNER_M, drawn_walls.CORNER_M + row["block"]
         rows = drawn_walls.site_rows(rims, site, 30.0, ground, sol)
         drawn_walls.CORNER_M = corner
+        # (an apron's edge on a walled cut's rim stays where the map put it)
+        kept = isinstance(cut, WalledCut) and c.outside == "airside"
+        for r in rows:
+            r["fails"] = [f for f in r["fails"] if not (kept and f.startswith("outside"))]
         bad = [r for r in rows if r["fails"]]
         row.update(cuts=len(rows), failed=len(bad),
                    hidden_cm=max((r["hidden_cm"] for r in rows), default=0.0),

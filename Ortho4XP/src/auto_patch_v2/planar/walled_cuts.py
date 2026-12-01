@@ -57,10 +57,15 @@ def _decks_over(decks: _t.Sequence, tn) -> list:
         str(db.object_id) == bridge or mine & {str(db.object_id), *map(str, db.members)})]
 
 
+def _side(db):
+    """A deck's plan, its sides' own walls in."""
+    return Polygon(db.ring).buffer(0.0).buffer(1.0)
+
+
 def _ground_over(airport, decks: _t.Sequence) -> _t.Callable[[float, float], float]:
     """The outside ground beside a cut: the DEM, and at a pack deck's own
     sides never under its top (the DEM there may read the cut)."""
-    rings = [(Polygon(db.ring).buffer(0.0).buffer(1.0), float(db.deck_z)) for db in decks]
+    rings = [(_side(db), float(db.deck_z)) for db in decks]
 
     def at(x: float, y: float) -> float:
         z = float(airport.dem.z(x, y))
@@ -112,7 +117,9 @@ def bore_faces(airport, near: Near, cache, law, axis: LineString, inward, s_top:
     if ring is not None and not ring.is_empty:
         far = [(x - run.coords[0][0]) * u[0] + (y - run.coords[0][1]) * u[1]
                for x, y in ring.exterior.coords]
-        back = max(0.0, max(far)) if lone else 0.0
+        # (past the deck's far edge to where the cut beyond it starts)
+        back = max(0.0, max(far)) + 2.0 * float(
+            law.tables.structures.tunnel.object.wall_face_max_thickness_m) if lone else 0.0
 
     def floor(x: float, y: float) -> float:
         return mouth_z + max(0.0, run.project(Point(x, y)) - climb_from) * grade
@@ -124,6 +131,12 @@ def bore_faces(airport, near: Near, cache, law, axis: LineString, inward, s_top:
                           _ground_over(airport, over), band, _zeros(over), ring)
     return got if got is None or deck is None else bore_walls.under_deck(
         got, deck, across_dir(deck), band, (-u[0], -u[1]))
+
+
+def _bare_m(law) -> float:
+    """A wall's top this far under its outside ground reaches it (the step an
+    aircraft feels, RULINGS 12y)."""
+    return float(law.tables.emit.cockpit.motion_step_m)
 
 
 def _cut(law, cid: str, floor_ref: str, wall_ref: str, outline, faces, drawn
@@ -155,7 +168,7 @@ def _object_floor_cuts(airport, near: Near, cache, law, floors) -> list[tuple[Wa
             solid = Polygon(part.exterior)
             got = cut_faces(airport, solid, near.at(solid.buffer(2.0 * band)), cache,
                             law, floor, zeros=zeros, inside_m=inside,
-                            least_m=float(ob.wall_sample_m))
+                            least_m=float(ob.wall_sample_m), bare_m=_bare_m(law))
             out += _cut(law, fl.id + (f"#{k}" if k else ""), fl.id,
                         (FLOOR_WALL_REF + fl.id[len(FLOOR_REF):]).split("@")[0], *got)
     return out
@@ -175,7 +188,8 @@ def _tunnel_cuts(airport, near: Near, cache, law, tunnels, decks
         got = cut_faces(airport, region, near.at(region.buffer(reach)), cache, law,
                         _tunnel_floor(tn, over), ground=_ground_over(airport, over),
                         zeros=_zeros(over), depth_m=None if tn.faced else safe_band(law),
-                        within=not tn.faced, drawn_floor=False, least_m=float(
+                        within=not tn.faced, drawn_floor=False, bare_m=_bare_m(law),
+                        roof=unary_union([_side(db) for db in over]), least_m=float(
                             law.tables.structures.tunnel.object.wall_sample_m))
         out += _cut(law, tn.id, tn.ramp_refs[0], tn.wall_ref, *got)
     return out

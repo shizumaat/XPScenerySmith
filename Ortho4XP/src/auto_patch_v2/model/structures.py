@@ -871,6 +871,9 @@ class CutFace:
     thickness_min_m: float = 0.0
     thickness_m: float = 0.0
     uncovered_m: float = 0.0
+    #: a walled cut's: the parts of ``high`` along which the wall's top reaches
+    #: the ground, ``(t0, t1, line)`` each; the rim goes onto no other part
+    flush: tuple[tuple[float, float, tuple[XY, ...]], ...] | None = None
     #: how far X-Plane's metres put these lines from the engine's
     shift_m: float = 0.0
 

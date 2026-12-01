@@ -8,6 +8,8 @@ The sidecar ``wall_lines`` names every walled cut edge, one record per wall:
 * ``behind`` ``"left"`` or ``"right"``: the wall's side of ``face``;
 * ``high``   where the rise must end (the wall's outside line, never closer
   than 2 s to LOW), ``[[lat, lon], ...]``;
+* ``flush``  the parts of ``high`` the rim was put on (no key: all of it): HIGH
+  is read there alone, the rest stands where the class's own bank ends;
 * ``ref``    the structure; ``floor`` its floor faces' ref.
 
 The patch's own rings answer to them, every ``STATION_M``: the floor ring
@@ -73,7 +75,8 @@ def check_wall_face_step(wall_lines, nodes, ways, rims, ll_to_m) -> List[Violati
                 miss = max(-behind, behind - 2 * cell)
                 if miss > QUANT_M:
                     out.append(_row(p, (p[0] + dx, p[1] + dy), miss, w, rec, "low"))
-        for p, _t in _stations([ll_to_m(*q) for q in rec.get("high") or ()]):
+        for p in (p for part in rec.get("flush", [rec.get("high") or ()])
+                  for p, _t in _stations([ll_to_m(*q) for q in part])):
             hit = _nearest(p, *high_rings)
             if hit is not None:
                 (dx, dy), w = hit

@@ -17,6 +17,12 @@ plan between the faces and its RIM the faces' outside lines, never closer
 than the safe band to the floor (topology: ``emit/wall_weld`` puts both on
 the true lines).
 
+Under a lone deck (``planar/deck_lone``) the same two faces run on past the
+deck's far edge, where the cut is another's -- the pack's own corridor, whose
+floor starts on a line square to the road: :attr:`BoreWalls.beyond` is the cut
+between the faces there LESS the deck's ring, and :func:`to_deck` gives it to
+that corridor, so the two halves end on ONE line, the ring's edge.
+
 Nothing here names a pack, a resource or an airport.
 """
 from __future__ import annotations
@@ -31,7 +37,7 @@ from shapely.ops import unary_union
 
 from ..airport.cut_faces import TOUCH_M, _read_face, cut_triangles
 
-__all__ = ["BoreWalls", "read", "under_deck"]
+__all__ = ["BoreWalls", "read", "to_deck", "under_deck"]
 
 #: a face runs along the road within this of it (``deck_walls._ALONG_DEG``)
 _ALONG = math.tan(math.radians(20.0))
@@ -48,6 +54,8 @@ class BoreWalls:
     rim: Polygon
     length_m: float
     start: XY = (0.0, 0.0)
+    #: floor and rim past the deck's far edge
+    beyond: tuple = ()
 
 
 def _stations(line: LineString, step: float) -> list[tuple[float, np.ndarray, np.ndarray]]:
@@ -66,14 +74,15 @@ def _stations(line: LineString, step: float) -> list[tuple[float, np.ndarray, np
 
 
 def _side(tris, stations, sign: float, half: float, first: _t.Callable, floor, ground, law
-          ) -> list["tuple[float, float, bool] | None"]:
-    """``(foot, outside, does the ground stand over the floor there)`` across
-    the axis on one side per station, or ``None`` (module doc).  A wall runs
-    on where its ground falls to the floor."""
+          ) -> list["tuple[float, float, bool, np.ndarray] | None"]:
+    """``(foot, outside, does the ground stand over the floor there, the plan
+    points of the face's triangles)`` across the axis on one side per station,
+    or ``None`` (module doc).  A wall runs on where its ground falls to the
+    floor."""
     ob = law.tables.structures.tunnel.object
     depth = float(ob.wall_face_max_thickness_m)
     least = float(law.tables.structures.cutout.ring_floor_m)
-    out: list[tuple[float, float, bool] | None] = []
+    out: list[tuple[float, float, bool, np.ndarray] | None] = []
     last = None
     for k, (_s, p, left) in enumerate(stations):
         n = left * sign
@@ -90,7 +99,8 @@ def _side(tris, stations, sign: float, half: float, first: _t.Callable, floor, g
                 and abs(got[0] + half - last) > _ALONG * step + TOUCH_M:
             got = None
         last = None if got is None else got[0] + half
-        out.append(None if got is None else (got[0] + half, got[1] + half, drop))
+        out.append(None if got is None else (got[0] + half, got[1] + half, drop,
+                                             tris.tris[got[5]][:, :, :2].reshape(-1, 2)))
     return out
 
 
@@ -120,9 +130,31 @@ def _runs(left: list, right: list, under: _t.Sequence[bool]) -> list[list[int]]:
     return [r for r in out if len(r) > 1]
 
 
-def _between(stations, run, lo, hi) -> Polygon:
-    pts = [tuple(stations[k][1] + stations[k][2] * lo[k]) for k in run] \
-        + [tuple(stations[k][1] - stations[k][2] * hi[k]) for k in reversed(run)]
+def _drawn_ends(stations, run, sides) -> tuple[float, float]:
+    """How far past the run's first and last station both its faces are
+    drawn, short of the next station; none past the line's own ends."""
+    out = []
+    for k, j in ((run[0], run[0] - 1), (run[-1], run[-1] + 1)):
+        _s, p, left = stations[k]
+        if not 0 <= j < len(stations) or any(side[k] is None for side in sides):
+            out.append(0.0)
+            continue
+        d = np.array([left[1], -left[0]]) * (1.0 if j > k else -1.0)
+        reach = min(float(((side[k][3] - p) @ d).max()) for side in sides)
+        out.append(min(max(0.0, reach), abs(stations[j][0] - stations[k][0])))
+    return out[0], out[1]
+
+
+def _between(stations, run, lo, hi, ends=(0.0, 0.0)) -> Polygon:
+    at = [stations[k] for k in run]
+    first, last = (np.array([left[1], -left[0]]) * e for (_s, _p, left), e in (
+        (at[0], -ends[0]), (at[-1], ends[1])))
+    mid = [np.zeros(2)] * (len(run) - 2)
+    off = [first, *mid, last]
+    pts = [tuple(p + q + left * lo[k])
+           for k, (_s, p, left), q in zip(run, at, off, strict=True)] \
+        + [tuple(p + q - left * hi[k])
+           for k, (_s, p, left), q in reversed(list(zip(run, at, off, strict=True)))]
     return Polygon(pts).buffer(0.0)
 
 
@@ -163,8 +195,9 @@ def read(objects: _t.Iterable, cache, law, axis: LineString, inward: XY, back_m:
         start = start or tuple(stations[run[0]][1])
         foot = [[q[0] if q else 0.0 for q in side] for side in sides]
         out = [[max(q[1], q[0] + band) if q else 0.0 for q in side] for side in sides]
-        floors.append(_between(stations, run, *foot))
-        rims.append(_between(stations, run, *out))
+        ends = _drawn_ends(stations, run, sides)
+        floors.append(_between(stations, run, *foot, ends))
+        rims.append(_between(stations, run, *out, ends))
     if not floors:
         return None
     one = [unary_union(g) for g in (floors, rims)]
@@ -191,13 +224,15 @@ def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> Bo
                                             for x, y in reversed(line))]).buffer(0.0))
     off = unary_union(beside)
 
+    def past_ring(g, sign: float):
+        g = g.difference(ring)
+        return [q for q in getattr(g, "geoms", [g]) if not q.is_empty and sign * (
+            (q.centroid.x - c.x) * outward[0] + (q.centroid.y - c.y) * outward[1]) > 0.0]
+
     def own(g, past):
         """``g`` off ``past`` and without what stands beyond the far mouth."""
         g = g.difference(past)
-        out = [q for q in getattr(g.difference(ring), "geoms", [g.difference(ring)])
-               if not q.is_empty and (q.centroid.x - c.x) * outward[0]
-               + (q.centroid.y - c.y) * outward[1] > 0.0]
-        return unary_union([g.intersection(ring), *out])
+        return unary_union([g.intersection(ring), *past_ring(g, 1.0)])
     # the ring's corner behind the last station of a skewed far mouth
     left = ring.difference(walls.rim)
     corner = unary_union([q for q in getattr(left, "geoms", [left]) if not q.is_empty and max(
@@ -206,4 +241,30 @@ def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> Bo
     floor, rim = (unary_union([g, corner]) if not corner.is_empty else g
                   for g in (walls.floor, walls.rim))
     return BoreWalls(own(floor, off.buffer(band, join_style="mitre")), own(rim, off),
-                     walls.length_m, walls.start)
+                     walls.length_m, walls.start, tuple(
+                         unary_union(past_ring(g, -1.0)) for g in (walls.floor, walls.rim)))
+
+
+def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tuple]):
+    """``(ramp, outer)`` of an object corridor whose mouth line ``mouth``
+    stands before the far edge of a deck a faced bore runs under, its floor
+    and rim run on ``inward`` between the bore's faces to the ring (``far``:
+    ``(ring, floor, rim)`` of each, module doc); ``None`` where it does not."""
+    (x0, y0), (x1, y1) = mouth
+    big = 100.0 * max(math.dist(*mouth), 1.0)
+    size = math.hypot(*inward) or 1.0
+    ux, uy = inward[0] / size, inward[1] / size
+    lx, ly = (x1 - x0) / math.dist(*mouth), (y1 - y0) / math.dist(*mouth)
+    a, b = (x0 - lx * big, y0 - ly * big), (x1 + lx * big, y1 + ly * big)
+    behind = Polygon([a, b, (b[0] + ux * big, b[1] + uy * big),
+                      (a[0] + ux * big, a[1] + uy * big)]).buffer(TOUCH_M, join_style="mitre")
+    for ring, floor, rim in far:
+        between = floor.intersection(behind)
+        if between.area <= 0.0 or between.distance(ring) > TOUCH_M \
+                or between.distance(ramp) > TOUCH_M:
+            continue
+        got = [unary_union([g, q]).buffer(0.0) for g, q in (
+            (ramp, between), (outer, rim.intersection(behind)))]
+        if all(g.geom_type == "Polygon" for g in got):
+            return got[0], got[1]
+    return None
