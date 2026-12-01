@@ -86,7 +86,8 @@ class _WeldReport:
     def line(self, icao: str) -> str:
         return (f"[{icao}] wall weld (#2356): {self.cuts} walled cut(s), {self.moved} "
                 f"vertices moved onto their wall's lines, {self.inserted} corner(s) inserted, "
-                f"{self.dropped} dropped, {self.joined} floor seam(s) joined, {self.raised} bare rim vertices raised, "
+                f"{self.dropped} dropped, {self.joined} floor seam(s) joined, "
+                f"{self.raised} bare rim vertices raised, "
                 f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused))
 
 
