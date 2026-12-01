@@ -25,7 +25,7 @@ map (``airport/unit_underside``) whose zero the build KNOWS before the mesh
 
 A footless map, a unit S3 calls an exception, a unit the seat refused and
 a unit a row of which another rule seats (``taken``) are not graded, nor
-is one SEATED ELSEWHERE (:func:`seated_elsewhere`): its zero is not the one
+is one SEATED ELSEWHERE (:func:`_seated_elsewhere`): its zero is not the one
 guessed here, so its stations carry NO interval (``why`` :data:`ELSEWHERE`):
 the ground nearest to them stays -- no other group's bank reaches it.  ``D``
 is read as the seat reads it (``underside_seat._unit_pad`` over the solved
@@ -65,7 +65,7 @@ import numpy as np
 from ..geom.terrain_deck import UNDER_M
 from ..geom.underside_map import interior_cells
 
-__all__ = ["GAP_M", "REACH_M", "ELSEWHERE", "Perimeter", "perimeters", "field", "Seated", "seated_elsewhere",
+__all__ = ["GAP_M", "REACH_M", "ELSEWHERE", "Perimeter", "perimeters", "field", "Seated",
            "cut_ceiling", "off_interval", "from_dict", "Index", "projector"]
 
 #: a station this far off its interval is a gap (m; 25n (1))
@@ -239,7 +239,7 @@ def _set_zeros(found: _t.Sequence[tuple]) -> dict[str, list[tuple[str, float]]]:
 
 
 class Seated(_t.NamedTuple):
-    """What the other rules seat (:func:`seated_elsewhere`): ``zeros`` row
+    """What the other rules seat (:func:`_seated_elsewhere`): ``zeros`` row
     -> ``(zero, its uncertainty)``, ``None`` unread or in a structure's own
     cut; ``mouths`` ``(row, e, n, reach)``, the faces an entrance object is
     seated by; ``decks`` the rows of a deck family."""
@@ -267,7 +267,7 @@ def _seated_why(m: _t.Any, z0: float, seated: Seated) -> "tuple[bool, str | None
     return bool(held), None
 
 
-def seated_elsewhere(found: _t.Sequence[tuple], seated: Seated) -> dict[str, str]:
+def _seated_elsewhere(found: _t.Sequence[tuple], seated: Seated) -> dict[str, str]:
     """``{unit: why}`` of the maps of ``found`` (``(m, z0, why, g)``) another
     rule seats away from ``z0`` (#2363 R1 (a); 25m (2): a group is graded at
     the zero it is WRITTEN at):
@@ -302,7 +302,7 @@ def perimeters(airport: _t.Any, pads: _t.Sequence[_t.Any],
                zeros: "_t.Mapping[str, float] | None" = None,
                storey_m: float = 3.0, no_pad: bool = True,
                taken: _t.AbstractSet[str] = frozenset(),
-               seated: Seated = Seated(),
+               seated: "Seated | None" = None,
                dropped: "dict[str, str] | None" = None) -> list[Perimeter]:
     """THE POPULATION (module doc) on the solved surface's object ``pads``
     (``placement_read.pads_rims_from_graded_doc``).  ``zeros``: the units
@@ -311,7 +311,7 @@ def perimeters(airport: _t.Any, pads: _t.Sequence[_t.Any],
     REFUSED is not graded and the written zero is the one read.
     ``no_pad`` False leaves the no-pad groups out; ``taken``: the rows
     another rule seats (their groups keep that seat, ungraded);
-    ``seated``: :func:`seated_elsewhere`'s, its groups left with no interval
+    ``seated``: :func:`_seated_elsewhere`'s, its groups left with no interval
     and their reasons put in ``dropped``."""
     from .underside_composite import dem_many
     from .underside_seat import _unit_pad
@@ -341,7 +341,7 @@ def perimeters(airport: _t.Any, pads: _t.Sequence[_t.Any],
             else:
                 continue
         found.append((m, float(z0), why, g))
-    away = seated_elsewhere(found, seated)
+    away = _seated_elsewhere(found, seated or Seated())
     if dropped is not None:
         dropped.update(away)
     out = [_perimeter(m, z0, why, g, storey_m) for m, z0, why, g in found]

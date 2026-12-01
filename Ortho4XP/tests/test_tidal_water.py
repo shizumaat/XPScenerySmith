@@ -3,10 +3,9 @@ ground (:mod:`elevation_access.tidal_water`)."""
 import types
 
 import numpy
+import O4_Airport_Elevation_Insets as INSETS
 from elevation_access import tidal_water as TIDAL
 from shapely.geometry import MultiPolygon, box
-
-import O4_Airport_Elevation_Insets as INSETS
 
 ND = -32768.0
 SEA = MultiPolygon([box(0.0, 0.0, 1.0, 0.2)])

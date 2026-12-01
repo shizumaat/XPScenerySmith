@@ -33,7 +33,6 @@ no file written.
 from __future__ import annotations
 
 import numpy
-
 import O4_Geo_Utils as GEO
 
 __all__ = ["MEET_DEG", "TIDAL_CAP_M", "apply", "plan"]
@@ -94,7 +93,7 @@ def _postings(dem, body):
         xy = numpy.asarray(ring.coords)[:, :2]
         columns = (xy[:, 0] - dem.x0) / x_step - c0
         rows = (dem.y1 - xy[:, 1]) / y_step - r0
-        draw.polygon(list(zip(columns.tolist(), rows.tolist())), fill=fill)
+        draw.polygon(list(zip(columns.tolist(), rows.tolist(), strict=True)), fill=fill)
     inside = binary_erosion(numpy.asarray(image), numpy.ones((3, 3), bool))
     rows, columns = numpy.nonzero(inside)
     return (rows + r0).astype(numpy.int32), (columns + c0).astype(numpy.int32)
@@ -131,7 +130,7 @@ def plan(dem, sea, water, grounds=()):
             if tidal.any():
                 out.append((rows[tidal], columns[tidal], base[tidal]))
     if out:
-        dem.tidal_water = tuple(numpy.concatenate(a) for a in zip(*out))
+        dem.tidal_water = tuple(numpy.concatenate(a) for a in zip(*out, strict=True))
     return dem.tidal_water
 
 

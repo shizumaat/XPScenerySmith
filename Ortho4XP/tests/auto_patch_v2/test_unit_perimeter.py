@@ -201,7 +201,7 @@ def _found(*rows):
 
 
 def _away(found, zeros=None, mouths=(), decks=()):
-    return sorted(_up.seated_elsewhere(found, _up.Seated(zeros or {}, mouths, frozenset(decks))))
+    return sorted(_up._seated_elsewhere(found, _up.Seated(zeros or {}, mouths, frozenset(decks))))
 
 
 def test_a_seated_row_is_dropped_unless_its_zero_is_ours():
@@ -304,8 +304,9 @@ def test_the_build_reads_every_rule_s_zero():
 
 
 def test_the_build_grades_no_group_another_rule_seats(monkeypatch, capsys):
-    from auto_patch_v2.airport import underside_seat as _us
     import dataclasses as _dc
+
+    from auto_patch_v2.airport import underside_seat as _us
     from auto_patch_v2.pipeline import rebake_inputs as _ri
     m = types.SimpleNamespace(unit="u:1#0", key=("r1",), footless=False, t=0.0, e=np.zeros(1),
                               n=np.zeros(1))
