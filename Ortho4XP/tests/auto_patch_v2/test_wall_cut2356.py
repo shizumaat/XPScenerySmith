@@ -244,6 +244,61 @@ def test_a_rim_goes_to_high_only_where_the_wall_reaches_the_ground(monkeypatch):
     assert part.rep.flush and not part.rep.refused
 
 
+def test_a_bare_rim_stands_at_the_ground_outside_no_higher_than_the_wall():
+    """CYYZ #2237: the rim no surface carries read the DEM of the cut's own side,
+    4.5 m under the strip 4 m out: a ditch behind the wall."""
+    from shapely.geometry import MultiPoint
+    for top, want in ((5.0, -0.2), (-0.6, -0.6)):
+        c = WM.Cell(thick=0.35, rotate=17.0, lean="vertical", outside="ground", top="level",
+                    kind="floor")
+        surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
+        (f,) = cut.faces
+        crest = tuple((x, y, WM.GROUND + top) for x, y in f.high)
+        cut = dataclasses.replace(cut, faces=(dataclasses.replace(f, flush=(), crest=crest),))
+        rim = {i for b in surf.breaklines for i in b.vertices}
+        to_xy, to_ll = FRAME.transformers()
+        around = MultiPoint([q[:2] for q in crest]).envelope.buffer(2.0, join_style="mitre")
+        far = around.buffer(3.0, join_style="mitre")
+        n = max(v.id for v in surf.vertices) + 1
+        ring, hole = (list(g.exterior.coords)[:-1] for g in (far, around))
+        more = tuple(WW.SurfaceVertex(n + k, to_ll(*q), WM.GROUND - 0.2)
+                     for k, q in enumerate(ring + hole))
+        strip = dataclasses.replace(surf.faces[0], id=90, role="graded_strip", ref="strip",
+                                    ring=tuple(range(n, n + len(ring))),
+                                    holes=(tuple(range(n + len(ring), n + len(more))),))
+        low = dataclasses.replace(surf, faces=(*surf.faces, strip), vertices=tuple(
+            dataclasses.replace(v, z=WM.GROUND - 4.0) if v.id in rim else v
+            for v in surf.vertices) + more)
+        rep = WW._WeldReport()
+        done = WW._weld_to_walls(low, [cut], LAW, rep)
+        z = {v.id: v.z for v in done.vertices}
+        on = {i for b in done.breaklines for i in b.vertices}
+        assert all(z[i] == pytest.approx(WM.GROUND + want, abs=1e-6) for i in on)
+        assert rep.raised == len(on)
+        line = LineString(f.high)
+        ll = {v.id: v.ll for v in done.vertices}
+        assert max(line.distance(Point(to_xy(ll[i][1], ll[i][0]))) for i in rim) < 0.02
+        # nothing outside near enough: the height stays
+        away = dataclasses.replace(low, faces=surf.faces)
+        done = WW._weld_to_walls(away, [cut], LAW, rep := WW._WeldReport())
+        assert not rep.raised
+        # ...and where a surface carries one of the rim's vertices it all stays
+        held = dataclasses.replace(strip, ring=(next(iter(rim)), *strip.ring[1:]))
+        done = WW._weld_to_walls(dataclasses.replace(low, faces=(*surf.faces, held)), [cut], LAW,
+                                 rep := WW._WeldReport())
+        assert not rep.raised
+
+
+def test_a_leaning_walls_outer_top_edge_is_read():
+    """A 2 m wall that leans 5 degrees is 2.04 m across at its cap."""
+    lean = 8.0 * math.tan(math.radians(5.0))
+    for across, cap in ((1.985, (lean + 0.985, 7.8)), (2.3, None)):
+        wall = _sheet([(0.0, 0.0), (lean, 8.0), (lean + across, 7.8), (across, -0.2)])
+        got = _read_face(_CutTriangles(np.array(wall, float), 0.3), np.array([1.0, 0.0]), OUT,
+                         0.0, 4.0, 2.0, 2.5)
+        assert got[6] == (cap and pytest.approx(cap, abs=0.02))
+
+
 def test_no_two_vertices_of_a_ring_stand_at_one_place():
     """CYYZ #2238: a corner inserted where a map vertex already stood, 2 m lower."""
     surf, cut, _s = _cell(outside="ground")
