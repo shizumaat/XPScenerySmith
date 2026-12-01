@@ -41,12 +41,13 @@ XY = tuple[float, float]
 
 @_dc.dataclass(frozen=True)
 class BoreWalls:
-    """The stretch between the faces: ``floor`` and ``rim`` (polygons) and
-    the length of road it covers."""
+    """The stretch between the faces: ``floor`` and ``rim`` (polygons), the
+    length of road it covers, and the road's point it starts at."""
 
     floor: Polygon
     rim: Polygon
     length_m: float
+    start: XY = (0.0, 0.0)
 
 
 def _stations(line: LineString, step: float) -> list[tuple[float, np.ndarray, np.ndarray]]:
@@ -152,13 +153,14 @@ def read(objects: _t.Iterable, cache, law, axis: LineString, inward: XY, back_m:
         return None
     stations = _stations(line, float(ob.wall_sample_m))
     sides = [_side(tris, stations, s, half_m, first, floor, ground, law) for s in (1.0, -1.0)]
-    floors, rims, length = [], [], 0.0
+    floors, rims, length, start = [], [], 0.0, None
     under = [deck is not None and deck.distance(Point(p)) <= TOUCH_M for _s, p, _n in stations]
     for run in _runs(*sides, under):
         size = stations[run[-1]][0] - stations[run[0]][0]
         if size < float(ob.hull_min_length_m):
             continue
         length += size
+        start = start or tuple(stations[run[0]][1])
         foot = [[q[0] if q else 0.0 for q in side] for side in sides]
         out = [[max(q[1], q[0] + band) if q else 0.0 for q in side] for side in sides]
         floors.append(_between(stations, run, *foot))
@@ -166,9 +168,9 @@ def read(objects: _t.Iterable, cache, law, axis: LineString, inward: XY, back_m:
     if not floors:
         return None
     one = [unary_union(g) for g in (floors, rims)]
-    if any(g.geom_type != "Polygon" or g.is_empty for g in one):
+    if any(g.geom_type != "Polygon" for g in one):
         one = [max(getattr(g, "geoms", [g]), key=lambda q: q.area) for g in one]
-    return BoreWalls(one[0], one[1], length)
+    return BoreWalls(one[0], one[1], length, start)
 
 
 def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> BoreWalls:
@@ -196,5 +198,12 @@ def under_deck(walls: BoreWalls, db, across: XY, band: float, outward: XY) -> Bo
                if not q.is_empty and (q.centroid.x - c.x) * outward[0]
                + (q.centroid.y - c.y) * outward[1] > 0.0]
         return unary_union([g.intersection(ring), *out])
-    return BoreWalls(own(walls.floor, off.buffer(band, join_style="mitre")),
-                     own(walls.rim, off), walls.length_m)
+    # the ring's corner behind the last station of a skewed far mouth
+    left = ring.difference(walls.rim)
+    corner = unary_union([q for q in getattr(left, "geoms", [left]) if not q.is_empty and max(
+        (x - walls.start[0]) * outward[0] + (y - walls.start[1]) * outward[1]
+        for x, y in q.exterior.coords) <= TOUCH_M + float(band)])
+    floor, rim = (unary_union([g, corner]) if not corner.is_empty else g
+                  for g in (walls.floor, walls.rim))
+    return BoreWalls(own(floor, off.buffer(band, join_style="mitre")), own(rim, off),
+                     walls.length_m, walls.start)
