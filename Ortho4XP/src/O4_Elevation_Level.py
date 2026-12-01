@@ -31,6 +31,7 @@ except Exception:
     has_gdal = False
 
 import O4_Coastline_Band_Detail as BAND_DETAIL
+import O4_Coastline_Band_Fill as BAND_FILL
 import O4_Coastline_Band_Strip as STRIP
 import O4_Elevation_Ladder as LADDER
 import O4_File_Names as FNAMES
@@ -1048,6 +1049,9 @@ def ensure_coastline_band(tile, dico_airports):
                 cell.update(source)
                 cell["answered"] = True
                 break
+    asked_fills = dict(previous_stamp.get("fills_asked", {}))
+    _fill_band_cells(tile, [cell for cell in cells if cell.get("answered")],
+                     cell_outcomes, asked_fills)
 
     existing_cells = [cell for cell in cells if cell.get("answered")]
     unanswered = len(cells) - len(existing_cells)
@@ -1077,6 +1081,8 @@ def ensure_coastline_band(tile, dico_airports):
             "cells": cell_outcomes,
             "checked": datetime.date.today().isoformat(),
         }
+        if asked_fills:
+            stamp["fills_asked"] = asked_fills
         _write_coastline_band_stamp(stamp_path, stamp)
         UI.lvprint(
             0,
@@ -1088,7 +1094,10 @@ def ensure_coastline_band(tile, dico_airports):
     vrt_path = FNAMES.coastline_band_vrt(lat, lon, code)
     mosaic = gdal.BuildVRT(
         vrt_path,
-        [cell["path"] for cell in existing_cells],
+        # the fills first: each lies under the sources before it
+        [fill["cut"] for cell in existing_cells
+         for fill in reversed(cell.get("fills", []))]
+        + [cell["path"] for cell in existing_cells],
         options=gdal.BuildVRTOptions(
             resolution="highest",
             resampleAlg="bilinear",
@@ -1110,8 +1119,52 @@ def ensure_coastline_band(tile, dico_airports):
         "cells": cell_outcomes,
         "checked": datetime.date.today().isoformat(),
     }
+    parts = {stem: part.wkt for cell in existing_cells
+             for (stem, part) in cell.get("parts", {}).items()}
+    if parts:
+        stamp["parts"] = parts
+    if asked_fills:
+        stamp["fills_asked"] = asked_fills
     _write_coastline_band_stamp(stamp_path, stamp)
     return vrt_path
+
+
+def _fill_band_cells(tile, cells, outcomes, asked):
+    """Complete every answered band cell its source covers only in part
+    (:mod:`O4_Coastline_Band_Fill`)."""
+    import O4_Airport_Elevation_Insets as INSETS
+    from shapely import wkt as shapely_wkt
+    from shapely.geometry import box as shapely_box
+
+    sea = None
+    for cell in cells:
+        if cell.get("needed_area") is None:
+            continue
+        if sea is None:
+            sea = shapely_wkt.loads(
+                _tile_sea_wkt(tile) or "POLYGON EMPTY")
+        box = approach_ring_cell_box(
+            tile.lat, tile.lon, cell["column"], cell["row"])
+
+        def ask(source, hole, cell=cell):
+            answers = {}
+            if _band_cell_answered(
+                    source, dict(cell, needed_area=hole), tile.lat, tile.lon,
+                    answers, lambda _path, stem: answers.update(
+                        {stem: INSETS.NO_COVERAGE}),
+                    label="Coastline band fill"):
+                return True
+            return False if answers else None
+
+        BAND_FILL.complete_cell(
+            cell, box, shapely_box(*box).difference(sea),
+            ask, lambda source: _stands_in(source["code"])
+            or _recorded_negative(outcomes, source["stem"]), asked)
+        for fill in cell.get("fills", []):
+            outcomes[fill["stem"]] = _CELL_OK
+            UI.vprint(1, "   INFO: coastline band cell", cell["stem"],
+                      "covers its shore only in part;", fill["stem"],
+                      "fills what is missing.")
 
 
 def _band_cell_providers(box, class_m, providers_config):
@@ -1156,23 +1209,28 @@ def _band_cell_sources(lat, lon, column, row, rung, level_m,
         lambda source: _stands_in(source["code"]),
         _held_sources(
             sources, lambda source: source["path"], needed_area,
-            approach_ring_cell_box(lat, lon, column, row)),
+            approach_ring_cell_box(lat, lon, column, row),
+            lambda path: _cell_too_sparse(path, needed_area)),
     )
 
 
-def _held_sources(sources, path_of, needed, box):
+def _held_sources(sources, path_of, needed, box, sparse=None):
     """The ``held`` predicate of one cell's sources (RULINGS 2026-11-30e):
     the rasters on disk that cover the need; none, the sources whose finer
-    raster of the same rung does (cut from it without a request)."""
+    raster of the same rung does (cut from it without a request).  A raster
+    ``sparse`` says holds too little is not held (#2351); the rings pass
+    none: their stamp's answers stand until a refresh."""
     from elevation_access import cell_flight
 
     def covers(source):
         path = path_of(source)
         return bool(path) and os.path.isfile(path) and \
-            cell_flight.missing_area(path, needed, box) is None
+            cell_flight.missing_area(path, needed, box) is None and not (
+                sparse is not None and sparse(path))
 
     def finer(source):
-        return cell_flight.finer_held(source["path"], needed, box) is not None
+        return cell_flight.finer_held(
+            source["path"], needed, box, sparse) is not None
 
     return covers if any(covers(source) for source in sources) else finer
 
@@ -1219,7 +1277,8 @@ def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
         if INSETS.geotiff_is_constant_value(path):
             discard(path, stem)
             return False
-        _complete_held_cell(source, cell, box, label)
+        if cell_outcomes.get(stem) != INSETS.NO_COVERAGE:
+            _complete_held_cell(source, cell, box, label)
         if _cell_too_sparse(path, cell.get("needed_area")):
             # recorded "ok" by an older engine: no coverage, asked no more
             UI.vprint(1, "   INFO:", label.lower(), stem, "holds (almost) no"
@@ -1228,7 +1287,7 @@ def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
             return False
         cell_outcomes[stem] = "ok"
         return True
-    if cell_outcomes.get(stem) == INSETS.NO_COVERAGE:
+    if _recorded_negative(cell_outcomes, stem):
         return False
     outcome, detail = _fetch_cell(
         definition,
@@ -1251,7 +1310,37 @@ def _band_cell_answered(source, cell, lat, lon, cell_outcomes, discard,
     return True
 
 
+def _recorded_negative(cell_outcomes, stem):
+    """Is ``stem`` a recorded no-coverage -- under its own name or another
+    resolution's: the warp size changes nothing about what the provider's
+    rung holds over the cell, so it is learnt once."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    (rung, _, _metres) = stem.rpartition("_")
+    return any(outcome == INSETS.NO_COVERAGE and (
+        other == stem or rung and other.rpartition("_")[0] == rung)
+        for other, outcome in cell_outcomes.items())
+
+
+#: ``{(path, mtime, size, area): bool}`` of :func:`_cell_too_sparse`: one
+#: build's walk asks it of the same held cell several times.
+_sparse_cache = {}
+
+
 def _cell_too_sparse(path, needed_area):
+    """:func:`_holds_too_little`, read once per file state and area."""
+    try:
+        state = os.stat(path)
+    except OSError:
+        return False
+    key = (path, state.st_mtime_ns, state.st_size,
+           None if needed_area is None else hash(needed_area.wkb))
+    if key not in _sparse_cache:
+        _sparse_cache[key] = _holds_too_little(path, needed_area)
+    return _sparse_cache[key]
+
+
+def _holds_too_little(path, needed_area):
     """Does a cell raster hold too little to answer its cell (#2315)?  No
     valid sample at all; or, where the shore strip is known, under the
     airport inset's own minimum share (``INSET_MIN_VALID_FRAC``) of it --
@@ -1324,6 +1413,9 @@ def _fetch_cell(definition, box, resolution_m, path, needed_area=None,
         needed=needed_area, refresh=refresh, partial=partial,
         sparse=lambda written: _cell_too_sparse(written, needed_area))
     if outcome == cell_flight.OK:
+        # no detail: another flight wrote it, for a need of its own
+        if detail is None and _cell_too_sparse(path, needed_area):
+            return INSETS.NO_COVERAGE, None
         return _CELL_OK, detail
     if outcome == cell_flight.CONSTANT:
         return _CELL_CONSTANT, None
@@ -3257,6 +3349,7 @@ def _coastline_band_finer_footprint(tile, class_m):
         FNAMES.coastline_band_index(tile.lat, tile.lon)
     )
     boxes = []
+    answered_parts = stamp.get("parts") or {}
     for stem, outcome in (stamp.get("cells") or {}).items():
         if outcome != "ok":
             continue
@@ -3269,6 +3362,11 @@ def _coastline_band_finer_footprint(tile, class_m):
         except ValueError:
             continue
         if resolution_m >= class_m:
+            continue
+        if stem in answered_parts:      # it answers only this much of the cell
+            from shapely import wkt as shapely_wkt
+
+            boxes.append(shapely_wkt.loads(answered_parts[stem]))
             continue
         boxes.append(
             _box_geometry(
