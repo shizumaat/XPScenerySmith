@@ -896,7 +896,8 @@ def build_basins(airport: Airport, classification: Classification, law: Law,
                    if rim_cut is not None else [])]
         # #2356: the faces the pack draws along the cut's edges; the emitted
         # rings go onto their lines (``emit/wall_weld``)
-        outline, faces = _cut_lines.cut_faces(airport, ring, objects, cache, law, floor_z)
+        outline, faces, drawn = _cut_lines.cut_faces(airport, ring, objects, cache, law,
+                                                        floor_z)
         if faces:
             notes.append(_cut_lines.note(faces))
         if ring.area < bl.min_area_m2:
@@ -918,7 +919,8 @@ def build_basins(airport: Airport, classification: Classification, law: Law,
                             tuple(tuple(_lonlat(airport, q[0], q[1]) + (q[2],) for q in t)
                                   for t in ramp_faces),
                             rim_cut_m=None if rim_cut is None else float(rim_cut),
-                            faces=tuple(faces), outline=tuple(outline) if faces else ()))
+                            faces=tuple(faces), drawn_faces=tuple(drawn),
+                            outline=tuple(outline) if faces else ()))
     _record_grade(stats, cache, bl)
     return _apply_pits(classification, cells, polys,
                        *_split_pits(airport, classification, law, objects, cache, polys,

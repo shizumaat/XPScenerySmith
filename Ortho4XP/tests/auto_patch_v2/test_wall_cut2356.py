@@ -24,7 +24,7 @@ from auto_patch_v2.airport.cut_faces import _CutTriangles, _read_face  # noqa: E
 from auto_patch_v2.emit import wall_weld as WW  # noqa: E402
 from auto_patch_v2.geom.dsf_cell import cell_diagonal_m  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
-from auto_patch_v2.model.frame import Frame  # noqa: E402
+from auto_patch_v2.model.frame import Frame, xplane_metre_scale  # noqa: E402
 from check_grade_lib.families import wall_face_step as WF  # noqa: E402
 from check_grade_lib.rows import Way  # noqa: E402
 
@@ -114,7 +114,7 @@ def test_the_weld_moves_the_rings_and_no_height():
             for b in done.breaklines]
     ways = [dataclasses.replace(w, ref="basin_floor:0") for w in ways]
     rims = [dataclasses.replace(w, ref="basin_wall:0") for w in rims]
-    lines = WW._wall_lines([cut], to_ll)
+    lines = WW._wall_lines([(cut, cut.faces)], to_ll)
     assert WF.check_wall_face_step(lines, nodes, ways, rims,
                                    lambda la, lo: to_xy(lo, la)) == []
     drops = WF.drop_rings(lines, nodes, ways, rims)
@@ -163,10 +163,36 @@ def test_no_row_drapes_on_the_rise():
     assert [x.msl_z for x in got.bodies] == [100.5, None]
 
 
+def test_the_lines_stand_where_x_plane_draws_the_wall():
+    c = WM.Cell(0.35, 17.0, "vertical", "airside", "level")
+    surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11), WM.FAR_M)
+    (own,), (seen,) = cut.faces, cut.drawn_faces
+    e, n = xplane_metre_scale(45.41)
+    anchor = np.array([0.13, 0.11]) + WM.FAR_M
+    for p, q in zip(own.face, seen.face, strict=True):
+        assert math.dist(anchor + (np.array(p) - anchor) * (e, n), q) < 0.004
+    assert 0.1 < seen.shift_m < 0.3 and (seen.t0, seen.t1) == (own.t0, own.t1)
+    rep, taken = WW._WeldReport(), []
+    WW._weld_to_walls(surf, [cut], LAW, rep, taken)
+    assert taken == [(cut, cut.drawn_faces)] and not rep.refused and not rep.kept
+
+
+def test_a_cut_is_wholly_in_one_frame():
+    surf, cut, _s = _cell()
+    (far,) = (dataclasses.replace(f, shift_m=2.9) for f in cut.drawn_faces)
+    for no in ((), (far,)):
+        rep, taken = WW._WeldReport(), []
+        done = WW._weld_to_walls(surf, [NS(**{**vars(cut), "drawn_faces": no})], LAW, rep, taken)
+        want = WW._weld_to_walls(surf, [NS(**{**vars(cut), "drawn_faces": cut.faces})], LAW)
+        assert done == want and len(rep.kept) == 1 and "engine frame kept" in rep.line("XXXX")
+        assert taken[0][1] == cut.faces
+
+
 def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
-    """Every 19th cell of the spec's matrix, meshed and written as a DSF."""
+    """Every 19th cell of the spec's matrix, meshed and written as a DSF; every
+    third of those with its object anchored off it."""
     try:
-        rows = WM.run(WM.cells()[::19], 3)
+        rows = WM.run(WM.cells()[::19], 3) + WM.run(WM.cells()[::57], 3, WM.FAR_M)
     except (OSError, SystemExit, RuntimeError) as exc:      # no Triangle4XP / DSFTool here
         pytest.skip(str(exc)[:80])
     assert [r["cell"] for r in rows if not r["ok"]] == []

@@ -65,6 +65,9 @@ OUTSIDE = ("ground", "airside", "pad", "cut")
 TOP = ("level", "stepped", "low")
 #: the cut: half width, half length, depth, the ground's level
 HALF_W, HALF_L, DEEP, GROUND = 5.0, 12.0, 4.0, 112.5
+#: ``--far``: the object of a cell is anchored here from it, so X-Plane draws its
+#: walls 0.2 m from where the engine's frame has them
+FAR_M = (-95.0, 70.0)
 #: cells stand this far apart in the window
 PITCH_M = 64.0
 
@@ -184,8 +187,9 @@ class _Map:
                                       tuple(self.ring(h.coords, z) for h in poly.interiors), ""))
 
 
-def _surface(c: Cell, law: Law, frame: Frame, phase):
-    """``(surface as merged, the cut record, solids)`` of one cell."""
+def _surface(c: Cell, law: Law, frame: Frame, phase, far=(0.0, 0.0)):
+    """``(surface as merged, the cut record, solids)`` of one cell, its object
+    anchored ``far`` from it; the solids where X-Plane draws them."""
     tris, outline = _solids(c)
     at = np.asarray(phase, float)
     placed = tris.copy()
@@ -203,11 +207,14 @@ def _surface(c: Cell, law: Law, frame: Frame, phase):
                grid)
     assert _floors_inside([plate], rim, standoff, grid)
     floors = _region_floor(rim, standoff, [], grid)
-    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max))
+    anchor = at + far
+    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max),
+                          np.full((len(placed), 2), anchor))
     old, cut_lines.cut_triangles = cut_lines.cut_triangles, lambda *a: walls
     try:
         airport = SimpleNamespace(dem=SimpleNamespace(z=lambda x, y: GROUND), frame=frame)
-        shape, faces = cut_lines.cut_faces(airport, region, (), None, law, GROUND - DEEP)
+        shape, faces, seen = cut_lines.cut_faces(airport, region, (), None, law,
+                                                 GROUND - DEEP)
     finally:
         cut_lines.cut_triangles = old
     m = _Map(frame.transformers()[1])
@@ -221,8 +228,11 @@ def _surface(c: Cell, law: Law, frame: Frame, phase):
     surf = GradedSurface("XXXX", "icao", frame.origin, frame.crs, frame.identity_dp,
                          tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
     cut = SimpleNamespace(id="basin:0", floor_ref="basin_floor:0", wall_ref="basin_wall:0",
-                          outline=shape, faces=tuple(faces))
-    return merge_sub_spacing(surf, law), cut, placed
+                          outline=shape, faces=tuple(faces), drawn_faces=tuple(seen))
+    drawn = cut_lines._drawn_at(frame)
+    flat = [drawn(tuple(anchor), q) for q in placed[:, :, :2].reshape(-1, 2)]
+    return merge_sub_spacing(surf, law), cut, np.dstack(
+        [np.reshape(flat, (-1, 3, 2)), placed[:, :, 2]])
 
 
 def _mesh(surfaces, work, level):
@@ -265,7 +275,7 @@ def _mesh(surfaces, work, level):
     return ds.tile_triangles(path, box, ds.dsftool(), None)
 
 
-def run(some, level: int = 3) -> list[dict]:
+def run(some, level: int = 3, far=(0.0, 0.0)) -> list[dict]:
     """One row per cell of ``some`` (at most one window's worth), meshed
     together in a tile whose point pools start at ``level``."""
     import make_mesh_dsf_fixture as fx
@@ -278,11 +288,12 @@ def run(some, level: int = 3) -> list[dict]:
         lon = fx.LON + fx.FRAME[0] + (k % across + 1) * PITCH_M / k_lon
         assert lat < fx.LAT + fx.FRAME[1] - PITCH_M / 222640.0, "more cells than the window holds"
         frame = Frame("XXXX", (lat, lon), 11)
-        surf, cut, solids = _surface(c, law, frame, (0.13 * (k % 4), 0.11 * (k % 5)))
+        surf, cut, solids = _surface(c, law, frame, (0.13 * (k % 4), 0.11 * (k % 5)),
+                                     far)
         rep = _WeldReport()
         done = _weld_to_walls(surf, [cut], law, rep)
         z = {v.id: v.z for v in surf.vertices}
-        row = {"cell": c.name(), "chains": len(cut.faces), "refused": list(rep.refused),
+        row = {"cell": c.name(), "chains": len(cut.faces), "refused": [*rep.refused, *rep.kept],
                "block": c.thick + DEEP * math.tan(math.radians(abs(LEAN[c.lean]))),
                "lifted": sum(z.get(v.id, v.z) != v.z for v in done.vertices)}
         out.append(row)
@@ -318,6 +329,7 @@ def main(argv=None) -> int:
     ap.add_argument("--sample", type=int, default=0, help="every N-th of the matrix, N cells")
     ap.add_argument("--only", default="", help="cells whose name holds this text")
     ap.add_argument("--level", type=int, nargs="*", default=[3, 6])
+    ap.add_argument("--far", action="store_true", help="the objects anchored off their cuts")
     args = ap.parse_args(argv)
     todo = [c for c in cells() if args.only in c.name()]
     if args.sample:
@@ -325,7 +337,7 @@ def main(argv=None) -> int:
     failed = 0
     for level in args.level:
         for k in range(0, len(todo), 288):
-            for r in run(todo[k:k + 288], level):
+            for r in run(todo[k:k + 288], level, FAR_M if args.far else (0.0, 0.0)):
                 if not r["ok"]:
                     failed += 1
                     print(f"FAIL level {level} {r['cell']}: {r['failed']} of {r['cuts']} cuts, "

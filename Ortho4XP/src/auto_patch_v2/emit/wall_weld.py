@@ -15,6 +15,10 @@ wall, so LOW has no gap.  A line that ends inside a side of
 the cut returns there onto the class's own edge.  A move that would fold a
 ring is refused (``emit/ring_fold``), and so is one that would bring a floor
 onto its rim; each is named.  A cut with no face read is not touched.
+
+The lines are those X-PLANE DRAWS (``Basin.drawn_faces``, its own metre) where
+they stand within the class's band (``ring_floor_m``) of the engine's and the
+weld refuses no more there; else the WHOLE cut keeps the engine's, named.
 """
 from __future__ import annotations
 
@@ -56,12 +60,19 @@ class _WeldReport:
     dropped: int = 0
     joined: int = 0
     refused: list[str] = _dc.field(default_factory=list)
+    #: per cut on X-Plane's lines, how far those stand from the engine's
+    drawn: list[float] = _dc.field(default_factory=list)
+    #: the cuts that keep the engine's lines, and why
+    kept: list[str] = _dc.field(default_factory=list)
 
     def line(self, icao: str) -> str:
         return (f"[{icao}] wall weld (#2356): {self.cuts} walled cut(s), {self.moved} "
                 f"vertices moved onto their wall's lines, {self.inserted} corner(s) inserted, "
                 f"{self.dropped} dropped, {self.joined} floor seam(s) joined, "
-                f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused))
+                f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused)
+                + (f"; {len(self.drawn)} cut(s) on X-Plane's metres, up to "
+                   f"{max(self.drawn):.2f} m off the engine's" if self.drawn else "")
+                + "".join(f"; engine frame kept: {k}" for k in self.kept))
 
 
 class _Line:
@@ -170,6 +181,49 @@ class _Weld:
         return list(pairwise([*ids, ids[0]]))
 
     # -- one cut -------------------------------------------------------------
+
+    def framed(self, cut) -> _t.Sequence:
+        """``cut`` welded onto X-Plane's lines, or the whole of it onto the
+        engine's (module doc); the faces it was welded to."""
+        drawn = getattr(cut, "drawn_faces", ())
+        before = self._state()
+
+        def weld(faces) -> int:
+            had = len(self.rep.refused)
+            self.cut(cut.id, cut.floor_ref, cut.wall_ref, cut.outline, faces)
+            return len(self.rep.refused) - had
+        own = weld(cut.faces)
+        if not drawn:
+            return self._keep(cut, "not the same stretches there")
+        shift = max(f.shift_m for f in drawn)
+        if shift > self.ring_floor:
+            return self._keep(cut, f"X-Plane's lines {shift:.2f} m away")
+        engine = self._state()
+        self._restore(before)
+        worse = weld(drawn)
+        if worse > own:
+            self._restore(engine)
+            return self._keep(cut, f"X-Plane's lines {shift:.2f} m away, {worse} refusal(s) "
+                                   f"there against {own}")
+        self.rep.drawn.append(shift)
+        return drawn
+
+    def _keep(self, cut, why: str) -> _t.Sequence:
+        lat, lon = self.to_ll(*cut.faces[0].face[0])
+        self.rep.kept.append(f"{cut.id} at {lat:.7f},{lon:.7f} ({why})")
+        return cut.faces
+
+    def _state(self) -> tuple:
+        """What a cut's weld may change (the sequences are replaced, never
+        written in place)."""
+        rep = {k: list(v) if isinstance(v, list) else v for k, v in vars(self.rep).items()}
+        return (dict(self.seqs), {i: set(k) for i, k in self.carriers.items()}, dict(self.z),
+                dict(self.extra), dict(self.moved), set(self.open_mid), self.next_id, rep)
+
+    def _restore(self, state: tuple) -> None:
+        (self.seqs, self.carriers, self.z, self.extra, self.moved, self.open_mid, self.next_id,
+         rep) = state
+        vars(self.rep).update(rep)
 
     def cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
             faces: _t.Sequence) -> None:
@@ -584,30 +638,35 @@ def _threaded(ids: _t.Sequence[int], a: int, b: int, new: _t.Sequence[int], clos
 
 
 def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
-                  report: _WeldReport | None = None) -> GradedSurface:
+                   report: _WeldReport | None = None, taken: list | None = None
+                   ) -> GradedSurface:
     """``surface`` with the rings of every cut of ``cuts`` (a ``Basin``: its
     ``id``, ``floor_ref``, ``wall_ref``, ``outline`` and ``faces``) that has
-    faces on their lines (module doc); the same object where none has."""
+    faces on their lines (module doc); the same object where none has.
+    ``taken`` is given ``(cut, the faces it was welded to)``."""
     cuts = [c for c in cuts if getattr(c, "faces", ())]
     if not cuts:
         return surface
     weld = _Weld(surface, law, report if report is not None else _WeldReport())
     for c in cuts:
-        weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces)
+        faces = weld.framed(c)
+        if taken is not None:
+            taken.append((c, faces))
     done = weld.result()
     return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: [
         [c.floor_ref, c.wall_ref] for c in cuts]})
 
 
-def _wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple]) -> list[dict]:
-    """Sidecar ``wall_lines``: every walled stretch of every cut as the
+def _wall_lines(taken: _t.Iterable, to_ll: _t.Callable[[float, float], tuple]) -> list[dict]:
+    """Sidecar ``wall_lines``: every walled stretch of every cut, on the
+    lines it was welded to, as the
     census reads it (``wall_face_step``, ``hairline_pair``): the foot of the face, the wall's
     side of it and where its rise ends, as ``[lat, lon]``."""
     def ll(line):
         return [[round(float(c), 9) for c in to_ll(*q)] for q in line]
     return [{"ref": c.wall_ref, "floor": c.floor_ref, "behind": "right",
              "face": ll(f.face), "high": ll(f.high)}
-            for c in cuts for f in getattr(c, "faces", ())]
+            for c, faces in taken for f in faces]
 
 
 @_dc.dataclass(frozen=True)
@@ -653,9 +712,10 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
     if not cuts:
         return _Walled(surface, [], {})
     rep = _WeldReport()
-    done = _weld_to_walls(surface, cuts, law, rep)
+    taken: list = []
+    done = _weld_to_walls(surface, cuts, law, rep, taken)
     out(rep.line(airport.icao))
     now = {v.id: v.ll for v in done.vertices}
     moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): now[v.id]
              for v in surface.vertices if now.get(v.id, v.ll) != v.ll}
-    return _Walled(done, _wall_lines(cuts, airport.frame.transformers()[1]), moves)
+    return _Walled(done, _wall_lines(taken, airport.frame.transformers()[1]), moves)
