@@ -87,6 +87,7 @@ from ..model.structures import DECK_GROUND_REF, DeckBridge, deck_reach
 from .deck_end_top import EDGE_M, line_tops, slab_faces
 from .deck_route import carried_route
 from .deck_walls import inner_faces, wall_faces, wall_strip
+from .upper_level import on_upper_level, upper_levels
 
 __all__ = ["DeckBridge", "deck_polygon", "from_full", "full_map", "with_cuts",
            "deck_bridges", "deck_under", "deck_mouth", "deck_seats", "deck_side",
@@ -338,6 +339,7 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
         ground = ground_of(airport, objects, cache, law)
     step = float(law.tables.structures.bridge.abutment_sample_step_m)
     tol = float(law.tables.structures.tunnel.object.cover_placement_tol_m)
+    upper = upper_levels(classification.cells, airport, law)
     roles = CellRoles(classification, airport)
     surface = types.SimpleNamespace(roles=roles)
     to_xy, to_ll = airport.frame.transformers()
@@ -373,6 +375,9 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
                              _routes_across(airport, piece) if len(pairs) > 1 else ())
             if pair is None:
                 notes.append(f"{where}: no pavement runs across it (RULINGS 2026-10-27c)")
+                continue
+            if not walled and (why := on_upper_level(upper, d.id, piece, bottom)):
+                notes.append(f"{where}: {why}")
                 continue
             if _beside_a_building(frame, piece, roles):
                 notes.append(f"{where}: a building stands beside it in its frame (22n)")
