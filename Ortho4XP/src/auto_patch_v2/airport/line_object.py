@@ -150,6 +150,17 @@ def is_line_shaped(geom: _obj8.ObjGeometry, comp: _obj8.Component, rb,
     return length / width > rb.line_object_ratio
 
 
+def is_line_outline(outline, height_m: float, rb) -> bool:
+    """:func:`is_line_shaped` read off a part's plan OUTLINE (a shapely
+    polygon in metres, ``Part.rings``) and its height, for a caller holding
+    no OBJ8 triangles.  The outline is simplified OUTWARD, so it reads a
+    line as wider than it is, never a body as a line."""
+    if rb.line_object_ratio <= 0.0 or not 0.0 < height_m < rb.line_object_max_h:
+        return False
+    x0, y0, x1, y1 = outline.bounds
+    return (x1 - x0) ** 2 + (y1 - y0) ** 2 > rb.line_object_ratio * outline.area
+
+
 def is_line_object(cache: _obj8.ResourceCache, resolved: str, rb,
                    ribbon: "RibbonLaw | None" = None) -> bool:
     """THE RESOURCE's verdict: every genuine component line-shaped, and

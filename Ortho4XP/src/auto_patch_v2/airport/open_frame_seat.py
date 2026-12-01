@@ -417,16 +417,25 @@ def unchained_links(u: _t.Any, plan_wide: _t.Mapping[int, tuple],
     graph: it forms no body with what it touches and never joins two units
     into one group (owner RULINGS 2026-11-14a (2), restating 23e for lines;
     LOWS: the perimeter fence touching Terminal_42 and Terminal_35 glued a
-    1.1 km group into one height)."""
+    1.1 km group into one height).  Such a line can also be a part of a
+    MIXED file, which ``Part.line`` (a whole file's verdict) does not see;
+    a component is therefore read again without its line-shaped parts where
+    it would put several airside units on one floor
+    (:func:`_parted_at_lines`, #2266)."""
     import math
 
     from shapely.geometry import Polygon
     from shapely.strtree import STRtree
+
+    from ..law import Law
+    from .line_object import is_line_outline, line_law
+    law = line_law(Law.load())
     la0, lo0 = (float(q) for q in u.anchor)
     ml, mo = 111132.0, 111320.0 * math.cos(math.radians(la0))
     fid = str(getattr(u, "id", ""))
     base = dict(merged or {})
     geoms, owner = [], []
+    loose_line: list[bool] = []   # an unchained, ground-standing, line-shaped part
     size: dict[str, int] = {}
     for m in getattr(u, "members", ()) or ():
         for p in getattr(m, "parts", ()) or ():
@@ -446,28 +455,21 @@ def unchained_links(u: _t.Any, plan_wide: _t.Mapping[int, tuple],
                 if not g.is_empty:
                     geoms.append(g)
                     owner.append(r)
+                    loose_line.append(r is None and bool(getattr(p, "feet", ()))
+                                      and is_line_outline(g, float(getattr(
+                                          p, "height_m", 0.0) or 0.0), law))
     if len(size) < 2 or not geoms:
         return base
-    up = list(range(len(geoms)))
-
-    def find(i: int) -> int:
-        while up[i] != i:
-            up[i] = up[up[i]]
-            i = up[i]
-        return i
     a, b = STRtree(geoms).query(geoms, predicate="dwithin", distance=TOUCH_M)
-    for i, j in zip(a.tolist(), b.tolist(), strict=True):
-        if i < j and (owner[i] is None or owner[j] is None):
-            ri, rj = find(i), find(j)
-            if ri != rj:
-                up[ri] = rj
-    comp: dict[int, set[str]] = {}
-    for i, r in enumerate(owner):
-        if r is not None:
-            comp.setdefault(find(i), set()).add(r)
+    edges = [(i, j) for i, j in zip(a.tolist(), b.tolist(), strict=True)
+             if i < j and (owner[i] is None or owner[j] is None)]
+    comp = _units_joined(owner, edges)
+    if any(_airside_of(rs, fid, airside) > 1 for rs in comp):
+        free = [(i, j) for i, j in edges if not (loose_line[i] or loose_line[j])]
+        comp = _parted_at_lines(comp, _units_joined(owner, free), fid, airside, counts)
     out = dict(base)
     n_joined = 0
-    for rs in comp.values():
+    for rs in comp:
         if len(rs) < 2:
             continue
         n_joined += sum(1 for r in rs if group_key(r, fid) in airside) > 1
@@ -479,6 +481,62 @@ def unchained_links(u: _t.Any, plan_wide: _t.Mapping[int, tuple],
     if counts is not None and n_joined:
         k = "unchained_airside_joined"
         counts[k] = counts.get(k, 0) + n_joined
+    return out
+
+
+def _units_joined(owner: _t.Sequence["str | None"],
+                  edges: _t.Iterable[tuple[int, int]]) -> list[set[str]]:
+    """The units (``owner`` of each graph node; ``None``: an unchained
+    part) each component of ``edges`` holds."""
+    up = list(range(len(owner)))
+
+    def find(i: int) -> int:
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    for i, j in edges:
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            up[ri] = rj
+    comp: dict[int, set[str]] = {}
+    for i, r in enumerate(owner):
+        if r is not None:
+            comp.setdefault(find(i), set()).add(r)
+    return list(comp.values())
+
+
+def _airside_of(rs: _t.Iterable[str], fid: str, airside: _t.Any) -> int:
+    """How many of the units ``rs`` (frame ``fid``) are airside-seated."""
+    return sum(1 for r in rs if group_key(r, fid) in airside)
+
+
+def _parted_at_lines(comp: list[set[str]], free: list[set[str]], fid: str,
+                     airside: _t.Any, counts: "dict | None") -> list[set[str]]:
+    """``comp`` with each group of SEVERAL airside-seated units replaced by
+    its groups in ``free`` (the same graph without the unchained, ground-
+    standing, line-shaped parts) WHERE those part its airside units: a fence
+    joins nothing (owner RULINGS 2026-11-14a (2)), so it never takes one
+    terminal off its own airside floor to another's (#2266: MMUN, a gate of
+    two 4 m fence panels put a terminal at 4.30 on the 5.52 floor of one
+    390 m away).  Airside units any other part joins stay one group (23e,
+    LFPG T2), and a group with one airside unit is not read again."""
+    out = []
+    for rs in comp:
+        if _airside_of(rs, fid, airside) > 1:
+            parts: list[set[str]] = []
+            for q in (f & rs for f in free):
+                # one unit's parts lie in several pieces of the graph
+                met = [o for o in parts if o & q]
+                parts = [o for o in parts if not o & q] + ([q.union(*met)] if q else [])
+            apart = sum(1 for q in parts if _airside_of(q, fid, airside))
+            if apart > 1:
+                out.extend(parts)
+                if counts is not None:
+                    k = "unchained_parted_at_lines"
+                    counts[k] = counts.get(k, 0) + apart
+                continue
+        out.append(rs)
     return out
 
 
