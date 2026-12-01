@@ -465,15 +465,15 @@ def _storey_over(outline, pts: np.ndarray, frame, walls: Walls, floor, over: flo
     """Rule 5, the GROUP'S LOWEST FLOOR (owner 2026-12-01T13:49Z, #2302): the
     share of ``outline`` along which a wall of the ``frame`` -- ANY co-placed
     placement, the pit's walls only rise from the floor -- hangs under the
-    floor (:func:`_hung`), where the floor stands more than ``cover_flush_m``
+    floor (:func:`_hung`: ``cover_flush_m`` or more), where the floor stands
     ``over`` the ground its row is drawn on and that share reaches
-    ``floor_walled_min_share``; else 0.0 (a pit).  Measured (#1949 census,
-    all mates): LEMD T4 pier 0.93, its roofs 0.84-1.00, cargo 1.00, KBNA
-    ``TerminalDNovo-part12`` 0.83; the floors at their zero (0.1 m) are OMDB
-    ``hamnen`` (0.31), ``duong_2`` (y 8.09 under AGL -8) and every other
-    pit."""
+    ``floor_walled_min_share``; else 0.0 (a pit).  Measured (the walled pits
+    of the newest captures): LEMD T4 pier 0.93, its roofs 0.86-0.98, cargo
+    1.00, EFHK ``infra_*`` 0.78-0.85, KBNA terminal ``part12`` 0.62 and
+    ``part19`` 0.58; every other pit 0.0 (OMDB ``duong_2`` stands at y 8.09
+    under its row's AGL -8), OTHH ``TerminalRoads_02_000`` under its zero."""
     ob = law.tables.structures.tunnel.object
-    if over <= float(ob.cover_flush_m):
+    if over <= 0.0:
         return 0.0
     stands = _hung(outline, pts, frame, walls, floor, law)
     return stands if stands >= float(ob.floor_walled_min_share) else 0.0
