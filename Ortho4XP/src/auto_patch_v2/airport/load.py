@@ -799,7 +799,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     # sources before it becomes a pin — ONE site (``end_pins``)
     refs = _refs.lookup(icao, inputs.mod_cache_root,
                         law.tables.runway_ends.crosscheck_order)
-    airport, rep.end_pins, end_lines = _end_pins.verify(airport, law, refs)
+    airport, rep.end_pins, end_lines = _end_pins.verify(airport, law, refs,
+                                                            published=cifp)
     # CLOSE ENDS SPLIT (owner RULINGS 2026-11-10b (3), #1945): two pinned ends
     # of touching runways within a few metres yield equally until the
     # pavement between them complies — ONE site (``runway_peers``)

@@ -253,7 +253,7 @@ def main(argv=None) -> int:
             continue
         airport, klass, shift_lines = built
         refs = REFS.lookup(icao, a.mod_cache, order) if a.mod_cache else ()
-        _ap, recs, _lines = EP.verify(airport, law, refs, klass=klass)
+        _ap, recs, _lines = EP.verify(airport, law, refs, klass=klass, published=cifp)
         n["dem_airports"] += 1
         by_class[klass]["airports"] += 1
         shifted_all += shift_lines
