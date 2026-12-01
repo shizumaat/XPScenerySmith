@@ -64,8 +64,8 @@ import numpy as np
 import shapely
 from shapely import STRtree
 
-from ..geom.place_matrix import place
 from ..geom.line_walk import points_along as _points_along
+from ..geom.place_matrix import place
 from ..geom.plane_groups import plane_groups as _plane_groups
 from . import frame_entry as _frame_entry
 from . import obj8 as _obj8

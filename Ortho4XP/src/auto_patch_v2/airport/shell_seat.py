@@ -50,8 +50,9 @@ import typing as _t
 
 import numpy as np
 
-from ..geom.place_matrix import OBJECT_METRES, place as plan_place
 from ..geom import shape_class as _sc
+from ..geom.place_matrix import OBJECT_METRES
+from ..geom.place_matrix import place as plan_place
 from ..geom.water_level import SEA_LEVEL_M
 
 __all__ = ["CELL_M", "WATER_TOL_M", "placed", "place", "stations", "seat_one", "edge_depth",

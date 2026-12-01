@@ -26,7 +26,7 @@ import typing as _t
 from .deg_metres import m_per_deg_exact
 
 __all__ = ["XPLANE_EARTH_R", "xplane_m_per_deg", "xplane_metre_scale", "PlacedXY",
-           "OBJECT_METRES", "as_placed", "scale_of", "turn_of", "place", "unplace",
+           "OBJECT_METRES", "as_placed", "scale_of", "turn_of", "anchor_at", "place", "unplace",
            "placement_matrix", "authored_ll", "ll_authored", "place_matrix"]
 
 #: X-Plane's earth radius, metres: the sphere an OBJ's metres are laid out on
@@ -91,6 +91,12 @@ def as_placed(xy: _t.Any) -> PlacedXY:
 def turn_of(xy: _t.Any) -> float:
     """The frame's north clockwise of anchor ``xy``'s own, radians."""
     return getattr(xy, "turn", 0.0)
+
+
+def anchor_at(to_xy: _t.Callable, lat: float, lon: float) -> _t.Any:
+    """The anchor of the row at ``(lat, lon)`` in the frame ``to_xy`` enters
+    (``Frame.entry``: with its scale and its north; a bare function's bare)."""
+    return (getattr(to_xy, "placer", None) or to_xy)(lon, lat)
 
 
 def place(xy: _t.Any, heading_deg: float, x: _t.Any, z: _t.Any) -> tuple:

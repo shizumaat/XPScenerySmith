@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import types
 
-from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
 from auto_patch_v2.airport import deck_plates as dp
 from auto_patch_v2.geom.deck_spans import _profile_spans, span_cut, span_pieces
+from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
 from shapely.geometry import Polygon
 
 

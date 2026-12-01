@@ -7,7 +7,6 @@ import re
 
 import numpy as np
 import pytest
-
 from auto_patch_v2.airport import obj8
 from auto_patch_v2.airport.deck_obj8 import DeckFrame
 from auto_patch_v2.airport.placement_cut import authored_latlon

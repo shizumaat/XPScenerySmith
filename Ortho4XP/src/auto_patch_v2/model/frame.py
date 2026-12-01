@@ -170,12 +170,14 @@ class Frame:
         # degrade silently (the 2026-09-13 ``v2roadcontact`` class).
         q = float(getattr(self, "input_quantum_m", 0.0) or 0.0)
         if q <= 0.0:
+            to_xy.placer = self.placer(to_xy)           # ``place_matrix.anchor_at``
             return to_xy
 
         def enter(lon: float, lat: float) -> XY:
             x, y = to_xy(lon, lat)
             return (round(x / q) * q, round(y / q) * q)
 
+        enter.placer = self.placer(enter)
         return enter
 
     def placer(self, enter: "_t.Callable[[float, float], XY] | None" = None

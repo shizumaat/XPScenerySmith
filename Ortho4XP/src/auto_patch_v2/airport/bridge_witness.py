@@ -67,9 +67,9 @@ from shapely import contains_xy
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring, unary_union
 
-from ..geom.place_matrix import place
 from ..geom.centreline import ribbon_centreline
 from ..geom.lowest_face import every_z_at
+from ..geom.place_matrix import place
 from .deck_carry import route_chains
 from .deck_signature import is_bridge_way
 

@@ -43,7 +43,8 @@ import typing as _t
 
 import numpy as np
 
-from ..geom.place_matrix import PlacedXY, place as _plan_place, xplane_m_per_deg
+from ..geom.place_matrix import PlacedXY, xplane_m_per_deg
+from ..geom.place_matrix import place as _plan_place
 
 __all__ = ["EndLift", "EndSeat", "law_of", "faces_of", "place", "read_seat", "end_lifts",
            "lifted", "log_line"]

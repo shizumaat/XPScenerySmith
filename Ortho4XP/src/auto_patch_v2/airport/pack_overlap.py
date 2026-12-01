@@ -41,7 +41,6 @@ from shapely.strtree import STRtree
 
 from ..geom.place_matrix import PlacedXY, xplane_m_per_deg
 
-
 __all__ = ["REACH_M", "SHARE", "HideRow", "Structure", "OverlapPair",
            "Frame", "airport_regions", "structures", "overlaps"]
 

@@ -47,8 +47,8 @@ import time
 
 import numpy as np
 
-from ..geom.place_matrix import place
 from ..geom import underside_map as _um
+from ..geom.place_matrix import place
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
            "attach_undersides", "log_line"]

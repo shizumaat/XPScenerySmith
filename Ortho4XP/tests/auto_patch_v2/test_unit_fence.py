@@ -11,10 +11,10 @@ import typing as _t
 
 import numpy as np
 import pytest
-from auto_patch_v2.geom.place_matrix import xplane_metre_scale
 from auto_patch_v2.airport import unit_fence as uf
 from auto_patch_v2.airport.rebake_plan import _mpd
 from auto_patch_v2.classify.rules import load_rules
+from auto_patch_v2.geom.place_matrix import xplane_metre_scale
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import EdgeLine
 
