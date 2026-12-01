@@ -51,13 +51,15 @@ the author placed them"):
    foot at all (``footprint_unit._wall_base``'s footless branch) — and NO
    STRUCTURE STANDS UNDER IT (:func:`_supported`): no part outside it whose
    plan box overlaps a wall's and which, in the same frame, reaches from
-   below its base plane up to it -- a part itself IN THE AIR (no foot, its
-   base over ``elevated_base_m``) only where the FOOTPRINTS overlap
+   below its base plane up to it -- under a BUILDING (5), a part itself IN
+   THE AIR (no foot, its base over ``elevated_base_m``) only where the
+   FOOTPRINTS overlap
    (#2250, :func:`_shares_ground`: a rotated house's box overlaps the next
    house down the hill, itself on the author's terrain, and 132 of LGKR's
    hillside houses kept their authored y over the ground, up to 143 m up;
    an upper storey beside a part that stands on the ground is doubt and
-   keeps its box, LOWS ``domiki_lows_34``) -- and no part of ANOTHER frame
+   keeps its box, LOWS ``domiki_lows_34``, and so does a piece -- KTUL's
+   terminal columns over their floor slab) -- and no part of ANOTHER frame
    overlapping at all (two frames' heights are doubt, 13r).  MEASURED at LOWS
    (``domiki_lows_34`` 47.7920, 12.9888): an upper storey authored at
    y +3.8 on its own ground floor is a unit with no foot of its own, and
@@ -203,6 +205,7 @@ def _supported(walled: _t.Sequence[_t.Any], b: float, frame: tuple,
     ``own`` overlap a wall of ``walled`` in plan and, in ``frame``, reach
     from under the base plane ``b`` up to it — or belong to another frame?"""
     walls = [p for p in walled if getattr(p, "box", None)]
+    house = _is_building(walls, law)
     for pid, fr, base, top, bx, part in law.parts:
         over = [w for w in walls if pid not in own and _overlap(bx, tuple(w.box))]
         if not over:
@@ -210,7 +213,7 @@ def _supported(walled: _t.Sequence[_t.Any], b: float, frame: tuple,
         if fr != frame:
             return True
         if (base < b - law.split_tol_m and top >= b - AUTHOR_GROUND_M
-                and (getattr(part, "feet", ()) or base <= law.elevated_base_m
+                and (not house or getattr(part, "feet", ()) or base <= law.elevated_base_m
                      or any(_shares_ground(part, w, law.split_tol_m) for w in over))):
             return True
     return False

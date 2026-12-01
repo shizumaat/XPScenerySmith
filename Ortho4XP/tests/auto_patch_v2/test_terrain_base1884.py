@@ -265,6 +265,10 @@ def test_a_rotated_neighbour_down_the_hill_is_no_structure_under_it():
         assert (seat is None) is held
     assert TB.seat([house], None, FR[0], 0.0, _law([house, beside], _hill(40.0)),
                    {})[2] == pytest.approx(22.0)
+    # a PIECE (no building, witness 5) keeps the box reading: a column
+    # over the slab it stands on (KTUL's terminal)
+    post = diamond(6, 2.0, 2.0, 22.0, r=0.3)
+    assert TB._supported([post], 22.0, FR, {6}, _law([post, beside], _hill(40.0)))
     # a neighbour that stands on the ground is doubt: its box counts (LOWS
     # domiki_lows_34, an upper storey beside its ground floor)
     floor = diamond(5, 9.0, 9.0, 0.0)
