@@ -559,24 +559,19 @@ def _fmt(g_hi, g_lo) -> str:
     return "n/a" if g_hi is None or g_lo is None else f"{g_hi - g_lo:+.2f}"
 
 
-def plan_up(P, air, lots, rise: float, law, grid: float, others=None, airport=None,
-            floor=None) -> "tuple[_t.Any, _t.Any, _t.Any, dict] | None":
+def plan_up(P, air, lots, rise: float, law, grid: float, others=None, floor=None
+            ) -> "tuple[_t.Any, _t.Any, _t.Any, dict] | None":
     """``(high, upper, strip, record)`` for one held pad ``P`` touching the
     storey lots ``lots`` (one geometry) whose storey stands ``rise`` above
-    the pad's floor (module docstring), or ``None``.  With ``airport`` the
-    mapped roads leaving the pad from the upper level on its groundside are
-    on it (``planar/frontage_roads``).  ``floor``: the unit's airside floor
-    where its pack draws the RETAINING WALL (``planar/upper_level``): the
-    level runs straight to the wall, a riser off the floor, no frontage's
-    width off the airside beside it."""
+    the pad's floor (module docstring), or ``None``.  ``floor``: the unit's
+    airside floor where its pack draws the RETAINING WALL
+    (``planar/upper_level``): the level runs straight to the wall, a riser
+    off the floor, no frontage's width off the airside beside it."""
     from ..law.tables import design as design_law
     near = float(design_law(law).pad_frontage_m)
     pmin = float(law.tables.structures.building_pad.min_area_m2)
     w = max(float(law.tables.emit.identity.min_distinct_spacing_m), 2.0 * float(grid))
     U = P.intersection(lots.buffer(near, join_style=2))
-    if airport is not None:
-        from .frontage_roads import frontage_roads
-        U = unary_union([U, *frontage_roads(U, P, air, airport, law, near, w)])
     U = U.difference(air.buffer(near + w, join_style=2) if floor is None else
                      unary_union([air, floor]).buffer(w, join_style=2))
     if others is not None and not others.is_empty:
@@ -967,7 +962,7 @@ def _upper_split(groups, done, out, tree, air_polys, storey_lots, law,
         others = unary_union([g.intersection(past.floor) if wall else g for g in near]
                              + [r.polygon for r in rest if r.polygon is not None])
         got = plan_up(P, air_of(P), unary_union([lots[j] for j in hit]),
-                      min(storey_lots[j][1] for j in hit), law, grid, others, airport,
+                      min(storey_lots[j][1] for j in hit), law, grid, others,
                       past.floor if wall else None)
         if got is None:
             continue

@@ -4,9 +4,8 @@
 
 A unit standing on two floors has its groundside at a level ``G`` a storey
 off its airside floor; the held block is split into its airside block and
-that level (``planar/low_level``: ``plan_low`` with the unit's held record
-a storey down, ``plan_up`` where its landside lot meets it a storey up).
-The level is read off the unit's parts (or the lot), and a road is no part
+that level (``planar/low_level.plan_low`` with the unit's held record a
+storey down).  The level is read off the unit's parts, and a road is no part
 of the object: a mapped road that enters the building on its groundside
 crossed a strip of the airside block between the pad's edge and the
 level, and stepped a storey there twice.  MEASURED on the 1.0.583
@@ -27,8 +26,12 @@ least area; the arm it cuts off the airside is the level's orphan).  A
 piece that leaves only toward the airside, or never leaves the pad, stays
 the block's (#1291's "a road that merely touches the lower level and runs
 on over the block never carries the low level with it").  Applied only
-where the level IS a two-floor unit's groundside floor: ``plan_low`` with
-the unit's held record (``frontage``), ``plan_up`` (the storey lot's)."""
+where the level IS a two-floor unit's groundside floor a storey DOWN:
+``plan_low`` with the unit's held record (``frontage``).  A storey UP the
+airside's own service roads run under the building beside the level
+(MEASURED ELLX: the network carried ``building42/p1`` from 3,254 to
+34,990 m2 over the airside floor) and the wall the pack draws bounds it
+(``planar/upper_level``)."""
 from __future__ import annotations
 
 from shapely.ops import unary_union
