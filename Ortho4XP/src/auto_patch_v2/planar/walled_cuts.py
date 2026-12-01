@@ -140,18 +140,29 @@ def _bare_m(law) -> float:
 
 
 def _cut(law, cid: str, floor_ref: str, wall_ref: str, outline, faces, drawn
-         ) -> list[tuple[WalledCut, str]]:
+         ) -> list[tuple[WalledCut | None, str]]:
     """The cut with its stretches of a wall's length (``[tunnel.object]
     hull_min_length_m``: a pier, a post, a wall's end is none), in both
     frames, and its note; none without one."""
-    least = float(law.tables.structures.tunnel.object.hull_min_length_m)
-    on = [k for k, f in enumerate(faces) if LineString(f.face).length >= least]
+    ob = law.tables.structures.tunnel.object
+    long = [k for k, f in enumerate(faces)
+            if LineString(f.face).length >= float(ob.hull_min_length_m)]
+    # (lines further apart than two walls are no wall's)
+    wide = {k: w for k in long if (w := max(LineString(faces[k].low).distance(Point(q))
+                                            for q in faces[k].high))
+            > 2.0 * float(ob.wall_face_max_thickness_m)}
+    on = [k for k in long if k not in wide]
     own, seen = (tuple(g[k] for k in on) if g else () for g in (faces, drawn))
-    return [(WalledCut(cid, floor_ref, wall_ref, outline, own, seen), note(own))] if own else []
+    notes = [f"its two lines stand {w:.2f} m apart along {LineString(faces[k].face).length:.0f} m "
+             f"of the outline: no wall of the cut, not welded" for k, w in wide.items()]
+    if not own:
+        return [(None, f"{cid}: {n}") for n in notes]
+    return [(WalledCut(cid, floor_ref, wall_ref, outline, own, seen), "; ".join(
+        [note(own), *notes]))]
 
 
 def _object_floor_cuts(airport, near: Near, cache, law, floors, refused: list
-                       ) -> list[tuple[WalledCut, str]]:
+                       ) -> list[tuple[WalledCut | None, str]]:
     ob = law.tables.structures.tunnel.object
     band = 0.5 * float(ob.wall_face_max_thickness_m)
     # the floor's own edge is the wall's foot: what stands further in stands ON it
@@ -185,7 +196,7 @@ def _object_floor_cuts(airport, near: Near, cache, law, floors, refused: list
 
 
 def _tunnel_cuts(airport, near: Near, cache, law, tunnels, decks
-                 ) -> list[tuple[WalledCut, str]]:
+                 ) -> list[tuple[WalledCut | None, str]]:
     reach = 2.0 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     out = []
     for tn in tunnels:
@@ -214,4 +225,4 @@ def walled_cuts(airport, objects, cache, law, tunnels, floors, decks
     refused: list[str] = []
     got = _object_floor_cuts(airport, near, cache, law, floors, refused) \
         + _tunnel_cuts(airport, near, cache, law, tunnels, decks)
-    return tuple(c for c, _n in got), [f"{c.id}: {n}" for c, n in got] + refused
+    return tuple(c for c, _n in got if c), [f"{c.id}: {n}" if c else n for c, n in got] + refused

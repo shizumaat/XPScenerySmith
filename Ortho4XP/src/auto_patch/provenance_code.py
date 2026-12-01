@@ -892,6 +892,8 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.emit.road_join",
     "auto_patch_v2.emit.surface",
     "auto_patch_v2.emit.terrain_edge",
+    "auto_patch_v2.emit.wall_jogs",
+    "auto_patch_v2.emit.wall_line",
     "auto_patch_v2.emit.wall_weld",
     "auto_patch_v2.geom",
     "auto_patch_v2.geom.agp_plate",
