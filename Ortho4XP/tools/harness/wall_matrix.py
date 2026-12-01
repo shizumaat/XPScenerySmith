@@ -327,7 +327,8 @@ def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor
     surf = GradedSurface("XXXX", "icao", frame.origin, frame.crs, frame.identity_dp,
                          tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
     return merge_sub_spacing(surf, law), WalledCut(
-        "cut:0", "basin_floor:0", "basin_wall:0", shape, tuple(faces), tuple(seen)), _as_drawn(placed, frame, anchor)
+        "cut:0", "basin_floor:0", "basin_wall:0", shape, tuple(faces),
+        tuple(seen)), _as_drawn(placed, frame, anchor)
 
 
 def _mesh(surfaces, work, level):

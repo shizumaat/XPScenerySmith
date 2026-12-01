@@ -273,7 +273,7 @@ def test_the_halves_of_a_faced_bore_end_on_the_ring():
     beside = box(6.0, -14.0, 9.0, 0.0)
     short = BW.to_deck(ramp, outer, *at, [(far, floor, beside)], band)
     assert short[0].difference(ramp).distance(beside) > 2.0 * band - 1e-6
-    assert short[2].area > short[1].area + 1.0
+    assert short[2].difference(short[1]).area > 1.0
     # ...and one that stands elsewhere is as it was
     ramp, outer = box(-5.0, -40.0, 5.0, -33.0), box(-6.4, -40.0, 6.4, -33.0)
     assert BW.to_deck(ramp, outer, ((-5.0, -33.0), (5.0, -33.0)), (0.0, 1.0),

@@ -299,8 +299,9 @@ def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tupl
         between = _clear(full, beside, 2.0 * band)
         if between is None:
             continue
-        rims = [g.buffer(band, join_style="mitre").difference(ring).intersection(behind)
-                for g in (between, full)]
+        # (the outline the faces are read along stands within a wall of them)
+        rims = [g.buffer(by, join_style="mitre").difference(ring).intersection(behind)
+                for g, by in ((between, band), (full, 0.5 * band))]
         got = [largest_polygon(unary_union([g, q]).buffer(0.0)) for g, q in (
             (ramp, between), (outer, rims[0].difference(beside.buffer(band))), (outer, rims[1]))]
         if all(g is not None for g in got):
