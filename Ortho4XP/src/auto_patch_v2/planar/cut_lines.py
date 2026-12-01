@@ -432,7 +432,8 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     hits = read_outline(outline, tris, floor if callable(floor) else lambda x, y: floor,
                         ground or airport.dem.z,
                         float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach,
-                        drawn_floor, within, inside_m, own, wrong)
+                        drawn_floor, within, inside_m, own, wrong,
+                        None if bare_m is None else ground or airport.dem.z)
     if roof is not None:
         hits = [h and (_dc.replace(h, uncovered_m=0.0) if roof.contains(Point(h.outside)) else h)
                 for h in hits]

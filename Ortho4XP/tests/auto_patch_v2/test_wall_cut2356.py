@@ -69,6 +69,22 @@ def test_the_inside_face_and_where_the_object_ends():
     assert _read(_sheet([(-0.5, 0.0), (-0.15, 4.0), (0.0, 4.0)])) == (-0.5, 0.0, 0.35)
 
 
+def test_a_leaning_walls_thickness_is_square_to_it_and_its_outside_is_at_the_ground():
+    """CYYZ #2237: a 2 m wall that leans 5 degrees is 2.04 m across at its cap;
+    the DEM at its line is the cut's own side, the ground beyond it is not."""
+    lean = 8.0 * math.tan(math.radians(5.0))
+    wall = _sheet([(0.0, 0.0), (lean, 8.0), (lean + 2.005, 7.8), (2.005, -0.2)])
+    walls = _CutTriangles(np.array(wall, float), 0.3)
+    at = (walls, np.array([1.0, 0.0]), OUT, 0.0, 4.0, 2.0, 2.5)
+    foot, out, *_r, crest = _read_face(*at, out_z=8.5)
+    assert foot == pytest.approx(-1.0, abs=0.01)
+    assert out == pytest.approx(lean + 1.005, abs=0.02) and crest == pytest.approx(7.8, abs=0.01)
+    # thicker than a wall: a slab, no outside
+    slab = _sheet([(0.0, 0.0), (lean, 8.0), (lean + 2.3, 7.8), (2.3, -0.2)])
+    foot, out, *_r = _read_face(_CutTriangles(np.array(slab, float), 0.3), *at[1:], out_z=8.5)
+    assert out == foot
+
+
 def test_what_is_no_face_of_the_cut():
     bank = _sheet([(-4.0, 0.0), (0.0, 4.0)])
     assert _read(bank) is None

@@ -140,6 +140,9 @@ class _Weld(RingJogs):
         #: further than its band and the reader's reach outside it
         self.thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
         self.reach = 2.0 * self.thick
+        #: the rim vertices of the cut no surface carries: no neighbour bounds
+        #: how far they go (a leaning wall's outside is 2.3 m behind its foot)
+        self.bare: set[int] = set()
         #: the vertices where the cut's rim runs end on its floor (an open end)
         self.ends: set[int] = set()
         #: per welded cut its refs, floor faces and rim breaklines
@@ -233,6 +236,8 @@ class _Weld(RingJogs):
             _dc.replace(f, flush=None) if self._bare(rims, Outline(outline, faces), k, f)
             else f, k)
                  ] if walled else faces
+        self.bare = {i for i in high - self.ends if self.carriers[i] <= set(rims)} \
+            if walled and self.ground is not None and any(f.crest for f in faces) else set()
         outs = {"floor": Outline(outline, faces), "rim": Outline(outline, rises)}
         along = {"floor": self._assign(floors, outs["floor"], True),
                  "rim": self._assign(rims, outs["rim"], False)}
@@ -363,7 +368,8 @@ class _Weld(RingJogs):
                 if u is None:
                     continue
                 way = math.dist(line.point(u), self.xy(i))
-                if self.walled and way > self.reach:
+                if self.walled and way > (2.0 * self.thick if kind == "rim" and i in self.bare
+                                          else self.reach):
                     far[i] = way        # (no wall of this vertex's)
                     continue
                 # (the edge across an open end has two walls: the nearer is a
