@@ -153,7 +153,7 @@ def _join(runs: list[_Run], closed: bool, reach: float, rim: LineString):
             m = (a.point(a.ends[1]) + b.point(b.ends[0])) / 2.0
             ia, ib = a.along(m), b.along(m)
             if float((b.point(ib) - a.point(ia)) @ (a.d + b.d)) <= 0.0:
-                ia, ib = a.ends[1], b.ends[0]
+                ia, ib = a.along(a.hits[-1].foot), b.along(b.hits[0].foot)
         low_, high_ = (_step(a, ia, b, ib, s, s, s), _step(a, ia, b, ib, oa, ob, s))
         return [a.point(ia), b.point(ib)], low_, high_
 
@@ -315,16 +315,18 @@ def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach:
             if got is not None:
                 # (a stretch read twice over: the pieces of one wall either
                 # side of a gap that its own line runs across)
-                if not any(_on(f, (got.t0, got.t1)) for f in out):
+                if not any(_on(f, got, rim.length) for f in out):
                     out.append(got)
                 break
     return out
 
 
-def _on(f: CutFace, ts: tuple[float, float]) -> bool:
-    """Do both outline places stand on the stretch ``f``?"""
-    return f.closed or all(f.t0 <= t <= f.t1 if f.t0 <= f.t1 else t >= f.t0 or t <= f.t1
-                           for t in ts)
+def _on(f: CutFace, g: CutFace, around: float) -> bool:
+    """Is the stretch ``g`` of an outline ``around`` long within ``f``?"""
+    if (f.t1 - f.t0) % around > 2.0 * LineString(f.face).length:
+        return f.closed                 # (a post's face may read backwards)
+    return f.closed or ((g.t0 - f.t0) % around + (g.t1 - g.t0) % around
+                        <= (f.t1 - f.t0) % around + TOUCH_M)
 
 
 def _chain(runs: list[_Run], closed: bool, ring: _t.Sequence, rim: LineString, reach: float
