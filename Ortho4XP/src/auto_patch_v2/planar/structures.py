@@ -149,7 +149,7 @@ from .structure_deck import (PavementDeck, deck_intervals, deck_witness_notes,
                              deck_items, decks_over_climb, emit_decks,
                              object_deck_intervals, pavement_deck_intervals)
 from .front_band import front_halves, halves_fn, lateral_fit
-from .bore_walls import faced_edge, to_deck
+from .bore_walls import far_end, to_deck
 from .walled_cuts import Near, bore_faces
 from .ramp_carry import DeckReads, carry_of
 from .storey_floor import shell_level_s
@@ -1527,22 +1527,23 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             # the pavement a dead end stops at (#2072 A2), the deck's own
             # airside edge band (#2072: the trench never touches airside) and
             # every building pad in the cut's reach (A2 for a pad: a rim)
-            d_edge = deck_edge_pavement(deck, gap, deck_paved, outer) if faces is None else \
-                faced_edge(deck, deck_paved, outer, w_inset)
+            d_edge = deck_edge_pavement(deck, gap, deck_paved, outer)
             d_pads = pad_rims(pads, pad_tree, deck, outer, rim_off)
             parts_u = [q for q in (deck_uncut, dead_cut, d_edge, d_pads) if q is not None]
             d_uncut = unary_union(parts_u) if parts_u else None
             ramp, outer = deck_cut(deck, axis_ln, ramp, outer, gap, deck_next, d_band, d_run,
                                    deck_roads, d_uncut, rim_off, rim_inset=w_inset,
-                                   lone=id(deck) in lone, faced=faces)
-            if faces is not None and id(deck) in lone and faces.beyond is not None:
-                far_faced.append((deck_polygon(deck), faces.beyond))
+                                   lone=id(deck) in lone)
             if id(deck) in lone:
                 ramp, outer = lone_floor(deck, axis_ln, inward, half, ramp, outer)
             # #2072 C: the banks are cleared (the knife) and left to the deck's ground
             banks = deck_banks(deck, axis_ln, gap, deck_next, d_band, d_run, d_uncut,
                                deck_roads, unary_union([ramp, road_own]), rim_inset=w_inset,
-                               lone=id(deck) in lone) if faces is None else None
+                               lone=id(deck) in lone)
+            if faces is not None and id(deck) in lone and faces.beyond is not None:
+                # #2238: the cut beyond the deck starts where this one ends
+                ramp, outer, beyond = far_end(faces, deck, deck_paved, w_inset, ramp, outer)
+                far_faced.append(beyond)
         if rt is not None and c is None and level_to is not None and \
                 (deck is None or deck_next is None):
             # the half ends at its own side of the run line, open to its partner
