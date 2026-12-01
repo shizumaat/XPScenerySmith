@@ -13,8 +13,8 @@ of a natural cliff are the triangulation's own and would cost pools all
 over the tile.  A node is encoded in exactly one pool whatever the triangles that use
 it, so a finer pool opens no crack against its neighbours.
 """
-import O4_Geo_Utils as GEO
 import numpy
+import O4_Geo_Utils as GEO
 from O4_Vector_Utils import Vector_Map
 
 __all__ = ["WALL_POOL_LEVEL", "wall_nodes"]
