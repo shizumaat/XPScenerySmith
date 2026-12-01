@@ -46,6 +46,7 @@ from shapely.geometry import Point
 from shapely.strtree import STRtree
 
 import O4_File_Names as FNAMES
+import O4_Geo_Utils as GEO
 import O4_Overlay_Utils as OVL
 import O4_UI_Utils as UI
 
@@ -396,6 +397,27 @@ class DefaultTerrainMap:
         for i in numpy.flatnonzero(first < 0).tolist():
             indices[i] = self.terrain_index_at(float(lons[i]), float(lats[i]))
         return indices
+
+    def nearest_terrain_indices(self, lons, lats, wanted) -> list[int]:
+        """Per point the terrain index, of those in ``wanted``, of the
+        nearest triangle that has one (distance in metres, the degrees
+        scaled at the points' mean latitude; of equally near ones the lowest
+        index); ``-1`` when no triangle has one."""
+        rows = numpy.flatnonzero(numpy.isin(
+            self._terrain_by_triangle, numpy.asarray(list(wanted), dtype=int)))
+        nearest = [-1] * len(lons)
+        if not len(rows) or not nearest:
+            return nearest
+        scale = (GEO.lon_to_m(float(numpy.mean(lats))), GEO.lat_to_m)
+        tree = STRtree(shapely.polygons(numpy.asarray(
+            [self._triangles[row] for row in rows.tolist()],
+            dtype=numpy.float64) * scale))
+        points = shapely.points(numpy.column_stack((lons, lats)) * scale)
+        for point, hit in tree.query_nearest(points).T.tolist():
+            index = int(self._terrain_by_triangle[rows[hit]])
+            if nearest[point] < 0 or index < nearest[point]:
+                nearest[point] = index
+        return nearest
 
     def terrain_path_at(self, lon: float, lat: float) -> str:
         """Convenience: ``terrain_paths[terrain_index_at(lon, lat)]``."""

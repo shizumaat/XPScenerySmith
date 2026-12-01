@@ -18,6 +18,7 @@ import O4_Rebuild_Cache as REBUILD
 import O4_Text_Files as TEXT
 import O4_Geo_Utils as GEO
 import O4_Lidar_Shoreline as LIDAR_SHORE
+import O4_Rock_Mesh as ROCK_MESH
 import O4_Mesh_IO as MESH_IO
 import O4_Road_Bank as ROAD_BANK
 import O4_Mesh_Pins as MESH_PINS
@@ -2119,6 +2120,9 @@ def post_process_nodes_altitudes(tile):
     nodes = TRI_BIN.read_node(FNAMES.output_node_file(tile))
     nbr_pt = nodes.n_vertices
     vertices = numpy.ascontiguousarray(nodes.values[:, :6]).ravel()
+    # #2358: first of all, so every authority below keeps its say
+    ROCK_MESH.report(ROCK_MESH.apply_heights(
+        FNAMES.rock_heights_file(tile), tile, vertices))
     UI.vprint(1, "-> Post processing of altitudes according to vector data")
     water_bits = (
         VECT.Vector_Map.dico_attributes["WATER"]
@@ -2845,15 +2849,11 @@ def build_mesh(tile):
     tri_verbosity = "Q" if UI.verbosity <= 1 else "V"
     output_poly = "P" if UI.cleaning_level else ""
     do_refine = "r" if tile.iterate else "A"
-    try:
-        max_tris = float(tile.limit_tris) * 1e6
-    except:
-        UI.vprint(1, "   Warning : limit_tris wrongly set, defaults to 5M.")
-        max_tris = 5e6
-    if max_tris <= 0 or max_tris >= 5e7:
-        max_tris = 5e6
-    max_steiner = max_tris / 1.9 - input_nodes
-    max_steiner = max(max_steiner, 5e5)
+    (max_vertices, floor) = ROCK_MESH.vertex_budget(tile.limit_tris)
+    # #2358: what the rocks add comes out of nobody's share, the airports'
+    # insets above all (O4_Rock_Mesh.SHARE bounds it)
+    added = ROCK_MESH.read(FNAMES.rock_heights_file(tile))["added"]
+    max_steiner = max(max_vertices - (input_nodes - added), floor)
 
     limit_tris = "S" + str(max_steiner)
     # ``b`` = BINARY exchange files (mesh-io-spec §4, RULINGS 2026-10-17a

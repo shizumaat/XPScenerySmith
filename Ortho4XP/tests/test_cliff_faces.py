@@ -257,7 +257,7 @@ def test_xpface_arm_lays_the_cliff_texture_in_face_charts(tmp_path,
     material = ("SUPER_ROUGHNESS 0.5",
                 "DECAL_LIB lib/g10/decals/maquify_1_alpha_key.dcl")
     monkeypatch.setattr(LIBRARY, "region_cliff_textures",
-                        lambda tile, lonlat, regions: [
+                        lambda tile, lonlat, regions, _p: [
                             LIBRARY._CliffTexture(str(dds), 2160.0, 1080.0,
                                                  material)
                         ] * len(regions))
@@ -436,3 +436,72 @@ def test_blend_ramp_is_written_once_in_shared(tmp_path):
     CLIFF._write_blend(tile)
     assert path.stat().st_mtime_ns == first
     assert not (tmp_path / "textures" / CLIFF.BLEND_TEXTURE).exists()
+
+
+def test_a_region_without_a_cliff_landclass_takes_the_nearest(monkeypatch):
+    """The landclass under most of a region has no cliff texture (water, a
+    flat class): the nearest of the tile's that has one, the lowest index
+    of equally near ones; a region that has one keeps its own."""
+    import O4_Cliff_Library as LIBRARY
+    import O4_Default_Terrain_Map as DEFTER
+    paths = ["terrain_Water", "flat.ter", "far.ter", "near_b.ter",
+             "near_a.ter", "bare_water.ter"]
+
+    def cell(x):
+        return ((x, 38.0), (x + 0.1, 38.0), (x, 38.1))
+    terrain_map = DEFTER.DefaultTerrainMap(
+        paths, [cell(13.0), cell(13.2), cell(13.4), cell(13.2), cell(13.2)],
+        [1, 4, 2, 3, 0])
+    terrain_map._xplane_root = "xplane"
+    monkeypatch.setattr(DEFTER.DefaultTerrainMap, "from_tile",
+                        classmethod(lambda cls, lat, lon, d="": terrain_map))
+    monkeypatch.setattr(terrain_map, "is_projected", lambda i: True)
+    monkeypatch.setattr(LIBRARY, "_world_library",
+                        lambda root: {p: "/" + p for p in paths[1:]})
+    monkeypatch.setattr(
+        LIBRARY, "_cliff_texture", lambda ter: None if ter == "/flat.ter"
+        else LIBRARY._CliffTexture(ter + ".dds", 1.0, 1.0))
+    tile = type("Tile", (), {"lat": 38, "lon": 13})
+    lonlat = numpy.array([[(x, 38.01), (x + 0.01, 38.01), (x, 38.02)]
+                          for x in (13.02, 13.42)])
+    regions = [numpy.array([0]), numpy.array([1])]
+    assert [t.dds for t in LIBRARY.region_cliff_textures(
+        tile, lonlat, regions)] == ["/near_b.ter.dds", "/far.ter.dds"]
+    # ... and an airport's own ground keeps none (its cuttings and walls)
+    marked = CLIFF.patch_tris(numpy.array([8 | 64, 1]))
+    on_patch = CLIFF._on_patch(marked, 3)
+    assert on_patch.tolist() == [True, False, False]
+    assert LIBRARY.region_cliff_textures(
+        tile, lonlat, regions, on_patch)[0] is None
+    assert LIBRARY.region_cliff_textures(
+        tile, lonlat, regions, ~on_patch)[0].dds == "/near_b.ter.dds"
+    monkeypatch.setattr(LIBRARY, "_cliff_texture", lambda ter: None)
+    assert LIBRARY.region_cliff_textures(tile, lonlat, regions) == [None] * 2
+    assert terrain_map.nearest_terrain_indices([13.0], [38.0], []) == [-1]
+
+
+def test_a_rock_in_the_sea_needs_the_rock_rules_own_area():
+    import O4_Coast_Rocks as ROCKS
+    params = FACES.CliffParams()
+    assert params.rock_min_area_m2 == ROCKS.MIN_M2
+    xyz, tris = _wall_mesh(height=20.0, n=4, cell=10.0)
+    land = numpy.ones(len(tris), bool)
+    rock = xyz[:, 0].max() / 2 < xyz[tris][:, :, 0].max(1)
+    assert FACES.triangle_slopes(xyz, tris)[0].max() > 62
+    for on_rock, kept in ((None, 0), (~land, 0), (rock, 1)):
+        layout = FACES.find_cliff_layout(xyz, tris, land, params,
+                                         on_rock=on_rock)
+        assert len(layout.region_area) == kept
+
+
+def test_on_rock_reads_the_rings_of_the_product():
+    import shapely
+    nodes = numpy.zeros((4, 5))
+    nodes[:, :2] = (13.1, 38.1), (13.3, 38.1), (13.1, 38.3), (13.3, 38.3)
+    tris = numpy.array([(0, 1, 2), (1, 3, 2)])
+    tile = type("Tile", (), {"lat": 38, "lon": 13})()
+    assert CLIFF._on_rock(tile, nodes, tris) is None
+    tile._lidar_shoreline = {"rings": []}
+    assert CLIFF._on_rock(tile, nodes, tris) is None
+    tile._lidar_shoreline = {"rings": [shapely.box(0.05, 0.05, 0.2, 0.2)]}
+    assert CLIFF._on_rock(tile, nodes, tris).tolist() == [True, False]

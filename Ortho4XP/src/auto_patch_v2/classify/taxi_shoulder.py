@@ -55,9 +55,10 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from ..geom.many_buffers import buffers
+from ..geom.many_buffers import WORKERS, buffers
 from ..geom.parts import line_parts
 from ..geom.valid_area import valid_area
+from ..model import speed_cuts as _cuts
 from .evidence import polygon_parts
 
 __all__ = ["join_taxi_shoulders", "SHOULDER_HOSTS"]
@@ -119,7 +120,21 @@ def _prefetch_reaches(roads, memo: dict, evids, narrow: float) -> None:
         return
     todo = {r for r in (_road_reach(e, narrow) for e in evids)
             if r is not None and r not in memo}
-    memo.update(buffers(roads, todo, _valid))
+    memo.update(buffers(roads, todo, _valid, _threads()))
+
+
+#: buffer threads at most (#2206, cut D)
+_THREADS_MAX = 8
+
+
+def _threads() -> int:
+    """This build's share of the machine (``airport/pool.budget``: the cores
+    and memory the airports beside it leave), the pool's own floor and
+    :data:`_THREADS_MAX` its bounds."""
+    if not _cuts.on(_cuts.BUFFER_THREADS):
+        return WORKERS
+    from ..airport.pool import budget
+    return min(_THREADS_MAX, max(WORKERS, budget()))
 
 
 def _own_ground(face, evid: _t.Mapping, roads, narrow: float, memo: dict):

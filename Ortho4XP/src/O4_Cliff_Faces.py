@@ -20,7 +20,8 @@ ones, so a tiling texture drawn there is not stretched:
   stretched there.
 * **regions** -- connected overlay triangles: one texture each,
   colour-matched to the orthophoto around it (``O4_Cliff_Texture``).  A
-  region whose steep area is under ``min_area_m2`` stays orthophoto, and at
+  region whose steep area is under ``min_area_m2`` (``rock_min_area_m2``
+  for one on a rock in the sea) stays orthophoto, and at
   most ``max_regions`` (the largest) are kept.
 
 Pure numpy; positions are metres in a plane tangent at the tile centre.
@@ -47,6 +48,7 @@ class CliffParams:
     chart_angle: float = 30.0    # max normal spread inside one face chart
     repeat_m: float = 480.0      # metres of face per texture repeat
     min_area_m2: float = 2000.0  # a smaller region stays orthophoto
+    rock_min_area_m2: float = 100.0  # ... on a rock in the sea
     max_regions: int = 96        # textures per tile, largest regions first
 
 
@@ -222,13 +224,26 @@ def _layout_region(comp, slope, normal, area, nbrs, params, out):
     out["chart"].extend([plan] * len(rest))
 
 
-def find_cliff_layout(xyz, tri_idx, land, params=None, extra_alpha=None):
+def _region_floors(comps, areas, steep_area, on_rock, params):
+    """Per region the steep area (m2) it is kept from."""
+    if on_rock is None:
+        return [params.min_area_m2] * len(comps)
+    rock_area = numpy.where(on_rock, steep_area, 0.0)
+    return [params.rock_min_area_m2 if 2 * rock_area[c].sum() >= a
+            else params.min_area_m2
+            for c, a in zip(comps, areas, strict=True)]
+
+
+def find_cliff_layout(xyz, tri_idx, land, params=None, extra_alpha=None,
+                      on_rock=None):
     """The cliff overlay of a mesh: ``xyz`` (n, 3) node metres, ``tri_idx``
     (m, 3) node ids, ``land`` (m,) bool, ``params`` a :class:`CliffParams`
     (its defaults when None).  An empty layout when nothing is steep
     enough.  ``extra_alpha`` (n,) raises node alpha (by maximum) where the
     overlay is carried past the slope ramp (``O4_Cliff_Shade``); it adds no
-    steep area of its own."""
+    steep area of its own.  ``on_rock`` (m,) bool marks the triangles on a
+    rock in the sea: a region with at least half of its steep area on them
+    is kept from ``rock_min_area_m2`` on."""
     params = params or CliffParams()
     tri_idx = numpy.asarray(tri_idx).reshape(-1, 3)
     land = numpy.asarray(land, dtype=bool)
@@ -244,8 +259,10 @@ def find_cliff_layout(xyz, tri_idx, land, params=None, extra_alpha=None):
         comps = _components(overlay, nbrs)
         areas = [float(area[c][slope[c] >= params.slope_lo].sum())
                  for c in comps]
+        floors = _region_floors(comps, areas, numpy.where(
+            slope >= params.slope_lo, area, 0.0), on_rock, params)
         kept = sorted((i for i in range(len(comps))
-                       if areas[i] >= params.min_area_m2),
+                       if areas[i] >= floors[i]),
                       key=lambda i: -areas[i])[: params.max_regions]
         for i in kept:
             _layout_region(comps[i], slope, normal, area, nbrs, params, out)
