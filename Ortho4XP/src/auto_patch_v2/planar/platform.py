@@ -188,9 +188,10 @@ def platform_split(base_regions, pad_regions, law: Law,
                    grid: float = 0.0, dem=None, airport=None, *,
                    reg: Registries, storey: _t.Mapping[str, float] | None = None,
                    seeds: _t.Sequence = (), shells: _t.Sequence = (),
-                   upper: _t.Mapping[str, tuple] | None = None) -> tuple[list, dict]:
+                   upper: _t.Mapping[str, tuple] | None = None, past=None
+                   ) -> tuple[list, dict]:
     """THE BLOCK PLANNER (module docstring).  Returns ``(pad_regions,
-    counts)``.
+    counts)``.  ``past``: ``planar/upper_level.past_wall``'s reading.
 
     Flat-pad spec §2 (RULINGS 2026-09-30f): with ``[building_pad]
     frontage_hold`` on, every unit pad is TESTED and PARTITIONED per rigid
@@ -399,7 +400,7 @@ def platform_split(base_regions, pad_regions, law: Law,
                           # along" its own unreachable apron)
                           lots=[r.polygon for r in base_regions if r.polygon is not None
                                 and r.role in LOT_ROLES and BEYOND not in str(r.ref)],
-                          seeds=seeds, shells=shells, upper=upper, levels=levels)
+                          seeds=seeds, shells=shells, upper=upper, levels=levels, past=past)
     publish_levels(levels, out, reg, airport, counts)
     counts["platforms"] = sum(1 for p in platforms if not p.refused)
     counts["platforms_refused"] = sum(1 for p in platforms if p.refused)

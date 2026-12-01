@@ -34,7 +34,7 @@ from shapely.ops import unary_union
 
 from ..model.registries import LANDSIDE_KERB
 
-__all__ = ["publish_kerbs"]
+__all__ = ["publish_kerbs", "rings_union"]
 
 
 def _unit_records(reg, units_taken: set, airport, law, blocks=None) -> list:
@@ -56,10 +56,17 @@ def _unit_records(reg, units_taken: set, airport, law, blocks=None) -> list:
     return out
 
 
+def rings_union(rings) -> _t.Any:
+    """The union of evidence rings (``classify/storey_edge``), made valid."""
+    polys = [Polygon(r) for r in rings if len(r) >= 4]
+    return unary_union([p if p.is_valid else p.buffer(0.0) for p in polys])
+
+
 def _landside_plans(cells) -> dict[str, tuple]:
-    """``{lot ref: (plan, rise, units, the airside ground or None)}`` of every LANDSIDE lot cell
-    carrying its kerb line (``classify/storey_edge._kerb_evidence``)."""
-    from ..classify.storey_edge import (STOREY_AIR_Z_KEY, STOREY_LANDSIDE_KEY,
+    """``{lot ref: (plan, rise, units, the airside ground or None, the level past
+    its retaining wall or None)}`` of every LANDSIDE lot cell carrying its
+    kerb line (``classify/storey_edge._kerb_evidence``)."""
+    from ..classify.storey_edge import (STOREY_AIR_Z_KEY, STOREY_LANDSIDE_KEY, STOREY_LEVEL_KEY,
                                         STOREY_PLAN_KEY, STOREY_UNIT_KEY, STOREY_Y_KEY)
     out: dict[str, tuple] = {}
     for c in cells:
@@ -67,12 +74,13 @@ def _landside_plans(cells) -> dict[str, tuple]:
         if not (ev.get(STOREY_LANDSIDE_KEY) and ev.get(STOREY_PLAN_KEY)
                 and STOREY_Y_KEY in ev):
             continue
-        rings = [Polygon(r) for r in ev[STOREY_PLAN_KEY] if len(r) >= 4]
-        plan = unary_union([p if p.is_valid else p.buffer(0.0) for p in rings])
+        plan = rings_union(ev[STOREY_PLAN_KEY])
         if not plan.is_empty:
             out[str(c.ref)] = (plan, float(ev[STOREY_Y_KEY]),
                                tuple(int(u) for u in ev.get(STOREY_UNIT_KEY, ())),
-                               ev.get(STOREY_AIR_Z_KEY))
+                               ev.get(STOREY_AIR_Z_KEY),
+                               rings_union(ev[STOREY_LEVEL_KEY])
+                               if ev.get(STOREY_LEVEL_KEY) else None)
     return out
 
 
@@ -94,7 +102,7 @@ def publish_kerbs(cells, pad_regions: _t.Sequence, reg, airport, counts: dict,
     upper = {str(v.get("block")) for v in reg.landings.values() if v.get("kind") == UP_KIND}
     unit_of: dict[str, _t.Any] = {}
     n = 0
-    for ref, (plan, y, units, air_z) in sorted(plans.items()):
+    for ref, (plan, y, units, air_z, level) in sorted(plans.items()):
         cand = []
         for k, B in sorted(union.items()):
             cover = B.intersection(plan).area
@@ -110,11 +118,12 @@ def publish_kerbs(cells, pad_regions: _t.Sequence, reg, airport, counts: dict,
                 filter(None, (counts.get("kerb_frontage_refused"), why)))
             continue
         block = min(cand)[2]
-        rec = {"lot": ref, "y": round(y, 3), "plan": plan, "air_z": air_z}
+        rec = {"lot": ref, "y": round(y, 3), "plan": plan, "air_z": air_z,
+               **({} if level is None else {"level": level})}
         reg.held[block] = {**reg.held[block],
                            LANDSIDE_KERB: (*reg.held[block].get(LANDSIDE_KERB, ()), rec)}
         n += 1
-    taken = {u for _plan, _y, units, _z in plans.values() for u in units}
+    taken = {u for _plan, _y, units, _z, _l in plans.values() for u in units}
     k = 0
     for block, rec in (_unit_records(reg, taken, airport, law, union)
                        if law is not None else ()):
