@@ -7979,7 +7979,7 @@ def _refuse_surface_model_cells(tile, inset_path, inset):
                record["blunder"], record["blunder_max_m"]))
 
 
-def plan_tidal_water(tile):
+def plan_tidal_water(tile, dico_airports=None):
     """#2363 R1w: the tile's TIDAL inland water read on the pure base
     (:mod:`elevation_access.tidal_water`; cached water only)."""
     dem = getattr(tile, "dem", None)
@@ -7988,7 +7988,8 @@ def plan_tidal_water(tile):
     try:
         import O4_Vector_Map as VMAP  # lazy: the vector map imports us
         (sea, water) = VMAP.cached_tile_water(tile)
-        TIDAL.plan(dem, sea, water)
+        grounds = [a.get("boundary") for a in (dico_airports or {}).values()]
+        TIDAL.plan(dem, sea, water, [g for g in grounds if g is not None and not g.is_empty])
     except Exception as error:                             # pragma: no cover
         UI.vprint(1, "   [inset] tidal water unavailable (%s: %s)."
                   % (type(error).__name__, error))
