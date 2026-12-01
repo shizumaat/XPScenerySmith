@@ -172,6 +172,18 @@ class _Section:
         return False
 
 
+    def floor_runs_to(self, col, gap_m: float) -> bool:
+        """Does a floor drawn upward run from the cut to the wall face ``col``
+        (to it, under it or through it), ``gap_m`` short of it at most?"""
+        for (a, b), up, wall in zip(self.segs.tolist(), self.up, self.wall, strict=True):
+            lo, hi = sorted((a, b))
+            if not wall and up > 0.0 and any(lo[0] < s <= hi[0] + gap_m for s in self.at(
+                    col, min(max(hi[1], float(self.segs[col, 0, 1].min())),
+                             float(self.segs[col, 1, 1].max())))):
+                return True
+        return False
+
+
 def cut_triangles(objects: _t.Iterable, cache, law, near,
                   zeros: _t.Mapping[str, float] | None = None) -> _CutTriangles | None:
     """Every placement's solids within the plan geometry ``near``, placed;
@@ -198,7 +210,7 @@ def cut_triangles(objects: _t.Iterable, cache, law, near,
 
 def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth_m: float,
               reach_m: float, inside: bool = True, drawn_floor: bool = True,
-              inside_m: float | None = None):
+              inside_m: float | None = None, own: tuple[float, float] | None = None):
     """The wall of the section through ``p`` along the outward unit ``n``, or
     ``None``: ``(s foot, s outside, lean, foot z, top z, triangles)`` (the top
     its outside's, where it has one), ``s`` along ``n`` from ``p``.  Read from ``depth_m`` inside ``p`` to
@@ -208,7 +220,9 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
     floor the object draws under the face (a ramp the cut's own floor does
     not follow); False where ``floor_z`` is the cut's own floor there.
     ``inside_m``: no wall of the cut stands further inside ``p`` (the cut's
-    own floor runs on behind it)."""
+    own floor runs on behind it).  ``own`` ``(off, gap)``: the cut's floor
+    ends ``off`` inside ``p``; a face more than ``gap`` outside it that no drawn
+    floor runs to is no wall of the cut, and its ``triangles`` are empty."""
     inside_m = depth_m if inside_m is None else inside_m
     # a wall face leans as far as a face still is one
     back = (ground_z - floor_z) * tris.lean_max
@@ -263,6 +277,8 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
     # one are those that face the way its foot's does
     ids = sec.ids[col]
     ids = ids[[int(np.argmin(segs[col, 0, 1])), *range(len(ids))]]
+    if own is not None and foot_s > own[1] - own[0] and not sec.floor_runs_to(col, own[1]):
+        return foot_s, out_s, 0.0, foot_z, over, ids[:0]
     flat = tris.front[ids][:, :2]
     along = flat[:, 0] * flat[0, 1] - flat[:, 1] * flat[0, 0]
     return foot_s, out_s, max(head - foot_s, 0.0), foot_z, over, ids[np.abs(along) <= TOUCH_M]
@@ -310,18 +326,25 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
                  floor_at: _t.Callable[[float, float], float],
                  ground_at: _t.Callable[[float, float], float], step_m: float,
                  depth_m: float, reach_m: float, drawn_floor: bool = True, within: bool = False,
-                 inside_m: float | None = None) -> list[FaceHit | None]:
+                 inside_m: float | None = None, own: tuple[float, float] | None = None,
+                 wrong: list | None = None) -> list[FaceHit | None]:
     """The wall of every station of the cut's outline ``ring`` (module doc),
     ``None`` where no face covers the drop.  ``within``: the outline is the
     object's own edge, and no outside stands past it (a deck's slab runs on
-    over the ground)."""
+    over the ground).  ``wrong`` is given the place of every face ``own``
+    (:func:`_read_face`) says is no wall of the cut."""
     out: list[FaceHit | None] = []
     for edge, t, p, n in _outline_stations(ring, step_m):
         g = float(ground_at(*p))
         inside = p - n * TOUCH_M
         f = float(floor_at(*inside))
         got = None if math.isnan(g) or math.isnan(f) or g <= f else _read_face(
-            tris, p, n, f, g, depth_m, reach_m, drawn_floor=drawn_floor, inside_m=inside_m)
+            tris, p, n, f, g, depth_m, reach_m, drawn_floor=drawn_floor, inside_m=inside_m,
+            own=own)
+        if got is not None and not len(got[5]):
+            if wrong is not None:
+                wrong.append(tuple(p + n * got[0]))
+            got = None
         if got is None:
             out.append(None)
             continue

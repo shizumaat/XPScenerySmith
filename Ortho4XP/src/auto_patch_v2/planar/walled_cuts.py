@@ -150,7 +150,8 @@ def _cut(law, cid: str, floor_ref: str, wall_ref: str, outline, faces, drawn
     return [(WalledCut(cid, floor_ref, wall_ref, outline, own, seen), note(own))] if own else []
 
 
-def _object_floor_cuts(airport, near: Near, cache, law, floors) -> list[tuple[WalledCut, str]]:
+def _object_floor_cuts(airport, near: Near, cache, law, floors, refused: list
+                       ) -> list[tuple[WalledCut, str]]:
     ob = law.tables.structures.tunnel.object
     band = 0.5 * float(ob.wall_face_max_thickness_m)
     # the floor's own edge is the wall's foot: what stands further in stands ON it
@@ -166,9 +167,16 @@ def _object_floor_cuts(airport, near: Near, cache, law, floors) -> list[tuple[Wa
         for k, part in enumerate(polygon_parts_with_area(
                 unary_union(fl.footprint).buffer(band, join_style="mitre"), 0.25)):
             solid = Polygon(part.exterior)
+            wrong: list = []
             got = cut_faces(airport, solid, near.at(solid.buffer(2.0 * band)), cache,
                             law, floor, zeros=zeros, inside_m=inside,
-                            least_m=float(ob.wall_sample_m), bare_m=_bare_m(law))
+                            least_m=float(ob.wall_sample_m), bare_m=_bare_m(law), own=(band, inside - band),
+                            wrong=wrong)
+            if wrong:
+                lat, lon = airport.frame.transformers()[1](*wrong[0])
+                refused.append(f"{fl.id}: {len(wrong)} station(s) read a face outside its floor "
+                               f"that no drawn floor runs to, first at {lat:.7f},{lon:.7f}: no "
+                               f"wall of the cut, not welded")
             out += _cut(law, fl.id + (f"#{k}" if k else ""), fl.id,
                         (FLOOR_WALL_REF + fl.id[len(FLOOR_REF):]).split("@")[0], *got)
     return out
@@ -201,6 +209,7 @@ def walled_cuts(airport, objects, cache, law, tunnels, floors, decks
     if not objects or cache is None or getattr(airport, "dem", None) is None:
         return (), []
     near = Near(objects)
-    got = _object_floor_cuts(airport, near, cache, law, floors) \
+    refused: list[str] = []
+    got = _object_floor_cuts(airport, near, cache, law, floors, refused) \
         + _tunnel_cuts(airport, near, cache, law, tunnels, decks)
-    return tuple(c for c, _n in got), [f"{c.id}: {n}" for c, n in got]
+    return tuple(c for c, _n in got), [f"{c.id}: {n}" for c, n in got] + refused

@@ -415,7 +415,8 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
               ground: _t.Callable[[float, float], float] | None = None,
               zeros: _t.Mapping[str, float] | None = None, depth_m: float | None = None,
               least_m: float = 0.0, within: bool = False, drawn_floor: bool = True,
-              inside_m: float | None = None, bare_m: float | None = None, roof=None
+              inside_m: float | None = None, bare_m: float | None = None, roof=None,
+              own: tuple[float, float] | None = None, wrong: list | None = None
               ) -> tuple[tuple, list[CutFace], list[CutFace]]:
     """``(outline, faces, drawn)``: the walled edges of the cut admitted over
     ``region`` (polygon) with its floor at ``floor`` (one level, or the
@@ -426,7 +427,7 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     outline a wall's face is read (a wall's greatest thickness); ``least_m``:
     ``bare_m``: :func:`_face_chains`; ``roof`` (geometry): what stands over
     the ground there, so every wall's top reaches it; ``within`` / ``drawn_floor`` /
-    ``inside_m``: ``airport/cut_faces``; ``drawn``: :func:`_drawn_chains`."""
+    ``inside_m`` / ``own`` / ``wrong``: ``airport/cut_faces``; ``drawn``: :func:`_drawn_chains`."""
     ob, cutout = law.tables.structures.tunnel.object, law.tables.structures.cutout
     depth = float(ob.wall_face_max_thickness_m if depth_m is None else depth_m)
     reach = float(cutout.ring_floor_m)
@@ -437,7 +438,7 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     hits = read_outline(outline, tris, floor if callable(floor) else lambda x, y: floor,
                         ground or airport.dem.z,
                         float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach,
-                        drawn_floor, within, inside_m)
+                        drawn_floor, within, inside_m, own, wrong)
     if roof is not None:
         hits = [h and (_dc.replace(h, uncovered_m=0.0) if roof.contains(Point(h.outside)) else h)
                 for h in hits]

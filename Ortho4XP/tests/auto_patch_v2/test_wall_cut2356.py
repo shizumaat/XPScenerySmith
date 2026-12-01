@@ -31,7 +31,7 @@ from auto_patch_v2.planar import bore_walls as BW  # noqa: E402
 from auto_patch_v2.planar import cut_feet as CFEET  # noqa: E402
 from check_grade_lib.families import wall_face_step as WF  # noqa: E402
 from check_grade_lib.rows import Way  # noqa: E402
-from shapely.geometry import LineString  # noqa: E402
+from shapely.geometry import LineString, Polygon, box  # noqa: E402
 
 LAW, FRAME = Law.for_airport("XXXX"), Frame("XXXX", (45.41, 7.41), 11)
 OUT = np.array([1.0, 0.0])
@@ -188,6 +188,91 @@ def test_a_parapet_on_the_deck_is_no_wall_of_the_cut():
     at = (walls, np.zeros(2), OUT, 0.0, 4.0, 2.0, 0.7071)
     assert _read_face(*at) is not None
     assert _read_face(*at, drawn_floor=False) is None
+
+
+def _pit(outside, **kw):
+    c = WM.Cell(**{**dict(thick=0.35, rotate=17.0, lean="vertical", outside=outside,
+                          top="level", kind="floor"), **kw})
+    surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
+    rep = WW._WeldReport()
+    done = WW._weld_to_walls(surf, [cut], LAW, rep, taken := [])
+    ll = {v.id: v.ll for v in done.vertices}
+    moved = {v.id for v in surf.vertices if v.id in ll and ll[v.id] != v.ll}
+    rim = {i for b in surf.breaklines for i in b.vertices}
+    floor = {i for f in surf.faces if f.role == "tunnel_trench" for i in f.ring}
+    return NS(cut=cut, rep=rep, done=done, moved=moved, rim=rim, floor=floor, taken=taken)
+
+
+def test_a_rim_a_pavement_carries_stays_and_its_floor_goes():
+    ground = _pit("ground")
+    assert ground.rim <= ground.moved and not ground.rep.refused
+    apron = _pit("airside")
+    assert not apron.rim & apron.moved and not apron.rep.refused
+    assert apron.floor & apron.moved == {v.id for v in apron.done.vertices} & apron.floor
+    # no corner goes into the apron's ring, and no height is changed
+    (f,) = [f for f in apron.done.faces if f.role == "apron"]
+    assert set(f.ring) | {i for h in f.holes for i in h} <= {
+        v.id for v in apron.done.vertices if v.id not in apron.moved}
+    # the census reads LOW there and no HIGH
+    lines = WW._wall_lines(apron.taken, FRAME.transformers()[1], apron.rep.lined, apron.rep.flush)
+    assert lines and all(r["flush"] == [] for r in lines)
+
+
+def test_a_rim_goes_to_high_only_where_the_wall_reaches_the_ground(monkeypatch):
+    whole = _pit("ground")
+    assert all(len(f.flush) == 1 and f.flush[0][2] == f.high for f in whole.cut.faces)
+    read = WM.cut_lines.read_outline
+
+    def low_on_one_side(*a):
+        hits = read(*a)
+        return [h and (dataclasses.replace(h, uncovered_m=0.6) if h.foot[0] > 1.0 else h)
+                for h in hits]
+    monkeypatch.setattr(WM.cut_lines, "read_outline", low_on_one_side)
+    part = _pit("ground", rotate=0.0)
+    to_xy = FRAME.transformers()[0]
+    xy = {v.id: to_xy(v.ll[1], v.ll[0]) for v in part.done.vertices}
+    on, off = ({i for i in part.rim if (xy[i][0] > 1.2) == side} for side in (False, True))
+    assert on <= part.moved and not off & part.moved and part.floor & part.moved
+    assert part.rep.flush and not part.rep.refused
+
+
+def test_a_face_no_drawn_floor_runs_to_is_no_wall_of_the_cut():
+    wall = _sheet([(-0.2, 0.0), (-0.2, 4.0), (0.0, 4.0)])
+    at = (np.zeros(2), OUT, 0.0, 4.0, 2.0, 0.7071)
+    for tris, n in ((wall + _sheet([(-5.0, 0.0), (-0.2, 0.0)]), 2), (wall, 0),
+                    (wall + _sheet([(-5.0, 0.0), (-1.0, 0.0)]), 0)):
+        got = _read_face(_CutTriangles(np.array(tris, float), 0.3), *at, own=(1.0, 0.07))
+        assert bool(len(got[5])) == bool(n)
+    # inside the floor's own edge it is one all the same
+    at_edge = _read_face(_CutTriangles(np.array(wall, float), 0.3), *at, own=(0.2, 0.07))
+    assert len(at_edge[5])
+
+
+def test_the_halves_of_a_faced_bore_end_on_the_ring():
+    """A deck skewed 20 degrees over the bore: no cell between the two halves."""
+    k = math.tan(math.radians(20.0))
+    ring = [(-20.0, -10.0 - 20.0 * k), (20.0, -10.0 + 20.0 * k), (20.0, 10.0 + 20.0 * k),
+            (-20.0, 10.0 - 20.0 * k)]
+    deck = NS(ring=ring, seats_a=[(-7.5, -9.0), (-7.5, 9.0)], seats_b=[(7.5, -9.0), (7.5, 9.0)])
+    walls = BW.BoreWalls(box(-5.0, -20.0, 5.0, 30.0), box(-6.4, -20.0, 6.4, 30.0), 50.0,
+                         (0.0, -20.0))
+    got = BW.under_deck(walls, deck, (1.0, 0.0), safe_band(LAW), (0.0, 1.0))
+    floor, rim = got.beyond
+    far = Polygon(ring)
+    assert floor.intersection(far).area < 1e-9 and floor.distance(far) < 1e-9
+    # the pack's own corridor starts square to the road, past the ring's corner
+    ramp, outer = box(-5.0, -40.0, 5.0, -13.0), box(-6.4, -40.0, 6.4, -13.0)
+    joined = BW.to_deck(ramp, outer, ((-5.0, -13.0), (5.0, -13.0)), (0.0, 1.0),
+                        [(far, floor, rim)])
+    gap = box(-5.0, -13.0, 5.0, 10.0).difference(far)
+    beyond = [q for q in getattr(gap, "geoms", [gap]) if q.centroid.y < 0.0]
+    assert beyond and all(joined[0].buffer(1e-6).contains(q) for q in beyond)
+    assert joined[0].intersection(far).area < 1e-9
+    assert joined[1].buffer(1e-6).contains(joined[0])
+    # ...and one that stands elsewhere is as it was
+    ramp, outer = box(-5.0, -40.0, 5.0, -33.0), box(-6.4, -40.0, 6.4, -33.0)
+    assert BW.to_deck(ramp, outer, ((-5.0, -33.0), (5.0, -33.0)), (0.0, 1.0),
+                      [(far, floor, rim)]) is None
 
 
 def _bore(monkeypatch, tris, half=3.0):

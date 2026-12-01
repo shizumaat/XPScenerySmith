@@ -250,6 +250,9 @@ def to_deck(ramp, outer, mouth: tuple[XY, XY], inward: XY, far: _t.Iterable[tupl
     stands before the far edge of a deck a faced bore runs under, its floor
     and rim run on ``inward`` between the bore's faces to the ring (``far``:
     ``(ring, floor, rim)`` of each, module doc); ``None`` where it does not."""
+    far = list(far)
+    if not far or math.dist(*mouth) <= TOUCH_M:
+        return None
     (x0, y0), (x1, y1) = mouth
     big = 100.0 * max(math.dist(*mouth), 1.0)
     size = math.hypot(*inward) or 1.0
