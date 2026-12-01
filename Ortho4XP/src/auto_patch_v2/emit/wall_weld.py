@@ -218,11 +218,12 @@ class _Weld:
         written in place)."""
         rep = {k: list(v) if isinstance(v, list) else v for k, v in vars(self.rep).items()}
         return (dict(self.seqs), {i: set(k) for i, k in self.carriers.items()}, dict(self.z),
-                dict(self.extra), dict(self.moved), set(self.open_mid), self.next_id, rep)
+                dict(self.extra), dict(self.moved), set(self.open_mid), self.next_id,
+                dict(self._xy), rep)
 
     def _restore(self, state: tuple) -> None:
         (self.seqs, self.carriers, self.z, self.extra, self.moved, self.open_mid, self.next_id,
-         rep) = state
+         self._xy, rep) = state
         vars(self.rep).update(rep)
 
     def cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
