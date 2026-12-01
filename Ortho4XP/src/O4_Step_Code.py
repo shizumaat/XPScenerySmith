@@ -188,6 +188,7 @@ _SHARED: tuple[str, ...] = (
     "O4_Build_Info",
     "O4_Cfg_Module_Values",
     "O4_Cfg_Vars",
+    "O4_Coast_Rocks",
     "O4_Coastline_Band_Detail",
     "O4_Coastline_Band_Fill",
     "O4_Coastline_Band_Strip",

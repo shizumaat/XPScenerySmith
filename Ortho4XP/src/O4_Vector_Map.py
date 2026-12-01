@@ -1593,6 +1593,9 @@ def build_poly_file(tile):
     # never disagree about where the annulus is.  Purely additive: a seed
     # that gets no area is written exactly as before.
     size_bank_annulus_regions(vector_map, tile)
+    # #2351: the working grid's nodes inside every drawn rock, free of
+    # every edge the welds above settled.
+    LIDAR_SHORE.insert_rock_points(vector_map, tile, patches_area)
     # R18-1c: every INTERP_ALT seed must be ENCLOSED by INTERP_ALT edges
     # before the plague ever runs.  Loud refusal, never a silent clip (see
     # :func:`audit_interp_alt_seed_sealing`).  Judged HERE, on the
@@ -2176,6 +2179,9 @@ def compose_tile_dem_from_disk(tile, dico_airports, write_alt_file=True):
     # class first, so the finest class wins per cell (spec §3.2/§6 row 3).
     # The airport insets still bake LAST, over the rings.
     ELEVATION_LEVEL.bake_approach_rings_into_alt_dem(tile, dico_airports)
+    # #2351: a rock the lidar has a hole over, above the base terrain's
+    # layers (a ring's coarse sea) and under the airports' own.
+    LIDAR_SHORE.fill_rock_holes(tile)
     APT.smooth_raster_over_airports(
         tile, dico_airports, write_alt_file=write_alt_file
     )

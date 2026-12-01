@@ -27,9 +27,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 
 import numpy
+import O4_Coast_Rocks as ROCKS
 import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 from scipy import ndimage
@@ -49,9 +51,12 @@ _MEMOS = ("_lidar_shoreline", "_water_datum_layers", "_shore_sea_wkt",
           "_constrained_shore")
 
 
-def _classify(values, valid, osm_sea, near_coast, posting_m):
-    """``(to_sea, to_land)`` boolean grids for one band cell (spec §3)."""
+def _classify(values, valid, osm_sea, near_coast, posting_m, rocks=None):
+    """``(to_sea, to_land)`` boolean grids for one band cell (spec §3).
+    ``rocks``: cells that are land whatever the lidar's reach (spec §6)."""
     land = valid & (values > LAND_ABOVE_M)
+    if rocks is not None:
+        land |= rocks
     if valid.any():
         near_valid = ndimage.distance_transform_edt(~valid) * posting_m
         near_valid = near_valid <= REACH_M
@@ -133,6 +138,8 @@ def apply_lidar_shoreline(coastline, tile):
     product = _load_product(tile)
     if product is None or coastline is None or coastline.is_empty:
         return coastline
+    if product["to_sea"].is_empty and product["to_land"].is_empty:
+        return coastline
     import O4_Vector_Map as VMAP
 
     osm_sea = VMAP.sea_area_from_coastline(coastline, tile.lat, tile.lon,
@@ -185,8 +192,12 @@ def _load_product(tile):
             if stored.get("key") == band[1]:
                 product = {name: wkb.loads(bytes.fromhex(stored[name]))
                            for name in ("to_sea", "to_land")}
+                product["rings"] = [wkb.loads(bytes.fromhex(ring))
+                                    for ring in stored.get("rings", ())]
+                product["fills"] = stored.get("fills", [])
                 if product["to_sea"].is_empty and \
-                        product["to_land"].is_empty:
+                        product["to_land"].is_empty and \
+                        not product["rings"]:
                     product = None
         except (OSError, ValueError, KeyError):
             product = None
@@ -200,14 +211,45 @@ def _load_product(tile):
 def product_identity(tile):
     """16 hex of this build's product GEOMETRY, ``""`` without one: the
     patch's DEM fingerprint row (a re-derivation giving the same shore
-    keeps every patch; a moved shore rebuilds them)."""
+    keeps every patch; a moved shore, or a lidar hole that took the
+    survey's height, rebuilds them).  The mesh points of a rock move
+    neither the coast nor the raster a patch reads: not a part of it."""
     product = _load_product(tile)
-    if product is None:
+    if product is None or (product["to_sea"].is_empty and
+                           product["to_land"].is_empty and
+                           not product["fills"]):
         return ""
     digest = hashlib.sha256()
     for name in ("to_sea", "to_land"):
         digest.update(product[name].wkb)
+    if product["fills"]:
+        digest.update(json.dumps(product["fills"], sort_keys=True)
+                      .encode("utf-8"))
     return digest.hexdigest()[:16]
+
+
+def fill_rock_holes(tile):
+    """The lidar holes over this build's rocks take the coast survey's
+    height (spec §6), in the raster the band was just baked into."""
+    product = _load_product(tile)
+    if product is None or not product["fills"]:
+        return 0
+    nodes = ROCKS.apply_fills(tile.dem, tile.lat, tile.lon, product["fills"])
+    UI.vprint(1, "   Coast rocks: %d lidar hole(s) take the coast survey's"
+              " height (%d grid nodes)." % (len(product["fills"]), nodes))
+    return nodes
+
+
+def insert_rock_points(vector_map, tile, patches_area=None):
+    """This build's drawn rocks keep their heights in the mesh (spec §6)."""
+    product = _load_product(tile)
+    if product is None or not product["rings"]:
+        return 0
+    points = ROCKS.insert_mesh_points(vector_map, tile, product["rings"],
+                                      taken=patches_area)
+    UI.vprint(1, "   Coast rocks: %d mesh point(s) inside %d drawn rock(s)."
+              % (points, len(product["rings"])))
+    return points
 
 
 def _clear_memos(tile):
@@ -238,21 +280,32 @@ def ensure_lidar_shoreline(tile):
         product = None
     if product is None:
         return None
-    to_sea, to_land = product
+    to_sea, to_land, rocks = product
+    stored = {"key": band[1], "to_sea": to_sea.wkb_hex,
+              "to_land": to_land.wkb_hex}
+    if rocks["rings"]:
+        stored["rings"] = [ring.wkb_hex for ring in rocks["rings"]]
+        stored["fills"] = rocks["fills"]
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"key": band[1], "to_sea": to_sea.wkb_hex,
-                   "to_land": to_land.wkb_hex}, f)
+        json.dump(stored, f)
     _clear_memos(tile)
     m2 = GEO.lat_to_m * GEO.lon_to_m(tile.lat + 0.5)
     UI.vprint(1, "   Lidar shoreline: %.0f m2 of OSM land is sea, %.0f m2 of"
               " OSM sea is land (inside the <= %g m band)."
               % (to_sea.area * m2, to_land.area * m2, FINE_M))
+    if rocks["rings"] or rocks["land"]:
+        UI.vprint(1, "   Coast rocks: %d in the sea, %d of them land beyond"
+                  " the shoreline's reach, %d hole(s) read from the coast"
+                  " survey." % (len(rocks["rings"]), len(rocks["land"]),
+                                len(rocks["fills"])))
     return path
 
 
 def _derive(tile, vrt):
-    """``(to_sea, to_land)`` tile-relative, or None without fine cells or a
-    coastline."""
+    """``(to_sea, to_land, rocks)`` tile-relative, or None without fine
+    cells or a coastline.  ``rocks`` (spec §6): ``rings`` the mesh owes
+    points inside, ``land`` the footprints that are land at any reach
+    (already in ``to_land``), ``fills`` the survey heights of the holes."""
     import O4_Airport_Elevation_Insets as INSETS
     import O4_Vector_Map as VMAP
     from osgeo import gdal
@@ -271,20 +324,131 @@ def _derive(tile, vrt):
     cells = [p for p in (gdal.Open(vrt).GetFileList() or [])
              if p.lower().endswith(".tif")]
     sea_parts, land_parts = [], []
+    rocks = {"rings": [], "land": [], "fills": []}
     providers = INSETS.elevation_providers_dict
-    for (cell, fills) in sorted(_members_by_cell(cells).items()):
-        if not _sets_the_shore(cell, providers):
-            continue
-        answer = _cell(cell, sea_wkt, coast_wkt, [
-            fill for fill in fills if _sets_the_shore(fill, providers)])
-        if answer is not None:
-            sea_parts.append(answer[0])
-            land_parts.append(answer[1])
-    if not sea_parts:
+    answers = lambda path: (  # noqa: E731
+        _sets_the_shore(path, providers) and _is_fine(path))
+    groups = {cell: [fill for fill in fills if answers(fill)]
+              for (cell, fills) in sorted(_members_by_cell(cells).items())
+              if answers(cell)}
+    if not groups:
         return None
+    survey = _survey_cells(tile)
+    islets = geometry.MultiPolygon([
+        geometry.Polygon(ring) for sea in getattr(osm_sea, "geoms", [osm_sea])
+        for ring in sea.interiors if geometry.Polygon(ring).area
+        * GEO.lat_to_m * GEO.lon_to_m(tile.lat + 0.5) <= ROCKS.SMALL_M2])
+    coast = (sea_wkt, coast_wkt, absolute(islets).wkt)
+    members = [cell for cell in cells if cell in groups or any(
+        cell in fills for fills in groups.values())]
+    for (cell, fills) in groups.items():
+        found = _rocks_of_cell(cell, members, survey, coast)
+        answer = _cell(cell, sea_wkt, coast_wkt, fills, found.pop("mask"))
+        sea_parts.append(answer[0])
+        land_parts.append(answer[1])
+        for name, rows in found.items():
+            rocks[name].extend(rows)
     back = lambda g: translate(g, xoff=-tile.lon, yoff=-tile.lat)  # noqa
+    rocks["rings"] = [back(ring) for ring in rocks["rings"]]
     return (back(ops.unary_union(sea_parts)),
-            back(ops.unary_union(land_parts)))
+            back(ops.unary_union(land_parts + rocks["land"])), rocks)
+
+
+def _survey_cells(tile):
+    """The 10 m coast survey's cells on disk, none when it cannot be had:
+    the rocks then come from the lidar alone."""
+    import O4_Bathymetry_Band as BATHYBAND
+
+    try:
+        return BATHYBAND.coast_survey_cells(tile)
+    except Exception as error:                             # pragma: no cover
+        UI.vprint(1, "   WARNING: the coast survey is unreadable (",
+                  type(error).__name__, error, "); lidar holes stay holes.")
+        return []
+
+
+def _is_fine(path):
+    """Is the band cell ``path`` at or below :data:`FINE_M`?"""
+    from osgeo import gdal
+
+    return _posting_m(gdal.Open(path)) <= FINE_M * 1.05
+
+
+def _posting_m(data):
+    return abs(data.GetGeoTransform()[5]) * GEO.lat_to_m
+
+
+def _rocks_of_cell(path, members, survey, coast):
+    """``{mask, rings, land, fills}`` of one band cell (spec §6): the cells
+    of it that are land whatever the reach (``None`` without one), and, in
+    absolute degrees, the rocks whose middle lies in it.
+
+    Read at the cell's own decimated posting from every shore-setting
+    member of the band (lowest first) with a margin the widest small rock
+    fits in, so a rock on a cell edge is one rock.  ``coast``: the WKT of
+    OSM's sea, of the reach around its coastline and of its islets."""
+    import O4_Elevation_Level as ELEV
+    import O4_Layer_Shore_Fill as SHORE_FILL
+    from osgeo import gdal
+
+    data = gdal.Open(path)
+    x0, dx, _, y0, _, dy = data.GetGeoTransform()
+    k = max(1, int(round(POSTING_M / _posting_m(data))))
+    cols, rows = data.RasterXSize // k, data.RasterYSize // k
+    sx, sy = dx * data.RasterXSize / cols, abs(dy) * data.RasterYSize / rows
+    step_m = (sy * GEO.lat_to_m, sx * GEO.lon_to_m(y0 - 0.5 * rows * sy))
+    margin = int(math.ceil(2.0 * math.sqrt(ROCKS.SMALL_M2 / math.pi)
+                           / min(step_m)))
+    x0, y0 = x0 - margin * sx, y0 + margin * sy
+    shape = (rows + 2 * margin, cols + 2 * margin)
+    grid_x = x0 + sx * (numpy.arange(shape[1]) + 0.5)
+    grid_y = y0 - sy * (numpy.arange(shape[0]) + 0.5)
+    sea, zone, islets = (
+        ELEV._region_strip_mask(wkt, grid_x, grid_y, 0, shape[0], sx, sy)
+        for wkt in coast)
+    out = {"mask": None, "rings": [], "land": [], "fills": []}
+    shore = sea | zone
+    if not shore.any():
+        return out
+    # a rock has sea or the reach all around it: only their window is read
+    crop = tuple(slice(int(hit[0]), int(hit[-1]) + 1) for hit in (
+        numpy.flatnonzero(shore.any(axis=axis)) for axis in (1, 0)))
+    sea, zone, islets = sea[crop], zone[crop], islets[crop]
+    (top, left) = (crop[0].start, crop[1].start)
+    transform = (x0 + left * sx, sx, 0.0, y0 - top * sy, 0.0, -sy)
+    mosaic = gdal.BuildVRT("", members, options=gdal.BuildVRTOptions(
+        resolution="user", xRes=sx, yRes=sy, resampleAlg="nearest",
+        outputBounds=(transform[0], transform[3] - sea.shape[0] * sy,
+                      transform[0] + sea.shape[1] * sx, transform[3]),
+        srcNodata=-32768, VRTNodata=-32768))
+    values = mosaic.GetRasterBand(1).ReadAsArray(
+        0, 0, sea.shape[1], sea.shape[0])
+    valid = numpy.isfinite(values) & (values != -32768)
+    heights = ROCKS.survey_heights(survey, transform, sea.shape)
+    extent = SHORE_FILL.footprint_mask(
+        [SHORE_FILL.raster_members(member)[0][0] for member in members],
+        grid_x[crop[1]], grid_y[crop[0]])
+    mask = numpy.zeros(shape, dtype=bool)
+    for rock in ROCKS.find_rocks(values, valid, extent, heights, sea, zone,
+                                 islets, step_m):
+        window = rock["window"]
+        mask[crop][window] |= rock["land"]
+        middle = [0.5 * (s.start + s.stop) + edge.start
+                  for (s, edge) in zip(window, crop, strict=True)]
+        if not (margin <= middle[0] < margin + rows
+                and margin <= middle[1] < margin + cols):
+            continue                       # the neighbour cell's rock
+        if rock["small"]:
+            out["rings"].append(_outline(rock["body"], window, transform))
+        if rock["land"].any():
+            out["land"].append(_outline(rock["land"], window, transform))
+        if rock["hole"].any():
+            out["fills"].append(ROCKS.packed_fill(
+                heights, rock["hole"], window, transform))
+    mask = mask[margin:margin + rows, margin:margin + cols]
+    if mask.any():
+        out["mask"] = mask
+    return out
 
 
 def _members_by_cell(paths):
@@ -318,17 +482,15 @@ def _sets_the_shore(path, providers):
                 or definition.get(INSETS.STEREO_SURFACE_MODEL))
 
 
-def _cell(path, sea_wkt, coast_wkt, fills=()):
-    """One band cell's ``(to_sea, to_land)`` in absolute degrees, or None
-    when it is coarser than :data:`FINE_M`.  Its voids read ``fills``."""
+def _cell(path, sea_wkt, coast_wkt, fills=(), rocks=None):
+    """One fine band cell's ``(to_sea, to_land)`` in absolute degrees.  Its
+    voids read ``fills``; ``rocks``: :func:`_rocks_of_cell`'s mask."""
     import O4_Elevation_Level as ELEV
     from osgeo import gdal
 
     data = gdal.Open(path)
     x0, dx, _, y0, _, dy = data.GetGeoTransform()
-    res_m = abs(dy) * GEO.lat_to_m
-    if res_m > FINE_M * 1.05:
-        return None
+    res_m = _posting_m(data)
     k = max(1, int(round(POSTING_M / res_m)))
     cols, rows = data.RasterXSize // k, data.RasterYSize // k
     band = data.GetRasterBand(1)
@@ -339,8 +501,6 @@ def _cell(path, sea_wkt, coast_wkt, fills=()):
         valid &= values != nodata
     for name in fills:
         under = gdal.Open(name)
-        if abs(under.GetGeoTransform()[5]) * GEO.lat_to_m > FINE_M * 1.05:
-            continue
         under_band = under.GetRasterBand(1)
         more = under_band.ReadAsArray(buf_xsize=cols, buf_ysize=rows)
         take = ~valid & numpy.isfinite(more) & (
@@ -355,7 +515,7 @@ def _cell(path, sea_wkt, coast_wkt, fills=()):
         return ELEV._region_strip_mask(wkt, grid_x, grid_y, 0, rows, sx, sy)
 
     to_sea, to_land = _classify(values, valid, mask(sea_wkt), mask(coast_wkt),
-                               res_m * k)
+                               res_m * k, rocks)
     transform = (x0, sx, 0.0, y0, 0.0, -sy)
     m2_per_deg2 = GEO.lat_to_m * GEO.lon_to_m(y0)
     return tuple(_polygons(grid, transform, m2_per_deg2, k * res_m)
@@ -366,6 +526,35 @@ def _polygons(grid, transform, m2_per_deg2, posting_m):
     """The True cells of ``grid`` as simplified polygons (spec §3.5)."""
     if not grid.any():
         return geometry.MultiPolygon()
+    # The polygons are the cells' own edges: a staircase of posting-sized
+    # steps (owner 2026-11-29, LESO at 5 m: "blocky water line").  Round
+    # the steps off (open then close at half a posting) and simplify at a
+    # full posting, so a diagonal shore is a line, not stairs.
+    step = max(SIMPLIFY_M, posting_m) / GEO.lat_to_m
+    half = 0.5 * step
+    floor = 4.0 * posting_m * posting_m / m2_per_deg2
+    union = (_cells_union(grid, transform)
+             .buffer(-half, quad_segs=2).buffer(2 * half, quad_segs=2)
+             .buffer(-half, quad_segs=2).simplify(step))
+    kept = [p for p in getattr(union, "geoms", [union])
+            if p.geom_type == "Polygon" and p.area >= floor]
+    return geometry.MultiPolygon(kept)
+
+
+def _outline(body, window, transform):
+    """A rock's cells as one geometry, its staircase rounded off.  Closed
+    first, where :func:`_polygons` opens first: the smallest rock is a few
+    cells, which that would drop."""
+    (x0, dx, _r, y0, _s, dy) = transform
+    half = 0.5 * abs(dy)
+    return (_cells_union(body, (x0 + window[1].start * dx, dx, 0.0,
+                                y0 + window[0].start * dy, 0.0, dy))
+            .buffer(half, quad_segs=2).buffer(-2 * half, quad_segs=2)
+            .buffer(half, quad_segs=2).simplify(half).buffer(0))
+
+
+def _cells_union(grid, transform):
+    """The True cells of ``grid`` as one geometry, edge for edge."""
     from elevation_access.gdal_support import memory_vector_driver
     from osgeo import gdal, ogr
 
@@ -380,16 +569,4 @@ def _polygons(grid, transform, m2_per_deg2, posting_m):
     parts = [wkb.loads(bytes(feature.GetGeometryRef().ExportToWkb()))
              for feature in layer]
     source = raster = None
-    # The polygons are the cells' own edges: a staircase of posting-sized
-    # steps (owner 2026-11-29, LESO at 5 m: "blocky water line").  Round
-    # the steps off (open then close at half a posting) and simplify at a
-    # full posting, so a diagonal shore is a line, not stairs.
-    step = max(SIMPLIFY_M, posting_m) / GEO.lat_to_m
-    half = 0.5 * step
-    floor = 4.0 * posting_m * posting_m / m2_per_deg2
-    union = (ops.unary_union(parts)
-             .buffer(-half, quad_segs=2).buffer(2 * half, quad_segs=2)
-             .buffer(-half, quad_segs=2).simplify(step))
-    kept = [p for p in getattr(union, "geoms", [union])
-            if p.geom_type == "Polygon" and p.area >= floor]
-    return geometry.MultiPolygon(kept)
+    return ops.unary_union(parts)

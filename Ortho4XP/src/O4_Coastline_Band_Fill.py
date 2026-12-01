@@ -6,7 +6,7 @@ tenth of the strip left nine tenths on the base elevation.  Here the later
 sources of the SAME order are asked for what is still missing, and for
 nothing else (the needed area of the request is the hole), until the land
 of the strip has data or the ladder ends.  What is baked of such a source
-is its raster cut to the hole (:func:`cut_to_hole`), UNDER the first one
+is its raster cut to the hole (:func:`_cut_to_hole`), UNDER the first one
 in the band's mosaic: it shows only where that one holds nothing.
 
 A HOLE is ground the first source did not survey, a block of samples with
@@ -30,7 +30,7 @@ import os
 
 import numpy
 
-__all__ = ["complete_cell", "cut_to_hole", "hole_in", "question"]
+__all__ = ["complete_cell", "hole_in", "question"]
 
 #: Samples per axis of the holes' reading, and of one block of a hole.
 _SAMPLES = 512
@@ -89,7 +89,7 @@ def question(hole):
     ).hexdigest()[:16]
 
 
-def cut_to_hole(path, hole):
+def _cut_to_hole(path, hole):
     """``path``'s raster with data in the hole alone: the file the band's
     mosaic reads, beside it, written when it is not there for this very
     hole and raster.  ``None`` where nothing may be written."""
@@ -171,7 +171,7 @@ def complete_cell(cell, box, land, ask, passed_over, asked):
             asked[stem] = the_hole
         if not answer or not os.path.isfile(source["path"]):
             continue
-        cut = cut_to_hole(source["path"], hole)
+        cut = _cut_to_hole(source["path"], hole)
         if cut is None:
             continue
         paths.append(cut)

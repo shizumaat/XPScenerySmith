@@ -143,3 +143,52 @@ to_land 17,710,015 -> 0 m² (no product; OSM stands).  Of the 285 mesh
 vertices over 12 m above every neighbour (#2338's window), on land: 284
 before, 27 after (257 stood in `to_land`).  No mesh was rebuilt: whether
 the 27 stay spikes, and what the 258 become, is not measured.
+
+## 6. Rocks (#2351 causes C, D, E; RULINGS 2026-12-01a)
+
+`O4_Coast_Rocks` (the rule, pure arrays), called from this product's one
+derivation site. A ROCK is a separate body in the sea: ground above 2.5 m
+on at least 100 m2, top at 4 m or more, 90th-percentile slope 0.5 or more.
+It is judged at the cell's decimated posting over every shore-setting
+member of the band, with a margin, so a rock on a cell edge is one rock; a
+body cut by the edge of that ground, or joined above 2.5 m to anything
+that reaches it, is not known to be separate and keeps sections 1-5.
+
+1. **Land at any distance (C).** A rock wholly in OSM's sea: its footprint
+   above 2.5 m joins `to_land`, whatever the reach and the 400 m2 floor.
+2. **A hole (D).** Nodata of every shore-setting member that is a rock BY
+   ITSELF in the 10 m coast survey, on a body the SURVEY sees separate, no
+   larger than 0.3 km2, with only sea or the reach of the coastline around
+   it (so a cliff the survey draws some metres seaward of the lidar's is
+   none: measured on +21-160, ten false strips gone, none of the true). It is
+   land and takes the survey's height, stored in the product (`fills`)
+   and written into the raster over the band and the approach rings,
+   under the airport insets (`fill_rock_holes`); speckle (under 100 m2) keeps the shore fill.
+   The survey is `O4_Bathymetry_Band.coast_survey_cells`: the masks
+   pass's settled cells on disk from a provider at 10 m or finer, neither
+   tidal flats nor a surface model. Nothing is downloaded for it. The
+   prefetch of the same process is joined first (census row 15), and only
+   a SETTLED pass answers, so early, late or finished it gives the same
+   cells; unsettled or absent, holes stay holes.
+3. **Height in the mesh (E).** Every small rock, and every mapped islet
+   (OSM island of 0.3 km2 or less) as high and as wide, gets the working
+   grid's nodes inside its footprint as free nodes of the vector map
+   (`insert_rock_points`, after the weld), half a posting clear of every
+   constrained edge and outside the patch coverage.
+
+Why (E): measured with Triangle4XP on +45-124's own `.alt`, western 0.1
+degree. 72 % of a sample of the tile's triangles still fail the curvature
+test: the mesh is out of vertices, and a rock's small triangles lose to
+inland's big ones. 45.2223 N, data 14.8 m: built 7.2, reproduced 7.4 with
+the same vertex budget, 12.7 without one, 13.3 with the points and the
+same budget (8,552 points, 0.4 % of the tile's vertices).
+
+Readers (census of the report, rows 12-16): the shore rings reach the
+mesh, the seawall, the water witness, the masks, the sea-leak guard and
+DSF water through the one coastline (section 1); the filled heights reach
+them through the one raster, under the airport insets; `product_identity` (the patch's DEM row) takes the fills, not the
+rings. A product without a rock has no new row: same bytes, same key. The
+bathymetry band is read, never written.
+
+False rocks: `tests/test_coast_rocks.py` holds sand, pier, shoal,
+speckle and survey edge.

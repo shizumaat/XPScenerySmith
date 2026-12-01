@@ -1372,6 +1372,56 @@ def prefetch_bathymetry_band(tile) -> None:
     )
 
 
+def coast_survey_cells(tile) -> list:
+    """The band cells of this tile's masks pass that hold a COAST SURVEY's
+    heights: a provider at :data:`BATHYMETRY_CELL_RESOLUTION_M` or finer,
+    neither a tidal-flats layer nor a surface model.
+
+    Read from DISK, after this process's own prefetch of the tile settled
+    (nothing is asked of the network here), and only when the pass has
+    settled: whether the prefetch is early, late or already done, the
+    same stamp gives the same cells.  Empty when the masks settings call
+    for no band, no such provider covers the tile, or a cell is still to
+    be asked."""
+    setting = str(getattr(tile, "masks_use_DEM_too", "False"))
+    if not has_gdal or setting not in ("auto", "True"):
+        return []
+    import O4_Airport_Elevation_Insets as INSETS
+
+    gating = (setting == "auto", setting == "True")
+    definitions = INSETS.select_bathymetry_definitions(tile.lat, tile.lon)
+    surveys = [
+        d["code"] for d in _admitted_definitions(definitions, *gating)[0]
+        if float(d.get("native_resolution_m", 1e9))
+        <= BATHYMETRY_CELL_RESOLUTION_M
+        and not d.get("intertidal")
+        and not d.get(INSETS.SURFACE_MODEL_BUILDING_MASKING)
+        and not d.get(INSETS.STEREO_SURFACE_MODEL)
+    ]
+    if not surveys:
+        return []
+    with _prefetch_futures_guard:
+        future = _prefetch_futures.get((tile.lat, tile.lon) + gating)
+    if future is not None:
+        if not future.done():
+            UI.vprint(1, "   Waiting for the coast survey (the bathymetry"
+                      " band's prefetch): the shore's rocks read it.")
+        try:
+            future.result()
+        except Exception:
+            pass                  # the masks step reports it and asks again
+    stamp = _read_current_stamp(
+        FNAMES.bathymetry_band_index(tile.lat, tile.lon), definitions)
+    (record, identical) = _settling_record(
+        stamp, definitions, _band_gating_key(tile, *gating))
+    if (not identical or record.get("provider") not in surveys
+            or record["provider"] in (stamp.get("refetch") or ())):
+        return []
+    paths = [_cell_path_from_stem(tile, stem) for stem in
+             _record_mosaic(record, _stamp_cells(stamp), definitions)]
+    return [path for path in paths if path and os.path.isfile(path)]
+
+
 def join_prefetches() -> None:
     """Block until every in-flight band prefetch settles.
 

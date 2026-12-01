@@ -17,6 +17,7 @@ import O4_File_Names as FNAMES
 import O4_Rebuild_Cache as REBUILD
 import O4_Text_Files as TEXT
 import O4_Geo_Utils as GEO
+import O4_Lidar_Shoreline as LIDAR_SHORE
 import O4_Mesh_IO as MESH_IO
 import O4_Road_Bank as ROAD_BANK
 import O4_Mesh_Pins as MESH_PINS
@@ -2815,6 +2816,7 @@ def build_mesh(tile):
                 ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile)
                 ELEVATION_LEVEL.bake_approach_rings_into_alt_dem(
                     tile, getattr(tile, "dico_airports", None) or {})
+                LIDAR_SHORE.fill_rock_holes(tile)
                 INSETS.bake_airport_insets_into_alt_dem(tile)
                 # owner RULINGS 2026-11-13k: and the terrain models' cut
                 # (#2077: and fill, never inside the patch coverage)
