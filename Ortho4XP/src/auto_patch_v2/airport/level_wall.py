@@ -36,6 +36,8 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
+from ..model.frame import rotated_rectangle
+
 __all__ = ["SPAN_SHARE", "level_wall"]
 
 #: the share of a unit's plan (along the wall) its wall spans to divide it
@@ -70,8 +72,8 @@ class _LevelWall:
 
 def _axis(g) -> "tuple[tuple, tuple, float, float] | None":
     """``(end, end, length, width)`` of a piece's long axis."""
-    c = list(g.minimum_rotated_rectangle.exterior.coords) \
-        if g.minimum_rotated_rectangle.geom_type == "Polygon" else []
+    box = rotated_rectangle(g)
+    c = list(box.exterior.coords) if box.geom_type == "Polygon" else []
     if len(c) < 4:
         return None
     e = sorted((LineString([c[k], c[k + 1]]).length, k) for k in range(2))
