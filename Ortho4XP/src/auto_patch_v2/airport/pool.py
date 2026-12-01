@@ -122,6 +122,7 @@ from . import frame_entry as _fe
 from . import pool_memory as _mem
 from . import pool_slots as _ps
 from ..model import pulse as _pulse
+from ..model import speed_cuts as _cuts
 
 __all__ = ["WorkPool", "Pending", "SharedArrays", "attach", "budget", "budget_bound",
            "physical_ram_gb", "PARENT_RESERVE_GB", "WORKER_ALLOWANCE_GB", "configure",
@@ -424,7 +425,7 @@ def _unlink_attached() -> None:
             pass
 
 
-def _boot(setup, setup_args, dump_dir: str = "") -> None:
+def _boot(setup, setup_args, dump_dir: str = "", cuts_off=()) -> None:
     """Worker initializer: die with the parent; no pool inside a pool; the
     build's offender dump armed here as it is there
     (``frame_entry.set_offender_dump_dir`` — a union that falls to a rung
@@ -433,6 +434,7 @@ def _boot(setup, setup_args, dump_dir: str = "") -> None:
     exit_with_parent()
     _explicit[0] = 1
     _fe.set_offender_dump_dir(dump_dir)
+    _cuts.install(cuts_off)
     _STATE[0] = setup(*setup_args) if setup is not None else None
 
 
@@ -530,7 +532,8 @@ class WorkPool:
             self._ex = _cf.ProcessPoolExecutor(
                 max_workers=self.workers, mp_context=_mp.get_context("spawn"),
                 initializer=_boot,
-                initargs=(self._setup, self._args, _fe.offender_dump_dir()))
+                initargs=(self._setup, self._args, _fe.offender_dump_dir(),
+                          _cuts.installed()))
         except Exception as e:            # no semaphores, no fork budget, …
             self._give_up(f"could not start ({type(e).__name__}: {e})")
             return False

@@ -60,6 +60,7 @@ REKIND_MARKS: tuple[tuple[str, str], ...] = (
     ("shoulder_shared_m", "runway shoulder (§40 (1))"),
     ("apron_cover_refused_corridor", "apron cover refused the corridor (§40 (2))"),
     ("startup_refused_corridor", "a 1300 startup inside refused the corridor (#262)"),
+    ("apron_throat", "the route through a startup-refused apron (RULINGS 2026-11-30i)"),
     ("airside_edge_flip", "airside edge (§27)"),
     ("taxi_name", "taxi by name (04z-1)"),
     ("open_default", "open default (04u)"),

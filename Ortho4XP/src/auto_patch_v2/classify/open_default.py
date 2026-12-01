@@ -87,6 +87,10 @@ def _authored_apron_name(src: SourceRecord | None, rules: Rules) -> bool:
     return apron_named(src.description, rules)
 
 
+#: the evidence mark of the apron left beside a throat (``classify/throat``)
+REST_KEY = "apron_throat_rest"
+
+
 def apron_witness(face: Polygon, src: SourceRecord | None,
                   evid: _t.Mapping[str, float | str], start_tree: STRtree | None,
                   cell_cover: float, rules: Rules) -> tuple[str | None, str | None]:
@@ -100,6 +104,10 @@ def apron_witness(face: Polygon, src: SourceRecord | None,
     contiguity) may make the face ``apron``."""
     if start_tree is not None and len(start_tree.query(face, predicate="contains")) > 0:
         return A1, "startup on the face"
+    if evid.get(REST_KEY):
+        # RULINGS 2026-11-30i: the throat alone changes role; what is left
+        # beside it stays the apron its stands made it
+        return A1, "left of a stand apron by its throat"
     if src is not None and src.helipads > 0:
         # #2324: the page a helipad stands on or fronts is a HELICOPTER
         # APRON, every face of it — a stand certain as a 1300 startup

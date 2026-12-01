@@ -376,6 +376,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.storey_edge",
         "auto_patch_v2.classify.taxi_letter",
         "auto_patch_v2.classify.taxi_shoulder",
+        "auto_patch_v2.classify.throat",
         "auto_patch_v2.classify.wall_clip",
         "auto_patch_v2.classify.wall_cutback",
         "auto_patch_v2.classify.wrap_page",
@@ -729,6 +730,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.storey_edge",
         "auto_patch_v2.classify.taxi_letter",
         "auto_patch_v2.classify.taxi_shoulder",
+        "auto_patch_v2.classify.throat",
         "auto_patch_v2.classify.wall_clip",
         "auto_patch_v2.classify.wall_cutback",
         "auto_patch_v2.classify.wrap_page",
@@ -1770,6 +1772,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.storey_edge",
         "auto_patch_v2.classify.taxi_letter",
         "auto_patch_v2.classify.taxi_shoulder",
+        "auto_patch_v2.classify.throat",
         "auto_patch_v2.classify.wall_clip",
         "auto_patch_v2.classify.wall_cutback",
         "auto_patch_v2.classify.wrap_page",
@@ -2667,6 +2670,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     classify.ribbon_mint classify.roles classify.rules classify.sources
     classify.end_pad classify.island_spurs classify.wrap_page
     classify.taxi_letter classify.taxi_shoulder
+    classify.throat
      classify.wall_clip constraints constraints.apron constraints.apron_shelf constraints.cut_kerb
     constraints.assembly constraints.ceiling constraints.channel constraints.cluster_pad
     constraints.contiguity constraints.eat
@@ -2952,7 +2956,7 @@ CODE_MODULES["solve"] = _mods("""
     airport.wall_sides classify.wall_cutback model.wall_reach
     classify.ribbon_mint classify.roles classify.rules
     classify.end_pad classify.island_spurs classify.wrap_page
-    classify.sources classify.taxi_letter classify.taxi_shoulder
+    classify.sources classify.taxi_letter classify.taxi_shoulder classify.throat
      classify.wall_clip constraints.apron
     constraints.apron_shelf constraints.cut_kerb
     constraints.ceiling constraints.cluster_pad constraints.contiguity
@@ -3174,6 +3178,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     classify.ramp_runout classify.retaining_wall
     airport.wall_sides classify.wall_cutback model.wall_reach classify.ribbon_mint
     classify.roles classify.rules classify.sources classify.taxi_letter classify.taxi_shoulder
+    classify.throat
     classify.end_pad classify.island_spurs classify.wrap_page
      classify.wall_clip
     constraints
@@ -3414,7 +3419,7 @@ CODE_MODULES["emit"] = _mods("""
     classify.retaining_wall
     airport.wall_sides classify.wall_cutback model.wall_reach classify.ribbon_mint classify.roles
     classify.end_pad classify.island_spurs classify.wrap_page
-    classify.rules classify.sources classify.taxi_letter classify.taxi_shoulder
+    classify.rules classify.sources classify.taxi_letter classify.taxi_shoulder classify.throat
      classify.wall_clip constraints.apron
     constraints.apron_shelf constraints.cut_kerb constraints.apron_trend constraints.ceiling
     constraints.channel constraints.cluster_pad constraints.contiguity constraints.eat
@@ -3597,7 +3602,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.wall_sides classify.wall_cutback model.wall_reach
     classify.ribbon_mint classify.roles classify.rules classify.sources
     classify.end_pad classify.island_spurs classify.wrap_page
-    classify.taxi_letter classify.taxi_shoulder
+    classify.taxi_letter classify.taxi_shoulder classify.throat
      classify.wall_clip constraints.apron constraints.ceiling
     constraints.channel
     constraints.cluster_pad constraints.contiguity constraints.eat constraints.end_lip
@@ -4209,3 +4214,12 @@ for _stages, _names in (
         ("emit", "emit.wall_weld")):
     for _stage in _stages.split():
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))
+
+#: #2206, cuts A-D: the kill switches' readers, and the interior point's
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    _more = [_name for _reader, _name in (
+        ("airport.pool", "model.speed_cuts"), ("airport.pack_local", "model.speed_cuts"),
+        ("classify.taxi_shoulder", "model.speed_cuts"), ("solve.project", "solve.small_ipm"),
+    ) if "auto_patch_v2." + _reader in _mods_of]
+    if _more:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))

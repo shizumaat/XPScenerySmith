@@ -3591,6 +3591,10 @@ def main() -> int:
                          "matched pair (e.g. --probe-arm solver=fixed_point "
                          "--probe-arm solver=qp).  Default: the shipped law alone")
     a = ap.parse_args()
+    # the speed cuts' kill switches (#2206), as the build reads them
+    from auto_patch.engine_v2 import speed_cuts_off
+    from auto_patch_v2.model import speed_cuts as _cuts
+    _cuts.install(speed_cuts_off())
     # THE ARM TABLE (issue #321, ``tools/replay_arms.py``): every arm flag
     # either takes effect in this run and is NAMED, or the run REFUSES —
     # before any pickle is read.  A flag a mode never reads was dropped in

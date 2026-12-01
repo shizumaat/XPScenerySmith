@@ -124,6 +124,7 @@ from .pad_touch import (EVIDENCE_KEY, HELD_KEY, STRIP_KEY, WELD_KEY, dem_step_m,
                         is_held_step, is_touching, part_evidence,
                         touch_distances)
 from .rules import Rules, load_rules
+from .throat import split_throats
 from .sources import (SourceRecord, apron_union, classify_sources, network_ways,
                       object_body_cuts)
 from ..geom.parts import line_parts
@@ -768,6 +769,15 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                         scored.append((part, role, ref, letter, evid, net))
                 continue
         scored.append((face, rest if role == "apron" else role, ref, letter, evid, net))
+
+    laps.section("throats")
+    # ── RULINGS 2026-11-30i: the route through a startup-refused apron is
+    # taxiway up to the stands (``classify/throat``)
+    ids = {c.id for c in _through_routes(ev, rules)}
+    stats.update(split_throats(
+        scored, TAXI_FAMILY,
+        lambda f: [c for c in _ladder_taxi(f) if c.id in ids],   # 03j: never a stand lane
+        [p for _rw, p in ev.runway_polys], ev.pavement_union, start_tree, law, rules))
 
     laps.section("groundside")
     # ── groundside: the runway touch-chain ─────────────────────────
