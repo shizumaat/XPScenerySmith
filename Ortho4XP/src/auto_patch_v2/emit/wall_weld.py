@@ -25,6 +25,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
 
+from ..airport.cut_rise import WALLED_KEY
 from ..geom.dsf_cell import cell_diagonal_m
 from ..law import Law
 from ..model.frame import XY, Frame
@@ -509,7 +510,9 @@ def weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
     weld = _Weld(surface, law, report if report is not None else WallWeldReport())
     for c in cuts:
         weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces)
-    return weld.result()
+    done = weld.result()
+    return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: [
+        [c.floor_ref, c.wall_ref] for c in cuts]})
 
 
 def wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple]) -> list[dict]:

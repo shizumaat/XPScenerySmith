@@ -113,6 +113,16 @@ def _corner(a: _Run, oa: float, b: _Run, ob: float, reach: float) -> np.ndarray 
     return x
 
 
+def _step(a: _Run, ia: float, b: _Run, ib: float, oa: float, ob: float, s: float
+          ) -> list[np.ndarray]:
+    """The two points of a joint where the lines step; one, the further
+    behind, where the step is under 2 ``s`` (the DSF holds no such edge)."""
+    pa, pb = a.point(ia, oa), b.point(ib, ob)
+    if math.dist(pa, pb) >= 2.0 * s:
+        return [pa, pb]
+    return [pa if float((pa - pb) @ (a.n + b.n)) >= 0.0 else pb]
+
+
 def _join(runs: list[_Run], closed: bool, reach: float):
     """``(face, low, high)`` of a chain of runs."""
     face: list[np.ndarray] = []
@@ -126,15 +136,15 @@ def _join(runs: list[_Run], closed: bool, reach: float):
         """The joint's points on the three lines, run ``i`` to run ``j``."""
         a, b = runs[i], runs[j]
         oa, ob = highs[i][-1][1], highs[j][0][1]
-        x = _corner(a, 0.0, b, 0.0, reach)
-        xl = _corner(a, s, b, s, reach + s)
-        xh = _corner(a, oa, b, ob, reach + oa + ob)
+        # (a wall's end face and the next wall's run into each other)
+        wide = reach + oa + ob
+        x, xl, xh = (_corner(a, p, b, q, wide) for p, q in ((0.0, 0.0), (s, s), (oa, ob)))
         if x is not None and xl is not None and xh is not None:
             return [x], [xl], [xh]
         m = (a.point(a.ends[1]) + b.point(b.ends[0])) / 2.0
         ia, ib = a.along(m), b.along(m)
-        return ([a.point(ia), b.point(ib)], [a.point(ia, s), b.point(ib, s)],
-                [a.point(ia, oa), b.point(ib, ob)])
+        low_, high_ = (_step(a, ia, b, ib, s, s, s), _step(a, ia, b, ib, oa, ob, s))
+        return [a.point(ia), b.point(ib)], low_, high_
 
     joints = [joint(i, (i + 1) % n) for i in range(n if closed else n - 1)]
     for i, r in enumerate(runs):
@@ -171,8 +181,15 @@ def _reach_end(run: _Run, hit: FaceHit, corners, last: bool) -> float:
 
 
 def _meet(a: _Run, b: _Run, reach: float) -> bool:
-    """Do the faces of two runs, as drawn, both reach the runs' corner?"""
+    """Do the faces of two runs, as drawn, both reach the runs' corner, or
+    one straight face run on from the first to the second?"""
     x = _corner(a, 0.0, b, 0.0, reach)
+    if x is None and max(abs(float((h.foot - a.o) @ a.n)) for h in (b.hits[0], b.hits[-1])
+                         ) <= a.s / 4.0:
+        x = a.point(a.along(b.hits[0].foot))
+        return (a.along(x) >= a.ends[1]
+                and max(a.along(q) for q in a.hits[-1].span) + TOUCH_M
+                >= min(a.along(q) for q in b.hits[0].span))
     return (x is not None
             and a.along(x) <= max(a.along(q) for q in a.hits[-1].span) + TOUCH_M
             and b.along(x) >= min(b.along(q) for q in b.hits[0].span) - TOUCH_M)
@@ -207,26 +224,28 @@ def face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach: 
             parts[-1].append(h)
         elif parts[-1]:
             parts.append([])
+    # two stretches whose faces both reach their corner, or run on into each
+    # other, are one chain
     parts = [p for p in parts if p]
-    if closed:
-        # start the walk at a corner, never in the middle of a straight face
-        first = len(_runs(parts[0], s)[0].hits)
-        parts = [parts[0][first:] + parts[0][:first]]
-    # two stretches whose faces both reach their corner are one chain
-    chains = [_runs(p, s) for p in parts]
     k = 0
-    while k < len(chains):
-        nxt = (k + 1) % len(chains)
-        if nxt != k and _meet(chains[k][-1], chains[nxt][0], reach):
-            chains[k] = chains[k] + chains[nxt]
-            del chains[nxt]
+    while k < len(parts):
+        nxt = (k + 1) % len(parts)
+        if nxt != k and _meet(_runs(parts[k], s)[-1], _runs(parts[nxt], s)[0], reach):
+            parts[k] = parts[k] + parts[nxt]
+            del parts[nxt]
             k -= nxt < k
         else:
             k += 1
+    if len(parts) == 1:
+        runs = _runs(parts[0], s)
+        closed = closed or (len(runs) > 1 and _meet(runs[-1], runs[0], reach))
+        if closed:
+            # start the walk at a corner, never in the middle of a straight face
+            first = len(runs[0].hits)
+            parts = [parts[0][first:] + parts[0][:first]]
     out, rim = [], LineString([*ring, ring[0]])
-    for runs in chains:
-        shut = len(runs) > 2 and (closed or len(chains) == 1
-                                  and _meet(runs[-1], runs[0], reach))
+    for runs in (_runs(p, s) for p in parts):
+        shut = closed and len(runs) > 2
         runs = _without_posts(runs, reach)
         part = [h for r in runs for h in r.hits]
         if not shut:

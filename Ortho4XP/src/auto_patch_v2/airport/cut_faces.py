@@ -72,6 +72,8 @@ class CutTriangles:
         # (x east, z south) keeps the handedness
         self.front = -n / size[:, None]
         self.wall = np.abs(self.front[:, 2]) < wall_normal_max
+        #: plan metres a wall face may lean per metre of height
+        self.lean_max = wall_normal_max / math.sqrt(1.0 - wall_normal_max ** 2)
         lo, hi = tris[:, :, :2].min(axis=1), tris[:, :, :2].max(axis=1)
         self.low = tris[:, :, 2].min(axis=1)
         self.tree = STRtree(shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1]))
@@ -195,7 +197,10 @@ def read_face(tris: CutTriangles, p, n, floor_z: float, ground_z: float, depth_m
     ``None``: ``(s foot, s outside, lean, foot z, top z, triangles)``, ``s``
     along ``n`` from ``p``.  Read from ``depth_m`` inside ``p`` to
     ``reach_m`` outside it; a solid thicker than ``depth_m`` has no outside."""
-    sec = tris.section(p, n, -depth_m - TOUCH_M, depth_m + reach_m, ground_z + depth_m)
+    # a wall face leans as far as a face still is one
+    back = (ground_z - floor_z) * tris.lean_max
+    inner = -depth_m - back - TOUCH_M
+    sec = tris.section(p, n, inner, depth_m + back + reach_m, ground_z + depth_m)
     segs, columns, cols = sec.segs, sec.columns(), []
     for col in columns:
         # the drop it covers starts at the floor it stands on, where the
@@ -205,7 +210,7 @@ def read_face(tris: CutTriangles, p, n, floor_z: float, ground_z: float, depth_m
             else floor_z
         mid = (low + ground_z) / 2.0
         at = sec.at(col, mid)
-        if at and float(foot[1]) <= mid and -depth_m - TOUCH_M <= min(at) and max(at) <= reach_m:
+        if at and float(foot[1]) <= mid and inner <= min(at) and max(at) <= reach_m:
             here = col[(segs[col, 0, 1] <= mid) & (segs[col, 1, 1] >= mid)]
             cols.append((float(np.median(at)), col, sec.out[here], mid, foot))
     if not cols:
@@ -221,17 +226,23 @@ def read_face(tris: CutTriangles, p, n, floor_z: float, ground_z: float, depth_m
     _s, col, _out, mid, foot = cols[k]
     foot_s, foot_z = float(foot[0]), float(foot[1])
     top = float(segs[col, 1, 1].max())
-    lean = max(sec.at(col, min(ground_z, top)), default=foot_s) - foot_s
+    head = max(sec.at(col, min(ground_z, top)), default=foot_s)
     got = sec.grown(col, segs[:, 1, 1] >= mid)
     under = got[segs[got, 0, 1] < ground_z - TOUCH_M]
-    if top < ground_z - TOUCH_M and segs[under][:, :, 0].max() > foot_s + depth_m + TOUCH_M:
+    if top < ground_z - TOUCH_M and segs[under][:, :, 0].max() > head + depth_m + TOUCH_M:
         return None             # a bank of the object's own rises behind it
     far, out_s = float(segs[got][:, :, 0].max()), foot_s
-    if far - foot_s <= depth_m + TOUCH_M:
+    if far - head <= depth_m + TOUCH_M:
         outer = [s for c in columns if np.isin(c, got).any() for s in sec.at(c, ground_z)]
         out_s = max(outer) if outer and max(outer) > max(sec.at(col, mid)) + TOUCH_M \
             else max(far, foot_s)
-    return foot_s, out_s, max(lean, 0.0), foot_z, top, sec.ids[col]
+    # a column may hold a neighbour's face at a corner: the triangles of THIS
+    # one are those that face the way its foot's does
+    ids = sec.ids[col]
+    ids = ids[[int(np.argmin(segs[col, 0, 1])), *range(len(ids))]]
+    flat = tris.front[ids][:, :2]
+    along = flat[:, 0] * flat[0, 1] - flat[:, 1] * flat[0, 0]
+    return foot_s, out_s, max(head - foot_s, 0.0), foot_z, top, ids[np.abs(along) <= TOUCH_M]
 
 
 def outline_stations(ring: _t.Sequence[XY], step_m: float):

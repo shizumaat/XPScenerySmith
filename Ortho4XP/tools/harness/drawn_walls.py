@@ -162,6 +162,25 @@ def read_walls(ss, zz, segs, min_h=1.0, join=2.6, min_drop=0.8, sign=0):
     return out
 
 
+def _leaning(segs, w, vis):
+    """``z -> s`` of a LEANING inside face between its visible foot and its
+    top, or None for an upright one (``s_in`` is the face)."""
+    sg, up = w["sign"], segs[:, :, 1].argsort(axis=1)
+    lo, hi = (np.take_along_axis(segs, up[:, k:k + 1, None], 1)[:, 0] for k in (0, 1))
+    run, rise = np.abs(hi[:, 0] - lo[:, 0]), hi[:, 1] - lo[:, 1]
+    near = (run <= 0.35 * rise) & (rise >= 0.05) & (hi[:, 1] > vis) & (
+        np.abs((lo[:, 0] + hi[:, 0]) / 2 - w["s_top"]) <= 0.5)
+    if not near.any() or run[near].max() <= 0.05:
+        return None
+    lo, hi = lo[near], hi[near]
+
+    def at(z):
+        f = (z - lo[:, 1]) / (hi[:, 1] - lo[:, 1])
+        s = (lo[:, 0] + f * (hi[:, 0] - lo[:, 0]))[(f >= -1e-9) & (f <= 1 + 1e-9)]
+        return float(sg * (sg * s).max()) if len(s) else w["s_in"]
+    return at
+
+
 def measure(ss, zz, segs, w):
     """The readings of one wall of :func:`read_walls` (module doc), or None
     where the drawn mesh does not cover it."""
@@ -187,12 +206,24 @@ def measure(ss, zz, segs, w):
     low = np.flatnonzero((r > r_out - 4.0) & (r < 4.0)
                          & (z <= floor + max(0.03, 0.02 * (level - floor))))
     at_face = ground(0.005)
+    hidden = max(0.0, min(at_face, w["top"]) - vis)
+    reach, thick = float(r[inside][k - 1]) if k else 0.0, abs(s_out - w["s_top"])
+    face = _leaning(segs, w, vis)
+    if face is not None:
+        # each level of the face is in front of the ground, or hidden, at its
+        # OWN place; the thickness is the least, at any level
+        zs = np.linspace(vis, max(min(w["top"], level), vis + 0.01), 201)
+        f = np.array([sg * (face(q) - w["s_in"]) for q in zs])
+        hidden = float(np.mean([ground(a + 0.005) > q + 1e-3
+                                for a, q in zip(f, zs, strict=True)]) * (zs[-1] - zs[0]))
+        seen = (z > vis + OVER_M) & (r < 4.0) & (r > f.min())
+        ahead = r[seen] - np.interp(z[seen], zs, f)
+        reach, thick = float(max(ahead.max(initial=0.0), 0.0)), float(max(0.0, (f - r_out).min()))
     return {"inside": sg, "s_in": w["s_in"], "s_out": s_out, "foot": vis,
             "true_foot": w["foot"], "top": w["top"], "height_m": w["top"] - vis,
-            "thick_m": abs(s_out - w["s_top"]), "floor_m": floor, "outside_m": level,
+            "thick_m": thick, "floor_m": floor, "outside_m": level,
             "ground_at_face_m": at_face,
-            "hidden_cm": 100.0 * max(0.0, min(at_face, w["top"]) - vis),
-            "reach_m": float(r[inside][k - 1]) if k else 0.0,
+            "hidden_cm": 100.0 * hidden, "reach_m": reach,
             "slope_bottom_m": float(r[low[0]]) if len(low) else float("nan"),
             "outside_cm": 100.0 * (ground(r_out - 0.1) - ground(r_out - 1.1))}
 

@@ -514,6 +514,16 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
                | frozenset(k.index for k in (getattr(ss, "kept", ()) or ()))),
         surface, pack_root,
         ss.unit_seats, tol_m=feet_tol_m, counts=msl_counts)
+    # #2356 row 21: no row drapes on a walled cut's rise
+    from .cut_rise import rise_rows
+    on_rise = rise_rows(dump, getattr(surface, "rises", None), surface,
+                        _split_ix | frozenset(m.index for m in msl)
+                        | frozenset(r.index for r in riders))
+    if on_rise:
+        msl = msl + on_rise
+        conversions = tuple(c for c in conversions
+                            if c.index not in {m.index for m in on_rise})
+        msl_counts["rows_off_rise"] = len(on_rise)
     from . import riders as _riders
     counts: dict[str, int] = {"conversions": len(conversions),
                               "authored_rows_kept": authored_rows,
