@@ -4256,7 +4256,7 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 for _stage, _mods_of in list(CODE_MODULES.items()):
     _more = [_name for _reader, _name in (
         ("constraints.runway_chord", "constraints.water_deck"),
-        ("planar.walled_cuts", "planar.water_deck"),
+        ("planar.walled_cuts", "airport.water_deck model.water_deck planar.water_deck"),
     ) if "auto_patch_v2." + _reader in _mods_of]
     if _more:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))
