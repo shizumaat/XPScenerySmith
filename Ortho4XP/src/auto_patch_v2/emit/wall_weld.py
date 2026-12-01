@@ -210,6 +210,11 @@ class _Weld:
         self.welded.append([floor_ref, wall_ref, [i for _k, i in floors], [i for _k, i in rims],
                             [[list(self.to_ll(*q)) for q in (*f.low, *reversed(f.high))]
                              for f in faces] if runs else []])
+        area = self._floor_area(floors)
+        kept = ({k: list(v) for k, v in self.seqs.items()},
+                {k: set(v) for k, v in self.carriers.items()}, dict(self.moved),
+                dict(self.extra), dict(self.z), _dc.replace(self.rep, refused=[*self.rep.refused],
+                                                            lined=set(self.rep.lined)))
         out = _Outline(outline, faces)
         along = {"floor": self._assign(floors, out, True), "rim": self._assign(rims, out, False)}
         place: dict[int, tuple[str, _Line, float]] = {}
@@ -237,8 +242,26 @@ class _Weld:
         self._join_floors(floors, place)
         self._inside(name, floors, rims, place, before)
         self._simple_all(name, place, before)
+        lost = [(a - b, size) for (a, size), (b, _s) in zip(
+            area, self._floor_area(floors), strict=True)]
+        if any(d > 0.5 * self.grid * size for d, size in lost):
+            # the wall's line runs inside the cut's own floor: more than the
+            # lattice rounded would be filled -- no wall of this cut
+            rep = kept[5]
+            self.seqs, self.carriers, self.moved, self.extra, self.z = kept[:5]
+            for f in _dc.fields(rep):
+                setattr(self.rep, f.name, getattr(rep, f.name))
+            self.rep.refused.append(f"{name} whole: its floor would lose "
+                                    f"{max(lost)[0]:.1f} m2")
+            self.welded.pop()
+            return
         self.rep.lined |= {(name, k) for (_kind, k), line in lines.items()
                            if any(m is line for _k, m, _u in place.values())}
+
+    def _floor_area(self, floors: _t.Sequence[_Key]) -> list[tuple[float, float]]:
+        """``(area, perimeter)`` of each floor ring as it stands."""
+        got = [Polygon([self.xy(i) for i in self.seqs[k]]) for k in floors]
+        return [(float(p.area), float(p.length)) for p in got]
 
     def _assign(self, keys: _t.Sequence[_Key], out: "_Outline", floor: bool
                 ) -> dict[tuple[int, int], list[int]]:

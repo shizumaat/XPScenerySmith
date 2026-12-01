@@ -23,6 +23,7 @@ from shapely.strtree import STRtree
 
 from ..airport.object_floor import FLOOR_REF, FLOOR_WALL_REF, floor_z_at, owns_ground
 from ..geom.deck_plan import safe_band
+from ..geom.dsf_cell import cell_diagonal_m
 from ..geom.parts import polygon_parts_with_area
 from ..model.structures import WalledCut, is_generated, profile_z
 from .cut_lines import cut_faces, note
@@ -135,6 +136,8 @@ def _long(faces: _t.Sequence, law) -> list:
 def _object_floor_cuts(airport, near: Near, cache, law, floors) -> list[tuple[WalledCut, str]]:
     ob = law.tables.structures.tunnel.object
     band = 0.5 * float(ob.wall_face_max_thickness_m)
+    # the floor's own edge is the wall's foot: what stands further in stands ON it
+    inside = band + 2.0 * cell_diagonal_m(float(airport.frame.origin[0]))
     out = []
     for fl in floors:
         if not owns_ground(fl):
@@ -147,7 +150,8 @@ def _object_floor_cuts(airport, near: Near, cache, law, floors) -> list[tuple[Wa
                 unary_union(fl.footprint).buffer(band, join_style="mitre"), 0.25)):
             solid = Polygon(part.exterior)
             outline, faces = cut_faces(airport, solid, near.at(solid.buffer(2.0 * band)), cache,
-                                       law, floor, zeros=zeros, least_m=float(ob.wall_sample_m))
+                                       law, floor, zeros=zeros, inside_m=inside,
+                                       least_m=float(ob.wall_sample_m))
             faces = _long(faces, law)
             if faces:
                 out.append((WalledCut(fl.id + (f"#{k}" if k else ""), fl.id,

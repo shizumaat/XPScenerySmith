@@ -194,7 +194,8 @@ def cut_triangles(objects: _t.Iterable, cache, law, near,
 
 
 def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth_m: float,
-              reach_m: float, inside: bool = True, drawn_floor: bool = True):
+              reach_m: float, inside: bool = True, drawn_floor: bool = True,
+              inside_m: float | None = None):
     """The wall of the section through ``p`` along the outward unit ``n``, or
     ``None``: ``(s foot, s outside, lean, foot z, top z, triangles)``, ``s``
     along ``n`` from ``p``.  Read from ``depth_m`` inside ``p`` to
@@ -202,7 +203,10 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
     ``inside`` False: what stands inside ``p`` is no wall of the cut (``p``
     is the edge of the road in it).  ``drawn_floor``: the drop starts at the
     floor the object draws under the face (a ramp the cut's own floor does
-    not follow); False where ``floor_z`` is the cut's own floor there."""
+    not follow); False where ``floor_z`` is the cut's own floor there.
+    ``inside_m``: no wall of the cut stands further inside ``p`` (the cut's
+    own floor runs on behind it)."""
+    inside_m = depth_m if inside_m is None else inside_m
     # a wall face leans as far as a face still is one
     back = (ground_z - floor_z) * tris.lean_max
     inner = -depth_m - back - TOUCH_M
@@ -217,7 +221,7 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
         mid = (low + ground_z) / 2.0
         at = sec.at(col, mid)
         crest = max(sec.at(col, float(segs[col, 1, 1].max())), default=inner)
-        if at and float(foot[1]) <= mid and crest >= -depth_m - TOUCH_M and max(at) <= reach_m \
+        if at and float(foot[1]) <= mid and crest >= -inside_m - TOUCH_M and max(at) <= reach_m \
                 and (inside or max(at) > TOUCH_M):
             here = col[(segs[col, 0, 1] <= mid) & (segs[col, 1, 1] >= mid)]
             cols.append((float(np.median(at)), col, sec.out[here], mid, foot))
@@ -296,8 +300,8 @@ def _outline_stations(ring: _t.Sequence[XY], step_m: float):
 def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
                  floor_at: _t.Callable[[float, float], float],
                  ground_at: _t.Callable[[float, float], float], step_m: float,
-                 depth_m: float, reach_m: float, drawn_floor: bool = True, within: bool = False
-                 ) -> list[FaceHit | None]:
+                 depth_m: float, reach_m: float, drawn_floor: bool = True, within: bool = False,
+                 inside_m: float | None = None) -> list[FaceHit | None]:
     """The wall of every station of the cut's outline ``ring`` (module doc),
     ``None`` where no face covers the drop.  ``within``: the outline is the
     object's own edge, and no outside stands past it (a deck's slab runs on
@@ -308,7 +312,7 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
         inside = p - n * TOUCH_M
         f = float(floor_at(*inside))
         got = None if math.isnan(g) or math.isnan(f) or g <= f else _read_face(
-            tris, p, n, f, g, depth_m, reach_m, drawn_floor=drawn_floor)
+            tris, p, n, f, g, depth_m, reach_m, drawn_floor=drawn_floor, inside_m=inside_m)
         if got is None:
             out.append(None)
             continue

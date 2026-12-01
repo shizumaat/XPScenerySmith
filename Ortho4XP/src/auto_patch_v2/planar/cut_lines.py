@@ -377,8 +377,8 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
               floor: float | _t.Callable[[float, float], float], *,
               ground: _t.Callable[[float, float], float] | None = None,
               zeros: _t.Mapping[str, float] | None = None, depth_m: float | None = None,
-              least_m: float = 0.0, within: bool = False, drawn_floor: bool = True
-              ) -> tuple[tuple, list[CutFace]]:
+              least_m: float = 0.0, within: bool = False, drawn_floor: bool = True,
+              inside_m: float | None = None) -> tuple[tuple, list[CutFace]]:
     """``(outline, faces)``: the walled edges of the cut admitted over
     ``region`` (polygon) with its floor at ``floor`` (one level, or the
     cut's own floor per place), read off every placement's solids (module
@@ -386,8 +386,8 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     along it.  ``ground``: the outside ground (the DEM); ``zeros``:
     ``airport/cut_faces.cut_triangles``; ``depth_m``: how far inside the
     outline a wall's face is read (a wall's greatest thickness); ``least_m``:
-    :func:`_face_chains`; ``within`` / ``drawn_floor``:
-    ``airport/cut_faces``."""
+    :func:`_face_chains`; ``within`` / ``drawn_floor`` /
+    ``inside_m``: ``airport/cut_faces``."""
     ob, cutout = law.tables.structures.tunnel.object, law.tables.structures.cutout
     depth = float(ob.wall_face_max_thickness_m if depth_m is None else depth_m)
     reach = float(cutout.ring_floor_m)
@@ -398,7 +398,7 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     hits = read_outline(outline, tris, floor if callable(floor) else lambda x, y: floor,
                         ground or airport.dem.z,
                         float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach,
-                        drawn_floor, within)
+                        drawn_floor, within, inside_m)
     return outline, _face_chains(outline, hits, cell_diagonal_m(float(airport.frame.origin[0])),
                                 depth, least_m)
 
