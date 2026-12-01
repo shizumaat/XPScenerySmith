@@ -233,9 +233,9 @@ def read_face(tris: CutTriangles, p, n, floor_z: float, ground_z: float, depth_m
         return None             # a bank of the object's own rises behind it
     far, out_s = float(segs[got][:, :, 0].max()), foot_s
     if far - head <= depth_m + TOUCH_M:
-        outer = [s for c in columns if np.isin(c, got).any() for s in sec.at(c, ground_z)]
-        out_s = max(outer) if outer and max(outer) > max(sec.at(col, mid)) + TOUCH_M \
-            else max(far, foot_s)
+        outer = [s for c in columns if c is not col and np.isin(c, got).any()
+                 for s in sec.at(c, ground_z)]
+        out_s = max(outer) if outer and max(outer) > head + TOUCH_M else max(far, foot_s)
     # a column may hold a neighbour's face at a corner: the triangles of THIS
     # one are those that face the way its foot's does
     ids = sec.ids[col]
