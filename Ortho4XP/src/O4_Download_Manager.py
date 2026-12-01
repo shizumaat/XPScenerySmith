@@ -575,6 +575,12 @@ def last_outcome(resource: Resource) -> tuple:
             float(state.get("finished_at") or 0.0))
 
 
+def last_question(resource: Resource) -> str:
+    """The ``url`` the resource's last recorded flight was asked for."""
+    return str(FNAMES.read_json_dict(
+        _state_stem(resource) + ".json").get("url") or "")
+
+
 def _temporary_is_stale(path: str, pid: int, grace: float, now: float) -> bool:
     try:
         age = now - os.path.getmtime(path)

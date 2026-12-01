@@ -272,10 +272,11 @@ def _derive(tile, vrt):
              if p.lower().endswith(".tif")]
     sea_parts, land_parts = [], []
     providers = INSETS.elevation_providers_dict
-    for cell in sorted(cells):
+    for (cell, fills) in sorted(_members_by_cell(cells).items()):
         if not _sets_the_shore(cell, providers):
             continue
-        answer = _cell(cell, sea_wkt, coast_wkt)
+        answer = _cell(cell, sea_wkt, coast_wkt, [
+            fill for fill in fills if _sets_the_shore(fill, providers)])
         if answer is not None:
             sea_parts.append(answer[0])
             land_parts.append(answer[1])
@@ -284,6 +285,17 @@ def _derive(tile, vrt):
     back = lambda g: translate(g, xoff=-tile.lon, yoff=-tile.lat)  # noqa
     return (back(ops.unary_union(sea_parts)),
             back(ops.unary_union(land_parts)))
+
+
+def _members_by_cell(paths):
+    """``{uppermost raster: [the fills under it, upper first]}`` of the
+    band's members ``paths``, lowest first (#2351: a cell its first source
+    covers in part).  A cell's shore is its uppermost
+    source's; the fills answer only that one's voids (:func:`_cell`)."""
+    by_cell = {}
+    for path in paths:
+        by_cell.setdefault(os.path.basename(path)[:10], []).append(path)
+    return {members[-1]: members[-2::-1] for members in by_cell.values()}
 
 
 def _sets_the_shore(path, providers):
@@ -306,9 +318,9 @@ def _sets_the_shore(path, providers):
                 or definition.get(INSETS.STEREO_SURFACE_MODEL))
 
 
-def _cell(path, sea_wkt, coast_wkt):
+def _cell(path, sea_wkt, coast_wkt, fills=()):
     """One band cell's ``(to_sea, to_land)`` in absolute degrees, or None
-    when it is coarser than :data:`FINE_M`."""
+    when it is coarser than :data:`FINE_M`.  Its voids read ``fills``."""
     import O4_Elevation_Level as ELEV
     from osgeo import gdal
 
@@ -325,6 +337,16 @@ def _cell(path, sea_wkt, coast_wkt):
     valid = numpy.isfinite(values)
     if nodata is not None:
         valid &= values != nodata
+    for name in fills:
+        under = gdal.Open(name)
+        if abs(under.GetGeoTransform()[5]) * GEO.lat_to_m > FINE_M * 1.05:
+            continue
+        under_band = under.GetRasterBand(1)
+        more = under_band.ReadAsArray(buf_xsize=cols, buf_ysize=rows)
+        take = ~valid & numpy.isfinite(more) & (
+            more != under_band.GetNoDataValue())
+        values[take] = more[take]
+        valid |= take
     sx, sy = dx * data.RasterXSize / cols, abs(dy) * data.RasterYSize / rows
     grid_x = x0 + sx * (numpy.arange(cols) + 0.5)
     grid_y = y0 - sy * (numpy.arange(rows) + 0.5)
