@@ -430,7 +430,7 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
             db = _dc.replace(db, walls=wall_faces(cache, frame, db.bottom_y,
                                                   0.5 * (db.top_a + db.top_b), r, n))
             # #2363: a bottom under the level its walls stand on is a footing
-            db = footed(db, cache, frame, law, r, n, notes)
+            db = footed(db, cache, frame, airport, law, r, n, notes)
             notes.extend(_floor_pair_note(db))
             objs.append(db)
         gap = wall_inset(law)          # #2239 R2: never under the safe band

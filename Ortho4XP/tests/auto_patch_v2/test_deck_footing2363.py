@@ -60,10 +60,11 @@ OUTER = ((-26.0, -25.0, -6.0, 0.0), (25.0, 26.0, -6.0, 0.0),
 INNER = ((-8.0, -7.0, 0.0, 4.0), (7.0, 8.0, 0.0, 4.0))
 
 
-def _footed(walls, db=None):
+def _footed(walls, db=None, airport=None):
     db, notes = db or _deck(), []
     cache, frame = _frame(*walls)
-    return db, DF.footed(db, cache, frame, LAW, (0.0, 1.0), (1.0, 0.0), notes), notes
+    return db, DF.footed(db, cache, frame, airport, LAW, (0.0, 1.0), (1.0, 0.0),
+                         notes), notes
 
 
 def test_the_level_the_inner_walls_stand_on_is_the_floor():
@@ -71,6 +72,35 @@ def test_the_level_the_inner_walls_stand_on_is_the_floor():
     assert got.bottom_y == 0.0 and len(notes) == 1
     assert sorted({round(f[0], 2) for f in got.walls[2]}) == [-25.0, 25.0]
     assert got.walls[3] == ()
+
+
+class _Dem:
+    """Deck ground at ``TOP``; a road cut ``depth`` deep along x = 0."""
+    provenance = {"synthetic": "deck cut"}
+
+    def __init__(self, depth, pixel):
+        self.depth, self.pixel = depth, pixel
+
+    def z(self, x, _y):
+        return TOP - self.depth if abs(x) <= 20.0 else TOP
+
+    def bounds(self):
+        return (-5000.0, -5000.0, 5000.0, 5000.0)
+
+    def source_pixel_m(self):
+        return (self.pixel, "inset")
+
+
+@pytest.mark.parametrize("depth,pixel,floor", [
+    (8.0, 5.0, -2.0),                 # the surveyed road, under the inner walls' feet
+    (8.0, 30.0, 0.0),                 # a coarse model: the feet
+    (4.0, 5.0, 0.0),                  # it clears less than clearance_m
+    (13.0, 5.0, 0.0)])                # under the footing itself
+def test_the_floor_is_the_surveyed_road(depth, pixel, floor):
+    ap = _airport()
+    ap.dem, ap.flat_site = _Dem(depth, pixel), None
+    _db, got, _n = _footed(OUTER + INNER, None, ap)
+    assert got.bottom_y == pytest.approx(floor, abs=0.01)
 
 
 @pytest.mark.parametrize("case", ["one_bottom", "no_inner", "two_levels", "low", "ladder"])

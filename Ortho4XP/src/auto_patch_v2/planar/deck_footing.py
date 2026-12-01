@@ -13,12 +13,16 @@ Two readings of a pack HARD DECK the airport's pavement drives across
   floor IS the road), every wall line between that pair stands at one level
   (``placement.split_tol_m``), that level is ``[channel]
   object_min_depth_m`` or more over the bottom and clears ``[tunnel]
-  clearance_m`` under the deck's top, the floor is the level they stand on
-  and the trench's walls are the pair -- never two carriageway dividers.
-  No terrain model is read: the survey under a wide deck reads the deck
-  (Q344 a).  MEASURED RJTT ``taxibge.obj``: lowest solid y -5.95, ten lines
-  of walls between its outer pair all standing at y 0; its zero 0.89, the
-  lidar road 0.2-1.0 (the cut had been floored at about -5).
+  clearance_m`` under the deck's top, the bottom is no road and the trench's
+  walls are the pair -- never two carriageway dividers.  THE FLOOR is the
+  surveyed road (:func:`_surveyed_road`): the median of every mapped road's
+  reading at the deck's two side edges (``survey_deck_cut``; never under the
+  deck, Q344 a), on a lidar or fine terrain model, where every road clears
+  the clearance there and the footing walls reach under it; else the level
+  the inner walls stand on.  MEASURED RJTT ``taxibge.obj``: lowest solid
+  y -5.95, ten lines of walls between its outer pair all standing at y 0;
+  lidar road 0.2-1.0 at the edges and taxiway 8.6-9.1 beside the deck, the
+  floor planned at -3.3 (the bottom).
 * ITS OWN BODY (:func:`own_pads_off`).  The pad a bridge's own body makes
   (its footprint read as a building's) stands under its deck: it never
   blocks the road passing under that bridge.  A pad is the bridge's own
@@ -33,6 +37,7 @@ Nothing here names an airport, a pack or a resource.
 from __future__ import annotations
 
 import dataclasses as _dc
+import statistics
 import typing as _t
 
 from shapely.geometry import LineString, Polygon
@@ -43,8 +48,10 @@ from ..airport.obj8 import _to_frame
 from ..classify.pad_touch import without_pads
 from ..geom.wall_lines import project_span
 from ..law import Law
+from ..law.tables import FLAT_CLASS_FINE, FLAT_CLASS_LIDAR
 from ..model.structures import DeckBridge, is_generated
 from .deck_walls import _frame_tris, inner_faces, wall_faces
+from .structure_approach import carriageway_width_m
 
 __all__ = ["footed", "own_pads_off"]
 
@@ -85,9 +92,30 @@ def _standing_lines(cache, frame, db: DeckBridge, rw, nw, pair) -> list[float]:
     return feet
 
 
-def footed(db: DeckBridge, cache, frame, law: Law, r, n, notes: list[str]) -> DeckBridge:
-    """``db`` with the level its frame's walls stand on as its floor and the
-    footing's walls as its walls where its frame's bottom is a FOOTING (module
+def _surveyed_road(db: DeckBridge, airport, law: Law) -> "float | None":
+    """The surveyed road under ``db`` (module doc, THE FLOOR), or ``None``."""
+    from ..law import inset_class
+    from .survey_deck_cut import _edge_roads, _roads
+    if db.deck_z is None or getattr(airport, "dem", None) is None or \
+            inset_class.ground_class(airport, law) not in (FLAT_CLASS_LIDAR, FLAT_CLASS_FINE):
+        return None
+    clear = float(law.tables.structures.tunnel.clearance_m)
+    zs: list[float] = []
+    for b in _roads(airport, law):
+        width = max(carriageway_width_m(w.tags, law) for w in b.ways)
+        got = _edge_roads(db, b.line, width, airport)
+        if got is None:
+            continue
+        if float(db.deck_z) - max(got[3:]) < clear:
+            return None
+        zs.extend(got[3:])
+    return statistics.median(zs) if zs else None
+
+
+def footed(db: DeckBridge, cache, frame, airport, law: Law, r, n,
+           notes: list[str]) -> DeckBridge:
+    """``db`` with the road as its floor and the footing's walls as its walls
+    where its frame's bottom is a FOOTING (module
     doc), else ``db``.  A floor the frame does not state (``floor_min_m``) is
     the ladder's and not asked."""
     omd = float(law.tables.structures.channel.object_min_depth_m)
@@ -107,11 +135,16 @@ def footed(db: DeckBridge, cache, frame, law: Law, r, n, notes: list[str]) -> De
     tol = float(law.tables.structures.placement.split_tol_m)
     if not feet or max(feet) - min(feet) > tol or not omd <= min(feet) - db.bottom_y <= reach:
         return db
-    floor = min(feet)
+    stand = floor = min(feet)
+    road = _surveyed_road(db, airport, law)
+    if road is not None and db.bottom_y < (y := top - (float(db.deck_z) - road)) <= stand:
+        floor = y
+    what = f"that level, {top - floor:.2f} m under the deck" if floor == stand else \
+        f"the surveyed road {road:.2f}, {top - floor:.2f} m under the deck, " \
+        f"{stand - floor:.2f} m under that level"
     notes.append(f"{db.object_id} {db.resource.rsplit('/', 1)[-1]}: its outer walls reach "
-                 f"{floor - db.bottom_y:.2f} m under the level its {len(feet)} inner wall lines "
-                 f"stand on -- a footing; the floor is that level, {top - floor:.2f} m under the "
-                 f"deck (#2363)")
+                 f"{stand - db.bottom_y:.2f} m under the level its {len(feet)} inner wall lines "
+                 f"stand on -- a footing; the floor is {what} (#2363)")
     keep = tuple(f for f in faces if min(abs(f[0] - pair[0]), abs(f[0] - pair[1])) <= _THIN_M)
     return _dc.replace(db, bottom_y=floor, walls=(rw, nw, keep, ()))
 
