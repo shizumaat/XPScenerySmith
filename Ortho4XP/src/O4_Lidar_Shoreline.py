@@ -33,6 +33,7 @@ import os
 import numpy
 import O4_Coast_Rocks as ROCKS
 import O4_Geo_Utils as GEO
+import O4_Rock_Mesh as ROCK_MESH
 import O4_UI_Utils as UI
 from scipy import ndimage
 from shapely import geometry, ops, wkb
@@ -223,8 +224,8 @@ def product_identity(tile):
     for name in ("to_sea", "to_land"):
         digest.update(product[name].wkb)
     if product["fills"]:
-        digest.update(json.dumps(product["fills"], sort_keys=True)
-                      .encode("utf-8"))
+        digest.update(json.dumps(["bilinear", product["fills"]],
+                                 sort_keys=True).encode("utf-8"))
     return digest.hexdigest()[:16]
 
 
@@ -232,9 +233,12 @@ def fill_rock_holes(tile):
     """The lidar holes over this build's rocks take the coast survey's
     height (spec §6), in the raster the band was just baked into."""
     product = _load_product(tile)
-    if product is None or not product["fills"]:
+    if product is None or not product["rings"]:
         return 0
     nodes = ROCKS.apply_fills(tile.dem, tile.lat, tile.lon, product["fills"])
+    tile._rock_ground = ROCK_MESH.ground_below(tile.dem, product["rings"])
+    if not product["fills"]:
+        return 0
     UI.vprint(1, "   Coast rocks: %d lidar hole(s) take the coast survey's"
               " height (%d grid nodes)." % (len(product["fills"]), nodes))
     return nodes
@@ -242,14 +246,50 @@ def fill_rock_holes(tile):
 
 def insert_rock_points(vector_map, tile, patches_area=None):
     """This build's drawn rocks keep their heights in the mesh (spec §6)."""
+    import O4_File_Names as FNAMES
+
+    path = FNAMES.rock_heights_file(tile)
     product = _load_product(tile)
     if product is None or not product["rings"]:
+        ROCK_MESH.write(path, None)
         return 0
-    points = ROCKS.insert_mesh_points(vector_map, tile, product["rings"],
-                                      taken=patches_area)
-    UI.vprint(1, "   Coast rocks: %d mesh point(s) inside %d drawn rock(s)."
-              % (points, len(product["rings"])))
+    (points, added, spacing, rows) = ROCK_MESH.insert_points(
+        vector_map, tile, product["rings"], _held_lidar(tile),
+        product["fills"], _survey_cells(tile) if product["fills"] else (),
+        taken=patches_area)
+    ROCK_MESH.write(path, rows, added)
+    UI.vprint(1, "   Coast rocks: %d mesh point(s) inside %d drawn rock(s),"
+              " %s." % (points, len(product["rings"]),
+                        "the working grid's own" if spacing is None
+                        else "%g m apart" % spacing))
     return points
+
+
+def _held_lidar(tile):
+    """``[(path, its west, south, east, north)]`` of every shore-setting
+    raster the coastline band's folder holds at :data:`FINE_M` or finer,
+    coarsest first, whether or not this build's band uses it."""
+    import O4_Airport_Elevation_Insets as INSETS
+    import O4_File_Names as FNAMES
+    from osgeo import gdal
+
+    found = []
+    folder = FNAMES.coastline_band_directory(tile.lat, tile.lon)
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        path = os.path.join(folder, name)
+        if not (name.startswith("cell_") and name.endswith(".tif") and
+                _sets_the_shore(path, INSETS.elevation_providers_dict)):
+            continue
+        try:
+            data = gdal.Open(path)
+            posting = _posting_m(data)
+        except (AttributeError, RuntimeError):
+            continue                        # unreadable: the next one answers
+        (x0, dx, _r, y0, _s, dy) = data.GetGeoTransform()
+        if posting <= FINE_M * 1.05:
+            found.append((-posting, path, (x0, y0 + dy * data.RasterYSize,
+                                           x0 + dx * data.RasterXSize, y0)))
+    return [(path, box) for (_posting, path, box) in sorted(found)]
 
 
 def _clear_memos(tile):

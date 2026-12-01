@@ -343,6 +343,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "O4_Rebuild_Cache",
     "O4_Road_Bank",
     "O4_Road_Grade",
+    "O4_Rock_Mesh",
     "O4_Scenery_Links",
     "O4_Scenery_Packs",
     "O4_Settings_Model",

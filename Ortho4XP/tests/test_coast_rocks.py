@@ -215,36 +215,20 @@ def test_a_fill_writes_its_hole_and_nothing_else():
     assert (dem.alt_dem[rows, cols] == 30.0).all()
 
 
-def test_the_mesh_gets_the_grid_nodes_inside_a_ring_clear_of_edges():
-    import O4_Vector_Utils as VECT
-    from shapely import geometry
-
+def test_a_fill_is_bilinear():
+    """A plane comes out a plane on a grid that is not the fill's own."""
     dem = _dem()
     posting = 0.02 / 40
-    dem.alt_dem[:] = numpy.arange(41)[None, :]
-    tile = types.SimpleNamespace(lat=10, lon=20, dem=dem)
-    ring = geometry.box(10.1 * posting, 10.1 * posting,
-                        15.9 * posting, 15.9 * posting)
-    vector_map = VECT.Vector_Map()
-    vector_map.insert_way(numpy.array(
-        [[x, y, 0.0] for (x, y) in ring.exterior.coords]), "SEA", True)
-    before = set(vector_map.dico_nodes)
-    edges = dict(vector_map.dico_edges)
-    assert ROCKS.insert_mesh_points(vector_map, tile, [ring]) == 25
-    added = set(vector_map.dico_nodes) - before
-    assert vector_map.dico_edges == edges            # free nodes, no edge
-    for (x, y) in added:
-        assert (x, y) == (round(x, 9), round(y, 9))
-        assert vector_map.data_nodes[vector_map.dico_nodes[(x, y)]] == (
-            pytest.approx(x / posting, abs=1e-4))
-    # a constrained edge keeps its half posting, the patch its ground
-    crossed = VECT.Vector_Map()
-    crossed.insert_way(numpy.array([[12.3 * posting, 0.0, 0.0],
-                                    [12.3 * posting, 0.02, 0.0]]),
-                       "DUMMY", True)
-    half = geometry.box(0.0, 0.0, 1.0, 13.5 * posting)
-    assert ROCKS.insert_mesh_points(crossed, tile, [ring], half) == 2 * 4
-    assert ROCKS.insert_mesh_points(crossed, tile, []) == 0
+    heights = 3.0 * numpy.arange(8) + 2.0 * numpy.arange(8)[:, None]
+    fill = ROCKS.packed_fill(
+        heights, numpy.ones((8, 8), dtype=bool), (slice(0, 8), slice(0, 8)),
+        (20.0 + 10.3 * posting, posting, 0.0,
+         10.02 - 20.3 * posting, 0.0, -posting))
+    ROCKS.apply_fills(dem, 10, 20, [fill])
+    inner = dem.alt_dem[22:27, 12:17]
+    expected = (3.0 * (numpy.arange(12, 17) - 10.8)
+                + 2.0 * (numpy.arange(22, 27) - 20.8)[:, None])
+    assert inner == pytest.approx(expected, abs=1e-3)
 
 
 def test_the_raster_takes_the_survey_between_the_rings_and_the_insets():
