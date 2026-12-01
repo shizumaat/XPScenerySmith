@@ -35,8 +35,9 @@ from .surface import GradedSurface, SurfaceVertex
 
 __all__ = ["WALLED_KEY", "wall_welded"]
 
-#: the graded provenance key naming the welded cuts, ``[[floor ref, wall ref],
-#: ...]`` (``airport/cut_rise`` reads it; that layer may not be imported here)
+#: the graded provenance key naming the welded cuts, ``[[floor ref, wall ref,
+#: floor face ids, rim breakline ids, rises], ...]``: the ``rises`` (rings
+#: ``[[lat, lon], ...]``) of a cut whose rim is several runs (``airport/cut_rise`` reads it; that layer may not be imported here)
 WALLED_KEY = "walled_cuts"
 
 #: an edge runs along the outline rather than at it within this cosine
@@ -151,6 +152,8 @@ class _Weld:
         #: the edges' inserted vertices, and what each moved vertex is
         self.extra: dict[tuple[int, int], list[int]] = {}
         self.moved: dict[int, XY] = {}
+        #: per welded cut its refs, floor faces and rim breaklines
+        self.welded: list[list] = []
         #: the edges whose middle runs along no walled stretch
         self.open_mid: set[tuple[int, int]] = set()
 
@@ -171,15 +174,35 @@ class _Weld:
 
     # -- one cut -------------------------------------------------------------
 
+    def rings_of(self, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY]
+                 ) -> tuple[list[_Key], list[_Key]]:
+        """The floor and rim rings of the cut: its refs', within its outline
+        (a tunnel's refs are every tunnel's)."""
+        area = Polygon(outline).buffer(2.0 * self.ring_floor)
+        edge = area.exterior if area.geom_type == "Polygon" else area.boundary
+
+        def own(ids: _t.Sequence[int]) -> bool:
+            pts = [Point(self._map_xy(i)) for i in ids]
+            return sum(area.contains(p) for p in pts) * 2 >= len(pts)
+        floors = [("ring", f.id) for f in self.surface.faces
+                  if f.ref.split("#")[0] == floor_ref and own(f.ring)]
+        rims = [("break", b.id) for b in self.surface.breaklines
+                if b.kind == RIM_KIND and b.ref.split("#")[0].split("@")[0] == wall_ref
+                and own(b.vertices)
+                and min(edge.distance(Point(self._map_xy(i))) for i in b.vertices)
+                <= 4.0 * self.ring_floor]
+        return floors, rims
+
     def cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
             faces: _t.Sequence) -> None:
-        floors = [("ring", f.id) for f in self.surface.faces
-                  if f.ref.split("#")[0] == floor_ref]
-        rims = [("break", b.id) for b in self.surface.breaklines
-                if b.kind == RIM_KIND and b.ref.split("#")[0].split("@")[0] == wall_ref]
+        floors, rims = self.rings_of(floor_ref, wall_ref, outline)
         if not floors or not rims:
             return
         self.rep.cuts += 1
+        runs = any(self.seqs[k][0] != self.seqs[k][-1] for k in rims)
+        self.welded.append([floor_ref, wall_ref, [i for _k, i in floors], [i for _k, i in rims],
+                            [[list(self.to_ll(*q)) for q in (*f.low, *reversed(f.high))]
+                             for f in faces] if runs else []])
         out = _Outline(outline, faces)
         along = {"floor": self._assign(floors, out, True), "rim": self._assign(rims, out, False)}
         place: dict[int, tuple[str, _Line, float]] = {}
@@ -206,6 +229,7 @@ class _Weld:
             self._insert(name, kind, keys, along[kind], place, lines, out)
         self._join_floors(floors, place)
         self._inside(name, floors, rims, place, before)
+        self._simple_all(name, place, before)
 
     def _assign(self, keys: _t.Sequence[_Key], out: "_Outline", floor: bool
                 ) -> dict[tuple[int, int], list[int]]:
@@ -501,8 +525,10 @@ class _Weld:
             floor: set[int] = set()
             rim: set[int] = set()
             for e in (e for k in floors for e in self.closed_edges(k)):
-                hit = tree.query(LineString([self.xy(x) for x in e]), predicate="intersects")
-                if hit.size:
+                hit = [h for h in tree.query(LineString([self.xy(x) for x in e]),
+                                             predicate="intersects")
+                       if not set(e) & set(edges[int(h)])]      # (an open end is both's)
+                if hit:
                     floor.update(e)
                     rim.update(i for h in hit for i in edges[int(h)])
             for bad in (floor, rim):
@@ -516,6 +542,23 @@ class _Weld:
                     break
             else:
                 return
+
+    def _simple_all(self, name: str, place: dict, before: dict) -> None:
+        """No ring the cut touched is left folded: what was inserted into one
+        that is goes, then its moves, each named."""
+        keys = {k for i in place for k in self.carriers[i]} | {
+            k for new in self.extra.values() for i in new for k in self.carriers[i]}
+        for key in sorted(keys):
+            while not self._simple(self.seqs[key], key):
+                ids = set(self.seqs[key])
+                groups = [e for e, new in self.extra.items() if ids & set(new)]
+                moved = sorted(ids & set(place))
+                for e in groups:
+                    self._take_out(name, e)
+                if not groups:
+                    self._undo(name, moved, place, before)
+                if not groups and not moved:
+                    break
 
     def _take_out(self, name: str, edge: tuple[int, int]) -> None:
         new = self.extra.pop(edge)
@@ -585,8 +628,8 @@ def _threaded(ids: _t.Sequence[int], a: int, b: int, new: _t.Sequence[int], clos
 
 def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
                   report: _WeldReport | None = None) -> GradedSurface:
-    """``surface`` with the rings of every cut of ``cuts`` (a ``Basin``: its
-    ``id``, ``floor_ref``, ``wall_ref``, ``outline`` and ``faces``) that has
+    """``surface`` with the rings of every cut of ``cuts`` (a ``Basin`` or a
+    ``WalledCut``: its ``id``, ``floor_ref``, ``wall_ref``, ``outline`` and ``faces``) that has
     faces on their lines (module doc); the same object where none has."""
     cuts = [c for c in cuts if getattr(c, "faces", ())]
     if not cuts:
@@ -595,8 +638,7 @@ def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
     for c in cuts:
         weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces)
     done = weld.result()
-    return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: [
-        [c.floor_ref, c.wall_ref] for c in cuts]})
+    return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: weld.welded})
 
 
 def _wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple]) -> list[dict]:
@@ -649,7 +691,8 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
                 out: _t.Callable[[str], None]) -> _Walled:
     """``surface`` welded to the walls of the map's cuts (the same object,
     and nothing said, where none has a face)."""
-    cuts = [c for c in planar.basins if getattr(c, "faces", ())]
+    cuts = [c for c in (*planar.basins, *(getattr(planar, "walled_cuts", ()) or ()))
+            if getattr(c, "faces", ())]
     if not cuts:
         return _Walled(surface, [], {})
     rep = _WeldReport()

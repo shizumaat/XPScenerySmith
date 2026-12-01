@@ -527,6 +527,10 @@ class PlanarMap:
     #: (ref ``object_floor:<id>``) ``constraints/object_floor`` pins to the
     #: floor surface.
     object_floors: tuple = ()
+    #: THE CUTS THE PACK'S WALLS LINE (#2356 L4, additive): every object floor
+    #: and tunnel with faces read along it (``model/structures.WalledCut``;
+    #: a basin carries its own); the emitted rings go onto their lines.
+    walled_cuts: tuple = ()
     #: THE ROAD OVERPASSES (owner RULINGS 2026-10-30f (1) / (5), #1692,
     #: additive): every pack hard deck over a mapped road no airside
     #: pavement crosses (``planar/overpass_deck._Overpass``), read before

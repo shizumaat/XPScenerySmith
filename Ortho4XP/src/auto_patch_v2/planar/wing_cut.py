@@ -51,6 +51,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from ..airport import mouth_group as _mg
+from .cut_feet import at_mouth
 from ..airport.wall_lines import Station, wall_line, wall_line_feet
 from ..classify.roles import Cell
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
@@ -381,6 +382,12 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
                     or str(getattr(t, "portal", "")) == gr.mouth.object_id), default=0.0)
         read_lines = [(wid, st) for wid, _res in gr.wings if wid not in gr.ramps
                       for _ln, st in wall_line_feet(by_id[wid], cache, law, mplan)]
+        db = deck_of.get(gr.mouth.object_id)
+        least = at_mouth(tunnels, gr.mouth.object_id, db.members if db is not None else ())
+        if least is not None:
+            # #2239: the mouth sets the deepest part of the cut
+            read_lines = [(wid, [(*q[:6], max(q[6], least(q[0], q[1])), q[7]) for q in st])
+                          for wid, st in read_lines]
         got = _cut(gr.mouth.object_id, read_lines, LineString(coords), half, env,
                    floor_y=float(gr.mouth.floor_y), **frame[1])
         if got is not None:

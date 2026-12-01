@@ -11,8 +11,9 @@ section:
   one side of a triangle); where that column is drawn from both sides and a
   cap joins it to the next one in, that one (a box wall drawn double-sided);
 * the OUTSIDE is where what joins that column above the middle of the drop
-  meets the outside ground's level: the outer face there, else the cap's
-  outside edge.  Solids thicker than ``[tunnel.object]
+  meets the outside ground's level: the outer face there, else the next face
+  out where it is drawn outward (the other skin of one wall, :func:`_skin`),
+  else the cap's outside edge.  Solids thicker than ``[tunnel.object]
   wall_face_max_thickness_m`` are a building or a slab: no outside (a door,
   a facade).
 
@@ -169,8 +170,10 @@ class _Section:
         return False
 
 
-def cut_triangles(objects: _t.Iterable, cache, law, near) -> _CutTriangles | None:
-    """Every placement's solids within the plan geometry ``near``, placed."""
+def cut_triangles(objects: _t.Iterable, cache, law, near,
+                  zeros: _t.Mapping[str, float] | None = None) -> _CutTriangles | None:
+    """Every placement's solids within the plan geometry ``near``, placed;
+    ``zeros`` the rendered zero of a placement the cut's own record seats."""
     x0, y0, x1, y1 = near.bounds
     out = []
     for o in objects:
@@ -182,7 +185,7 @@ def cut_triangles(objects: _t.Iterable, cache, law, near) -> _CutTriangles | Non
         a, b, d, e, xo, yo = _obj8.placement_affine(o.xy, o.heading_deg)
         v = g.vertices
         p = np.stack([a * v[:, 0] + b * v[:, 2] + xo, d * v[:, 0] + e * v[:, 2] + yo,
-                      float(o.base_z) + v[:, 1]], axis=1)[g.solid]
+                      float((zeros or {}).get(str(o.id), o.base_z)) + v[:, 1]], axis=1)[g.solid]
         lo, hi = p.min(axis=1), p.max(axis=1)
         out.append(p[(lo[:, 0] <= x1) & (hi[:, 0] >= x0) & (lo[:, 1] <= y1) & (hi[:, 1] >= y0)])
     tris = np.concatenate(out) if out else np.zeros((0, 3, 3))
@@ -191,11 +194,15 @@ def cut_triangles(objects: _t.Iterable, cache, law, near) -> _CutTriangles | Non
 
 
 def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth_m: float,
-              reach_m: float):
+              reach_m: float, inside: bool = True, drawn_floor: bool = True):
     """The wall of the section through ``p`` along the outward unit ``n``, or
     ``None``: ``(s foot, s outside, lean, foot z, top z, triangles)``, ``s``
     along ``n`` from ``p``.  Read from ``depth_m`` inside ``p`` to
-    ``reach_m`` outside it; a solid thicker than ``depth_m`` has no outside."""
+    ``reach_m`` outside it; a solid thicker than ``depth_m`` has no outside.
+    ``inside`` False: what stands inside ``p`` is no wall of the cut (``p``
+    is the edge of the road in it).  ``drawn_floor``: the drop starts at the
+    floor the object draws under the face (a ramp the cut's own floor does
+    not follow); False where ``floor_z`` is the cut's own floor there."""
     # a wall face leans as far as a face still is one
     back = (ground_z - floor_z) * tris.lean_max
     inner = -depth_m - back - TOUCH_M
@@ -210,7 +217,8 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
         mid = (low + ground_z) / 2.0
         at = sec.at(col, mid)
         crest = max(sec.at(col, float(segs[col, 1, 1].max())), default=inner)
-        if at and float(foot[1]) <= mid and crest >= -depth_m - TOUCH_M and max(at) <= reach_m:
+        if at and float(foot[1]) <= mid and crest >= -depth_m - TOUCH_M and max(at) <= reach_m \
+                and (inside or max(at) > TOUCH_M):
             here = col[(segs[col, 0, 1] <= mid) & (segs[col, 1, 1] >= mid)]
             cols.append((float(np.median(at)), col, sec.out[here], mid, foot))
     if not cols:
@@ -225,6 +233,8 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
         k += 1
     _s, col, _out, mid, foot = cols[k]
     foot_s, foot_z = float(foot[0]), float(foot[1])
+    if foot_z < floor_z - TOUCH_M:      # the face's foot is where the floor meets it
+        foot_s = min(sec.at(col, floor_z), default=foot_s)
     top = float(segs[col, 1, 1].max())
     head, crest = (max(sec.at(col, q), default=foot_s) for q in (min(ground_z, top), top))
     got = sec.grown(col, segs[:, 1, 1] >= mid)
@@ -235,7 +245,9 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
     if far - crest <= depth_m + TOUCH_M:
         outer = [s for c in columns if c is not col and np.isin(c, got).any()
                  for s in sec.at(c, ground_z)]
-        out_s = max(outer) if outer and max(outer) > head + TOUCH_M else max(far, foot_s)
+        out_s = max(outer) if outer and max(outer) > head + TOUCH_M else \
+            _skin(sec, [c for c in columns if not np.isin(c, got).any()], head, mid, depth_m,
+                  max(far, foot_s))
     # a column may hold a neighbour's face at a corner: the triangles of THIS
     # one are those that face the way its foot's does
     ids = sec.ids[col]
@@ -243,6 +255,20 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
     flat = tris.front[ids][:, :2]
     along = flat[:, 0] * flat[0, 1] - flat[:, 1] * flat[0, 0]
     return foot_s, out_s, max(head - foot_s, 0.0), foot_z, top, ids[np.abs(along) <= TOUCH_M]
+
+
+def _skin(sec: _Section, columns, head: float, mid: float, depth_m: float, cap: float) -> float:
+    """The outside of a wall whose outer face no drawn edge joins to its
+    inner one (a box tunnel: the lining inside, the casing outside): the
+    next of ``columns`` (none joins the wall) out that covers ``mid``, within
+    ``depth_m``, when it is drawn outward alone; else ``cap``."""
+    nxt = None
+    for col in columns:
+        at = sec.at(col, mid)
+        if at and head + TOUCH_M < min(at) and (nxt is None or min(at) < nxt[0]):
+            here = col[(sec.segs[col, 0, 1] <= mid) & (sec.segs[col, 1, 1] >= mid)]
+            nxt = (min(at), bool((sec.out[here] > 0.0).all()))
+    return max(nxt[0], cap) if nxt and nxt[1] and nxt[0] - head <= depth_m + TOUCH_M else cap
 
 
 def _outline_stations(ring: _t.Sequence[XY], step_m: float):
@@ -270,7 +296,8 @@ def _outline_stations(ring: _t.Sequence[XY], step_m: float):
 def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
                  floor_at: _t.Callable[[float, float], float],
                  ground_at: _t.Callable[[float, float], float], step_m: float,
-                 depth_m: float, reach_m: float) -> list[FaceHit | None]:
+                 depth_m: float, reach_m: float, drawn_floor: bool = True
+                 ) -> list[FaceHit | None]:
     """The wall of every station of the cut's outline ``ring`` (module doc),
     ``None`` where no face covers the drop."""
     out: list[FaceHit | None] = []
@@ -278,7 +305,8 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
         g = float(ground_at(*p))
         inside = p - n * TOUCH_M
         f = float(floor_at(*inside))
-        got = None if math.isnan(g) or g <= f else _read_face(tris, p, n, f, g, depth_m, reach_m)
+        got = None if math.isnan(g) or math.isnan(f) or g <= f else _read_face(
+            tris, p, n, f, g, depth_m, reach_m, drawn_floor=drawn_floor)
         if got is None:
             out.append(None)
             continue

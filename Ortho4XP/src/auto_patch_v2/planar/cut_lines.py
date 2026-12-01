@@ -337,20 +337,30 @@ def _beside(face: _t.Sequence, off: float) -> tuple:
     return tuple(got.coords) if got.geom_type == "LineString" else ()
 
 
-def cut_faces(airport, region, objects: _t.Iterable, cache, law, floor_z: float
+def cut_faces(airport, region, objects: _t.Iterable, cache, law,
+              floor: float | _t.Callable[[float, float], float], *,
+              ground: _t.Callable[[float, float], float] | None = None,
+              zeros: _t.Mapping[str, float] | None = None, depth_m: float | None = None
               ) -> tuple[tuple, list[CutFace]]:
     """``(outline, faces)``: the walled edges of the cut admitted over
-    ``region`` (polygon) with its floor at ``floor_z``, read off every
-    placement's solids (module doc); the outline counter-clockwise and open,
-    the faces' ``t0`` / ``t1`` along it."""
+    ``region`` (polygon) with its floor at ``floor`` (one level, or the
+    cut's own floor per place), read off every placement's solids (module
+    doc); the outline counter-clockwise and open, the faces' ``t0`` / ``t1``
+    along it.  ``ground``: the outside ground (the DEM); ``zeros``:
+    ``airport/cut_faces.cut_triangles``; ``depth_m``: how far inside the
+    outline a wall's face is read (a wall's greatest thickness)."""
     ob, cutout = law.tables.structures.tunnel.object, law.tables.structures.cutout
-    depth, reach = float(ob.wall_face_max_thickness_m), float(cutout.ring_floor_m)
+    depth = float(ob.wall_face_max_thickness_m if depth_m is None else depth_m)
+    reach = float(cutout.ring_floor_m)
     outline = tuple(orient(region).exterior.coords)[:-1]
-    tris = cut_triangles(objects, cache, law, region.exterior.buffer(2.0 * depth + reach))
+    tris = cut_triangles(objects, cache, law, region.exterior.buffer(2.0 * depth + reach), zeros)
     if tris is None:
         return outline, []
-    hits = read_outline(outline, tris, lambda x, y: floor_z, airport.dem.z,
-                        float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach)
+    own = callable(floor)
+    hits = read_outline(outline, tris, floor if own else lambda x, y: floor,
+                        ground or airport.dem.z,
+                        float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach,
+                        not own)
     return outline, _face_chains(outline, hits, cell_diagonal_m(float(airport.frame.origin[0])),
                                 depth)
 
