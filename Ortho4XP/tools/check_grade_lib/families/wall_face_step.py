@@ -115,6 +115,14 @@ def drop_rings(wall_lines, nodes, ways, rims):
     return out
 
 
+def walled_rims(wall_lines, nodes, rims) -> List[Way]:
+    """The rim ways of the walled cuts of ``wall_lines``."""
+    if not wall_lines:
+        return []
+    high = set().union(*(h for _low, h in drop_rings(wall_lines, nodes, [], rims)))
+    return [w for w in rims if any(nodes.get(n) in high for n in w.nids)]
+
+
 def one_drop(drops, *points) -> bool:
     """Are the points (a vertex and an edge's ends, or a segment's) all of one
     cut's drop?"""

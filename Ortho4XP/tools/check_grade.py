@@ -13669,8 +13669,11 @@ def run_checks(
         # interior endpoint; a ring-only population would report each of
         # them as a LOST measurement (the round-3 lattice/station
         # precedent, same reason).
+        # (#2356: and a walled cut's rim -- a node only the rim carries is the
+        # rim's, not the floor's on the other side of the wall)
         [w for cls in _NO_STEP_POLYLINE_FEATURES
-         for w in open_features.get(cls, [])],
+         for w in open_features.get(cls, [])]
+        + _fam_wall_face.walled_rims(wall_lines, nodes, _rims),
         ways, nodes, ll_to_m, weld_nodes=_weld_nodes)
     no_step_rate_rows, n_ns_st, n_ns_ways = _check_airside_no_step_rate(
         ways,
