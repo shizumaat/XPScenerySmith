@@ -29,6 +29,7 @@ from shapely.strtree import STRtree
 from ..geom.dsf_cell import cell_diagonal_m
 from ..law import Law
 from ..model.frame import XY, Frame
+from ..model.structures import WalledCut
 from .graded import RIM_KIND
 from .ring_fold import refuse_moves_that_fold, ring_is_simple
 from .surface import GradedSurface, SurfaceVertex
@@ -199,7 +200,9 @@ class _Weld:
         return floors, rims
 
     def cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
-            faces: _t.Sequence) -> None:
+            faces: _t.Sequence, own_floor: bool = True) -> None:
+        """``own_floor``: the floor's plan is the cut's own (a basin's comes
+        of the wall's lines)."""
         floors, rims = self.rings_of(floor_ref, wall_ref, outline)
         if not floors or not rims:
             return
@@ -244,7 +247,7 @@ class _Weld:
         self._simple_all(name, place, before)
         lost = [(a - b, size) for (a, size), (b, _s) in zip(
             area, self._floor_area(floors), strict=True)]
-        if any(d > 0.5 * self.grid * size for d, size in lost):
+        if own_floor and any(d > 0.5 * self.grid * size for d, size in lost):
             # the wall's line runs inside the cut's own floor: more than the
             # lattice rounded would be filled -- no wall of this cut
             rep = kept[5]
@@ -675,7 +678,7 @@ def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
         return surface
     weld = _Weld(surface, law, report if report is not None else _WeldReport())
     for c in cuts:
-        weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces)
+        weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces, isinstance(c, WalledCut))
     done = weld.result()
     return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: weld.welded})
 
