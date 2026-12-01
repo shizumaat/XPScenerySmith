@@ -22,11 +22,16 @@ import wall_matrix as WM  # noqa: E402
 from auto_patch_v2.airport import cut_rise  # noqa: E402
 from auto_patch_v2.airport.cut_faces import _CutTriangles, _read_face  # noqa: E402
 from auto_patch_v2.emit import wall_weld as WW  # noqa: E402
+from auto_patch_v2.geom.deck_plan import safe_band  # noqa: E402
 from auto_patch_v2.geom.dsf_cell import cell_diagonal_m  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.model.frame import Frame  # noqa: E402
+from auto_patch_v2.model.structures import Tunnel  # noqa: E402
+from auto_patch_v2.planar import bore_walls as BW  # noqa: E402
+from auto_patch_v2.planar import cut_feet as CFEET  # noqa: E402
 from check_grade_lib.families import wall_face_step as WF  # noqa: E402
 from check_grade_lib.rows import Way  # noqa: E402
+from shapely.geometry import LineString  # noqa: E402
 
 LAW, FRAME = Law.for_airport("XXXX"), Frame("XXXX", (45.41, 7.41), 11)
 OUT = np.array([1.0, 0.0])
@@ -163,10 +168,87 @@ def test_no_row_drapes_on_the_rise():
     assert [x.msl_z for x in got.bodies] == [100.5, None]
 
 
+def test_a_box_tunnel_s_wall_ends_at_its_casing():
+    lining = _sheet([(-0.8, 0.0), (-0.8, 3.4), (-6.0, 3.4)])
+    casing = _sheet([(0.0, 4.0), (0.0, 0.0)])
+    roof = _sheet([(-6.0, 4.0), (0.0, 4.0)])
+    assert _read(lining + casing + roof) == (-0.8, 0.0, 0.0)
+    # another wall's near face first: no skin of this one
+    assert _read(lining + _sheet([(-0.3, 0.0), (-0.3, 4.0)]) + casing)[:2] != (-0.8, 0.0)
+
+
+def test_the_foot_is_where_the_floor_meets_the_face():
+    batter = _sheet([(-0.6, -1.0), (-0.1, 4.0), (0.0, 4.0)])
+    assert _read(batter) == (-0.5, 0.0, 0.4)
+
+
+def test_a_parapet_on_the_deck_is_no_wall_of_the_cut():
+    deck = _sheet([(-2.0, 3.6), (0.5, 3.6)]) + _sheet([(-0.4, 3.6), (-0.4, 5.0)])
+    walls = _CutTriangles(np.array(deck, float), 0.3)
+    at = (walls, np.zeros(2), OUT, 0.0, 4.0, 2.0, 0.7071)
+    assert _read_face(*at) is not None
+    assert _read_face(*at, drawn_floor=False) is None
+
+
+def _bore(monkeypatch, tris, half=3.0):
+    walls = _CutTriangles(np.array(tris, float), 0.3)
+    monkeypatch.setattr(BW, "cut_triangles", lambda *a, **k: walls)
+    return BW.read((), None, LAW, LineString([(0.0, -15.0), (0.0, 15.0)]), (0.0, -1.0), 0.0,
+                   half, lambda x, y: 0.0, lambda x, y: 4.0, safe_band(LAW))
+
+
+def _side(x, sg, length=30.0):
+    h = length / 2.0
+    a, b = (x, -h * sg, 0.0), (x, h * sg, 0.0)
+    c, d = (x, h * sg, 5.0), (x, -h * sg, 5.0)
+    return [(a, b, c), (a, c, d)]
+
+
+def test_a_bore_between_two_faces_is_cut_face_to_face(monkeypatch):
+    got = _bore(monkeypatch, _side(5.0, 1.0) + _side(-6.0, -1.0))
+    x0, _y0, x1, _y1 = got.floor.bounds
+    assert (round(x0, 2), round(x1, 2)) == (-6.0, 5.0)
+    assert got.rim.bounds[2] == pytest.approx(5.0 + safe_band(LAW))
+    assert got.length_m == pytest.approx(30.0)
+    # a bank stands where one side has no face, or a stub of one
+    assert _bore(monkeypatch, _side(5.0, 1.0)) is None
+    assert _bore(monkeypatch, _side(5.0, 1.0, 6.0) + _side(-6.0, -1.0, 6.0)) is None
+    # a face past the bore's band and a wall is not this bore's
+    assert _bore(monkeypatch, _side(9.0, 1.0) + _side(-6.0, -1.0)) is None
+
+
+def test_the_floor_runs_under_what_stands_in_the_cut(monkeypatch):
+    pier = []
+    for k in range(20):
+        y, z = -20.0 + 2.0 * k, -7.0 - 0.01 * k
+        pier += [((0.5, y, z), (0.5, y + 2.0, z - 0.01), (0.5, y + 2.0, -2.0)),
+                 ((0.5, y, z), (0.5, y + 2.0, -2.0), (0.5, y, -2.0))]
+    walls = _CutTriangles(np.array(pier, float), 0.3)
+    monkeypatch.setattr(CFEET, "cut_triangles", lambda *a, **k: walls)
+    deck = NS(object_id="d", members=("d",), bottom_y=-7.5, top_a=0.0, top_b=0.0)
+    tn = dataclasses.replace(Tunnel(
+        "object-cut:x@0", (), ((0.0, -20.0), (0.0, 20.0)), 5.0, 0.0, 0.0, 40.0, 40.0, ("r",),
+        "w", ()), source="object", objects=("d",))
+    (got,), notes = CFEET.footed([tn], [NS(id="d")], object(), LAW, [deck])
+    assert len(notes) == 1 and got.feet[1] == pytest.approx(0.5, abs=0.02)
+    assert got.feet[3] == pytest.approx(0.3, abs=0.02)
+    # the mouth sets the deepest part of the cut
+    least = CFEET.at_mouth([got], "d", ())
+    assert least(0.0, -30.0) == pytest.approx(got.feet[1])
+    assert least(0.0, 30.0) == pytest.approx(got.feet[3])
+    # a corridor that climbs, or one under no deck of its own, is as it was
+    climbing = dataclasses.replace(tn, climb_from_s=0.0)
+    assert CFEET.footed([climbing], [NS(id="d")], object(), LAW, [deck])[0] == [climbing]
+    assert CFEET.footed([tn], [NS(id="d")], object(), LAW, [])[0] == [tn]
+
+
 def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
-    """Every 19th cell of the spec's matrix, meshed and written as a DSF."""
+    """Every 19th cell of the spec's matrix, meshed and written as a DSF; of
+    the L4 classes, walls from 0.2 m up."""
+    some = [c for c in WM.cells() if c.kind == "basin"][::19]
+    some += [c for c in WM.cells() if c.kind != "basin" and 0.2 <= c.thick <= 1.0][::9]
     try:
-        rows = WM.run(WM.cells()[::19], 3)
+        rows = WM.run(some, 3)
     except (OSError, SystemExit, RuntimeError) as exc:      # no Triangle4XP / DSFTool here
         pytest.skip(str(exc)[:80])
     assert [r["cell"] for r in rows if not r["ok"]] == []

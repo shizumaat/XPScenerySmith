@@ -2,9 +2,9 @@
 """THE WALL-CUT MATRIX (#2356; spec ``wall-cut-20261201.md`` section 7): a
 synthetic walled cut per cell -- wall thickness x rotation x lean x what
 stands outside x the wall's top, of each class (a basin; L4: a trench
-object's floor, and a mapped bore between two walls under a roof) -- taken through the engine's own stages
-(``airport/cut_faces`` + ``planar/cut_lines`` on the drawn solids, the basin
-class's rings, the 0.5 m arrangement, ``emit`` merge and wall weld, the
+object's floor, and a mapped bore between two walls under a roof) -- taken
+through the engine's own stages (``airport/cut_faces`` + ``planar/cut_lines``
+on the drawn solids, the class's rings, the 0.5 m arrangement, ``emit`` merge and wall weld, the
 vector writer, Triangle4XP, the ``.mesh`` and the tile DSF) and read back by
 ``drawn_walls`` against the same solids.  Cells share one synthetic tile
 window; nothing is fetched and nothing outside a temporary folder is written.

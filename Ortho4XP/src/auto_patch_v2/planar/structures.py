@@ -149,7 +149,6 @@ from .structure_deck import (PavementDeck, deck_intervals, deck_witness_notes,
                              deck_items, decks_over_climb, emit_decks,
                              object_deck_intervals, pavement_deck_intervals)
 from .front_band import front_halves, halves_fn, lateral_fit
-from . import bore_walls as _bore_walls
 from .walled_cuts import Near, bore_faces
 from .ramp_carry import DeckReads, carry_of
 from .storey_floor import shell_level_s
@@ -578,6 +577,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     osm_pts: dict[str, list] | None = None       # #1939 R1: the deck ways, by id
     under_decks: dict[str, tuple[Polygon, Polygon]] = {}   # #1939 R4: (band B, the K ramp)
     lone = lone_decks(groups, deck_of, edge_of)     # #2239 (``planar/deck_lone``)
+    on_deck: list = []      # #2238: the pavement a faced deck carries, the ring's to cut
     near_objects = Near(objects) if cache is not None else None
     for g in groups:
         members, mouth, inward, width, axis_path = g.members, g.mouth, g.inward, g.width, g.axis
@@ -1532,9 +1532,19 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             parts_u = [q for q in (deck_uncut, dead_cut, d_edge if faces is None else None,
                                    d_pads) if q is not None]
             d_uncut = unary_union(parts_u) if parts_u else None
-            ramp, outer = deck_cut(deck, axis_ln, ramp, outer, gap, deck_next, d_band, d_run,
-                                   deck_roads, d_uncut, rim_off, rim_inset=w_inset,
-                                   lone=id(deck) in lone, faced=faces)
+            cut_of = functools.partial(
+                deck_cut, deck, axis_ln, ramp, outer, gap, deck_next, d_band, d_run, deck_roads,
+                rim_off=rim_off, rim_inset=w_inset, lone=id(deck) in lone)
+            if faces is not None:
+                # #2238: the pavement on the deck is cut as it was -- at the
+                # bank's own outline, the rest by the deck's ring
+                # (``deck_ring_cut``) -- so airside is the same cells
+                old = cut_of(uncut=unary_union([q for q in (d_uncut, d_edge) if q is not None])
+                             if d_uncut is not None or d_edge is not None else None)
+                if id(deck) in lone:
+                    old = lone_floor(deck, axis_ln, inward, half, *old)
+                on_deck.append(deck_polygon(deck).difference(old[1]))
+            ramp, outer = cut_of(uncut=d_uncut, faced=faces)
             if id(deck) in lone:
                 ramp, outer = lone_floor(deck, axis_ln, inward, half, ramp, outer)
             # #2072 C: the banks are cleared (the knife) and left to the deck's ground
@@ -2001,11 +2011,16 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     deck_cover = deck_cover_of(tunnels, tid_deck)
     vanished: set[str] = set()
 
+    on_deck_u = unary_union(on_deck)
+    deck_rolled = set(rolled_on_roles(law)) - set(RUNWAY_FAMILY) if on_deck else set()
+
     def _cut(c: Cell, p, blade) -> None:
         if c.role in RUNWAY_FAMILY and blade is not None:
             blade = blade.intersection(deck_cover) if not deck_cover.is_empty else None
             if blade is not None and blade.area <= 0.25:
                 blade = None
+        if blade is not None and c.role in deck_rolled:
+            blade = blade.difference(on_deck_u)
         if blade is None or not p.intersects(blade):
             out_cells.append(c)
             return

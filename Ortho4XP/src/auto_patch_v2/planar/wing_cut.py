@@ -51,13 +51,13 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from ..airport import mouth_group as _mg
-from .cut_feet import at_mouth
 from ..airport.wall_lines import Station, wall_line, wall_line_feet
 from ..classify.roles import Cell
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
 from ..geom.parts import polygon_parts_with_area
 from ..law.tables import airside_stage_roles, is_structure_role, is_value_role, role_side
 from ..model.wing_cut import WING_CUT_REF, WallLine, WingCut
+from .cut_feet import at_mouth
 from .deck_bridge import co_placed, deck_polygon
 
 __all__ = ["wing_cuts", "wall_line_feet", "group_walled"]

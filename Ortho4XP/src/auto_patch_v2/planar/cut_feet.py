@@ -107,13 +107,14 @@ def at_mouth(tunnels: _t.Sequence, deck_id: str, members: _t.Collection[str]
     """The least level over the mouth's floor beside deck ``deck_id``'s
     mouths: its corridor's own feet there, or ``None`` with none read."""
     ids = {str(deck_id), *map(str, members)}
-    for tn in tunnels:
-        if getattr(tn, "feet", ()) and ids & {str(i) for i in tn.objects}:
-            axis = LineString(tn.axis)
-            s0, a, s1, b = tn.feet
+    tn = next((t for t in tunnels if getattr(t, "feet", ()) and ids & {str(i) for i in t.objects}),
+              None)
+    if tn is None:
+        return None
+    axis = LineString(tn.axis)
+    s0, a, s1, b = tn.feet
 
-            def lift(x: float, y: float) -> float:
-                t = (float(axis.project(Point(x, y))) - s0) / max(s1 - s0, 1e-9)
-                return a + min(1.0, max(0.0, t)) * (b - a)
-            return lift
-    return None
+    def lift(x: float, y: float) -> float:
+        t = (float(axis.project(Point(x, y))) - s0) / max(s1 - s0, 1e-9)
+        return a + min(1.0, max(0.0, t)) * (b - a)
+    return lift

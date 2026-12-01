@@ -37,7 +37,8 @@ __all__ = ["WALLED_KEY", "wall_welded"]
 
 #: the graded provenance key naming the welded cuts, ``[[floor ref, wall ref,
 #: floor face ids, rim breakline ids, rises], ...]``: the ``rises`` (rings
-#: ``[[lat, lon], ...]``) of a cut whose rim is several runs (``airport/cut_rise`` reads it; that layer may not be imported here)
+#: ``[[lat, lon], ...]``) of a cut whose rim is several runs
+#: (``airport/cut_rise`` reads it; that layer may not be imported here)
 WALLED_KEY = "walled_cuts"
 
 #: an edge runs along the outline rather than at it within this cosine

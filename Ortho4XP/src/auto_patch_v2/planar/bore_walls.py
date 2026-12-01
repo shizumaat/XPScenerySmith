@@ -58,7 +58,9 @@ def _stations(line: LineString, step: float) -> list[tuple[float, np.ndarray, np
         a, b = (np.array(line.interpolate(q).coords[0])
                 for q in (max(0.0, s - 0.5 * step), min(line.length, s + 0.5 * step)))
         d = (b - a) / max(math.dist(a, b), 1e-12)
-        out.append((s, np.array(line.interpolate(s).coords[0]), np.array([-d[1], d[0]])))
+        # (a wall that ends on the line's end is cut just inside it)
+        at = min(max(s, TOUCH_M), line.length - TOUCH_M)
+        out.append((s, np.array(line.interpolate(at).coords[0]), np.array([-d[1], d[0]])))
     return out
 
 

@@ -41,16 +41,19 @@ class Near:
         return [self.objects[int(i)] for i in np.sort(self.tree.query(region))]
 
 
-def _deck_zeros(decks: _t.Sequence, tn) -> tuple[dict[str, float], list]:
-    """``(zeros, decks)``: the rendered zero, as the map estimates it, of
-    every placement of the pack decks' frames tunnel ``tn`` runs under, and
-    those decks."""
+def _zeros(decks: _t.Iterable) -> dict[str, float]:
+    """The rendered zero, as the map estimates it, of every placement of the
+    pack decks' frames."""
+    return {str(i): float(db.deck_z) - 0.5 * (float(db.top_a) + float(db.top_b))
+            for db in decks for i in (db.object_id, *db.members)}
+
+
+def _decks_over(decks: _t.Sequence, tn) -> list:
+    """The pack decks tunnel ``tn`` runs under."""
     mine = {str(i) for i in getattr(tn, "objects", ()) or ()}
     bridge = str(getattr(tn, "deck_bridge", "") or "")
-    here = [db for db in decks or () if not is_generated(db) and (
+    return [db for db in decks or () if not is_generated(db) and (
         str(db.object_id) == bridge or mine & {str(db.object_id), *map(str, db.members)})]
-    return ({str(i): float(db.deck_z) - 0.5 * (float(db.top_a) + float(db.top_b))
-             for db in here for i in (db.object_id, *db.members)}, here)
 
 
 def _ground_over(airport, decks: _t.Sequence) -> _t.Callable[[float, float], float]:
@@ -112,14 +115,12 @@ def bore_faces(airport, near: Near, cache, law, axis: LineString, inward, s_top:
 
     def floor(x: float, y: float) -> float:
         return mouth_z + max(0.0, run.project(Point(x, y)) - climb_from) * grade
-    zeros = {str(i): float(db.deck_z) - 0.5 * (float(db.top_a) + float(db.top_b))
-             for db in over for i in (db.object_id, *db.members)}
     reach = half + 4.0 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m) \
         + (0.0 if ring is None else math.sqrt(ring.area))
     here = LineString([(run.coords[0][0] + u[0] * back, run.coords[0][1] + u[1] * back),
                        *run.coords]).buffer(reach) if back > 0.0 else run.buffer(reach)
     got = bore_walls.read(near.at(here), cache, law, run, u, back, half, floor,
-                          _ground_over(airport, over), band, zeros, ring)
+                          _ground_over(airport, over), band, _zeros(over), ring)
     return got if got is None or deck is None else bore_walls.under_deck(
         got, deck, across_dir(deck), band, (-u[0], -u[1]))
 
@@ -165,11 +166,11 @@ def _tunnel_cuts(airport, near: Near, cache, law, tunnels, decks
         region = Polygon(tn.outline).buffer(0.0)
         if region.geom_type != "Polygon":
             continue
-        zeros, over = _deck_zeros(decks, tn)
+        over = _decks_over(decks, tn)
         outline, faces = cut_faces(airport, region, near.at(region.buffer(reach)), cache, law,
                                    _tunnel_floor(tn, over), ground=_ground_over(airport, over),
-                                   zeros=zeros, depth_m=None if tn.faced else safe_band(law),
-                                   within=not tn.faced, least_m=float(
+                                   zeros=_zeros(over), depth_m=None if tn.faced else safe_band(law),
+                                   within=not tn.faced, drawn_floor=False, least_m=float(
                                        law.tables.structures.tunnel.object.wall_sample_m))
         faces = _long(faces, law)
         if faces:

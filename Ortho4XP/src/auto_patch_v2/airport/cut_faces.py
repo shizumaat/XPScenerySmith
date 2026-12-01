@@ -212,8 +212,8 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
         # the drop it covers starts at the floor it stands on, where the
         # object draws one (a ramp the cut's own floor does not follow)
         foot = segs[col[int(np.argmin(segs[col, 0, 1]))], 0]
-        low = min(max(floor_z, float(foot[1])), ground_z) if sec.stands_on_floor(foot) \
-            else floor_z
+        low = min(max(floor_z, float(foot[1])), ground_z) \
+            if drawn_floor and sec.stands_on_floor(foot) else floor_z
         mid = (low + ground_z) / 2.0
         at = sec.at(col, mid)
         crest = max(sec.at(col, float(segs[col, 1, 1].max())), default=inner)

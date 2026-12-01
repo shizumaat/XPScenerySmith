@@ -302,16 +302,29 @@ def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach:
             parts = [parts[0][first:] + parts[0][:first]]
     out, rim = [], LineString([*ring, ring[0]])
     for part in parts:
-        runs = [r for r in _without_posts(_runs(part, s), rim)
-                if not least_m or r.ends[1] - r.ends[0] >= least_m]
+        runs = _without_posts(_runs(part, s), rim)
+        long = [r for r in runs if r.ends[1] - r.ends[0] >= least_m]
+        # (a wall the stations read in short pieces all along is a wall still)
+        if 2.0 * sum(r.ends[1] - r.ends[0] for r in long) >= sum(
+                r.ends[1] - r.ends[0] for r in runs):
+            runs = long
         # at a wall's end a station or two reads what stands there; where the
         # lines cross each other the chain is its runs alone
         for least in (1, 2, 3):
             got = _chain([r for r in runs if len(r.hits) >= least], closed, ring, rim, reach)
             if got is not None:
-                out.append(got)
+                # (a stretch read twice over: the pieces of one wall either
+                # side of a gap that its own line runs across)
+                if not any(_on(f, (got.t0, got.t1)) for f in out):
+                    out.append(got)
                 break
     return out
+
+
+def _on(f: CutFace, ts: tuple[float, float]) -> bool:
+    """Do both outline places stand on the stretch ``f``?"""
+    return f.closed or all(f.t0 <= t <= f.t1 if f.t0 <= f.t1 else t >= f.t0 or t <= f.t1
+                           for t in ts)
 
 
 def _chain(runs: list[_Run], closed: bool, ring: _t.Sequence, rim: LineString, reach: float
@@ -362,7 +375,8 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
               floor: float | _t.Callable[[float, float], float], *,
               ground: _t.Callable[[float, float], float] | None = None,
               zeros: _t.Mapping[str, float] | None = None, depth_m: float | None = None,
-              least_m: float = 0.0, within: bool = False) -> tuple[tuple, list[CutFace]]:
+              least_m: float = 0.0, within: bool = False, drawn_floor: bool = True
+              ) -> tuple[tuple, list[CutFace]]:
     """``(outline, faces)``: the walled edges of the cut admitted over
     ``region`` (polygon) with its floor at ``floor`` (one level, or the
     cut's own floor per place), read off every placement's solids (module
@@ -370,7 +384,8 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     along it.  ``ground``: the outside ground (the DEM); ``zeros``:
     ``airport/cut_faces.cut_triangles``; ``depth_m``: how far inside the
     outline a wall's face is read (a wall's greatest thickness); ``least_m``:
-    :func:`_face_chains`; ``within``: ``airport/cut_faces.read_outline``."""
+    :func:`_face_chains`; ``within`` / ``drawn_floor``:
+    ``airport/cut_faces``."""
     ob, cutout = law.tables.structures.tunnel.object, law.tables.structures.cutout
     depth = float(ob.wall_face_max_thickness_m if depth_m is None else depth_m)
     reach = float(cutout.ring_floor_m)
@@ -378,11 +393,10 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     tris = cut_triangles(objects, cache, law, region.exterior.buffer(2.0 * depth + reach), zeros)
     if tris is None:
         return outline, []
-    own = callable(floor)
-    hits = read_outline(outline, tris, floor if own else lambda x, y: floor,
+    hits = read_outline(outline, tris, floor if callable(floor) else lambda x, y: floor,
                         ground or airport.dem.z,
                         float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach,
-                        not own, within)
+                        drawn_floor, within)
     return outline, _face_chains(outline, hits, cell_diagonal_m(float(airport.frame.origin[0])),
                                 depth, least_m)
 
