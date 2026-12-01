@@ -50,8 +50,11 @@ the author placed them"):
    found nothing (``placement_file._own_ground_file``) or the unit has no
    foot at all (``footprint_unit._wall_base``'s footless branch) — and NO
    STRUCTURE STANDS UNDER IT (:func:`_supported`): no part outside it whose
-   plan box overlaps a wall's and which, in the same frame, reaches from
-   below its base plane up to it, and no part of ANOTHER frame overlapping
+   FOOTPRINT overlaps a wall's (#2250: the footprint rings, never their
+   lat/lon boxes alone -- a rotated house's box overlaps the next house
+   down the hill, and 132 of LGKR's hillside houses kept their authored y
+   over the ground, up to 137 m up; :func:`_shares_ground`) and which, in
+   the same frame, reaches from below its base plane up to it, and no part of ANOTHER frame overlapping
    at all (two frames' heights are doubt, 13r).  MEASURED at LOWS
    (``domiki_lows_34`` 47.7920, 12.9888): an upper storey authored at
    y +3.8 on its own ground floor is a unit with no foot of its own, and
@@ -116,7 +119,7 @@ class TerrainLaw:
     wall_min_m: float = 0.0        # ``[placement] chain_min_height_m``
     elevated_base_m: float = 0.0   # ``[rebake] elevated_base_m``
     split_tol_m: float = 0.0       # ``[placement] split_tol_m``
-    #: every part of the plan: ``(pid, frame, base_y, top_y, box)``
+    #: every part of the plan: ``(pid, frame, base_y, top_y, box, part)``
     parts: tuple = ()
     #: ``[placement] terrain_base_over_ground`` (witness 3; 13y (2), 14a (1))
     over_ground: bool = False
@@ -153,7 +156,7 @@ def law_of(surface: _ar.Surface, plan: _t.Any, wall_min_m: float,
     from .adapted_riders import authored_zeros
     parts = tuple((p.pid, _frame(u), float(p.base_y),
                    float(p.base_y) + float(getattr(p, "height_m", 0.0) or 0.0),
-                   tuple(p.box))
+                   tuple(p.box), p)
                   for u in getattr(plan, "units", ()) for m in u.members
                   for p in m.parts if getattr(p, "box", None))
     from ..law import Law
@@ -196,15 +199,36 @@ def _supported(walled: _t.Sequence[_t.Any], b: float, frame: tuple,
     """_Witness (4)'s STRUCTURE test (module doc): does any part outside
     ``own`` overlap a wall of ``walled`` in plan and, in ``frame``, reach
     from under the base plane ``b`` up to it — or belong to another frame?"""
-    boxes = [tuple(p.box) for p in walled if getattr(p, "box", None)]
-    for pid, fr, base, top, bx in law.parts:
-        if pid in own or not any(_overlap(bx, w) for w in boxes):
+    walls = [p for p in walled if getattr(p, "box", None)]
+    for pid, fr, base, top, bx, part in law.parts:
+        over = [w for w in walls if pid not in own and _overlap(bx, tuple(w.box))]
+        if not over:
             continue
         if fr != frame:
             return True
-        if base < b - law.split_tol_m and top >= b - AUTHOR_GROUND_M:
+        if (base < b - law.split_tol_m and top >= b - AUTHOR_GROUND_M
+                and any(_shares_ground(part, w, law.split_tol_m) for w in over)):
             return True
     return False
+
+
+def _shares_ground(p: _t.Any, q: _t.Any, tol_m: float) -> bool:
+    """Do two parts' FOOTPRINTS overlap in plan, by more than a joint
+    ``tol_m`` wide?  A part without footprint rings is read by its box
+    (doubt, 13r)."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    la0, lo0 = float(p.box[0]), float(p.box[1])
+    k = _M_PER_DEG * math.cos(math.radians(la0))
+    areas = []
+    for part in (p, q):
+        b = part.box
+        rings = [r for r in (getattr(part, "rings", ()) or ()) if len(r) >= 3]
+        rings = rings or [((b[0], b[1]), (b[0], b[3]), (b[2], b[3]), (b[2], b[1]))]
+        areas.append(unary_union([
+            Polygon([((float(o) - lo0) * k, (float(a) - la0) * _M_PER_DEG)
+                     for a, o in r]).buffer(0) for r in rings]))
+    return not areas[0].intersection(areas[1]).buffer(-0.5 * tol_m).is_empty
 
 
 def _overlap(a: tuple, c: tuple) -> bool:

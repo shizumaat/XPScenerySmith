@@ -241,6 +241,32 @@ def test_a_structure_under_it_is_a_carrier():
     assert TB._supported([upper], 3.8, FR, {1}, TB.law_of(_hill(40.0), plan, 2.5, 0.5, 0.3))
 
 
+def test_a_rotated_neighbour_down_the_hill_is_no_structure_under_it():
+    """#2250 (LGKR ``tile_AP3`` / ``HD7`` / ``HD1-2``): houses stepping down
+    a slope at 45 degrees -- their lat/lon BOXES overlap, their footprints
+    do not.  The lower one carries nothing, and the house stands on our
+    terrain; a footprint that does overlap still refuses (13r)."""
+    ml, mo = AR._m_per_deg(LAT)
+
+    def diamond(pid, n, e, base, r=8.0):
+        la, lo = LAT + 0.0006 + n / ml, LON + e / mo
+        p = _p(pid, base, 8.0, (la - r / ml, lo - r / mo, la + r / ml, lo + r / mo))
+        p.rings = (((la + r / ml, lo), (la, lo + r / mo), (la - r / ml, lo),
+                    (la, lo - r / mo)),)
+        return p
+    house = diamond(1, 0.0, 0.0, 22.0)
+    beside, under = diamond(2, 9.0, 9.0, 20.0), diamond(3, 4.0, 4.0, 20.0)
+    touching = diamond(4, 7.95, 7.95, 20.0)        # a shared wall, 7 cm deep
+    for other, held in ((beside, False), (touching, False), (under, True)):
+        assert TB._overlap(house.box, other.box)
+        law = _law([house, other], _hill(40.0))
+        assert TB._supported([house], 22.0, FR, {1}, law) is held
+        seat = TB.seat([house], None, FR[0], 0.0, law, {})
+        assert (seat is None) is held
+    assert TB.seat([house], None, FR[0], 0.0, _law([house, beside], _hill(40.0)),
+                   {})[2] == pytest.approx(22.0)
+
+
 def test_site1_a_footless_unit_stands_on_its_walls_base():
     """``_wall_base``'s footless branch: an unlifted unit with no foot and
     walls at y 33.6 takes base 33.6 (LOWS fu:1:263 floated 31.95 m)."""
