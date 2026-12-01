@@ -7812,6 +7812,7 @@ from check_grade_lib.families import road_coverage_join as _fam_road_coverage_jo
 from check_grade_lib.families import deck_end_flush as _fam_deck_end_flush  # noqa: E402,I001
 from check_grade_lib.families import pack_bridge_under_deck as _fam_pack_bridge  # noqa: E402,I001
 from check_grade_lib.families import deck_floor_pinch as _fam_deck_pinch  # noqa: E402,I001
+from check_grade_lib.families import wall_face_step as _fam_wall_face  # noqa: E402,I001
 
 
 #: §37 (11) (5): the ``out_of_scope`` stamp of a ``sea_wall`` row.  The
@@ -11178,6 +11179,7 @@ LAW_FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     *_fam_deck_end_flush.LAW_FAMILY_ROWS,
     *_fam_pack_bridge.LAW_FAMILY_ROWS,
     *_fam_deck_pinch.LAW_FAMILY_ROWS,
+    *_fam_wall_face.LAW_FAMILY_ROWS,
     # §37 (11) (5) THE SEA WALL (owner RULINGS 2026-09-15f item 2): the
     # emitted edges standing ON the declared shore, named with their
     # drop, level and length.  Reported, NEVER adjudicated — a wall is
@@ -12815,6 +12817,7 @@ def run_checks(
     deck_anchors: Optional[list] = None,
     pack_bridge_under_deck: Optional[list] = None,
     deck_floor_pinch: Optional[list] = None,
+    wall_lines: Optional[list] = None,
     ground_envelope: Optional[list] = None,
     crown_centerline_ll: Optional[list] = None,
     pair_caps_ll: Optional[list] = None,
@@ -13351,6 +13354,19 @@ def run_checks(
     _pv("TRENCH FLOOR pinched to a DECK (#2239: a floor vertex that is airside or "
         "carries the deck's end-edge weld holds the floor at the deck)", pinch, top_n)
     within = within + pinch
+
+    _rims = open_features.get("structure_rim", [])
+    walls = _fam("wall_face_step", _fam_wall_face.check_wall_face_step(
+        wall_lines, nodes, ways, _rims, ll_to_m))
+    _wall_why = _fam_wall_face.not_measured(wall_lines, _rims)
+    if family_out is not None and _wall_why:
+        family_out["_wall_face_step"] = _wall_why
+    if _wall_why and not quiet:
+        print(f"  wall_face_step {_wall_why}")
+    else:
+        _pv("CUT'S DROP outside the pack's WALL (#2356: floor edge 0 to 2 s behind the "
+            "face, rim on the wall's outside line)", walls, top_n)
+    within = within + walls
 
     renode = _fam("pad_airside_renode",
                   _check_pad_airside_renode(pad_airside_renode_ll, nodes))

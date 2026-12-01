@@ -1835,6 +1835,8 @@ def census_one(osm: Path, cg, *, want_bare: bool = False,
         "crown_gap": crown_gap,
         "withdrawn_law": withdrawn,
         "apron_over_preference": apron_pref,
+        # #2356: why ``wall_face_step`` read nothing (None: it was read)
+        "wall_face_step_not_measured": families.get("_wall_face_step"),
         "yielded_rows": yielded,
         "design_target": design_targets,
         # THE AXIS FRAME, always stamped — "own" for every default run, so
@@ -2201,6 +2203,8 @@ def print_report(rep: dict, top: int, cg=None) -> None:
               f"census re-judges nothing about it (the record itself — "
               f"the refusal, the withdrawn bridges, the inverted "
               f"population — is in the sidecar).")
+    if rep.get("wall_face_step_not_measured"):
+        print(f"  wall_face_step {rep['wall_face_step_not_measured']}")
     be = ev.get("band_excess")
     if isinstance(be, dict) and not be.get("error"):
         s = be.get("by_side") or {}

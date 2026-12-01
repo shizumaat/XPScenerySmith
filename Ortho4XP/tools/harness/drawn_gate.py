@@ -51,6 +51,10 @@ when a pass re-rings one way.  Several rows on one place compare worst
 when no control FAIL of its role, claiming its object row, within
 ``CLUSTER_M`` was as bad.
 
+``--site`` also reads the WALL FACES of the site's cuts (#2356,
+``drawn_walls.py``: ground standing in front of a pack's wall face); a site
+with no walled cut adds no layer.
+
 ``build_airport.py --tile`` runs it on its own products after every tile
 build (``<tag>.drawn.json``, ``result["drawn_gate"]``, a ``DRAWN`` line in
 the progress log); ``--no-drawn-gate`` skips it.
@@ -289,6 +293,10 @@ def gate(args):
                                   FNAMES.OSM_dir, ROAD_STEP_M if step is None else step,
                                   mouths=claimed_mouths(side), floors=floor_rings(side),
                                   walls=wall_rings(side))
+        from drawn_walls import layer_for_gate
+        walls = layer_for_gate(args, rep, sites, sampler, tile)
+        if walls is not None:
+            rep["walls"] = walls
         if getattr(args, "lidar_dev", False):
             rep["lidar"] = _lidar(args, sites, sampler, patch, tile, side)
     return _verdict(rep, t0)
@@ -492,6 +500,8 @@ def _moved(rep, base):
                                            r["max_step_m"] > b["max_step_m"] + MOVED_M):
             out.append(f"roads {r['site']}: {'new' if b is None else b.get('max_step_m')} "
                        f"-> {r['max_step_m']:.2f} m step")
+    from drawn_walls import moved as walls_moved
+    out += walls_moved(rep.get("walls"), base.get("walls"), MOVED_M)
     return out + _moved_objects(rep.get("objects", {}).get("sites", []),
                                 base.get("objects", {}).get("sites", []))
 
@@ -519,7 +529,7 @@ def judge(rep, sites=(), base=None):
         rep["moved"] = _moved(rep, base)
     layers = [rep["mesh"]["verdict"], rep["patch_to_drawn"]["verdict"],
               rep["objects"]["verdict"]] + ([rep["roads"]["verdict"]] if "roads" in rep else []) \
-        + ([rep["lidar"]["verdict"]] if "lidar" in rep else [])
+        + [rep[k]["verdict"] for k in ("lidar", "walls") if k in rep]
     rep["verdict"] = ("FAIL" if "FAIL" in layers or rep.get("moved") else
                       "INCOMPLETE" if "NOT MEASURED" in layers or rep["incomplete"]
                       else "PASS")
@@ -551,7 +561,9 @@ def summary_line(rep):
             + tail + (f"; roads {rep['roads']['verdict']} ({rep['roads']['failed']} "
                       f"site(s) over {rep['roads']['bar_m']} m)" if rep.get("roads") else "")
             + (f"; lidar {rep['lidar']['verdict']} ({rep['lidar'].get('failed', '-')} "
-               f"site(s))" if rep.get("lidar") else ""))
+               f"site(s))" if rep.get("lidar") else "")
+            + (f"; walls {rep['walls']['verdict']} ({rep['walls']['failed']} cut(s))"
+               if rep.get("walls") else ""))
 
 
 def print_gate(rep, top=20):
@@ -607,6 +619,9 @@ def print_gate(rep, top=20):
                   f"{r['below_pct']} %); roads worst {r.get('road_dev_m')} m"
                   + (f" @{r['road_at'][0]},{r['road_at'][1]} way {r['road_way']} "
                      f"({r['road_delta']:+.2f})" if r.get("road_at") else ""))
+    if rep.get("walls"):
+        from drawn_walls import layer_lines
+        print("\n".join(layer_lines(rep["walls"], top)))
     if rep.get("judged_sites"):
         where = ", ".join(f"{n} {r:.0f} m" for n, _a, _o, r in rep["judged_sites"])
         print(f"  judged within {where}"
