@@ -479,6 +479,9 @@ def _inputs(tile, step: str, previous_digest: str, osm_files=None,
         inputs["insets"] = _content(_CONTENT_KEYS["insets"](tile, osm_files))
         inputs["terrain_cut"] = _terrain_cut(tile)
         inputs["inset_cifp"] = _content(_inset_cifp_files(tile))
+        # #2358: the rocks' mesh points are cut to the triangle cap.
+        if os.path.exists(FNAMES.rock_heights_file(tile)):
+            inputs["rock_points"] = repr(_setting(tile, "limit_tris"))
         # #2179: how each airport uses its custom patch decides which
         # patches the mesh applies.  Keyed only when a choice is recorded,
         # so a tile without one keeps its earlier record.
@@ -534,6 +537,9 @@ def _output_files(tile, step: str, pack_dsfs=()) -> list:
                  ZPROV.zprov_file(node_file),
                  FNAMES.levelled_roads_file(tile.build_dir, tile.lat,
                                             tile.lon)]
+        # #2358: only a tile that draws a coast rock has one
+        files += [path for path in (FNAMES.rock_heights_file(tile),)
+                  if os.path.exists(path)]
         files += _patch_files(tile)
     elif step == "mesh":
         # The pack DSFs the mesh step's object stage rewrote: a pack put
@@ -612,6 +618,7 @@ def bundle_absent_outputs(tile) -> tuple:
             PATCH_VOIDS.sidecar_path(FNAMES.input_poly_file(tile)),
             FNAMES.alt_file(tile),
             FNAMES.alt_unfill_file(tile), ZPROV.zprov_file(node_file),
+            FNAMES.rock_heights_file(tile),
             FNAMES.levelled_roads_file(tile.build_dir, tile.lat, tile.lon))
 
 

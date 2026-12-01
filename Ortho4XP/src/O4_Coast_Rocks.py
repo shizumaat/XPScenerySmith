@@ -13,10 +13,10 @@ coast without one:
   (the bathymetry band already on disk; never a surface model) is land
   and takes the survey's height (:func:`apply_fills`);
 * a small rock that is drawn, or a mapped islet as high and as wide,
-  keeps its height: the mesh is given the
-  working grid's own nodes inside its ring (:func:`insert_mesh_points`),
-  because every ring corner shared with the sea is levelled to 0 and the
-  mesher, short of its point budget, spends it on bigger triangles first.
+  keeps its height: the mesh is given points inside its ring
+  (``O4_Rock_Mesh``), because every ring corner shared with the sea is
+  levelled to 0 and the mesher, short of its point budget, spends it on
+  bigger triangles first.
 
 Pure arrays and shapely; GDAL only in :func:`survey_heights`.
 """
@@ -27,7 +27,6 @@ import base64
 import zlib
 
 import numpy
-import O4_Geo_Utils as GEO
 from scipy import ndimage
 
 TOP_M = 4.0              # the approved rule, RULINGS 2026-12-01a (1)
@@ -39,6 +38,7 @@ STEEP_PERCENTILE = 90.0
 #: and mesh points are given to; a bigger island is ordinary ground.
 SMALL_M2 = 3.0e5
 
+_VOID = -32768.0
 _EIGHT = numpy.ones((3, 3), dtype=bool)
 
 
@@ -172,89 +172,62 @@ def packed_fill(heights, hole, window, geotransform):
                 zlib.compress(values.tobytes(), 9)).decode("ascii")}
 
 
+def sample(row, x, y):
+    """A packed row's height at absolute degrees ``x``, ``y`` (arrays):
+    bilinear between its cell centres, over those that have one; NaN where
+    the cell the point lies in has none."""
+    from O4_Elevation_Level import _renormalized_bilinear
+
+    (rows, cols) = row["shape"]
+    heights = numpy.frombuffer(
+        zlib.decompress(base64.b64decode(row["heights"])),
+        dtype="<f4").reshape(rows, cols)
+    known = numpy.isfinite(heights)
+    heights = numpy.where(known, heights, _VOID)
+    at = lambda r, c: heights[numpy.clip(r, 0, rows - 1),  # noqa: E731
+                              numpy.clip(c, 0, cols - 1)]
+    right = (numpy.asarray(x) - row["west"]) / row["dx"] - 0.5
+    down = (row["north"] - numpy.asarray(y)) / row["dy"] - 0.5
+    (r, c) = (numpy.floor(down).astype(int), numpy.floor(right).astype(int))
+    (values, _) = _renormalized_bilinear(
+        (at(r, c), at(r, c + 1), at(r + 1, c), at(r + 1, c + 1)),
+        right - c, down - r, _VOID)
+    (r, c) = (numpy.floor(down + 0.5).astype(int),
+              numpy.floor(right + 0.5).astype(int))
+    own = (r >= 0) & (r < rows) & (c >= 0) & (c < cols)
+    own[own] = known[r[own], c[own]]
+    return numpy.where(own, values, numpy.nan)
+
+
+def nodes_between(dem, box):
+    """``(rows, cols)`` slices of the working grid's nodes in the
+    tile-relative ``(west, south, east, north)``, clipped to the grid."""
+    x_step = (dem.x1 - dem.x0) / (dem.nxdem - 1)
+    y_step = (dem.y1 - dem.y0) / (dem.nydem - 1)
+    (west, south, east, north) = box
+    return (slice(max(int(numpy.ceil((dem.y1 - north) / y_step)), 0),
+                  min(int((dem.y1 - south) / y_step) + 1, dem.nydem)),
+            slice(max(int(numpy.ceil((west - dem.x0) / x_step)), 0),
+                  min(int((east - dem.x0) / x_step) + 1, dem.nxdem)))
+
+
 def apply_fills(dem, lat, lon, fills):
     """Write every fill row's heights into ``dem.alt_dem`` at the working
-    nodes inside its hole; returns how many nodes."""
+    nodes inside its hole, bilinear; returns how many nodes."""
     x_step = (dem.x1 - dem.x0) / (dem.nxdem - 1)
     y_step = (dem.y1 - dem.y0) / (dem.nydem - 1)
     written = 0
     for fill in fills:
-        (rows, cols) = fill["shape"]
-        heights = numpy.frombuffer(
-            zlib.decompress(base64.b64decode(fill["heights"])),
-            dtype="<f4").reshape(rows, cols)
-        west = (fill["west"] - lon - dem.x0) / x_step
-        north = (dem.y1 - (fill["north"] - lat)) / y_step
-        c0 = max(int(numpy.ceil(west)), 0)
-        c1 = min(int(west + cols * fill["dx"] / x_step), dem.nxdem - 1)
-        r0 = max(int(numpy.ceil(north)), 0)
-        r1 = min(int(north + rows * fill["dy"] / y_step), dem.nydem - 1)
-        if c0 > c1 or r0 > r1:
-            continue
-        col = ((numpy.arange(c0, c1 + 1) - west) * x_step / fill["dx"])
-        row = ((numpy.arange(r0, r1 + 1) - north) * y_step / fill["dy"])
-        values = heights[numpy.ix_(
-            numpy.clip(row.astype(int), 0, rows - 1),
-            numpy.clip(col.astype(int), 0, cols - 1))]
-        window = dem.alt_dem[r0:r1 + 1, c0:c1 + 1]
+        (west, north) = (fill["west"] - lon, fill["north"] - lat)
+        (rows, cols) = nodes_between(dem, (
+            west, north - fill["shape"][0] * fill["dy"],
+            west + fill["shape"][1] * fill["dx"], north))
+        (x, y) = numpy.meshgrid(
+            dem.x0 + x_step * numpy.arange(cols.start, cols.stop) + lon,
+            dem.y1 - y_step * numpy.arange(rows.start, rows.stop) + lat)
+        values = sample(fill, x, y)
+        window = dem.alt_dem[rows, cols]
         hit = numpy.isfinite(values)
         window[hit] = values[hit]
         written += int(hit.sum())
     return written
-
-
-def _ring_nodes(dem, ring):
-    """The working grid's own nodes inside ``ring`` (tile-relative
-    degrees), ``(n, 2)``, rounded like every node of the vector map."""
-    import shapely
-
-    x_step = (dem.x1 - dem.x0) / (dem.nxdem - 1)
-    y_step = (dem.y1 - dem.y0) / (dem.nydem - 1)
-    (west, south, east, north) = ring.bounds
-    cols = numpy.arange(int(numpy.ceil((west - dem.x0) / x_step)),
-                        int((east - dem.x0) / x_step) + 1)
-    rows = numpy.arange(int(numpy.ceil((dem.y1 - north) / y_step)),
-                        int((dem.y1 - south) / y_step) + 1)
-    (x, y) = numpy.meshgrid(dem.x0 + cols * x_step, dem.y1 - rows * y_step)
-    (x, y) = (x.ravel(), y.ravel())
-    inside = shapely.contains_xy(ring, x, y)
-    return numpy.round(numpy.column_stack((x[inside], y[inside])), 9)
-
-
-def insert_mesh_points(vector_map, tile, rings, taken=None):
-    """Give the mesh the working grid's nodes inside every drawn rock's
-    ring, as free nodes of the vector map; returns how many.
-
-    Half a posting clear of every constrained edge, so no triangle is
-    thinner than the grid already allows, and never inside ``taken`` (the
-    patch coverage, whose faces keep their own heights)."""
-    import shapely
-
-    found = [nodes for nodes in (_ring_nodes(tile.dem, part) for ring in rings
-                                 for part in getattr(ring, "geoms", [ring]))
-             if len(nodes)]
-    if not found:
-        return 0
-    points = numpy.unique(numpy.concatenate(found), axis=0)
-    points = points[(points > 0.0).all(axis=1) & (points < 1.0).all(axis=1)]
-    if taken is not None and not taken.is_empty:
-        points = points[~shapely.contains_xy(taken, points[:, 0],
-                                             points[:, 1])]
-    metres = numpy.array([GEO.lon_to_m(tile.lat + 0.5), GEO.lat_to_m])
-    clear = 0.5 * min(
-        metres[0] * (tile.dem.x1 - tile.dem.x0) / (tile.dem.nxdem - 1),
-        metres[1] * (tile.dem.y1 - tile.dem.y0) / (tile.dem.nydem - 1))
-    nodes = vector_map.nodes_dico
-    ends = numpy.array([(nodes[a], nodes[b])
-                        for (a, b) in vector_map.dico_edges], dtype=float)
-    if len(ends) and len(points):
-        tree = shapely.STRtree(shapely.linestrings(ends * metres))
-        near = tree.query(shapely.points(points * metres),
-                          predicate="dwithin", distance=clear)[0]
-        points = numpy.delete(points, numpy.unique(near), axis=0)
-    if not len(points):
-        return 0
-    for (x, y), z in zip(points.tolist(), tile.dem.alt_vec(points),
-                           strict=True):
-        vector_map.insert_node(x, y, float(z))
-    return len(points)

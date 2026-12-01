@@ -47,6 +47,7 @@ from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
 from .road_yield import road_carriageways, rsa_carriageways
 from .terrain_edge import EdgeReport, road_edges
+from .upper_level import off_floor, past_wall
 from .pad_cut import (_drop_rim_midpoints, _renode_counts, _SHARED_TIE_DP,
                       airside_clip, airside_union, apron_cut_to_pads,
                       build_rim)
@@ -522,7 +523,9 @@ def build_arrangement(airport: Airport, classification: Classification,
     # airside's vertex set is then a function of the airside alone, which
     # is what §16g (10) (5) "airside is king" means at the vertex.
     pad_ix = {i for i, r in enumerate(regions) if is_rigid_role(law, r.role)}
-    base_regions = [r for i, r in enumerate(regions) if i not in pad_ix]
+    past = past_wall(cells)
+    base_regions = off_floor([r for i, r in enumerate(regions) if i not in pad_ix], past, law,
+                             float(grid))
     pad_regions = [r for i, r in enumerate(regions) if i in pad_ix]
     # RULINGS 2026-09-23a: the pad keeps its footprint and the APRON is cut
     # back to the pad edge (``apron_cut_to_pads``) — BEFORE pass A, so the
@@ -558,7 +561,8 @@ def build_arrangement(airport: Airport, classification: Classification,
                                             airport=airport, reg=reg,
                                             storey=_storey_lots(cells),
                                             seeds=level_seeds, shells=shells,
-                                            upper=upper_pad_reads(cells))
+                                            upper=upper_pad_reads(cells),
+                                            past=past)
         _pad_clip.update(_plat)
         _store_floor_yards(cells, reg)
         # #2279 step 2: a unit's landside kerb line on its block

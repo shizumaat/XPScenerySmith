@@ -932,7 +932,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     fences = fence_lines(airport, rules)
     fence_cut = split_at_fences(final, fences, EDGE_CANDIDATES, rules,
                                 born_airside_pages(final, law))
-    band, storey_cuts = storey_band(airport, law, cells, final), {}
+    band, storey_cuts = storey_band(airport, law, cells, final, rules.service), {}
     # #2113: the gates' stands on the gap sheets are airside contact
     from .gap_stands import stand_ground
     stands = stand_ground(airport, [f[2] for f in final] + [p for _r, p in ev.pads],
