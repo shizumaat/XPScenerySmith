@@ -732,7 +732,7 @@ class _Weld(RingJogs):
         """No ring the cut touched is left folded: what was inserted into one
         that is goes, then its moves, each named."""
         keys = {k for i in place for k in self.carriers[i]} | {
-            k for new in self.extra.values() for i in new for k in self.carriers[i]}
+            k for new in self.extra.values() for i in new for k in self.carriers.get(i, ())}
         for key in sorted(keys):
             while not self._simple(self.seqs[key], key, True):
                 ids = set(self.seqs[key])
@@ -747,7 +747,7 @@ class _Weld(RingJogs):
 
     def _take_out(self, name: str, edge: tuple[int, int]) -> None:
         new = self.extra.pop(edge)
-        for k in {k for i in new for k in self.carriers.pop(i)}:
+        for k in {k for i in new for k in self.carriers.pop(i, ())}:
             self.seqs[k] = [i for i in self.seqs[k] if i not in new]
         self.rep.inserted -= len(new)
         lat, lon = self.to_ll(*self._xy[new[0]])
