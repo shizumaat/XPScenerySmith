@@ -3177,7 +3177,8 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     classify.pad_cut_corridor classify.pad_sunk classify.pad_touch
     classify.ramp_runout classify.retaining_wall
     airport.wall_sides classify.wall_cutback model.wall_reach classify.ribbon_mint
-    classify.roles classify.rules classify.sources classify.taxi_letter classify.taxi_shoulder classify.throat
+    classify.roles classify.rules classify.sources classify.taxi_letter classify.taxi_shoulder
+    classify.throat
     classify.end_pad classify.island_spurs classify.wrap_page
      classify.wall_clip
     constraints
