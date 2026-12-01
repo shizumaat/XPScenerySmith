@@ -44,7 +44,8 @@ from ..model.water_deck import DeckLandfall, WaterDeck
 from . import frame_entry as _fe
 from .bridged_ground import _to_authored, _tops
 
-__all__ = ["PIN_SOURCE", "MIN_AREA_M2", "MIN_WATER_SHARE", "attach_water_decks", "log_lines"]
+__all__ = ["PIN_SOURCE", "MIN_AREA_M2", "MIN_WATER_SHARE", "attach_water_decks", "log_lines",
+           "land_reader", "water_share"]
 
 #: ``RunwayEnd.pin_source`` of an end whose pin stands at its deck's edge
 PIN_SOURCE = "water_deck"
@@ -97,7 +98,7 @@ def _piers(airport: _t.Any):
     return shapely.prepared.prep(unary_union(out)) if out else None
 
 
-def _land_of(airport: _t.Any):
+def land_reader(airport: _t.Any):
     """``land(xs, ys)``: per point, whether credible LAND stands there
     (module doc, OVER THE WATER)."""
     from .terrain_shaped import dem_many_of
@@ -117,23 +118,25 @@ def _land_of(airport: _t.Any):
     return land
 
 
-def _water_share(piece: Polygon, land) -> float:
+def water_share(piece: Polygon, land) -> float:
+    """The share of ``piece`` with no land under it (its lattice samples;
+    its representative point where none falls in it)."""
     x0, y0, x1, y1 = piece.bounds
     gx, gy = np.meshgrid(np.arange(x0 + 0.5 * _STEP_M, x1, _STEP_M),
                          np.arange(y0 + 0.5 * _STEP_M, y1, _STEP_M))
     gx, gy = gx.ravel(), gy.ravel()
     k = shapely.contains_xy(piece, gx, gy)
     if not k.any():
-        return 0.0
+        p = piece.representative_point()
+        gx, gy, k = np.array([p.x]), np.array([p.y]), np.array([True])
     return float(np.mean(~land(gx[k], gy[k])))
 
 
 def _paved(airport: _t.Any):
     """The airport's pavement and runways, one geometry."""
-    from ..classify.evidence import runway_rectangle
     polys = [Polygon(p.outer, p.holes).buffer(0.0) for p in airport.pavements
              if len(p.outer) >= 3]
-    return unary_union(polys + [runway_rectangle(rw) for rw in airport.runways])
+    return unary_union(polys + [Polygon(rw.slab_corners) for rw in airport.runways])
 
 
 def _outward(piece: Polygon, a, b) -> tuple[float, float]:
@@ -145,20 +148,33 @@ def _outward(piece: Polygon, a, b) -> tuple[float, float]:
     return (-ux, -uy) if piece.contains(Point(mx + ux * 0.2, my + uy * 0.2)) else (ux, uy)
 
 
+def _straight(p, q) -> bool:
+    """Whether two edge pieces run one way."""
+    ax, ay = p[1][0] - p[0][0], p[1][1] - p[0][1]
+    bx, by = q[1][0] - q[0][0], q[1][1] - q[0][1]
+    return abs(ax * by - ay * bx) <= 0.02 * float(np.hypot(ax, ay) * np.hypot(bx, by))
+
+
 def _landfalls(piece: Polygon, paved, land, top, step: float, runways) -> list[DeckLandfall]:
     """Every stretch of the plate's outer edge where pavement runs on onto
     land (module doc): the edge cut into ``step`` pieces, each kept where
     pavement stands just outside it and land within :data:`_LAND_M` of it."""
     ring = piece.exterior
     edge = list(shapely.segmentize(ring, step).coords)
-    kept = []
-    for a, b in zip(edge, edge[1:], strict=False):
+    segs = list(zip(edge, edge[1:], strict=False))
+    on = [False] * len(segs)
+    for k, (a, b) in enumerate(segs):
         ux, uy = _outward(piece, a, b)
         mx, my = 0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])
         if not paved.contains(Point(mx + ux * 1.0, my + uy * 1.0)):
             continue
         if land([mx + ux * d for d in _LAND_M], [my + uy * d for d in _LAND_M]).any():
-            kept.append(LineString([a, b]))
+            on[k] = True
+    # a landfall runs to the corner of its edge: the next piece along the
+    # same straight edge is the pavement's corner, never a gap of its own
+    n = len(segs)
+    kept = [LineString(segs[k]) for k in range(n) if on[k] or any(
+        on[j] and _straight(segs[j], segs[k]) for j in ((k - 1) % n, (k + 1) % n))]
     out = []
     for ln in line_parts(linemerge(kept)) if kept else ():
         if ln.length < _MIN_LANDFALL_M:
@@ -217,13 +233,13 @@ def _decks(airport: _t.Any, cache: _t.Any, law: _t.Any) -> tuple[list[WaterDeck]
         if not pieces:
             continue
         if land is None:
-            land, paved = _land_of(airport), _paved(airport)
+            land, paved = land_reader(airport), _paved(airport)
             shapely.prepare(paved)
         top = _top_reader(g, o.xy, float(o.heading_deg), float(m.z0) + float(lift or 0.0))
         for p in sorted(pieces, key=lambda q: -q.area):
             if not p.intersects(paved):
                 continue
-            share = _water_share(p, land)
+            share = water_share(p, land)
             if share < MIN_WATER_SHARE:
                 continue
             falls = _landfalls(p, paved, land, top, step, axes)

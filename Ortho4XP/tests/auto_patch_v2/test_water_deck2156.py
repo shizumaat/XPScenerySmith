@@ -131,14 +131,19 @@ def test_no_ground_under_the_deck():
     ap, cache = _airport(_DECK)
     decks, _n = WD._decks(ap, cache, LAW)
     ring = ((-200.0, -20.0), (600.0, -20.0), (600.0, 20.0), (-200.0, 20.0))
-    cells = (Cell(0, "runway", "09/27", ring, (), 4, "E", "airside", "runway", {}),)
+    # ... and a page drawn past the plate's edge over the water
+    side = ((0.0, 20.0), (300.0, 20.0), (300.0, 40.0), (0.0, 40.0))
+    cells = (Cell(0, "runway", "09/27", ring, (), 4, "E", "airside", "runway", {}),
+             Cell(1, "junction", "pav9", side, (), 4, "E", "airside", "apron", {}))
     cl = Classification(cells, (), {}, ())
-    out, notes = cut_water_decks(cl, decks, LAW)
+    ap.water_decks = tuple(decks)
+    out, notes = cut_water_decks(cl, ap, LAW)
     plan = Polygon(decks[0].ring)
     assert all(Polygon(c.ring, c.holes).intersection(plan).area < 0.01 for c in out.cells)
-    assert len(out.cells) == 2 and all(c.evidence[MARK] for c in out.cells)
+    assert len(out.cells) == 2 and all(c.evidence[MARK] and c.ref == "09/27" for c in out.cells)
     assert len(out.keepouts) == 1 and len(notes) == 2
-    assert cut_water_decks(cl, (), LAW) == (cl, [])
+    ap.water_decks = ()
+    assert cut_water_decks(cl, ap, LAW) == (cl, [])
 
 
 def test_the_landfall_holds_the_pavement_at_the_plate():

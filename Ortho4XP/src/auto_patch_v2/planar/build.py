@@ -350,8 +350,7 @@ def build(airport: Airport, classification: Classification, law: Law,
             break
         objects, classification = objects_tk, cl_tk
     # #2156 / #2363: no ground under a pack's deck over water
-    classification, _wd_notes = cut_water_decks(
-        cl_ag, getattr(airport, "water_decks", ()) or (), law)
+    classification, _wd_notes = cut_water_decks(cl_ag, airport, law)
     for _n in _wd_notes:
         print(f"[{airport.icao}] deck over water: {_n}")
     for _n in [*_tk_notes, *_ag_notes]:

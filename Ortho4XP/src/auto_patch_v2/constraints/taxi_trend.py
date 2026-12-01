@@ -72,7 +72,7 @@ from .taxi_trend_cap import (capped_chain, ceiled, held_by_contacts, low_hold_sp
                              lowered_within_budget)
 from ..geom.trend import shift_through, trend_of
 from ..law import Law
-from ..law.tables import is_value_role
+from ..law.tables import is_value_role, role_cap
 from ..model.airport import Airport
 from ..model.planar import PlanarMap
 
@@ -338,6 +338,29 @@ def _face_extension(pm: PlanarMap, law: Law, chains: list[_Chain],
     return out, far, worst
 
 
+def _landfall_pins(c: _Chain, tr, st_of: _t.Mapping[int, float],
+                   landfall: _t.Mapping[int, float], grade: float) -> list[tuple[float, float]]:
+    """The pins a deck over water's landfall gives the chain (#2156): the
+    plate's top at its vertex and the trend itself where half the taxiway's
+    own grade (``grade``) has brought it back -- the weld reaches no farther
+    along the taxiway."""
+    out = []
+    for v in c.vertices:
+        if v not in landfall or v in c.pins or grade <= 0.0:
+            continue
+        s = st_of[v]
+        t0 = tr.at(s)
+        if t0 is None:
+            continue
+        out.append((s, landfall[v]))
+        run = abs(landfall[v] - t0) / (0.5 * grade)
+        for q in (s - run, s + run):
+            t = tr.at(q) if 0.0 < q < c.length_m else None
+            if t is not None:
+                out.append((q, float(t)))
+    return out
+
+
 def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
                        report: TaxiTrendReport | None = None,
                        extra_contacts: _t.Mapping[int, float] | None = None
@@ -389,9 +412,12 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
                                      for f in pm.vertices[v].incident_faces):
             contacts[v] = float(z)
     # a deck over water's landfall is a fixed level as a runway's is (#2156)
-    for a in getattr(pm, "deck_anchors", ()) or ():
-        if a.absolute:
-            contacts.update(zip(a.stations, (float(t) for t in a.station_tops), strict=True))
+    landfall = {v: float(t) for a in getattr(pm, "deck_anchors", ()) or () if a.absolute
+                for v, t in zip(a.stations, a.station_tops, strict=True)}
+    contacts.update(landfall)
+    weld_grade = min((float(cap.longitudinal) for cap in (
+        role_cap(law, r) for r in sorted(law.tables.precedence.taxi_family.members))
+        if cap is not None and cap.longitudinal), default=0.0)
     # the second pass's APRON LEVELS (RULINGS 2026-10-15i (3)): stage 1's
     # answer, JUNIOR to the runway's values (``held_by_contacts``)
     junior = {int(v): float(z) for v, z in (extra_contacts or {}).items()
@@ -412,12 +438,13 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
             continue
         st_of = dict(zip(c.vertices, c.stations))
         pins = [(st_of[v], contacts[v]) for v in c.pins if v in contacts]
+        pins += _landfall_pins(c, tr, st_of, landfall, weld_grade) if landfall else []
         raw = shift_through(tr, pins)
         at = capped_chain(raw, c, pm, law, caps_of)
         n_capped += at is not raw
         fitted.append(c)
         ats.append(at)
-        pinned = set(c.pins)
+        pinned = set(c.pins) | (landfall.keys() & st_of.keys())
         pinned_all |= pinned
         n = 0
         for v, s in zip(c.vertices, c.stations):

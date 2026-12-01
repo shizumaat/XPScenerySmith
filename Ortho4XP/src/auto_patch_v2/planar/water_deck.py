@@ -19,6 +19,7 @@ import typing as _t
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
+from ..airport.water_deck import MIN_WATER_SHARE, land_reader, water_share
 from ..geom.parts import line_parts
 from .cell_knife import knife_cells
 
@@ -44,10 +45,12 @@ def keep_off(classification, decks: _t.Sequence):
     return _dc.replace(classification, keepouts=(*classification.keepouts, *new))
 
 
-def cut_water_decks(classification, decks: _t.Sequence, law
-                    ) -> tuple[_t.Any, list[str]]:
-    """``(classification cut at every deck's plan, its notes)`` (module
-    doc); unchanged with no deck."""
+def cut_water_decks(classification, airport, law) -> tuple[_t.Any, list[str]]:
+    """``(classification cut at the plan of every deck of ``airport``, its
+    notes)`` (module doc); unchanged with no deck.  What the knife leaves of
+    a cell on the water's side of the plate -- the pavement page drawn past
+    its edge -- is no ground either."""
+    decks = getattr(airport, "water_decks", ()) or ()
     if not decks or classification is None:
         return classification, []
     plans = [Polygon(d.ring, d.holes).buffer(0.0) for d in decks]
@@ -57,6 +60,11 @@ def cut_water_decks(classification, decks: _t.Sequence, law
         p = Polygon(c.ring, c.holes) if len(c.ring) >= 3 else Polygon()
         polys.append(p if p.is_valid else p.buffer(0.0))
     cells, n = knife_cells(classification.cells, polys, knife, law, (), cut_pads=True, mark=MARK)
+    n_wet, land = len(cells), land_reader(airport)
+    cells = [c for c in cells if not c.evidence.get(MARK)
+             or water_share(Polygon(c.ring, c.holes).buffer(0.0), land) < MIN_WATER_SHARE]
+    cells = [_dc.replace(c, id=i) for i, c in enumerate(cells)]
+    n_wet -= len(cells)
     lines = []
     for c in classification.cut_lines:
         ln = LineString(c.points) if len(c.points) >= 2 else None
@@ -71,4 +79,5 @@ def cut_water_decks(classification, decks: _t.Sequence, law
     out = keep_off(_dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines)), decks)
     return out, [f"{d.object_id} ({d.resource}): a deck over water, no ground under its "
                  f"{p.area:,.0f} m2 plan" for d, p in zip(decks, plans, strict=True)] + [
-        f"{n} cell(s) cut under {len(decks)} deck(s) over water (#2156)"]
+        f"{n} cell(s) cut under {len(decks)} deck(s) over water, {n_wet} piece(s) left over "
+        f"the water dropped (#2156)"]
