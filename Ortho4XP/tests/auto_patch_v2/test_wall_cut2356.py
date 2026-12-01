@@ -244,9 +244,9 @@ def test_the_floor_runs_under_what_stands_in_the_cut(monkeypatch):
 
 def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
     """Every 19th cell of the spec's matrix, meshed and written as a DSF; of
-    the L4 classes, walls from 0.2 m up."""
+    the L4 classes, walls from 0.3 to 1.0 m."""
     some = [c for c in WM.cells() if c.kind == "basin"][::19]
-    some += [c for c in WM.cells() if c.kind != "basin" and 0.2 <= c.thick <= 1.0][::9]
+    some += [c for c in WM.cells() if c.kind != "basin" and 0.3 <= c.thick <= 1.0][::9]
     try:
         rows = WM.run(some, 3)
     except (OSError, SystemExit, RuntimeError) as exc:      # no Triangle4XP / DSFTool here

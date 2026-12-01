@@ -373,7 +373,9 @@ def run(some, level: int = 3) -> list[dict]:
         done = _weld_to_walls(surf, [cut], law, rep)
         z = {v.id: v.z for v in surf.vertices}
         row = {"cell": c.name(), "chains": len(cut.faces), "refused": list(rep.refused),
-               "block": c.thick + DEEP * math.tan(math.radians(abs(LEAN[c.lean]))),
+               # (a bore's mouth is open: its last stretch is the mouth's)
+               "block": c.thick + DEEP * math.tan(math.radians(abs(LEAN[c.lean])))
+               + ROAD_OFF_M * (c.kind == "bore"),
                "lifted": sum(z.get(v.id, v.z) != v.z for v in done.vertices)}
         out.append(row)
         welded.append((frame, done, solids, row))
