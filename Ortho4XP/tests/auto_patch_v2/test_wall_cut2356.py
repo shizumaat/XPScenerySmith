@@ -180,9 +180,10 @@ def test_the_lines_stand_where_x_plane_draws_the_wall():
 def test_a_cut_is_wholly_in_one_frame():
     surf, cut, _s = _cell()
     (far,) = (dataclasses.replace(f, shift_m=2.9) for f in cut.drawn_faces)
-    # a floor on the rim's line and a rim on the floor's: the weld refuses it
+    # a floor line that crosses itself: the weld refuses what it inserts and moves
     (f,) = cut.drawn_faces
-    crossed = dataclasses.replace(f, low=f.high, high=f.low)
+    a, b, c, d, _a = f.low
+    crossed = dataclasses.replace(f, low=(a, c, b, d, a))
     for no in ((), (far,), (crossed,)):
         rep, taken = WW._WeldReport(), []
         done = WW._weld_to_walls(surf, [NS(**{**vars(cut), "drawn_faces": no})], LAW, rep, taken)
