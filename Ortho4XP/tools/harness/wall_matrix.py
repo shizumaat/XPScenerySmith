@@ -258,11 +258,12 @@ def _surface(c: Cell, law: Law, frame: Frame, phase, far=(0.0, 0.0)):
 
 def _placers(c: Cell, frame: Frame, phase, far):
     """``(put, drawn)``: a cell's plan points in the frame, as the engine
-    places its object (anchored ``far`` from it) and as X-Plane draws it."""
+    places its object (anchored ``far`` from it) and as X-Plane draws it; to the
+    micrometre, so a rotated corner on a lattice tie rounds one way on every libm."""
     at = np.asarray(phase, float) + far
     if not any(far):
         def near(pts):
-            return _turn(pts, c.rotate, at)
+            return np.round(_turn(pts, c.rotate, at), 6)
         return near, near
     to_xy, to_ll = frame.transformers()
     lat, lon = to_ll(*at)
@@ -273,7 +274,7 @@ def _placers(c: Cell, frame: Frame, phase, far):
         return e, -n
 
     def put(pts):
-        return np.stack(place(anchor, 0.0, *own(pts)), -1)
+        return np.round(np.stack(place(anchor, 0.0, *own(pts)), -1), 6)
 
     def drawn(pts):
         la, lo = authored_ll(lat, lon, 0.0, *own(pts))

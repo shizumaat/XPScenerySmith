@@ -454,4 +454,7 @@ def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
         rows = WM.run(some, 3) + WM.run(some[::3], 3, WM.FAR_M)
     except (OSError, SystemExit, RuntimeError) as exc:      # no Triangle4XP / DSFTool here
         pytest.skip(str(exc)[:80])
-    assert [r["cell"] for r in rows if not r["ok"]] == []
+    bad = [f"{r['cell']}: {r['failed']} of {r['cuts']} cuts, hidden {r['hidden_cm']:.1f} cm, reach "
+           f"{r['reach_m']:.3f} m, outside {r['outside_cm']:.1f} cm, {r['why']} {r['refused']}"
+           for r in rows if not r["ok"]]
+    assert not bad, "\n".join(bad)
