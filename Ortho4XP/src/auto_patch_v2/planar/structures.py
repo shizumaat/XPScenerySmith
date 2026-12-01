@@ -1642,6 +1642,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             wall_geom = wall_geom.difference(shell_wall)
         # §34 (12) (2): a corridor reaching the water ENDS AT THE SHORE
         # (``zones.shore_region``, the zone trim's own witness)
+        dry_ramp = ramp_geom
         if sea_cut is not None:
             ramp_geom = ramp_geom.difference(sea_cut)
             wall_geom = wall_geom.difference(sea_cut)
@@ -1653,8 +1654,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             outer = o_ if o_.geom_type == "Polygon" else (largest_polygon(o_) or outer)
         ramp_parts = _parts(ramp_geom)
         if sea_cut is not None and not ramp_parts:
-            stats.refused.append(f"{tid}: the whole ramp stands on the WATER — "
-                                 f"the corridor ends at the shore (§34 (12) (2))")
+            stats.refused.append(f"{tid}: " + _emptied(ramp, dry_ramp, decks, obj_ivals))
             continue
         # a door ramp is its own role (09-08b/c; since 09-12m both face caps
         # are the road 8 %, but the generation and oracle law differ); a
@@ -2108,6 +2108,18 @@ def _floor_under(mouth_z: float, grade: float, climb_from: float, _s0: float,
                  s1: float) -> float:
     """#2062 R5 E′1: the ramp floor's highest level under a deck's stretch."""
     return mouth_z + grade * max(0.0, s1 - climb_from)
+
+
+def _emptied(ramp, dry_ramp, decks: _t.Sequence, obj_ivals: _t.Sequence) -> str:
+    """What left a corridor no ramp (#2363: each was once named the WATER,
+    a kilometre from any)."""
+    if not dry_ramp.is_empty:
+        return ("the whole ramp stands on the WATER — "
+                "the corridor ends at the shore (§34 (12) (2))")
+    over = sorted({str(d.ref) for d in decks} | {str(o) for o, *_r in obj_ivals})
+    if ramp.is_empty or not over:
+        return "no ramp is left of the corridor"
+    return f"the whole ramp ({ramp.area:,.0f} m2) lies under the deck(s) {', '.join(over)}"
 
 
 def _carry_test(ref, probe, stops, *, obj_ivals, gap, floor_at, clearance, reads):

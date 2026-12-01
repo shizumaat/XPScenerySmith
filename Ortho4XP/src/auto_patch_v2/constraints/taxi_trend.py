@@ -388,6 +388,10 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
         if v not in contacts and any(pm.faces[f].role in rwy
                                      for f in pm.vertices[v].incident_faces):
             contacts[v] = float(z)
+    # a deck over water's landfall is a fixed level as a runway's is (#2156)
+    for a in getattr(pm, "deck_anchors", ()) or ():
+        if a.absolute:
+            contacts.update(zip(a.stations, (float(t) for t in a.station_tops), strict=True))
     # the second pass's APRON LEVELS (RULINGS 2026-10-15i (3)): stage 1's
     # answer, JUNIOR to the runway's values (``held_by_contacts``)
     junior = {int(v): float(z) for v, z in (extra_contacts or {}).items()

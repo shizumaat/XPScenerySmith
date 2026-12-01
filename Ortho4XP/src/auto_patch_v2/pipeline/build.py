@@ -398,6 +398,11 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     _say("  " + _ground_shell.log_line(icao, (r[2] for r in airport.terrain_models)), out)
     from ..airport import relief_skin as _relief_skin
     _say("  " + _relief_skin.log_line(icao, (r[2] for r in airport.terrain_models)), out)
+    # #2156 / #2363: the pack's hard plates over the water are decks, never ground
+    from ..airport import water_deck as _water_deck
+    airport, _wd = _water_deck.attach_water_decks(airport, ocache, law)
+    for _ln in _water_deck.log_lines(icao, airport.water_decks, _wd):
+        _say("  " + _ln, out)
     # RULINGS 2026-11-03 (answer 4, #1738): a companion terrain mesh's cuts
     # are a portal witness (``airport/terrain_mesh_witness``)
     from ..airport import terrain_mesh_witness as _tmw
