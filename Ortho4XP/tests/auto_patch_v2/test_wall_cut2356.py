@@ -107,7 +107,7 @@ def test_the_weld_moves_the_rings_and_no_height():
     # the census reads every station on its line, and no hairline pair
     to_xy, to_ll = FRAME.transformers()
     nodes = {str(v.id): v.ll for v in done.vertices}
-    ways = [Way("1", f.role, f.ref, "", [str(i) for i in f.ring], [0] * len(f.ring), {})
+    ways = [Way("1", f.role, f.ref, "", [str(i) for i in (*f.ring, f.ring[0])], [0] * len(f.ring), {})
             for f in done.faces if f.role == "tunnel_trench"]
     rims = [Way("2", "", b.ref, "", [str(i) for i in b.vertices], [0] * len(b.vertices), {})
             for b in done.breaklines]

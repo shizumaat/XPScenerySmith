@@ -180,10 +180,10 @@ def _reach_end(run: _Run, hit: FaceHit, corners, last: bool) -> float:
     return sign * max(min(edge, drawn), sign * run.along(hit.foot))
 
 
-def _meet(a: _Run, b: _Run, reach: float) -> bool:
+def _meet(a: _Run, b: _Run) -> bool:
     """Do the faces of two runs, as drawn, both reach the runs' corner, or
     one straight face run on from the first to the second?"""
-    x = _corner(a, 0.0, b, 0.0, reach)
+    x = _corner(a, 0.0, b, 0.0, math.inf)
     if x is None and max(abs(float((h.foot - a.o) @ a.n)) for h in (b.hits[0], b.hits[-1])
                          ) <= a.s / 4.0:
         x = a.point(a.along(b.hits[0].foot))
@@ -195,7 +195,16 @@ def _meet(a: _Run, b: _Run, reach: float) -> bool:
             and b.along(x) >= min(b.along(q) for q in b.hits[0].span) - TOUCH_M)
 
 
-def _without_posts(runs: list[_Run], rim: LineString, reach: float) -> list[_Run]:
+def _run_out(runs: list[_Run], closed: bool) -> None:
+    """The ends of two runs whose faces meet go to their corner."""
+    for k in range(len(runs) if closed else len(runs) - 1):
+        a, b = runs[k], runs[(k + 1) % len(runs)]
+        x = _corner(a, 0.0, b, 0.0, math.inf)
+        if x is not None and _meet(a, b):
+            a.ends[1], b.ends[0] = max(a.ends[1], a.along(x)), min(b.ends[0], b.along(x))
+
+
+def _without_posts(runs: list[_Run], rim: LineString) -> list[_Run]:
     """``runs`` less what stands IN FRONT of the cut's wall (a panel, a post,
     a pilaster: the floor runs on behind it): a single station in the corner
     its two neighbours draw, and a run further inside one straight stretch of
@@ -204,7 +213,7 @@ def _without_posts(runs: list[_Run], rim: LineString, reach: float) -> list[_Run
     k = 1
     while k < len(out) - 1:
         a, r, b = out[k - 1:k + 2]
-        if (len(r.hits) == 1 and _meet(a, b, reach)) or _proud(a, r, b, rim):
+        if (len(r.hits) == 1 and _meet(a, b)) or _proud(a, r, b, rim):
             del out[k]
             k = max(1, k - 1)
         else:
@@ -248,7 +257,7 @@ def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach:
     k = 0
     while k < len(parts):
         nxt = (k + 1) % len(parts)
-        if nxt != k and _meet(_runs(parts[k], s)[-1], _runs(parts[nxt], s)[0], reach):
+        if nxt != k and _meet(_runs(parts[k], s)[-1], _runs(parts[nxt], s)[0]):
             parts[k] = parts[k] + parts[nxt]
             del parts[nxt]
             k -= nxt < k
@@ -256,7 +265,7 @@ def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach:
             k += 1
     if len(parts) == 1:
         runs = _runs(parts[0], s)
-        closed = closed or (len(runs) > 1 and _meet(runs[-1], runs[0], reach))
+        closed = closed or (len(runs) > 1 and _meet(runs[-1], runs[0]))
         if closed:
             # start the walk at a corner, never in the middle of a straight face
             first = len(runs[0].hits)
@@ -264,8 +273,9 @@ def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach:
     out, rim = [], LineString([*ring, ring[0]])
     for runs in (_runs(p, s) for p in parts):
         shut = closed and len(runs) > 2
-        runs = _without_posts(runs, rim, reach)
+        runs = _without_posts(runs, rim)
         part = [h for r in runs for h in r.hits]
+        _run_out(runs, shut)
         if not shut:
             runs[0].ends[0] = _reach_end(runs[0], part[0], ring, False)
             runs[-1].ends[1] = _reach_end(runs[-1], part[-1], ring, True)

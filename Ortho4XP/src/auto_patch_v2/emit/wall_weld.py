@@ -140,6 +140,8 @@ class _Weld:
         #: the edges' inserted vertices, and what each moved vertex is
         self.extra: dict[tuple[int, int], list[int]] = {}
         self.moved: dict[int, XY] = {}
+        #: the edges whose middle runs along no walled stretch
+        self.open_mid: set[tuple[int, int]] = set()
 
     def xy(self, i: int) -> XY:
         return self.moved[i] if i in self.moved else self._map_xy(i)
@@ -209,14 +211,18 @@ class _Weld:
             if size <= 0.0:
                 continue
             n = max(1, int(math.ceil(size / self.grid)))
+            on = []
             for m in range(n):
                 f = (m + 0.5) / n
                 p = (pa[0] + f * (pb[0] - pa[0]), pa[1] + f * (pb[1] - pa[1]))
                 k, q = out.face_at(p)
-                if k is None or (floor and not self._faces_out(p, q, pa, pb, size, j, lines, tree)):
-                    continue
-                got[a, b] = k
-                break
+                if k is not None and not (
+                        floor and not self._faces_out(p, q, pa, pb, size, j, lines, tree)):
+                    on.append((m, k))
+            if on:
+                got[a, b] = on[0][1]
+            if n // 2 not in (m for m, _k in on):
+                self.open_mid.add((a, b))
         return got
 
     @staticmethod
@@ -329,8 +335,8 @@ class _Weld:
                     continue
                 pa, pb = place.get(a), place.get(b)
                 if pa and pb:
-                    if pa[1] is not pb[1]:
-                        continue
+                    if pa[1] is not pb[1] or (a, b) in self.open_mid:
+                        continue        # (the open side between a line's two ends)
                     line, u, v = pa[1], pa[2], pb[2]
                     pts = line.between(u, v, 2.0 * self.s)
                 else:
