@@ -22,8 +22,9 @@ from .drawn_anchor import _old_row
 
 __all__ = ["WALLED_KEY", "rises_from_graded_doc", "bodies_off_rise", "rise_rows"]
 
-#: the graded surface's provenance key: ``[[floor ref, wall ref], ...]`` of
-#: the cuts welded to their walls (``emit/wall_weld``, the writer)
+#: the graded surface's provenance key: ``[[floor ref, wall ref, floor face
+#: ids, rim breakline ids, rises], ...]`` of the cuts welded to their walls
+#: (``emit/wall_weld``, the writer)
 WALLED_KEY = "walled_cuts"
 _M = 111320.0
 
@@ -58,11 +59,12 @@ def rises_from_graded_doc(d: _t.Mapping[str, _t.Any]) -> "_Rises | None":
         pts = [_local(lat0, lon0, *ll[i]) for i in ids if i in ll]
         return Polygon(pts).buffer(0.0) if len(pts) >= 3 else Polygon()
     out = []
-    for floor, wall in cuts:
-        rim = unary_union([ring(b["vertices"]) for b in d["breaklines"]
-                           if str(b["ref"]).split("@")[0].split("#")[0] == wall])
-        low = unary_union([ring(f["ring"]) for f in d["faces"]
-                           if str(f["ref"]).split("#")[0] == floor])
+    for _floor, _wall, floors, rims, rises in cuts:
+        if rises:
+            out += [Polygon([_local(lat0, lon0, *q) for q in r]).buffer(0.0) for r in rises]
+            continue
+        rim = unary_union([ring(b["vertices"]) for b in d["breaklines"] if b["id"] in set(rims)])
+        low = unary_union([ring(f["ring"]) for f in d["faces"] if f["id"] in set(floors)])
         out.append(rim.difference(low))
     area = unary_union(out).buffer(2.0 * cell_diagonal_m(lat0))
     shapely.prepare(area)

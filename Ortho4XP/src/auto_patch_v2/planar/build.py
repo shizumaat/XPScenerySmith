@@ -48,6 +48,8 @@ from .basins import RUNWAY_FAMILY, BasinStats, build_basins, read_objects
 from .object_floor_cells import floor_mouths, not_floors, object_floor_stage, pit_group
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
+from .cut_feet import footed
+from .walled_cuts import walled_cuts
 from .structures import StructureStats, build_structures, ramp_targets
 from .covered_ground import CoveredGround, covered_cuts, covered_ground
 from .bridge_span import edge_bridges
@@ -476,7 +478,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                                                        object_floors=floors,
                                                        grade_ends=tstats.grade_ends,
                                                        level_seeds=seeds, shells=shells,
-                                                       survey_deck=survey_deck)
+                                                       survey_deck=survey_deck, cache=cache)
     sstats.hard_decks.extend(deck_notes)
     # a pack deck over a pack object cut frames that cut (owner 2026-11-05
     # §0.5, ``planar/cut_frame``): its floor at the deck's seated zero
@@ -487,6 +489,12 @@ def build(airport: Airport, classification: Classification, law: Law,
     sstats.object_floors.extend(mouth_notes)
     sstats.object_floors.extend(n for c in cuts for n in c.notes)
     decks = with_cuts(decks, tunnels)
+    # #2239: the floor runs under what stands in a deck's cut (``cut_feet``)
+    tunnels, feet_notes = footed(tunnels, objects, cache, law, decks)
+    sstats.hard_decks.extend(feet_notes)
+    # #2356 L4: the faces the pack draws along the cuts (``planar/walled_cuts``)
+    walled, walled_notes = walled_cuts(airport, objects, cache, law, tunnels, floors, decks)
+    sstats.hard_decks.extend(walled_notes)
     # #2239 (spec cyyz-decks-r3 R1): the ring of a pack deck with a cut under
     # it is the deck's -- the airside pavement inside it is cut, ending on
     # its end edges (``planar/deck_ring_cut``); deck_ground owns the rest
@@ -772,7 +780,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                    agp_groups=tuple(getattr(airport, "agp_groups", ()) or ()),
                    decks=tuple(decks),
                    withheld_rings=tuple(tuple(tuple(q) for q in d.ring) for d in held_back),
-                   wing_cuts=tuple(wcuts),
+                   wing_cuts=tuple(wcuts), walled_cuts=walled,
                    terrain_edges=tuple(tuple(ln.coords) for ln in arr.terrain_edges),
                    seam_band_rings=tuple(tuple(b.exterior.coords)
                                          for b in arr.seam_bands),

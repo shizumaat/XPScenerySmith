@@ -62,6 +62,8 @@ def banked(db) -> bool:
     and the deck's ground read the cut the planar stage made.  The same
     inner-face test as ``_walled_trench`` (``geom/wall_lines``): here in
     ``model`` because ``constraints`` may not import ``planar``."""
+    if getattr(db, "faced", False):
+        return False                    # #2238: cut face to face
     walls = getattr(db, "walls", ())
     if not walls:
         return True

@@ -103,10 +103,13 @@ def with_cuts(decks: _t.Sequence[DeckBridge], tunnels) -> tuple[DeckBridge, ...]
     """``decks`` with ``cut`` read off the corridors once they are cut: a
     deck whose end line a trench seats on (``Tunnel.edge_seats``, its own
     deck's or the one it runs on under) is cut — ``walls`` (its frame
-    models walls under it) or ``bank``; every other is ``none``."""
+    models walls under it) or ``bank``; every other is ``none``.  And ``faced``
+    where the corridor under it runs between faces the pack draws (``planar/
+    bore_walls``): it stands on no bank (``model/deck_bank``)."""
     cut = {tuple(tuple(p) for p in st) for t in tunnels if getattr(t, "deck_bridge", "")
            for _o, st, _d in getattr(t, "edge_seats", ()) or ()}
-    return tuple(_dc.replace(db, cut=("walls" if db.walls else "bank")
+    faced = {t.deck_bridge for t in tunnels if getattr(t, "faced", False)}
+    return tuple(_dc.replace(db, faced=db.object_id in faced, cut=("walls" if db.walls else "bank")
                              if tuple(tuple(p) for p in db.seats_a) in cut else "none")
                  for db in decks)
 

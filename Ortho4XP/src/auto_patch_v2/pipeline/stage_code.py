@@ -4237,7 +4237,9 @@ for _stages, _names in (
         ("classify planar road_profile channels shapes jetway_strip constraints.assembly "
          "late_cut solve emit late_solve verify", "airport.cut_rise geom.dsf_cell"),
         ("planar late_cut solve emit late_solve", "airport.cut_faces planar.cut_lines"),
-        ("emit", "emit.wall_weld")):
+        ("planar late_cut solve late_solve",
+         "planar.bore_walls planar.cut_feet planar.walled_cuts"),
+        ("emit", "emit.wall_jogs emit.wall_line emit.wall_weld")):
     for _stage in _stages.split():
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))
 

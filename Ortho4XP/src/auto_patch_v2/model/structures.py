@@ -309,6 +309,15 @@ class Tunnel:
     #: stations stand outside it by the identity spacing, whichever side
     #: of the outer face the trench rim is on; empty for an OSM bore.
     footprint: tuple[XY, ...] = ()
+    #: #2356: the cut's outline (frame) where the pack may draw faces along it
+    #: (``planar/walled_cuts``), ``()`` for any other; ``faced`` a mapped bore
+    #: cut face to face (``planar/bore_walls``, #2238)
+    outline: tuple[XY, ...] = ()
+    faced: bool = False
+    #: #2239: the levels of what stands IN the cut of a pack deck's corridor
+    #: over the frame's bottom, ``(s0, lift0, s1, lift1)`` along the axis
+    #: (``planar/cut_feet``): the floor runs under it, so it never floats
+    feet: tuple[float, ...] = ()
     #: THE MOUTH ZONE (#2239 R3, owner 2026-11-27T04:08Z): the square
     #: strip beyond a covered shell's mouths, between its cover's prolonged
     #: sides, that its cut owns past the object's wall line
@@ -596,6 +605,9 @@ class DeckBridge:
     #: (``planar/deck_bridge._beyond_stretches``): its floor is the piece's,
     #: its mouth where the frame's floor ends.  ``()`` for every other deck
     beyond: tuple = ()
+    #: #2238: the corridor under it runs between faces the pack draws
+    #: (``planar/bore_walls``), no bank
+    faced: bool = False
     #: #2181 item 1: the generated road bridges (``Airport.road_bridges``
     #: ids) a GENERATED deck carries on its edge (``planar/deck_gen_pairs.
     #: riders``) -- built as part of the deck, never on their own
@@ -859,8 +871,27 @@ class CutFace:
     thickness_min_m: float = 0.0
     thickness_m: float = 0.0
     uncovered_m: float = 0.0
+    #: a walled cut's: the parts of ``high`` along which the wall's top reaches
+    #: the ground, ``(t0, t1, line)`` each; the rim goes onto no other part
+    flush: tuple[tuple[float, float, tuple[XY, ...]], ...] | None = None
     #: how far X-Plane's metres put these lines from the engine's
     shift_m: float = 0.0
+
+
+@_dc.dataclass(frozen=True)
+class WalledCut:
+    """A cut of another class than the basins along whose edges the pack
+    draws faces (#2356 L4; ``planar/walled_cuts``): the refs of its floor and
+    rim faces (a tunnel's are shared: the ``outline`` tells its own), its
+    outline (frame, counter-clockwise, open) and the faces' places on it."""
+
+    id: str
+    floor_ref: str
+    wall_ref: str
+    outline: tuple[XY, ...]
+    faces: tuple[CutFace, ...]
+    #: :attr:`Basin.drawn_faces`
+    drawn_faces: tuple[CutFace, ...] = ()
 
 
 @_dc.dataclass(frozen=True)

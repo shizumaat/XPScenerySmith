@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """THE WALL-CUT MATRIX (#2356; spec ``wall-cut-20261201.md`` section 7): a
 synthetic walled cut per cell -- wall thickness x rotation x lean x what
-stands outside x the wall's top -- taken through the engine's own stages
-(``airport/cut_faces`` + ``planar/cut_lines`` on the drawn solids, the basin
-class's rings, the 0.5 m arrangement, ``emit`` merge and wall weld, the
+stands outside x the wall's top, of each class (a basin; L4: a trench
+object's floor, and a mapped bore between two walls under a roof) -- taken
+through the engine's own stages (``airport/cut_faces`` + ``planar/cut_lines``
+on the drawn solids, the class's rings, the 0.5 m arrangement, ``emit`` merge and wall weld, the
 vector writer, Triangle4XP, the ``.mesh`` and the tile DSF) and read back by
 ``drawn_walls`` against the same solids.  Cells share one synthetic tile
 window; nothing is fetched and nothing outside a temporary folder is written.
@@ -49,12 +50,14 @@ from auto_patch_v2.emit.surface import (  # noqa: E402
     SurfaceVertex,
 )
 from auto_patch_v2.emit.wall_weld import _weld_to_walls, _WeldReport  # noqa: E402
+from auto_patch_v2.geom.deck_plan import safe_band  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.model.frame import Frame  # noqa: E402
+from auto_patch_v2.model.structures import WalledCut  # noqa: E402
 from auto_patch_v2.planar import cut_lines  # noqa: E402
 from auto_patch_v2.planar.basin_geometry import _floors_inside, _region_floor, _rim  # noqa: E402
 from auto_patch_v2.planar.structure_geometry import rim_standoff, rim_yield_m  # noqa: E402
-from shapely.geometry import Polygon  # noqa: E402
+from shapely.geometry import LineString, Polygon  # noqa: E402
 
 __all__ = ["Cell", "cells", "run"]
 
@@ -81,13 +84,19 @@ class Cell:
     lean: str
     outside: str
     top: str
+    kind: str = "basin"
 
     def name(self) -> str:
-        return f"t{self.thick:g} r{self.rotate:g} {self.lean} {self.outside} {self.top}"
+        return (f"{self.kind} t{self.thick:g} r{self.rotate:g} {self.lean} {self.outside} "
+                f"{self.top}")
 
 
 def cells() -> list[Cell]:
-    return [Cell(*c) for c in itertools.product(THICK, ROTATE, LEAN, OUTSIDE, TOP)]
+    return ([Cell(*c) for c in itertools.product(THICK, ROTATE, LEAN, OUTSIDE, TOP)]
+            + [Cell(*c, "level", "floor") for c in itertools.product(
+                THICK, ROTATE, ("vertical", "batter"), ("ground", "airside", "cut"))]
+            + [Cell(*c, "level", "bore") for c in itertools.product(
+                THICK, ROTATE, ("vertical",), ("ground", "airside"))])
 
 
 def _quad(a, b, c, d):
@@ -124,6 +133,21 @@ def _solids(c: Cell):
     tris = []
     z0 = GROUND - DEEP
     a, b, d, e = ((*q, z0) for q in corners)
+    if c.kind == "bore":                            # a lining under a roof, a casing over it
+        t = max(c.thick, 0.0)
+        for u, sg in ((-HALF_W, -1.0), (HALF_W, 1.0)):
+            p, q = np.array([u, -HALF_L * sg]), np.array([u, HALF_L * sg])
+            n = np.array([sg, 0.0])
+            tris += _quad((*p, z0), (*q, z0), (*q, top - 0.6), (*p, top - 0.6))
+            if t > 0.0:
+                p, q = p + n * t, q + n * t
+                tris += _quad((*q, z0), (*p, z0), (*p, top), (*q, top))
+        tris += _quad((-HALF_W, -HALF_L, top - 0.6), (-HALF_W, HALF_L, top - 0.6),
+                      (HALF_W, HALF_L, top - 0.6), (HALF_W, -HALF_L, top - 0.6))
+        tris += _quad((-HALF_W - t, -HALF_L, top), (-HALF_W - t, HALF_L, top),
+                      (HALF_W + t, HALF_L, top), (HALF_W + t, -HALF_L, top))
+        return np.array(tris, float), Polygon([(-HALF_W - t, -HALF_L), (HALF_W + t, -HALF_L),
+                                               (HALF_W + t, HALF_L), (-HALF_W - t, HALF_L)])
     tris += _quad(a, e, d, b)                       # the floor, drawn upward
     for k in range(4):
         p, q = corners[k], corners[(k + 1) % 4]
@@ -197,6 +221,8 @@ def _surface(c: Cell, law: Law, frame: Frame, phase, far=(0.0, 0.0)):
     region = Polygon(_turn(outline.exterior.coords, c.rotate, at))
     plate = Polygon(_turn([(-HALF_W, -HALF_L), (HALF_W, -HALF_L), (HALF_W, HALF_L),
                            (-HALF_W, HALF_L)], c.rotate, at))
+    if c.kind != "basin":
+        return _surface_of_class(c, law, frame, placed, plate, at, at + far)
     tb = law.tables
     grid, co, bl = tb.emit.identity.min_distinct_spacing_m, tb.structures.cutout, \
         tb.structures.basin
@@ -229,10 +255,88 @@ def _surface(c: Cell, law: Law, frame: Frame, phase, far=(0.0, 0.0)):
                          tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
     cut = SimpleNamespace(id="basin:0", floor_ref="basin_floor:0", wall_ref="basin_wall:0",
                           outline=shape, faces=tuple(faces), drawn_faces=tuple(seen))
+    return merge_sub_spacing(surf, law), cut, _as_drawn(placed, frame, anchor)
+
+
+def _as_drawn(placed, frame: Frame, anchor):
+    """The solids where X-Plane draws them."""
     drawn = cut_lines._drawn_at(frame)
     flat = [drawn(tuple(anchor), q) for q in placed[:, :, :2].reshape(-1, 2)]
-    return merge_sub_spacing(surf, law), cut, np.dstack(
-        [np.reshape(flat, (-1, 3, 2)), placed[:, :, 2]])
+    return np.dstack([np.reshape(flat, (-1, 3, 2)), placed[:, :, 2]])
+
+
+#: the road in a bore stands this far off its walls
+ROAD_OFF_M = 2.0
+
+
+def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor):
+    """The trench object's floor (``planar/object_floor_cells``: the floor's
+    own plan and a fixed band) and the bore (``planar/bore_walls``)."""
+    from auto_patch_v2.planar import bore_walls
+    tb = law.tables
+    grid, ob = tb.emit.identity.min_distinct_spacing_m, tb.structures.tunnel.object
+    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max),
+                          np.full((len(placed), 2), anchor))
+    old = cut_lines.cut_triangles, bore_walls.cut_triangles
+    cut_lines.cut_triangles = bore_walls.cut_triangles = lambda *a, **k: walls
+    airport = SimpleNamespace(dem=SimpleNamespace(z=lambda x, y: GROUND), frame=frame)
+
+    def floor_z(x, y):
+        return GROUND - DEEP
+    try:
+        if c.kind == "floor":
+            low = plate
+            rim = plate.buffer(0.5 * float(ob.wall_face_max_thickness_m), join_style="mitre")
+        else:
+            line = LineString(_turn([(0.0, -HALF_L), (0.0, HALF_L)], c.rotate, at))
+            got = bore_walls.read((), None, law, line, (0.0, 0.0), 0.0, HALF_W - ROAD_OFF_M,
+                                  floor_z, lambda x, y: GROUND, safe_band(law))
+            assert got is not None
+            low, rim = got.floor, got.rim
+        shape, faces, seen = cut_lines.cut_faces(airport, rim, (), None, law, floor_z,
+                                                 least_m=float(ob.wall_sample_m),
+                                                 bare_m=tb.emit.cockpit.motion_step_m)
+    finally:
+        cut_lines.cut_triangles, bore_walls.cut_triangles = old
+    m = _Map(frame.transformers()[1])
+    low, rim = (shapely.set_precision(g, grid) for g in (low, rim))
+    m.face("tunnel_trench", "basin_floor:0", low, GROUND - DEEP)
+    if c.outside == "airside":
+        # (no apron lies across a bore's mouth)
+        apron = shapely.set_precision(rim.buffer(8.0, join_style="mitre"), grid).difference(rim)
+        if c.kind == "bore":
+            u, v = HALF_W + max(safe_band(law), c.thick) - 0.5, HALF_L - 0.5
+            for w in (v, -v - 30.0):
+                apron = apron.difference(Polygon(_turn(
+                    [(-u, w), (u, w), (u, w + 30.0), (-u, w + 30.0)], c.rotate, at)))
+            apron = shapely.set_precision(apron, grid)
+        for part in getattr(apron, "geoms", [apron]):
+            m.face("apron", "pav0", part, GROUND)
+    if c.kind == "floor":
+        ids = m.ring(rim.exterior.coords, GROUND)
+        runs = [(*ids, ids[0])]
+    else:                                           # a run each side, open at the mouths
+        def corner(g, u, v):
+            p = _turn([(u, v)], c.rotate, at)[0]
+            return min(g.exterior.coords, key=lambda q: math.dist(q, p))
+        runs = []
+        ring = list(rim.exterior.coords)[:-1]
+        for u in (-HALF_W, HALF_W):
+            out = u + math.copysign(max(safe_band(law), c.thick), u)
+            i, j = (ring.index(corner(rim, out, v)) for v in (-HALF_L, HALF_L))
+            ways = (ring[i:] + ring[:i])[:(j - i) % len(ring) + 1], \
+                (ring[i::-1] + ring[:i:-1])[:(i - j) % len(ring) + 1]
+            runs.append((m.vertex(corner(low, u, -HALF_L), GROUND - DEEP),
+                         *(m.vertex(q, GROUND) for q in min(ways, key=lambda w: abs(
+                             shapely.length(shapely.linestrings(w)) - 2.0 * HALF_L))),
+                         m.vertex(corner(low, u, HALF_L), GROUND - DEEP)))
+    m.breaks += [SurfaceBreakline(k, "structure_rim", "basin_wall:0", r)
+                 for k, r in enumerate(runs)]
+    surf = GradedSurface("XXXX", "icao", frame.origin, frame.crs, frame.identity_dp,
+                         tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
+    return merge_sub_spacing(surf, law), WalledCut(
+        "cut:0", "basin_floor:0", "basin_wall:0", shape, tuple(faces),
+        tuple(seen)), _as_drawn(placed, frame, anchor)
 
 
 def _mesh(surfaces, work, level):
@@ -243,10 +347,10 @@ def _mesh(surfaces, work, level):
     seeds = []
     for s in surfaces:
         ll = {v.id: (v.ll[1] - fx.LON, v.ll[0] - fx.LAT, v.z) for v in s.vertices}
-        for ids in [f.ring for f in s.faces] + [h for f in s.faces for h in f.holes] + \
-                [b.vertices[:-1] for b in s.breaklines]:
-            vm.insert_way(np.array([ll[i] for i in (*ids, ids[0])]), fx.VMAP.PATCH_RING_MARKER,
-                          check=True)
+        rings = [f.ring for f in s.faces] + [h for f in s.faces for h in f.holes]
+        # (a rim run ends on the floor's corners: it is no ring)
+        for ids in [(*r, r[0]) for r in rings] + [b.vertices for b in s.breaklines]:
+            vm.insert_way(np.array([ll[i] for i in ids]), fx.VMAP.PATCH_RING_MARKER, check=True)
         seeds += [np.array(Polygon([ll[i][:2] for i in f.ring],
                                    [[ll[i][:2] for i in h] for h in f.holes])
                            .representative_point().coords[0]) for f in s.faces]
@@ -294,13 +398,15 @@ def run(some, level: int = 3, far=(0.0, 0.0)) -> list[dict]:
         done = _weld_to_walls(surf, [cut], law, rep)
         z = {v.id: v.z for v in surf.vertices}
         row = {"cell": c.name(), "chains": len(cut.faces), "refused": [*rep.refused, *rep.kept],
-               "block": c.thick + DEEP * math.tan(math.radians(abs(LEAN[c.lean]))),
+               # (a bore's mouth is open: its last stretch is the mouth's)
+               "block": c.thick + DEEP * math.tan(math.radians(abs(LEAN[c.lean])))
+               + ROAD_OFF_M * (c.kind == "bore"),
                "lifted": sum(z.get(v.id, v.z) != v.z for v in done.vertices)}
         out.append(row)
-        welded.append((frame, done, solids, row))
+        welded.append((frame, done, solids, row, c, cut))
     with tempfile.TemporaryDirectory() as work:
         drawn = _mesh([w[1] for w in welded], work, level)
-    for frame, done, solids, row in welded:
+    for frame, done, solids, row, c, cut in welded:
         site = ds.Frame(*frame.origin)
         to_ll = frame.transformers()[1]
         flat = np.array([to_ll(x, y) for x, y in solids[:, :, :2].reshape(-1, 2)])
@@ -314,13 +420,20 @@ def run(some, level: int = 3, far=(0.0, 0.0)) -> list[dict]:
         corner, drawn_walls.CORNER_M = drawn_walls.CORNER_M, drawn_walls.CORNER_M + row["block"]
         rows = drawn_walls.site_rows(rims, site, 30.0, ground, sol)
         drawn_walls.CORNER_M = corner
+        # (an apron's edge on a walled cut's rim stays where the map put it)
+        kept = isinstance(cut, WalledCut) and c.outside == "airside"
+        for r in rows:
+            r["fails"] = [f for f in r["fails"] if not (kept and f.startswith("outside"))]
         bad = [r for r in rows if r["fails"]]
         row.update(cuts=len(rows), failed=len(bad),
                    hidden_cm=max((r["hidden_cm"] for r in rows), default=0.0),
                    reach_m=max((r["reach_m"] for r in rows), default=0.0),
                    outside_cm=max((abs(r["outside_cm"]) for r in rows), default=0.0),
                    why=bad[0]["fails"] if bad else [])
-        row["ok"] = bool(rows) and not bad and not row["refused"] and not row["lifted"]
+        # (a corner refused beside an apron's end is named, and no fault where
+        # every cut is drawn right)
+        row["ok"] = bool(rows) and not bad and not row["lifted"] \
+            and (kept or not row["refused"])
     return out
 
 
