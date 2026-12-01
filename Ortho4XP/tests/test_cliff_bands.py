@@ -125,7 +125,8 @@ def test_dsf_draws_base_and_hill_under_the_cliff(tmp_path, monkeypatch):
     monkeypatch.setattr(LIBRARY, "install_texture", lambda tile, t: (
         "_shared/" + os.path.basename(t.dds), "link"))
 
-    def over_shadow(tile, layout, xyz, nodes, tri_idx, land, params, dico):
+    def over_shadow(tile, layout, xyz, nodes, tri_idx, land, params, dico,
+                    on_rock=None):
         extra = numpy.ones(len(xyz))
         return FACES.find_cliff_layout(xyz, tri_idx, land, params,
                                        extra_alpha=extra), extra

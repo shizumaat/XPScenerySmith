@@ -35,6 +35,7 @@ import O4_Cliff_Photos as PHOTOS
 import O4_Cliff_Shade as SHADE
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
+import O4_Lidar_Shoreline as LIDAR_SHORE
 import O4_Overlay_Utils as OVL
 import O4_Tile_Staging as STAGING
 import O4_UI_Utils as UI
@@ -198,8 +199,10 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
                              tile.lat, tile.lon)
     land = numpy.asarray(tri_types) == 0
     try:
+        on_rock = (_on_rock(tile, nodes, tri_idx) if arm == "xpface"
+                   else None)
         layout: FACES.CliffLayout = FACES.find_cliff_layout(
-            xyz, tri_idx, land, params)
+            xyz, tri_idx, land, params, on_rock=on_rock)
     except Exception as error:      # nothing added yet: the tile as off
         UI.vprint(1, "-> Cliff faces: off for this tile (0 region(s)): "
                      "the face search failed (%s)." % (error,))
@@ -207,7 +210,7 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
     extra = None
     if arm == "xpface" and len(layout.tris):
         layout, extra = _over_shadow(tile, layout, xyz, nodes, tri_idx,
-                                     land, params, dico_customzl)
+                                     land, params, dico_customzl, on_rock)
     UI.vprint(1, "-> Cliff faces: %d region(s), %d overlay triangle(s), "
                  "%d chart(s); %d small region(s) left to the photo."
               % (len(layout.region_area), len(layout.tris),
@@ -263,8 +266,27 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
     return bTERT, plan
 
 
+def _on_rock(tile, nodes, tri_idx):
+    """(m,) bool: the triangle has a node inside a rock in the sea (a ring
+    of this build's shoreline product, spec lidar-shoreline section 6: the
+    rock itself, whether or not a flat shelf joins it to the mainland's
+    mesh); None on a tile without one."""
+    product = LIDAR_SHORE._load_product(tile)
+    if product is None or not product["rings"]:
+        return None
+    import shapely
+    xy = nodes[:, :2] - (tile.lon, tile.lat)
+    inside = numpy.zeros(len(xy), dtype=bool)
+    for ring in product["rings"]:
+        (west, south, east, north) = ring.bounds
+        box = numpy.flatnonzero((xy[:, 0] >= west) & (xy[:, 0] <= east)
+                                & (xy[:, 1] >= south) & (xy[:, 1] <= north))
+        inside[box] |= shapely.contains_xy(ring, xy[box, 0], xy[box, 1])
+    return inside[tri_idx].any(axis=1)
+
+
 def _over_shadow(tile, layout, xyz, nodes, tri_idx, land, params,
-                 dico_customzl):
+                 dico_customzl, on_rock=None):
     """``(layout, extra)``: ``layout`` carried over the photo's shadow next
     to its regions (``O4_Cliff_Shade``) and the carried node opacity, or
     ``(layout, None)`` when no region touches dark photo or the read fails
@@ -278,7 +300,7 @@ def _over_shadow(tile, layout, xyz, nodes, tri_idx, land, params,
         if extra is not None or stats.rock_regions:
             layout = FACES.find_cliff_layout(
                 xyz, tri_idx, _without_rock(land, layout, stats), params,
-                extra_alpha=extra)
+                extra_alpha=extra, on_rock=on_rock)
     except Exception as error:
         UI.vprint(1, "-> Cliff faces over shadow: not read (%s); the "
                      "overlay ends at the slope ramp." % (error,))
