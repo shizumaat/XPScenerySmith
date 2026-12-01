@@ -19,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SRC = Path(__file__).resolve().parents[2] / "src"
 
 
@@ -41,6 +43,9 @@ def _import_first(module: str) -> tuple[str, str]:
     return module, "" if done.returncode == 0 else last
 
 
+# (a fresh interpreter per module: 10 min on a slow Windows runner, where the
+# suite's 600 s would take the whole worker down with it)
+@pytest.mark.timeout(1500)
 def test_every_v2_module_imports_first_in_a_fresh_interpreter():
     modules = _v2_modules()
     assert len(modules) > 200, "the walk collapsed — it proves nothing"

@@ -1,15 +1,16 @@
 """OUR GROUND IS GRADED TO EVERY SEATED GROUP'S PERIMETER (owner RULINGS
 2026-11-25m (2)/(3), 25n (3)/(4); spec
 ``docs/specs/underside-height-map-20261125.md`` §3 G3/G5/G6, census rows
-U21/U22) -- the tile raster's half; the patch's half is
-``pipeline/perimeter_pass``.
+U21/U22) -- the tile raster's half; the patch's
+surface is the solve's.
 
 THE GRADE (:func:`perimeter_grade`) on one ``terrain_fill.Raster``: every
 FREE posting (never the tile's edge, never an airport patch: airside is
 king) within ``unit_perimeter.REACH_M`` of a perimeter station takes the
 field ``G'`` (``unit_perimeter.field``: raised or lowered into the
 station's interval within the raster's shoulder ``W``, feathered to the
-reach -- a wall-like step becomes a bank, 25n (3)); then every posting over
+reach -- a wall-like step becomes a bank, 25n (3); the road out of a
+bore's mouth never raised, ``mouth_road_hold``); then every posting over
 a below-grade interior is CUT to its ceiling (``unit_perimeter.
 cut_ceiling``, 25m (3)), never raised.
 
@@ -65,7 +66,8 @@ def perimeter_grade(raster: "_tf.Raster", to_xy: _t.Callable, to_ll: _t.Callable
     x, y = (np.asarray(a, float) for a in to_xy(lons, lats))
     old = raster.alt[rows, cols].astype(float)
     ix = _up.Index(pers)
-    new, which, _d = _up.field(pers, x, y, old, raster.shoulder_m(), index=ix)
+    new, which, _d = _up.field(pers, x, y, old, raster.shoulder_m(), index=ix,
+                               posting_m=float(np.hypot(*raster.posting_m())))
     graded = new.copy()
     new = np.minimum(new, _up.cut_ceiling(pers, x, y))
     moved = np.abs(new - old) > 1e-3

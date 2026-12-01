@@ -117,6 +117,8 @@ def deck_holes(pm: PlanarMap) -> list[tuple[tuple[float, float], ...]]:
     out += [tuple(tuple(p) for p in r) for r in getattr(pm, "withheld_rings", ()) or ()
             if len(r) >= 3]
     cuts = [tn for tn in getattr(pm, "structures", ()) or () if getattr(tn, "deck_bridge", "")]
+    # #2156: a deck over water is a window too (``constraints/water_deck``)
+    out += [tuple(d.ring) for d in getattr(pm, "water_decks", ()) or ()]
     for tn in cuts:
         fp = tuple(getattr(tn, "footprint", ()) or ())
         if len(fp) >= 3:
@@ -352,7 +354,7 @@ def _by_plate(pm: PlanarMap, law: Law, by_obj: dict) -> list[tuple[str, int, lis
 def _solved(a: DeckAnchor) -> bool:
     """Whether ``a``'s level is the solve's (module doc): every deck but a
     runway's."""
-    return a.family != "runway"
+    return a.family != "runway" and not a.absolute
 
 
 def _solved_level(a: DeckAnchor) -> DeckAnchor:
@@ -518,10 +520,15 @@ def _crossing_pins(pm: PlanarMap, law: Law, airport: Airport) -> list:
 
 
 def deck_anchor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
-    """One hard ``Pin`` per anchored end line (module doc)."""
-    return [Pin(a.v, _level_at(a, a.v), Source(GEN, YIELD_RULING if a.yielding else RULING,
-                                              (a.object_id, f"end:{a.end}", a.family)))
-            for a in getattr(planar, "deck_anchors", ()) or () if a.pinned]
+    """One hard ``Pin`` per anchored end line (module doc); per STATION of a
+    deck over water (``absolute``), less the runway's own end pin there."""
+    from .runway_profile import threshold_pins
+    ans = [a for a in getattr(planar, "deck_anchors", ()) or () if a.pinned]
+    ends = threshold_pins(planar, law, airport) if any(a.absolute for a in ans) else {}
+    return [Pin(v, _level_at(a, v), Source(GEN, YIELD_RULING if a.yielding else RULING,
+                                           (a.object_id, f"end:{a.end}", a.family)))
+            for a in ans for v in ([s for s in a.stations if s not in ends]
+                                   if a.absolute else (a.v,))]
 
 
 def _station_top(a: DeckAnchor, s: int) -> float:

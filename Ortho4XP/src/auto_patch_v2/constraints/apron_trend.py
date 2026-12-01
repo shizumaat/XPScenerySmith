@@ -137,6 +137,20 @@ def _dem_many(airport: Airport, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
     return np.array([dem.z(float(a), float(b)) for a, b in zip(xs, ys)], float)
 
 
+def _dry(pm: PlanarMap, airport: Airport):
+    """The DEM reader of the cells: no value under a deck over water (#2156:
+    the sea under the pier beside an apron is not its ground)."""
+    decks = getattr(pm, "water_decks", ()) or ()
+    if not decks:
+        return lambda a, b: _dem_many(airport, a, b)
+    import shapely
+    plan = shapely.union_all([shapely.Polygon(d.ring) for d in decks])
+
+    def z(a, b) -> np.ndarray:
+        return np.where(shapely.contains_xy(plan, a, b), np.nan, _dem_many(airport, a, b))
+    return z
+
+
 def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
                         report: ApronTrendReport | None = None
                         ) -> dict[int, float]:
@@ -182,6 +196,7 @@ def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
         if f.role in air_roles:
             for ring in (f.ring, *f.holes):
                 air_v.update(pm.ring_vertices(ring))
+    over = getattr(pm, "water_decks", ()) or ()
     passes = [(vs, None) for vs in _apron_bodies(pm, law, air_roles)]
     passes += [(vs, air_v) for vs in bodies]
     for vs, skip in passes:
@@ -203,7 +218,8 @@ def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
         # re-read the body's own vertex samples stand — never an invented
         # value (plan §2).
         try:
-            cells = cell_samples(xy, window, lambda a, b: _dem_many(airport, a, b))
+            cells = [c for c in cell_samples(xy, window, _dry(pm, airport))
+                     if not over or _math.isfinite(c[2])]
         except Exception:
             cells = list(zip(xy[:, 0], xy[:, 1], z))
         tr = surface_trend_of(cells or zip(xy[:, 0], xy[:, 1], z), window)

@@ -196,6 +196,7 @@ from elevation_access.provider_fill import (
 from elevation_access.sentinel_smear import mask_sentinel_smear
 from elevation_access.partial_inset_coast import refuse_partial_coast
 from elevation_access.surface_model_refusal import refuse_surface_model_cells
+from elevation_access import tidal_water as TIDAL
 
 import O4_UI_Utils as UI
 import O4_File_Names as FNAMES
@@ -7976,6 +7977,30 @@ def _refuse_surface_model_cells(tile, inset_path, inset):
             "envelope) refused - the base DEM models them (#2280)."
             % (os.path.basename(inset_path), record["water"],
                record["blunder"], record["blunder_max_m"]))
+
+
+def plan_tidal_water(tile, dico_airports=None):
+    """#2363 R1w: the tile's TIDAL inland water read on the pure base
+    (:mod:`elevation_access.tidal_water`; cached water only)."""
+    dem = getattr(tile, "dem", None)
+    if dem is None or getattr(dem, "alt_dem", None) is None:
+        return
+    try:
+        import O4_Vector_Map as VMAP  # lazy: the vector map imports us
+        (sea, water) = VMAP.cached_tile_water(tile)
+        grounds = [a.get("boundary") for a in (dico_airports or {}).values()]
+        TIDAL.plan(dem, sea, water, [g for g in grounds if g is not None and not g.is_empty])
+    except Exception as error:                             # pragma: no cover
+        UI.vprint(1, "   [inset] tidal water unavailable (%s: %s)."
+                  % (type(error).__name__, error))
+
+
+def cap_tidal_water(tile):
+    """Cap the tidal water the finer layers raised; one line when any."""
+    capped = TIDAL.apply(tile.dem)
+    if capped:
+        UI.vprint(1, "   Tidal water: %d posting(s) of inland water that meets "
+                     "the sea take the base DEM's level (#2363)." % capped)
 
 
 def _bake_inset_raster(tile, inset_path):
