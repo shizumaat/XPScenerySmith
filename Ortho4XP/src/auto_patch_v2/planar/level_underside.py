@@ -19,7 +19,7 @@ Nothing here names a pack, a resource or an airport.
 """
 from __future__ import annotations
 
-from ..geom.place_matrix import place
+from ..geom.place_matrix import anchor_at, place
 
 __all__ = ["underside_over"]
 
@@ -30,7 +30,7 @@ FLAT_DY_M = 0.05
 OVER_FLOOR_M = 0.5
 
 
-def underside_over(members, cache, place_at, region, floor_y: float, step: float = 2.0
+def underside_over(members, cache, to_xy, region, floor_y: float, step: float = 2.0
                    ) -> "dict | None":
     """``{"soffit_y", "any_y", "any_xy", "cells"}`` -- the lowest horizontal
     and the lowest overhead geometry (authored y, the members' common frame)
@@ -42,7 +42,7 @@ def underside_over(members, cache, place_at, region, floor_y: float, step: float
         g = cache.geometry(path) if cache is not None and path else None
         if g is None or not g.solid.shape[0]:
             continue
-        o = place_at(float(m.origin[1]), float(m.origin[0]))
+        o = anchor_at(to_xy, float(m.origin[0]), float(m.origin[1]))
         tris.extend(_overhead(g, o, float(getattr(m, "heading_deg", 0.0) or 0.0),
                               floor_y + OVER_FLOOR_M, region))
     if not tris:
