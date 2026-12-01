@@ -181,6 +181,27 @@ def test_a_ring_and_the_line_of_its_coordinates_do_not_collide():
         assert geos_memo.stats() == before
 
 
+def test_the_precision_grid_is_part_of_the_content():
+    """WKB carries no grid (LEMD, OMDB: a pavement's stations moved 0.5 m):
+    the same coordinates on another grid are another call, and what is
+    served stands on the grid GEOS answered on."""
+    on = shapely.set_precision(_road().buffer(1.0), 0.01)
+    off = shapely.from_wkb(on.wkb)
+    want = [g.buffer(0.3) for g in (on, off)]
+    assert want[0].wkb != want[1].wkb
+    onward = [w.buffer(0.2).wkb for w in want]
+    part = [shapely.MultiPolygon([g, Point(0, 900).buffer(5)]) for g in (on, off)]
+    unions = [unary_union([p]) for p in part]
+    with geos_memo.scope():
+        for _ in range(2):
+            for g, w, o, p, u in zip((on, off), want, onward, part, unions):
+                got = g.buffer(0.3)
+                assert got.wkb == w.wkb and got.buffer(0.2).wkb == o
+                assert shapely.get_precision(got) == shapely.get_precision(w)
+                assert unary_union([p]).wkb == u.wkb
+        assert geos_memo.stats()["hit"] >= 2
+
+
 def test_operand_lists_do_not_collide():
     """Many operands against one multi-part of the same coordinates, a
     ``None`` among them, and a single geometry against a list of it."""

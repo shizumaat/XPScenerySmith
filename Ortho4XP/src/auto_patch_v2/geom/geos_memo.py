@@ -5,15 +5,17 @@ main pass, stage 1 and the late map cut the same pavement, and passes inside
 one of them re-derive it.  While :func:`scope` is open, ``shapely.union_all``
 and ``shapely.buffer`` (which ``ops.unary_union`` and ``geometry.buffer``
 call) are served from a memo keyed on the CONTENT of the call: the function,
-its scalar arguments, and each operand's type and WKB, in order.  Both are
-pure functions of exactly that.
+its scalar arguments, and each operand's type, precision grid and WKB, in
+order.  Both are pure functions of exactly that: WKB leaves the grid of a
+``set_precision`` out, and an operand's grid is the one GEOS answers on.
 
 * Only calls of at least ``MIN_COORDS`` operand coordinates: below it the
   key costs what the call does.
-* The memo holds the answer's WKB, and a hit is a NEW geometry read back
-  from it (coordinates, ring order and dimension are exact), so no object
-  is ever shared between callers: one may prepare, mutate or key by ``id``
-  what it was given.
+* The memo holds the answer's WKB and grid, and a hit is a NEW geometry
+  read back from them (coordinates, ring order, dimension and grid are
+  exact; an answer whose grid does not read back so is not kept), so no
+  object is ever shared between callers: one may prepare, mutate or key by
+  ``id`` what it was given.
 * At most ``MAX_BYTES`` of WKB a process, the least recently used dropped.
 * Whatever is not of that form (an ``out=``, an ``axis``, an array of
   buffers, an SRID, a collection inside a collection) goes straight to GEOS.
@@ -47,13 +49,14 @@ _LOCK = threading.Lock()
 
 
 class _Store:
-    """``digest -> WKB`` of at most :data:`MAX_BYTES`, oldest use first."""
+    """``digest -> (WKB, grid)`` of at most :data:`MAX_BYTES`, oldest use first."""
 
     def __init__(self) -> None:
-        self.held: "collections.OrderedDict[bytes, bytes]" = collections.OrderedDict()
+        self.held: "collections.OrderedDict[bytes, tuple[bytes, float]]" = \
+            collections.OrderedDict()
         self.bytes = self.peak = self.hit = self.miss = 0
 
-    def get(self, key: bytes) -> bytes | None:
+    def get(self, key: bytes) -> tuple[bytes, float] | None:
         with _LOCK:
             got = self.held.get(key)
             if got is None:
@@ -63,15 +66,15 @@ class _Store:
                 self.held.move_to_end(key)
             return got
 
-    def put(self, key: bytes, wkb: bytes) -> None:
+    def put(self, key: bytes, wkb: bytes, grid: float = 0.0) -> None:
         if len(wkb) > MAX_BYTES:
             return
         with _LOCK:
             old = self.held.pop(key, None)
-            self.bytes += len(wkb) - (0 if old is None else len(old))
-            self.held[key] = wkb
+            self.bytes += len(wkb) - (0 if old is None else len(old[0]))
+            self.held[key] = (wkb, grid)
             while self.bytes > MAX_BYTES:
-                self.bytes -= len(self.held.popitem(last=False)[1])
+                self.bytes -= len(self.held.popitem(last=False)[1][0])
             self.peak = max(self.peak, self.bytes)
 
 
@@ -93,6 +96,32 @@ def _types(g: np.ndarray) -> bytes | None:
             return None
         inner = b"c"
     return kinds.astype("<i4").tobytes() + inner
+
+
+def _grids(g: np.ndarray) -> np.ndarray:
+    """The precision grid of every operand, of its parts and of theirs (a
+    collection holds multi-part members): each carries its own, and what
+    GEOS is handed is the parts."""
+    parts = shapely.get_parts(g)
+    return np.concatenate([shapely.get_precision(v)
+                           for v in (g, parts, shapely.get_parts(parts))])
+
+
+def _read_back(wkb: bytes, grid: float) -> shapely.Geometry:
+    """A new geometry of ``wkb`` on ``grid`` (0: floating)."""
+    g = shapely.from_wkb(wkb)
+    return shapely.set_precision(g, grid, mode="pointwise") if grid else g
+
+
+def _kept(got: shapely.Geometry) -> tuple[bytes, float] | None:
+    """``got`` as the memo holds it; ``None``: it does not read back."""
+    wkb, grids = shapely.to_wkb(got), _grids(np.array([got], dtype=object))
+    grid = float(grids[0])
+    if (grids != grid).any():
+        return None
+    if grid and shapely.to_wkb(_read_back(wkb, grid)) != wkb:
+        return None
+    return wkb, grid
 
 
 def _key(name: str, sequence: bool, geoms: _t.Any, args: tuple,
@@ -118,6 +147,7 @@ def _key(name: str, sequence: bool, geoms: _t.Any, args: tuple,
         return None
     h = hashlib.sha256(repr((name, args, sorted(kwargs.items()))).encode())
     h.update(types)
+    h.update(_grids(g).tobytes())
     for wkb in shapely.to_wkb(g):
         # the length first, so two operand lists never share a stream
         h.update(b"none" if wkb is None else len(wkb).to_bytes(8, "little"))
@@ -137,12 +167,14 @@ def _served(name: str, real: _t.Callable, sequence: bool) -> _t.Callable:
             key = None                      # GEOS says what is wrong with it
         if key is None:
             return real(geoms, *args, **kwargs)
-        wkb = store.get(key)
-        if wkb is not None:
-            return shapely.from_wkb(wkb)
+        held = store.get(key)
+        if held is not None:
+            return _read_back(*held)
         got = real(geoms, *args, **kwargs)
         if isinstance(got, shapely.Geometry):
-            store.put(key, shapely.to_wkb(got))
+            kept = _kept(got)
+            if kept is not None:
+                store.put(key, *kept)
         return got
     return call
 
