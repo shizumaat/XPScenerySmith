@@ -68,6 +68,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import PlacedXY, place, xplane_m_per_deg
 from ..law.agp_schema import AgpLaw
 from ..model.placement import CUT_MARK, AgpSeat
 from . import agp_pieces as _ap
@@ -182,8 +183,7 @@ def _placed(m: _Member, lat0: float, lon0: float, read, keep, corners: int) -> n
     """``(k, corners, 3)`` — every piece's ``read(obj)`` shapes (authored
     frame) that ``keep(y over the datum)`` keeps, placed as X-Plane places
     the piece: ``(east, north, y)`` in the frame at ``(lat0, lon0)``."""
-    from .anchor_rule import _m_per_deg
-    ml, mo = _m_per_deg(lat0)
+    ml, mo = xplane_m_per_deg(lat0)
     rows = []
     for pc in _ap.placed_pieces(m.agp, m.lon, m.lat, m.heading_deg):
         f = read(pc.obj)
@@ -193,11 +193,9 @@ def _placed(m: _Member, lat0: float, lon0: float, read, keep, corners: int) -> n
         ok = keep(y)
         if not ok.any():
             continue
-        h = math.radians(pc.heading_deg)
-        s, c = math.sin(h), math.cos(h)
-        x, z = f[ok, :, 0], f[ok, :, 2]
-        e0, n0 = (pc.lon - lon0) * mo, (pc.lat - lat0) * ml
-        rows.append(np.stack([e0 + x * c - z * s, n0 - (x * s + z * c), y[ok]], axis=2))
+        at = PlacedXY(((pc.lon - lon0) * mo, (pc.lat - lat0) * ml))
+        e, n = place(at, pc.heading_deg, f[ok, :, 0], f[ok, :, 2])
+        rows.append(np.stack([e, n, y[ok]], axis=2))
     return np.concatenate(rows) if rows else np.zeros((0, corners, 3))
 
 
@@ -342,16 +340,15 @@ def joins(members: _t.Sequence[_Member],
     ``[agp] contact_m`` of each other are read (a piece file is parsed only
     for such a pair), and only the pairs ``pairs(i, j)`` admits.  A pair
     whose floors meet but V2 refuses goes to ``refused`` (when given)."""
-    from .anchor_rule import _m_per_deg
     from .riders import agp_footprint_xy
     if len(members) < 2:
         return {}
     lat0, lon0 = members[0].lat, members[0].lon
-    ml, mo = _m_per_deg(lat0)
+    ml, mo = xplane_m_per_deg(lat0)
     contact = float(law.contact_m)
     boxes: list[tuple[float, float, float, float] | None] = []
     for m in members:
-        ring = agp_footprint_xy(m.agp.path, ((m.lon - lon0) * mo, (m.lat - lat0) * ml),
+        ring = agp_footprint_xy(m.agp.path, PlacedXY(((m.lon - lon0) * mo, (m.lat - lat0) * ml)),
                                 m.heading_deg) if m.agp.deltas else None
         boxes.append(None if not ring else (min(p[0] for p in ring), min(p[1] for p in ring),
                                             max(p[0] for p in ring), max(p[1] for p in ring)))

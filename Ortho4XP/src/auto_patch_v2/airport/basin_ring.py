@@ -45,8 +45,9 @@ high anything sits.
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import typing as _t
+
+from ..geom.place_matrix import authored_ll
 
 if _t.TYPE_CHECKING:  # annotations only (PEP 563 is on)
     from .anchor_rule import RimRing
@@ -399,12 +400,7 @@ def _plan(geom, comps, parts, rim: "RimRing", lat: float, lon: float,
     v = geom.vertices
     ids = np.unique(tris.reshape(-1))
     ml, mo = _ar._m_per_deg(lat)
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    xs = v[ids, 0]
-    zs = v[ids, 2]
-    la = lat + (-(xs * s + zs * c)) / ml
-    lo = lon + (xs * c - zs * s) / mo
+    la, lo = authored_ll(lat, lon, heading_deg, v[ids, 0], v[ids, 2])
     A = np.asarray([[r[0] * ml, r[1] * mo] for r in rim.ring], dtype=float)
     B = np.roll(A, -1, axis=0)
     P = np.stack([la * ml, lo * mo], axis=1)

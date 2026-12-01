@@ -44,10 +44,10 @@ from __future__ import annotations
 import hashlib
 import math
 import time
-import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import PlacedXY, place, xplane_metre_scale
 from ..geom import underside_map as _um
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
@@ -149,12 +149,11 @@ class _Placer:
         if got is None:
             return None
         v, floor_ok = got
-        ox, oy = self.to_xy(float(member.origin[1]), float(member.origin[0]))
-        h = math.radians(float(member.heading_deg))
-        s, c = math.sin(h), math.cos(h)
+        lat, lon = float(member.origin[0]), float(member.origin[1])
+        at = PlacedXY(self.to_xy(lon, lat), xplane_metre_scale(lat))
         out = np.empty_like(v, dtype=float)
-        out[:, :, 0] = ox + v[:, :, 0] * c - v[:, :, 2] * s
-        out[:, :, 1] = oy - (v[:, :, 0] * s + v[:, :, 2] * c)
+        out[:, :, 0], out[:, :, 1] = place(at, float(member.heading_deg),
+                                           v[:, :, 0], v[:, :, 2])
         out[:, :, 2] = v[:, :, 1] - float(getattr(member, "zero_y", 0.0) or 0.0)
         top = (float(p.base_y) + self.band_m) if getattr(p, "feet", ()) else -np.inf
         return out, floor_ok, np.full(len(v), top)

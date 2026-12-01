@@ -24,11 +24,11 @@ cache.
 """
 from __future__ import annotations
 
-import math
 import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import place
 from . import line_object as _line
 from . import obj8 as _obj8
 
@@ -51,11 +51,7 @@ def _frame_points(o: _obj8.PlacedObject, cache: _obj8.ResourceCache,
     e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]),
                           axis=1), axis=0)
     v = g.vertices
-    h = math.radians(o.heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    east = o.xy[0] + v[:, 0] * c - v[:, 2] * s
-    north = o.xy[1] - (v[:, 0] * s + v[:, 2] * c)
-    xy = np.column_stack([east, north])
+    xy = np.column_stack(place(o.xy, o.heading_deg, v[:, 0], v[:, 2]))
     seg = xy[e]
     run = np.hypot(*(seg[:, 1] - seg[:, 0]).T) > step_m       # a riser is its foot
     pts = xy[np.unique(e)]

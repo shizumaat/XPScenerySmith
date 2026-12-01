@@ -47,11 +47,11 @@ other decks and every deck of KBNA, KDEN, HECA, KJFK, ESSA and OTHH stay
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import place
 from . import obj8 as _obj8
 from .deck_signature import family_key
 
@@ -184,10 +184,7 @@ def _z0(o: _obj8.PlacedObject) -> float:
 def _plan(v: np.ndarray, o: _obj8.PlacedObject) -> np.ndarray:
     """Every vertex of ``v`` in the frame plan, metres ``(n, 2)``
     (``obj8.placement_affine``)."""
-    h = math.radians(o.heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    x, z = v[:, 0], v[:, 2]
-    return np.stack([o.xy[0] + x * c - z * s, o.xy[1] - (x * s + z * c)], axis=1)
+    return np.stack(place(o.xy, o.heading_deg, v[:, 0], v[:, 2]), axis=1)
 
 
 def _area(t: np.ndarray) -> np.ndarray:

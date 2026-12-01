@@ -57,6 +57,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import ll_authored
 from ..geom.plate_bands import Plates as _Plates
 from ..geom.plate_bands import piece_plates
 from ..geom.plate_bands import plate_bands as _bands_of
@@ -162,13 +163,7 @@ class _FramePlates:
     def to_frame(self, lat: float, lon: float) -> tuple[float, float]:
         """``(x, z)`` of a world point in the deck's authored frame
         (``placement_file.authored_offset``'s map)."""
-        from .anchor_rule import _m_per_deg
-        ml, mo = _m_per_deg(self.origin[0])
-        e = (float(lon) - self.origin[1]) * mo
-        n = (float(lat) - self.origin[0]) * ml
-        h = math.radians(self.heading)
-        c, s = math.cos(h), math.sin(h)
-        return e * c - n * s, -e * s - n * c
+        return ll_authored(*self.origin[:2], self.heading, float(lat), float(lon))
 
     def band_of_ll(self, lat: float, lon: float) -> int:
         return self.plates.band_of(*self.to_frame(lat, lon))

@@ -148,11 +148,11 @@ Pure geometry: the tile glue that reads the plans and writes the raster is
 """
 from __future__ import annotations
 
-import math
 import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import OBJECT_METRES, place, xplane_metre_scale
 from ..geom.terrain_deck import CELL_M, DeckGrid, TerrainFit, target_at
 
 __all__ = ["ERODE_M", "BAND_M", "HOLD_CELL_M", "BURIED_M", "cut_fit", "projector",
@@ -282,7 +282,7 @@ def cut_fit(grid: DeckGrid, zero: float, heading: float,
         grid = DeckGrid(grid.x0, grid.z0, np.where(skirt, np.nan, grid.bot),
                         np.where(skirt, np.nan, grid.top))
     cut = _cut_grid(grid, erode_m, floor_m, band_m, clip_m)
-    return TerrainFit("cut", "", (0.0, 0.0), float(heading), float(zero), 1.0,
+    return TerrainFit("cut", "", OBJECT_METRES, float(heading), float(zero), 1.0,
                       cut.area_m2, 0.0, cut, fill=False)
 
 
@@ -392,22 +392,24 @@ def hold_heights(xy: np.ndarray, z: np.ndarray, tris: np.ndarray, free: np.ndarr
 
 
 def projector(lat: float, lon: float) -> tuple[_t.Callable, _t.Callable]:
-    """``(to_xy(lons, lats), to_ll(xs, ys))``: degrees <-> metres east /
-    north of the anchor (the transverse Mercator the airport frames use,
-    centred on the anchor, so its north is the object's)."""
+    """``(to_xy(lons, lats), to_ll(xs, ys))``: degrees <-> OBJECT
+    metres east / north of the anchor (the transverse Mercator the airport
+    frames use, centred on the anchor, so its north is the object's, over
+    the metres per object metre there)."""
     from pyproj import Transformer
 
     from ..model.frame import Frame
     crs = Frame("", (float(lat), float(lon)), 11).crs
     fwd = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     inv = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+    se, sn = xplane_metre_scale(float(lat))
 
     def to_xy(lons, lats):
         x, y = fwd.transform(np.asarray(lons, float), np.asarray(lats, float))
-        return np.asarray(x, float), np.asarray(y, float)
+        return np.asarray(x, float) / se, np.asarray(y, float) / sn
 
     def to_ll(xs, ys):
-        lo, la = inv.transform(np.asarray(xs, float), np.asarray(ys, float))
+        lo, la = inv.transform(np.asarray(xs, float) * se, np.asarray(ys, float) * sn)
         return np.asarray(lo, float), np.asarray(la, float)
     return to_xy, to_ll
 
@@ -423,10 +425,7 @@ def cut_heights(fit: TerrainFit, to_xy: _t.Callable, lons: np.ndarray,
 def _to_frame(fit: TerrainFit, xz: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Authored plan ``(x, z)`` -> frame ``(east, north)``, the inverse of
     ``TerrainFit.local``."""
-    h = math.radians(fit.heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    x, z = xz[:, 0], xz[:, 1]
-    return fit.xy[0] + x * c - z * s, fit.xy[1] - (x * s + z * c)
+    return place(fit.xy, fit.heading_deg, xz[:, 0], xz[:, 1])
 
 
 def plan_box(fit: TerrainFit, to_ll: _t.Callable) -> tuple[float, float, float, float]:

@@ -70,11 +70,9 @@ class VisibleCut:
 
 
 def _read_visible_cut(f: ObjectFloor, objects: _t.Mapping[str, _obj8.PlacedObject],
-                     cache: _obj8.ResourceCache, law,
-                     scale: tuple[float, float] = (1.0, 1.0)) -> VisibleCut:
+                     cache: _obj8.ResourceCache, law) -> VisibleCut:
     """The :class:`VisibleCut` of the hidden shell ``f`` (module doc);
-    ``objects`` the placements by id, ``scale`` the frame's metres per OBJ
-    metre."""
+    ``objects`` the placements by id."""
     ob = law.tables.structures.tunnel.object
     span, flat = float(ob.shell_floor_min_m), float(ob.shell_flat_m)
     deep = float(f.rim_z if f.rim_z is not None else f.zero_z) \
@@ -91,7 +89,7 @@ def _read_visible_cut(f: ObjectFloor, objects: _t.Mapping[str, _obj8.PlacedObjec
         g = cache.geometry(o.resolved)
         if g is None or not len(g.solid):
             continue
-        faces = _placed_all(o, g, float(zero), scale)
+        faces = _placed_all(o, g, float(zero))
         for c in cache.genuine(o.resolved):
             if c.idx is None or not len(c.idx):
                 continue
@@ -179,10 +177,9 @@ def _member(fc: np.ndarray, f: ObjectFloor, span: float, deep: float,
     return "cover" if gap >= span else ("buried" if gap <= -span else "cut")
 
 
-def visible_cuts(floors: _t.Sequence[ObjectFloor], objects, cache, law,
-                 scale: tuple[float, float] = (1.0, 1.0)) -> list[VisibleCut]:
+def visible_cuts(floors: _t.Sequence[ObjectFloor], objects, cache, law) -> list[VisibleCut]:
     """Each HIDDEN shell's :class:`VisibleCut` — the channels' depth, width
     and reach witness (``planar/channel_depth``)."""
     by_id = {str(o.id): o for o in objects or ()}
-    return [_read_visible_cut(f, by_id, cache, law, scale) for f in floors
+    return [_read_visible_cut(f, by_id, cache, law) for f in floors
             if f.hidden and f.footprint is not None and not f.footprint.is_empty]

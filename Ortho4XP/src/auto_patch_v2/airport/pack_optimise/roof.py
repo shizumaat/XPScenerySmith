@@ -36,6 +36,7 @@ import typing as _t
 
 import numpy as np
 
+from ...geom.place_matrix import xplane_m_per_deg
 from ..obj8 import parse_obj8
 
 __all__ = ["CELL_M", "ROOF_MIN_Y_M", "NORMAL_Y_MIN", "HEADROOM_M",
@@ -52,9 +53,8 @@ NORMAL_Y_MIN = 0.7
 HEADROOM_M = 2.0
 #: share of an instance's plan the roof must cover for it to be under it
 COVERED_SHARE = 0.9
-#: metres per degree of latitude (the grid's local frame)
-_M_PER_DEG = 110540.0
-_M_PER_DEG_LON_EQ = 111320.0
+#: object metres per degree of latitude, and of longitude at the equator (the grid's local frame)
+_M_PER_DEG, _M_PER_DEG_LON_EQ = xplane_m_per_deg(0.0)
 #: a triangle spanning more cells than this is not rasterised (a malformed face)
 _MAX_CELLS = 40000
 

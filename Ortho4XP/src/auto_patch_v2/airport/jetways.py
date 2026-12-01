@@ -20,8 +20,9 @@ each jetway to the pad it serves.
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import typing as _t
+
+from ..geom.place_matrix import place
 
 __all__ = ["DeclaredJetway", "declared_jetways", "JETWAYS"]
 
@@ -65,13 +66,8 @@ def _apt_rows(path: str, icao: str) -> list[tuple[float, float, float, float]]:
 
 
 def _rect(root: XY, heading_deg: float, length: float, half: float) -> tuple[XY, ...]:
-    th = math.radians(heading_deg)
-    ux, uy = math.sin(th), math.cos(th)          # heading clockwise from north
-    px, py = -uy, ux
-    x0, y0 = root
-    x1, y1 = x0 + ux * length, y0 + uy * length
-    return ((x0 + px * half, y0 + py * half), (x1 + px * half, y1 + py * half),
-            (x1 - px * half, y1 - py * half), (x0 - px * half, y0 - py * half))
+    return tuple(place(root, heading_deg, x, z)          # the jetway runs along -z
+                 for x, z in ((-half, 0.0), (-half, -length), (half, -length), (half, 0.0)))
 
 
 def _obj_extent(cache, o) -> tuple[XY, ...] | None:
@@ -107,7 +103,7 @@ def declared_jetways(airport, law, cache=None) -> list[DeclaredJetway]:
     out: list[DeclaredJetway] = []
     rows = _apt_rows(getattr(pack, "apt_dat_path", "") or "", getattr(airport, "icao", ""))
     if rows:
-        enter = airport.frame.entry()
+        enter = airport.frame.placer()
         for lat, lon, hdg, length in rows:
             root = enter(lon, lat)
             out.append(DeclaredJetway("apt.dat", root, _rect(
@@ -126,7 +122,7 @@ def declared_jetways(airport, law, cache=None) -> list[DeclaredJetway]:
             elif cache is not None:
                 ring = _obj_extent(cache, o)
             if ring and len(ring) >= 3:
-                out.append(DeclaredJetway("pack", tuple(o.xy), tuple(ring)))
+                out.append(DeclaredJetway("pack", o.xy, tuple(ring)))
             else:
                 JETWAYS["no_footprint"] += 1
     JETWAYS.update({"source": out[0].source if out else None, "found": len(out)})

@@ -40,6 +40,7 @@ import numpy as np
 from shapely.geometry import Point
 from shapely.strtree import STRtree
 
+from ..geom.place_matrix import place, unplace
 from ..model.frame import XY
 from . import frame_entry as _fe
 from . import obj8 as _obj8
@@ -396,13 +397,10 @@ def _wing_plan(o: _obj8.PlacedObject, g: _obj8.ObjGeometry, roof, local, top_y: 
 
 def _in_frame(v: np.ndarray, q: _obj8.PlacedObject, o: _obj8.PlacedObject) -> np.ndarray:
     """``q``'s authored vertices ``v`` in ``o``'s authored frame (``(x, z)``
-    through the airport frame; ``y`` kept): a placement affine is its own
-    inverse (a reflection), so ``o``'s takes the frame point home."""
-    a, b, d, e, xo, yo = _obj8.placement_affine(q.xy, q.heading_deg)
-    A, B, D, E, XO, YO = _obj8.placement_affine(o.xy, o.heading_deg)
-    px, py = a * v[:, 0] + b * v[:, 2] + xo - XO, d * v[:, 0] + e * v[:, 2] + yo - YO
+    through the airport frame; ``y`` kept)."""
+    px, py = place(q.xy, q.heading_deg, v[:, 0], v[:, 2])
     out = v.copy()
-    out[:, 0], out[:, 2] = A * px + B * py, D * px + E * py
+    out[:, 0], out[:, 2] = unplace(o.xy, o.heading_deg, px, py)
     return out
 
 

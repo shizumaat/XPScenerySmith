@@ -83,12 +83,12 @@ THE RULE'S LIMITS, each a witness in the geometry, none an airport:
 """
 from __future__ import annotations
 
-import math
 import os
 import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import authored_ll
 from ..model.placement import KIND_MSL
 
 __all__ = ["static_vertices", "static_triangles", "lowest_feet", "origin_set_lifts",
@@ -198,14 +198,9 @@ def _foot_needs(p: _t.Any, feet: np.ndarray, surface: Surface) -> list[float]:
     gives nothing.  OBJ8's frame rotated by the heading
     (``obj8.placement_affine``'s convention): ``east = x·cos h − z·sin h``,
     ``north = −(x·sin h + z·cos h)``."""
-    from .anchor_rule import _m_per_deg
-    h = math.radians(float(p.heading_deg))
-    c, s = math.cos(h), math.sin(h)
-    ml, mo = _m_per_deg(float(p.lat))
     out = []
     for x, y, z in feet:
-        e, n = x * c - z * s, -(x * s + z * c)
-        got = surface(float(p.lat) + n / ml, float(p.lon) + e / mo)
+        got = surface(*authored_ll(float(p.lat), float(p.lon), float(p.heading_deg), x, z))
         if got is not None:
             out.append(float(got) - float(y))
     return out

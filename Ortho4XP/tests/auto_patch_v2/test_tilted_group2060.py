@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses as dc
 import types
 
+from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import obj8_grade as OG
 from auto_patch_v2.airport import open_frame_seat as OFS
@@ -26,7 +27,7 @@ from auto_patch_v2.airport import placement_seat_tilt as PST
 from auto_patch_v2.airport.placement_record import Body, Split
 
 LAT, LON = 49.9556, -119.3815
-ML, MO = AR._m_per_deg(LAT)
+ML, MO = xplane_m_per_deg(LAT)
 GRADE = 0.015
 Z0 = 417.10
 

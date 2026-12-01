@@ -557,6 +557,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             if inputs.mod_cache_root and inputs.xplane_root else ""
         index = _obj8.read_library_index(lib_path)
         rep.library_index_path = lib_path if index is not None else None
+    place_at = frame.placer(to_xy)
     polys = _DsfPolygons(to_xy, own_extent)
     dumps = []                  # (mark, dump) of every tile with objects
     for _t1, mark, dp, pp in reads:
@@ -614,7 +615,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             # hardness / deck top / below-grade solids are read by the
             # structure pass from ``resolved_path`` (``airport/obj8.py``)
             dsf_objects.append(DsfObject(
-                _dsf.on_tile(f"dsf:obj{i}", mark), pl.def_path, to_xy(pl.lon, pl.lat),
+                _dsf.on_tile(f"dsf:obj{i}", mark), pl.def_path, place_at(pl.lon, pl.lat),
                 pl.heading_deg, None, False, None, agl, resolved, pl.kind))
             # ── .agp point-placed HANGARS are buildings (issue #263) ──
             # v1 ``dsf_reader.read_dsf_buildings``'s second source

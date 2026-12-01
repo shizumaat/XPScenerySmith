@@ -43,6 +43,8 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import PlacedXY, place as _plan_place, xplane_m_per_deg
+
 __all__ = ["EndLift", "EndSeat", "law_of", "faces_of", "place", "read_seat", "end_lifts",
            "lifted", "log_line"]
 
@@ -117,22 +119,20 @@ def faces_of(path: str, memo: dict) -> "np.ndarray | None":
     return memo[path]
 
 
-def place(f: np.ndarray, e0: float, n0: float, heading_deg: float, zero: float) -> np.ndarray:
+def place(f: np.ndarray, xy: _t.Any, heading_deg: float, zero: float) -> np.ndarray:
     """``(n, 3, 3)`` of ``(east, north, z)``: the authored faces ``f`` set
-    at ``(e0, n0)`` at ``heading_deg`` (``obj8.placement_affine``'s
-    convention), z the world height at the frame's ``zero``."""
-    h = math.radians(float(heading_deg or 0.0))
-    c, s = math.cos(h), math.sin(h)
-    x, y, z = f[..., 0], f[..., 1], f[..., 2]
-    return np.stack([e0 + x * c - z * s, n0 - (x * s + z * c), zero + y], axis=-1)
+    at the anchor ``xy`` at ``heading_deg`` (``geom/place_matrix``), z the
+    world height at the frame's ``zero``."""
+    e, n = _plan_place(xy, float(heading_deg or 0.0), f[..., 0], f[..., 2])
+    return np.stack([e, n, zero + f[..., 1]], axis=-1)
 
 
 def _placed(f: np.ndarray, row: _t.Any, origin: tuple[float, float], zero: float
             ) -> np.ndarray:
-    """:func:`place` at a dump row: metres about ``origin``."""
-    from .rebake_plan import _mpd
-    ml, mo = _mpd(float(origin[0]))
-    return place(f, (float(row.lon) - origin[1]) * mo, (float(row.lat) - origin[0]) * ml,
+    """:func:`place` at a dump row: object metres about ``origin``."""
+    ml, mo = xplane_m_per_deg(float(origin[0]))
+    return place(f, PlacedXY(((float(row.lon) - origin[1]) * mo,
+                              (float(row.lat) - origin[0]) * ml)),
                  float(getattr(row, "heading_deg", 0.0) or 0.0), zero)
 
 
@@ -381,13 +381,12 @@ def end_lifts(dump: _t.Any, records: _t.Sequence[_t.Mapping[str, _t.Any]],
               ) -> tuple[EndLift, ...]:
     """Every object-floor frame deck the rule seats by its end lines
     (module doc), in record order; ``()`` with no law."""
-    from .rebake_plan import _mpd
     frame = _frame(dump, records) if law is not None else []
     if len(frame) < 2:
         return ()
     memo: dict = {}
     origin = (float(frame[0][1].lat), float(frame[0][1].lon))
-    ml, mo = _mpd(origin[0])
+    ml, mo = xplane_m_per_deg(origin[0])
 
     def to_ll(e: float, n: float) -> tuple[float, float]:
         return origin[0] + n / ml, origin[1] + e / mo

@@ -78,6 +78,7 @@ import shapely
 from shapely import STRtree
 from shapely.ops import unary_union
 
+from ..geom.place_matrix import place
 from ..geom import author_ground as _ag
 from ..geom import shape_class as _shape
 from ..geom.lowest_face import floor_z_at  # noqa: F401  (re-exported)
@@ -93,7 +94,6 @@ from .below_grade_witness import around as _around_ids
 from .below_grade_witness import author_ground as _author_ground_of
 from .below_grade_witness import floor_share as _floor_share
 from .below_grade_witness import placed_all as _placed_all
-from .below_grade_witness import xp as _xp
 from .below_grade_witness import zero_of as _zero
 from .hanging_objects import _co_placed, _has_floor
 from .object_cut import _base, _face_normals_y, _plan_segments, placement_order, valid_polygon
@@ -285,7 +285,7 @@ def _ground_at(ag: "_ag.AuthorGround", oid: str, ground):
     return at
 
 
-def _sunken(o, g, msl, ag, ground, law, scale, notes: list[str]) -> tuple[bool, str]:
+def _sunken(o, g, msl, ag, ground, law, notes: list[str]) -> tuple[bool, str]:
     """``(sunken, why)``: does floor object ``o`` stand SUNKEN — its floor's
     median height ``floor_sunken_min_m`` or more under the AUTHOR'S ground
     around it (``below_grade.around``; the DEM only where the author laid no
@@ -293,7 +293,7 @@ def _sunken(o, g, msl, ag, ground, law, scale, notes: list[str]) -> tuple[bool, 
     every object off one datum (KMCI 310.70, its at-grade tiles 8 m "under"
     it).  A refusal is noted."""
     ob = law.tables.structures.tunnel.object
-    got = _placed_floor(o, g, _zero(o, msl), law, scale)
+    got = _placed_floor(o, g, _zero(o, msl), law)
     if got is None:
         return True, ""
     faces, foot = got
@@ -332,8 +332,7 @@ def _mate_share(p: _obj8.PlacedObject, cache: _obj8.ResourceCache, law,
     return shares[p.resolved]
 
 
-def _placed_floor(o: _obj8.PlacedObject, g: _obj8.ObjGeometry, zero: float, law,
-                  scale=(1.0, 1.0)):
+def _placed_floor(o: _obj8.PlacedObject, g: _obj8.ObjGeometry, zero: float, law):
     """``(faces, footprint)`` of the floor's below-grade faces in the frame,
     or ``None`` when they carry less than a plate's worth."""
     ob = law.tables.structures.tunnel.object
@@ -343,10 +342,8 @@ def _placed_floor(o: _obj8.PlacedObject, g: _obj8.ObjGeometry, zero: float, law,
         hz = hz[v[hz][:, :, 1].min(axis=1) < -ob.cover_flush_m]
     if not len(hz):
         return None
-    a, b, d, e, xo, yo = _obj8.placement_affine(o.xy, o.heading_deg)
     F = v[hz]
-    px, py = _xp(a * F[:, :, 0] + b * F[:, :, 2] + xo, d * F[:, :, 0] + e * F[:, :, 2] + yo,
-                 o, scale)
+    px, py = place(o.xy, o.heading_deg, F[:, :, 0], F[:, :, 2])
     faces = np.stack([px, py, zero + F[:, :, 1]], axis=2)
     tris = shapely.polygons(np.stack([px, py], axis=2))
     tris = tris[shapely.area(tris) > 1e-6]
@@ -484,7 +481,6 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
                        taken: _t.AbstractSet[str] = frozenset(),
                        shells: _t.Mapping[str, str] | None = None,
                        ground: "_t.Callable | None" = None,
-                       scale: tuple[float, float] = (1.0, 1.0),
                        bores: _t.Sequence = ()
                        ) -> tuple[list[ObjectFloor], list[str]]:
     """Every FLOOR OBJECT (module doc) as an :class:`ObjectFloor`, and one
@@ -496,8 +492,7 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
     without being floor objects, and only that cover is theirs; a CONCAVE
     SHELL (module doc) is read whole, its frame every co-placed placement.
     ``ground(xs, ys)`` is the design ground (the DEM) A7 reads the rim
-    against; ``scale`` the frame's metres per OBJ metre
-    (``model.frame.xplane_metre_scale``); ``bores`` the mapped bores'
+    against; ``bores`` the mapped bores'
     axes (frame ``LineString``s), the evidence an open-hollow pit is a
     tunnel's trench (:func:`_walled_pit`).  A
     shared-datum pack co-places everything (LGAV ``Trench_0x``, one
@@ -515,7 +510,7 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
     k_by_res: dict[str, int] = {}
     bands = _WallBands(cache, law)
     shares: dict[str, float] = {}
-    ag = _author_ground_of(placed, cache, law, msl, scale, shares, ground)
+    ag = _author_ground_of(placed, cache, law, msl, shares, ground)
     near = _CoPlaced(placed, ob.cover_placement_tol_m)
     pit_walls = _wp.Walls(cache, law)
     floored = {o.id for o in placed if o.id not in taken and _has_floor(cache, o, law)}
@@ -523,7 +518,7 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
         if o.id in taken or o.id in floored:
             continue
         # #1949: a floor AT a shared datum, walled to a rim over it
-        got = _walled_pit(o, cache, law, msl, ag, ground, scale, shares, near, pit_walls,
+        got = _walled_pit(o, cache, law, msl, ag, ground, shares, near, pit_walls,
                           notes)
         if got is not None:
             out.append(got)
@@ -545,7 +540,7 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
         if o.id in taken or o.id in floored or o.id in pitted \
                 or (bb is not None and not len(bore_tree.query(bb, predicate="intersects"))):
             continue
-        got = _walled_pit(o, cache, law, msl, ag, ground, scale, shares, near, pit_walls,
+        got = _walled_pit(o, cache, law, msl, ag, ground, shares, near, pit_walls,
                           notes, hollows)
         if got is not None and not len(bore_tree.query(got.footprint, predicate="intersects")):
             notes.append(f"{o.id} {_base(o.path)}: an open hollow walled round its floor, but "
@@ -567,7 +562,7 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
         shells = shells or {}
         sunk = ""
         if share >= ob.floor_object_min_share:
-            ok, sunk = _sunken(o, g, msl, ag, ground, law, scale, notes)
+            ok, sunk = _sunken(o, g, msl, ag, ground, law, notes)
             if not ok:
                 continue
             # a FLOOR object: its cover is a co-placed structure hanging
@@ -587,7 +582,7 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
             # paired it with
             got = _concave(o, g, msl, law, mates,
                            _ground_at(ag, o.id, ground) if ground is not None else None,
-                           notes, scale) \
+                           notes) \
                 if _shell_candidate(g, law) else None
             if got is not None:
                 out.append(got)
@@ -601,7 +596,7 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
                          f"over its own walls): not a tunnel's floor")
             continue
         zero = _zero(o, msl)
-        got = _placed_floor(o, g, zero, law, scale)
+        got = _placed_floor(o, g, zero, law)
         if got is None:
             notes.append(f"{o.id} {_base(o.path)}: no below-grade floor face of a plate's worth")
             continue
@@ -619,11 +614,11 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
         # a shared datum co-places a whole airport, LEMD 205 placements
         # over 4 km written at one pit floor's zero; owner 2026-11-28 "seat
         # separate buildings individually"): the rest keep their own seats
-        frame = (o, *covers, *_frame_mates(mates, covers, foot, cache, ob, scale))
+        frame = (o, *covers, *_frame_mates(mates, covers, foot, cache, ob))
         seats = tuple((p.id, p.path, _zero(p, msl)) for p in frame)
         band = 0.5 * float(ob.wall_face_max_thickness_m)
         tops = _floor_rim.rim_tops(foot.buffer(band, join_style="mitre"),
-                                   [(p, _zero(p, msl)) for p in frame], cache, law, scale, zero)
+                                   [(p, _zero(p, msl)) for p in frame], cache, law, zero)
         out.append(ObjectFloor(f"{FLOOR_REF}{_base(o.path)}@{k}", o.id, o.path,
                                tuple(p.id for p in covers), zero, fz, foot, faces, (note,),
                                seats, rim_tops=tops))
@@ -637,8 +632,7 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
     return out, notes
 
 
-def _frame_mates(mates, covers, foot, cache: _obj8.ResourceCache, ob,
-                 scale=(1.0, 1.0)) -> list:
+def _frame_mates(mates, covers, foot, cache: _obj8.ResourceCache, ob) -> list:
     """The co-placed ``mates`` (not ``covers``) of a floor object whose
     SOLIDS touch its ``foot`` widened by one wall's thickness (#2319, owner
     2026-11-28 "keep touching objects as groups"): a piece of the trench's
@@ -657,7 +651,7 @@ def _frame_mates(mates, covers, foot, cache: _obj8.ResourceCache, ob,
         if g is None or not len(g.solid):
             touch = _in_pit(p, foot, cache, tk, 0.0)
         else:
-            F = _placed_all(p, g, 0.0, scale)
+            F = _placed_all(p, g, 0.0)
             pl = shapely.polygons(F[:, :, :2])
             pl = pl[shapely.area(pl) > 1e-6]
             touch = bool(shapely.intersects(near, pl).any() or shapely.intersects(
@@ -687,7 +681,7 @@ class _CoPlaced:
                 if p.id != o.id and _co_placed(o, p, self.tol)]
 
 
-def _walled_pit(o, cache, law, msl, ag, ground, scale, shares, near, walls, notes,
+def _walled_pit(o, cache, law, msl, ag, ground, shares, near, walls, notes,
                 hollows: "dict[str, bool] | None" = None):
     """#1949 (``airport/walled_pit``): ``o`` read as a walled pit's floor
     when it is a plate object with a co-placed mate that is not.  With
@@ -707,7 +701,7 @@ def _walled_pit(o, cache, law, msl, ag, ground, scale, shares, near, walls, note
         return None
     if hollows is not None and not _open_hollow(o.resolved, g, law, hollows):
         return None
-    return _wp.read_walled_pit(o, g, mates, cache, law, msl, ag, ground, scale, walls,
+    return _wp.read_walled_pit(o, g, mates, cache, law, msl, ag, ground, walls,
                                lambda p: _mate_share(p, cache, law, shares), notes,
                                own_walls=hollows is not None)
 
@@ -752,13 +746,12 @@ def _hollow_candidates(placed, cache, law, shares, near, skip, bore_tree) -> lis
     return out
 
 
-def _concave(o, g, msl, law, mates, ground, notes: list[str],
-             scale=(1.0, 1.0)) -> "ObjectFloor | None":
+def _concave(o, g, msl, law, mates, ground, notes: list[str]) -> "ObjectFloor | None":
     """A concave cut shell's :class:`ObjectFloor`, or ``None`` (a note
     says why) — A1-A3, A7's hiding read here."""
     ob = law.tables.structures.tunnel.object
     zero = _zero(o, msl)
-    faces = _placed_all(o, g, zero, scale)
+    faces = _placed_all(o, g, zero)
     sh, r = _shape_of(faces, law)
     if sh["class"] != _shape.CONCAVE:
         return None

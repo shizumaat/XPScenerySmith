@@ -36,7 +36,6 @@ from shapely.ops import unary_union
 
 from ..airport.object_floor import SHELL, FloorDeck, ObjectFloor, has_footprint
 from ..geom.parts import polygon_parts_with_area
-from ..model.frame import xplane_metre_scale
 from ..model.planar import ROAD_ROLES
 
 __all__ = ["floor_decks"]
@@ -76,10 +75,7 @@ def floor_decks(floors: _t.Sequence[ObjectFloor], objects, cache, classification
                     or str(getattr(d, "deck_kind", "") or "") not in ("flag", "signature")
                     or getattr(d, "hard_deck", None) is None or d.hard_deck.is_empty):
                 continue
-            se, sn = xplane_metre_scale(airport.frame.origin[0])
-            plate = [(d.xy[0] + (x - d.xy[0]) * se, d.xy[1] + (y - d.xy[1]) * sn, t)
-                     for x, y, t in _plate(cache, [d])]
-            deck = shapely.affinity.scale(d.hard_deck, se, sn, origin=tuple(d.xy))
+            plate, deck = _plate(cache, [d]), d.hard_deck
             over = [(k, p) for k, p in enumerate(_pieces(deck))
                     if p.intersection(f.footprint).area >= on * p.area]
             if not over or not all(_spans(f, p, plate, zero, law) for _k, p in over):
@@ -144,8 +140,6 @@ def _deck_riders(f: ObjectFloor, decks, skip, by_id, cache, airport, on: float
     the piece's own zero (``cut_deck_seat.seat_under``) -- a frame object
     written whole at the frame's zero stood 2.5-9 m off the deck it rides."""
     from ..airport.obj8 import _to_frame, solid_components
-    from ..model.frame import xplane_metre_scale
-    se, sn = xplane_metre_scale(airport.frame.origin[0])
     pieces = [(shapely.Polygon(d.ring).buffer(RIDER_REACH_M), min(d.top_a, d.top_b))
               for d in decks]
     out = []
@@ -157,7 +151,6 @@ def _deck_riders(f: ObjectFloor, decks, skip, by_id, cache, airport, on: float
         for comp in solid_components(g):
             vs = g.vertices[sorted({int(i) for t in comp.tris for i in t})]
             pts = [_to_frame(d.xy, d.heading_deg, float(v[0]), float(v[2])) for v in vs]
-            pts = [(d.xy[0] + (x - d.xy[0]) * se, d.xy[1] + (y - d.xy[1]) * sn) for x, y in pts]
             top = float(vs[:, 1].max())
             if any(top >= t - 0.5 and sum(1 for q in pts if poly.contains(shapely.Point(q)))
                    >= on * len(pts) for poly, t in pieces):

@@ -13,10 +13,10 @@ No shapely / numpy: the frame is arithmetic over floats.
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import typing as _t
 
 from ..geom.deg_metres import m_per_deg_exact
+from ..geom.place_matrix import PlacedXY, xplane_metre_scale
 
 XY = tuple[float, float]
 LL = tuple[float, float]
@@ -177,6 +177,14 @@ class Frame:
 
         return enter
 
+    def placer(self, enter: "_t.Callable[[float, float], XY] | None" = None
+               ) -> _t.Callable[[float, float], PlacedXY]:
+        """``enter`` (:meth:`entry`) for an object placement's ANCHOR: the
+        point carries the frame's metres per object metre
+        (``geom/place_matrix``)."""
+        enter, scale = enter or self.entry(), xplane_metre_scale(self.origin[0])
+        return lambda lon, lat: PlacedXY(enter(lon, lat), scale)
+
     def key(self, lat: float, lon: float) -> Key:
         """Canonical identity of a lat/lon in this frame's law."""
         return identity_key(lat, lon, self.identity_dp)
@@ -185,18 +193,3 @@ class Frame:
 # The oriented-envelope guard lives in the ``geom`` leaf (every layer may
 # read it); re-exported here for the callers that already import it.
 from ..geom.rotated_rect import rectangle_axes, rotated_rectangle  # noqa: E402,F401
-
-#: X-Plane's earth radius, metres: the sphere an OBJ's local metres are laid
-#: out on (``airport/pack_trees.EARTH_R``)
-XPLANE_EARTH_R = 6378145.0
-
-
-def xplane_metre_scale(lat: float) -> tuple[float, float]:
-    """``(east, north)``: the frame's metres per metre of an OBJ placed at
-    ``lat`` -- X-Plane lays an object's metres out on its sphere
-    (:data:`XPLANE_EARTH_R`), the frame is WGS84.  MEASURED LGAV
-    (37.93 N, #1883 r3): 1.0012 east, 0.9971 north, so a pack shell's face
-    1 km north of its anchor read 2.9 m off where X-Plane draws it."""
-    deg = XPLANE_EARTH_R * math.pi / 180.0
-    m_lat, m_lon = m_per_deg_exact(lat)
-    return m_lon / (deg * math.cos(math.radians(lat))), m_lat / deg

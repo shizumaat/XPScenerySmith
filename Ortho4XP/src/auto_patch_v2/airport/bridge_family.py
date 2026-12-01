@@ -79,9 +79,9 @@ own 0.5 m contact reach.
 from __future__ import annotations
 
 import dataclasses as _dc
-import math as _math
 import typing as _t
 
+from ..geom.place_matrix import authored_ll
 from .rebake_plan import _mpd as _m_per_deg
 
 __all__ = ["DeckPrint", "deck_prints", "bridge_of_point", "CONTACT_M",
@@ -420,12 +420,7 @@ def _latlon(x: float, z: float, lat: float, lon: float,
     does not touch stopped being byte-identical (measured, this lane).
     A footprint polygon judged at 0.5 m does not care about the 1e-5
     m/deg the memo is there to save."""
-    h = _math.radians(heading_deg)
-    s0, c0 = _math.sin(h), _math.cos(h)
-    e = x * c0 - z * s0
-    n = -x * s0 - z * c0
-    ml, mo = _m_per_deg(lat)
-    return (lat + n / ml, lon + e / mo)
+    return authored_ll(lat, lon, heading_deg, x, z)
 
 
 def deck_prints(plan: _t.Any, cutter_for: _t.Callable) -> list[DeckPrint]:

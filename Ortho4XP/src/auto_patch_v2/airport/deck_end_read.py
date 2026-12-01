@@ -34,6 +34,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import OBJECT_METRES, place, xplane_m_per_deg
 from ..model.free_bridge import FREE_PLATE
 from . import anchor_rule as _ar
 
@@ -84,17 +85,14 @@ def _plate_faces(m: _t.Any, origin: "tuple[float, float] | None") -> np.ndarray:
     if not len(tri):
         return empty
     v = np.asarray(g.vertices, float)[:, :3]
-    h = math.radians(float(getattr(m, "heading_deg", 0.0) or 0.0))
-    c, sn = math.cos(h), math.sin(h)
-    x, y, z = v[:, 0], v[:, 1], v[:, 2]
-    east, north = x * c - z * sn, -(x * sn + z * c)
-    return np.stack([east, north, y], axis=1)[tri]
+    east, north = place(OBJECT_METRES, float(getattr(m, "heading_deg", 0.0) or 0.0),
+                        v[:, 0], v[:, 2])
+    return np.stack([east, north, v[:, 1]], axis=1)[tri]
 
 
 def _local(q: _t.Sequence[float], origin: tuple[float, float]) -> tuple[float, float]:
-    """``(east, north)`` metres of ``(lat, lon)`` about ``origin``."""
-    from .rebake_plan import _mpd
-    ml, mo = _mpd(float(origin[0]))
+    """``(east, north)`` object metres of ``(lat, lon)`` about ``origin``."""
+    ml, mo = xplane_m_per_deg(float(origin[0]))
     return ((float(q[1]) - float(origin[1])) * mo, (float(q[0]) - float(origin[0])) * ml)
 
 

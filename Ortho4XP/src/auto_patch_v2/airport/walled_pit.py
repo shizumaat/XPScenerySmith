@@ -70,6 +70,7 @@ import numpy as np
 import shapely
 from shapely import STRtree
 
+from ..geom.place_matrix import place
 from ..geom.line_walk import points_along as _points_along
 from ..geom.plane_groups import plane_groups as _plane_groups
 from . import frame_entry as _frame_entry
@@ -194,13 +195,9 @@ def _on_ring(pts: np.ndarray, walls, tk: float) -> tuple[float, "float | None"]:
     return float(hit.mean()), float(np.median(best[hit]))
 
 
-def _placed_plan(o, faces_obj: np.ndarray, scale) -> np.ndarray:
+def _placed_plan(o, faces_obj: np.ndarray) -> np.ndarray:
     """``faces_obj`` (OBJ metres) as frame plan triangles (shapely)."""
-    from .below_grade_witness import xp
-    a, b, d, e, xo, yo = _obj8.placement_affine(o.xy, o.heading_deg)
-    px, py = xp(a * faces_obj[:, :, 0] + b * faces_obj[:, :, 2] + xo,
-                d * faces_obj[:, :, 0] + e * faces_obj[:, :, 2] + yo, o, scale)
-    return px, py
+    return place(o.xy, o.heading_deg, faces_obj[:, :, 0], faces_obj[:, :, 2])
 
 
 def _plates_over(law, rim_abs: float):
@@ -233,7 +230,7 @@ def _decks_over(law, over_abs: float):
     return pick
 
 
-def _covered(floor_foot, frame, cache, zero_of, scale, faces) -> float:
+def _covered(floor_foot, frame, cache, zero_of, faces) -> float:
     """The share of ``floor_foot`` under the faces ``faces(p, g, zero)``
     picks of each placement ``p`` of the ``frame`` (its zero
     ``zero_of(p)``; :func:`_plates_over`, :func:`_decks_over`), read on a
@@ -258,7 +255,7 @@ def _covered(floor_foot, frame, cache, zero_of, scale, faces) -> float:
         t = faces(p, g, zero)
         if not len(t):
             continue
-        F = _placed_all(p, _types.SimpleNamespace(vertices=g.vertices, solid=t), zero, scale)
+        F = _placed_all(p, _types.SimpleNamespace(vertices=g.vertices, solid=t), zero)
         if not len(F):
             continue
         tris = shapely.polygons(F[:, :, :2])
@@ -272,7 +269,7 @@ def _covered(floor_foot, frame, cache, zero_of, scale, faces) -> float:
 _COVER_SAMPLES = 20000
 
 
-def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, scale, walls: Walls,
+def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, walls: Walls,
                     mate_share, notes: list[str], own_walls: bool = False):
     """``o``'s walled pit as an ``object_floor.ObjectFloor`` (module doc),
     or ``None``; a candidate that has walls but fails a test is noted.
@@ -287,7 +284,7 @@ def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, scale, walls: Wall
     floor_y = _floor_level(v, hz, ob.plate_min_area_m2) if len(hz) else None
     if floor_y is None:
         return None
-    px, py = _placed_plan(o, v[hz], (1.0, 1.0))
+    px, py = _placed_plan(o, v[hz])
     tris = shapely.polygons(np.stack([px, py], axis=2))
     # LAW B (``frame_entry.union``): an open hollow's faces (#1949) can make
     # the exact overlay throw (LFMN, lane lomdb census)
@@ -326,13 +323,13 @@ def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, scale, walls: Wall
     zero = _zero(o, msl)
     frame = (o, *mates)
     low = hz[v[hz][:, :, 1].mean(axis=1) <= floor_y + ob.cover_flush_m]
-    fx, fy = _placed_plan(o, v[low], scale)
+    fx, fy = _placed_plan(o, v[low])
     ft = shapely.polygons(np.stack([fx, fy], axis=2))
     floor_foot = valid_polygon(_frame_entry.union(ft[shapely.area(ft) > 1e-6], "walled_pit.floor"))
     if floor_foot is None:
         return None
     zero_of = lambda p: _zero(p, msl)  # noqa: E731
-    decked = hard_deck_share(floor_foot, frame, cache, law, zero_of, zero + floor_y, scale)
+    decked = hard_deck_share(floor_foot, frame, cache, law, zero_of, zero + floor_y)
     if decked >= law.tables.structures.deck.on_fraction:
         # a floor under a HARD DECK of its own frame -- one a road passes
         # under, ``bridge.clearance_minimum_m`` over the floor -- is the road
@@ -345,13 +342,13 @@ def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, scale, walls: Wall
                      f"under a hard deck of its frame standing a road's clearance over it: "
                      f"a hard-deck bridge's road, not a pit")
         return None
-    roofed = _covered(floor_foot, frame, cache, zero_of, scale, _plates_over(law, zero + rim_y))
+    roofed = _covered(floor_foot, frame, cache, zero_of, _plates_over(law, zero + rim_y))
     if roofed >= law.tables.structures.basin.basement_cover_min:
         notes.append(f"{what}: walls round its floor, but {100 * roofed:.0f} % of it lies "
                      f"under the frame's solids at its rim: a building, not a pit")
         return None
     under = hz[v[hz][:, :, 1].min(axis=1) < rim_y - ob.cover_flush_m]
-    F = _placed_all(o, _types.SimpleNamespace(vertices=v, solid=under), zero, scale)
+    F = _placed_all(o, _types.SimpleNamespace(vertices=v, solid=under), zero)
     pt = shapely.polygons(F[:, :, :2])
     plan = valid_polygon(_frame_entry.union(pt[shapely.area(pt) > 1e-6], "walled_pit.foot"))
     if plan is None or plan.area < ob.plate_min_area_m2:
@@ -424,7 +421,7 @@ def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, scale, walls: Wall
                else "no open trench, its rim stays on the ground"))
     notes.append(note)
     seats = tuple((p.id, p.path, _zero(p, msl) + lift) for p in (o, *covers, *inside))
-    tops = _open_edges(foot, frame, cache, law, msl, scale, zero, zero + rim_y, lift, ground,
+    tops = _open_edges(foot, frame, cache, law, msl, zero, zero + rim_y, lift, ground,
                        faces, fz) if trench else ()
     return ObjectFloor(f"{FLOOR_REF}{_base(o.path)}@pit{k}", o.id, o.path,
                        tuple(p.id for p in covers), zero + lift, fz, foot, faces, (note,),
@@ -504,7 +501,7 @@ def _floor_y_at(o, v: np.ndarray, under: np.ndarray, floor_y: float, tk: float):
     there (in the walls' plan, :class:`Walls`; within ``tk`` of one),
     ``floor_y`` where none is."""
     from ..geom.lowest_face import floor_z_at
-    px, py = _placed_plan(o, v[under], (1.0, 1.0))
+    px, py = _placed_plan(o, v[under])
     faces = np.stack([px, py, v[under][:, :, 1]], axis=2)
 
     def at(xs, ys):
@@ -527,7 +524,7 @@ def _open_trench(roofed: float, hung: float, law) -> bool:
     return roofed < float(ob.trench_roof_max_share) and hung < float(ob.floor_walled_min_share)
 
 
-def _open_edges(foot, frame, cache, law, msl, scale, zero: float, rim_abs: float, lift: float,
+def _open_edges(foot, frame, cache, law, msl, zero: float, rim_abs: float, lift: float,
                 ground, faces: np.ndarray, fz: float) -> tuple:
     """#1949 R2: the pit's ``rim_tops`` on its OPEN EDGES
     (``floor_rim.open_edge_tops``) along the cut's rim (the footprint grown
@@ -544,7 +541,7 @@ def _open_edges(foot, frame, cache, law, msl, scale, zero: float, rim_abs: float
         z = floor_z_at(faces, xs, ys, edge_m=tk)
         return np.where(np.isfinite(z), z, fz)
     return open_edge_tops(foot.buffer(0.5 * tk, join_style="mitre"),
-                          [(p, _zero(p, msl)) for p in frame], cache, law, scale, zero,
+                          [(p, _zero(p, msl)) for p in frame], cache, law, zero,
                           rim_abs, lift, ground, floor)
 
 
@@ -612,8 +609,7 @@ def _sunken_share(faces: np.ndarray, ground: float) -> float:
     return float(a[faces[:, :, 2].mean(axis=1) < ground].sum()) / tot
 
 
-def hard_deck_share(foot, frame, cache, law, zero_of, floor_abs: float,
-                    scale=(1.0, 1.0)) -> float:
+def hard_deck_share(foot, frame, cache, law, zero_of, floor_abs: float) -> float:
     """The share of plan ``foot`` (a floor at ``floor_abs``) lying under the
     HARD-DECK faces of a ``flag`` / ``signature`` deck of ``frame``
     (:func:`_decks_over`; each placement at ``zero_of(p)``) whose lowest
@@ -624,7 +620,7 @@ def hard_deck_share(foot, frame, cache, law, zero_of, floor_abs: float,
     if foot is None or foot.is_empty or not foot.area > 0.0:
         return 0.0
     over = floor_abs + float(law.tables.structures.bridge.clearance_minimum_m)
-    return _covered(foot, frame, cache, zero_of, scale, _decks_over(law, over))
+    return _covered(foot, frame, cache, zero_of, _decks_over(law, over))
 
 
 def _in_pit(p, foot, cache, tk: float, share: float = 0.5) -> bool:
