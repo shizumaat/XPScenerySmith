@@ -280,9 +280,9 @@ def kerb_wall_exempt(rows: list[Row], planar: PlanarMap, law: Law
     landing at the record's rise) and a wall vertex off it goes too: the
     level stands at ``z_D + rise`` by its landing rows, and no lot face
     wrapping its riser ties it to the floor a storey off."""
-    from .road_ramp import GEN as _ROAD_RAMP
     from ..model.constraints import Diff
     from .frontage_ramp import level_vertices
+    from .road_ramp import GEN as _ROAD_RAMP
     kerb, wall = kerb_vertices(planar, law)
     if not kerb:
         return rows, 0

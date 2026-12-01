@@ -44,9 +44,9 @@ from ..law.tables import role_side, snap_margin_m
 from .evidence import polygon_parts
 
 __all__ = ["ARM_PAD_KEY", "STOREY_AIR_Z_KEY", "STOREY_BASE_KEY", "STOREY_LANDSIDE_KEY",
-           "STOREY_LEVEL_KEY", "STOREY_M_KEY", "STOREY_PLAN_KEY", "STOREY_UNIT_KEY", "STOREY_Y_KEY", "STOREY_UNCONFIRMED_KEY",
-           "StoreyBand", "UPPER_AIR_Z_KEY", "UPPER_FLOOR_KEY", "UPPER_UNIT_KEY", "UPPER_Y_KEY",
-           "arm_storeys",
+           "STOREY_LEVEL_KEY", "STOREY_M_KEY", "STOREY_PLAN_KEY", "STOREY_UNIT_KEY",
+           "STOREY_Y_KEY", "STOREY_UNCONFIRMED_KEY", "StoreyBand", "UPPER_AIR_Z_KEY",
+           "UPPER_FLOOR_KEY", "UPPER_UNIT_KEY", "UPPER_Y_KEY", "arm_storeys",
            "ground_confirms", "knife_storeys", "storey_band", "storey_height"]
 
 #: evidence: metres of a lot's apron contact §27 read as across a storey

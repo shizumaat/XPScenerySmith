@@ -31,11 +31,11 @@ from shapely.ops import unary_union
 from ..law.tables import role_side
 from .kerb_frontage import rings_union
 
-__all__ = ["PastWall", "UpperLevel", "off_floor", "on_upper_level", "past_the_wall",
+__all__ = ["off_floor", "on_upper_level", "past_the_wall",
            "past_wall", "upper_levels"]
 
 
-class UpperLevel(_t.NamedTuple):
+class _UpperLevel(_t.NamedTuple):
     """One unit's level past its retaining wall: its plan, its authored base,
     the unit's placement ids and the depth an object must reach under it."""
 
@@ -45,7 +45,7 @@ class UpperLevel(_t.NamedTuple):
     sunken_m: float
 
 
-class PastWall(_t.NamedTuple):
+class _PastWall(_t.NamedTuple):
     """The airside floor of the units whose pack draws the wall, and the
     levels past it: ``(plan, rise, the units standing on it)`` each."""
 
@@ -53,23 +53,27 @@ class PastWall(_t.NamedTuple):
     levels: tuple
 
 
-def past_wall(cells) -> "PastWall | None":
+def past_wall(cells) -> "_PastWall | None":
     """The units' floors and levels on either side of their retaining walls
     (the lots carrying a level), or ``None`` where no cell carries one."""
-    from ..classify.storey_edge import (STOREY_LEVEL_KEY, STOREY_PLAN_KEY, STOREY_UNIT_KEY,
-                                        STOREY_Y_KEY)
+    from ..classify.storey_edge import (
+        STOREY_LEVEL_KEY,
+        STOREY_PLAN_KEY,
+        STOREY_UNIT_KEY,
+        STOREY_Y_KEY,
+    )
     lots = [c for c in cells if (c.evidence or {}).get(STOREY_LEVEL_KEY)
             and STOREY_Y_KEY in c.evidence]
     if not lots:
         return None
-    return PastWall(unary_union([rings_union(c.evidence[STOREY_PLAN_KEY]) for c in lots]),
+    return _PastWall(unary_union([rings_union(c.evidence[STOREY_PLAN_KEY]) for c in lots]),
                     tuple((rings_union(c.evidence[STOREY_LEVEL_KEY]),
                            float(c.evidence[STOREY_Y_KEY]),
                            tuple(int(u) for u in c.evidence.get(STOREY_UNIT_KEY, ())))
                           for c in lots))
 
 
-def off_floor(regions: list, past: "PastWall | None", law, grid: float) -> list:
+def off_floor(regions: list, past: "_PastWall | None", law, grid: float) -> list:
     """The base ``regions`` with every groundside pavement cut back a
     riser's width off the floor of a unit whose pack draws the wall: the
     level's lots end at the wall, whatever pad rim standing in it they were
@@ -84,7 +88,7 @@ def off_floor(regions: list, past: "PastWall | None", law, grid: float) -> list:
             else _dc.replace(r, polygon=r.polygon.difference(wall)) for r in regions]
 
 
-def upper_levels(cells, airport, law) -> list[UpperLevel]:
+def upper_levels(cells, airport, law) -> list[_UpperLevel]:
     """The levels past a retaining wall (module docstring)."""
     from ..classify.storey_edge import STOREY_BASE_KEY, STOREY_LEVEL_KEY, STOREY_UNIT_KEY
     part = getattr(airport, "partition", None)
@@ -95,12 +99,12 @@ def upper_levels(cells, airport, law) -> list[UpperLevel]:
             continue
         ids = frozenset(str(m.id) for u in ev.get(STOREY_UNIT_KEY, ())
                         for m in part.units[int(u)].members)
-        out.append(UpperLevel(rings_union(ev[STOREY_LEVEL_KEY]), float(ev[STOREY_BASE_KEY]), ids,
+        out.append(_UpperLevel(rings_union(ev[STOREY_LEVEL_KEY]), float(ev[STOREY_BASE_KEY]), ids,
                               float(law.tables.structures.tunnel.object.floor_sunken_min_m)))
     return out
 
 
-def on_upper_level(levels: _t.Sequence[UpperLevel], oid, piece, bottom_y: float) -> str:
+def on_upper_level(levels: _t.Sequence[_UpperLevel], oid, piece, bottom_y: float) -> str:
     """Why the deck piece of placement ``oid`` whose frame bottoms at
     ``bottom_y`` cuts nothing (module docstring), or ``""``."""
     for lv in levels:
@@ -112,7 +116,7 @@ def on_upper_level(levels: _t.Sequence[UpperLevel], oid, piece, bottom_y: float)
     return ""
 
 
-def past_the_wall(pads: _t.Mapping[str, _t.Any], done: _t.Mapping, past: PastWall,
+def past_the_wall(pads: _t.Mapping[str, _t.Any], done: _t.Mapping, past: _PastWall,
                   airport, law, grid: float, reg, air_of: _t.Callable) -> dict[str, tuple]:
     """``{pad ref: (its upper region, its riser, its landing record)}`` of
     every pad past the wall (module docstring), held or not (the pavement

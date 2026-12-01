@@ -4000,6 +4000,16 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
                                              *_mods("constraints.frontage_ramp "
                                                     "constraints.kerb_frontage "
                                                     "constraints.groundside")}))
+# lphli4 (2026-12-01, #2279): the retaining wall between a unit's two floors
+# (airport/level_wall, read by classify/storey_edge) and the level past it
+# (planar/upper_level, read by the pads, the lots and the hard decks)
+for _stage in list(CODE_MODULES):
+    if "auto_patch_v2.classify.storey_edge" in CODE_MODULES[_stage]:
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
+                                             *_mods("airport.level_wall")}))
+    if "auto_patch_v2.planar.deck_bridge" in CODE_MODULES[_stage]:
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
+                                             *_mods("planar.upper_level planar.kerb_frontage")}))
 
 #: The cached stages, in build order.
 STAGES: tuple[str, ...] = tuple(ENTRY_MODULES)

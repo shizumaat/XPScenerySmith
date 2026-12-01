@@ -136,7 +136,7 @@ def test_a_deck_on_the_level_is_cut_only_where_an_object_reaches_below_it(monkey
 
 def test_a_pad_past_the_wall_is_the_level_whole():
     floor, level = box(0.0, 0.0, 300.0, 25.0), box(0.0, 25.0, 300.0, 80.0)
-    past = ul.PastWall(floor, ((level, 4.1, (0,)),))
+    past = ul._PastWall(floor, ((level, 4.1, (0,)),))
     ap, _m, _st = _unit()
     pads = {"a": box(90.0, 2.0, 200.0, 60.0), "b": box(10.0, 30.0, 60.0, 60.0),
             "c": box(0.0, 300.0, 40.0, 340.0)}

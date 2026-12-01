@@ -66,8 +66,14 @@ def _landside_plans(cells) -> dict[str, tuple]:
     """``{lot ref: (plan, rise, units, the airside ground or None, the level past
     its retaining wall or None)}`` of every LANDSIDE lot cell carrying its
     kerb line (``classify/storey_edge._kerb_evidence``)."""
-    from ..classify.storey_edge import (STOREY_AIR_Z_KEY, STOREY_LANDSIDE_KEY, STOREY_LEVEL_KEY,
-                                        STOREY_PLAN_KEY, STOREY_UNIT_KEY, STOREY_Y_KEY)
+    from ..classify.storey_edge import (
+        STOREY_AIR_Z_KEY,
+        STOREY_LANDSIDE_KEY,
+        STOREY_LEVEL_KEY,
+        STOREY_PLAN_KEY,
+        STOREY_UNIT_KEY,
+        STOREY_Y_KEY,
+    )
     out: dict[str, tuple] = {}
     for c in cells:
         ev = c.evidence or {}

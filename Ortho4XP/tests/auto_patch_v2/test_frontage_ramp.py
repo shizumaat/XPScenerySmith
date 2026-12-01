@@ -77,7 +77,7 @@ def _targets(cs):
 def test_the_road_ramps_down_from_a_frontage_a_storey_up(band):
     band(4.1)
     pm = _map(49.5)
-    assert fr.band_seeds(pm, LAW) == {2: ("b", 4.1, 4.0), 3: ("b", 4.1, 19.0),
+    assert fr._band_seeds(pm, LAW) == {2: ("b", 4.1, 4.0), 3: ("b", 4.1, 19.0),
                                       4: ("b", 4.1, 59.0)}
     cs, rep = fr.frontage_ramp_rewrite(pm, LAW, _rows(49.5), {7: 47.0})
     G = 51.1
@@ -126,7 +126,7 @@ def test_a_road_at_the_levels_face_is_a_contact(band):
     pm.registries = NS(held={"b": {LANDSIDE_KERB: ({"y": -5.7},)}},
                        landings={"b/p1": {"block": "b", "y": -5.7, "deck": None}})
     pm.road_ramp_z[1] = 16.5                     # the road's end, 1 m off the face
-    seeds = fr.band_seeds(pm, LAW)
+    seeds = fr._band_seeds(pm, LAW)
     assert seeds[1] == ("b", -5.7, 1.0) and seeds[2] == ("b", -5.7, 5.0)
     cs, _rep = fr.frontage_ramp_rewrite(pm, LAW, _rows(16.5), {7: 18.77})
     t = _targets(cs)

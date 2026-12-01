@@ -11,7 +11,7 @@ beyond it, so it stood off the band by what its ground stands off ``G``.
 
 THE RULE.  The band's road vertices are the road's CONTACT at ``G``
 (spec §3.2): from them, along the road's own graph (the route distance
-``s``, :func:`band_seeds`), every road vertex beyond the band takes the
+``s``, :func:`_band_seeds`), every road vertex beyond the band takes the
 band's ramp as its §37 (6) target and ceiling --
 
     G above the target (the frontage a storey up): ``max(t, G - g s)``
@@ -42,7 +42,7 @@ from ..model.constraints import Band, ConstraintSet, Linear, Source
 from ..model.map_memo import per_map
 from ..model.planar import PlanarMap
 
-__all__ = ["REPORT_KEY", "band_seeds", "frontage_ramp_rewrite", "level_vertices"]
+__all__ = ["REPORT_KEY", "frontage_ramp_rewrite", "level_vertices"]
 
 #: the stage-2 report key (``reach_seed_rewrite``'s report)
 REPORT_KEY = "frontage_ramp"
@@ -128,7 +128,7 @@ def _sources(planar: PlanarMap, law: Law, kerb, targets) -> dict[int, tuple[floa
     return src
 
 
-def band_seeds(planar: PlanarMap, law: Law
+def _band_seeds(planar: PlanarMap, law: Law
                ) -> dict[int, tuple[str, float, float]]:
     """``{road vertex: (block, rise, s)}``: every vertex carrying a §37 (6)
     target (``PlanarMap.road_ramp_z``) or a §37 (10) contact
@@ -201,11 +201,11 @@ def frontage_ramp_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
                           levels: _t.Mapping[int, float]
                           ) -> tuple[ConstraintSet, dict[str, _t.Any]]:
     """THE STAGE-2 REWRITE (module docstring): every §37 (6) target and
-    ceiling :func:`band_seeds` governs moves to the band's ramp where it
+    ceiling :func:`_band_seeds` governs moves to the band's ramp where it
     stands beyond it, and the governed vertices' contact rows on the wall
     leave.  Returns the set and the report (``seeded``, ``raised``,
     ``lowered``, ``max_move_m``, ``unlevelled``, ``contacts_withdrawn``)."""
-    seeds = band_seeds(planar, law)
+    seeds = _band_seeds(planar, law)
     rep: dict[str, _t.Any] = {"seeded": len(seeds), "raised": 0, "lowered": 0,
                               "max_move_m": 0.0, "unlevelled": 0,
                               "contacts_withdrawn": 0, "targeted": 0, "worst": None}

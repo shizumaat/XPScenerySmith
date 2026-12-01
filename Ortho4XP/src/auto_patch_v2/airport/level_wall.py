@@ -36,14 +36,14 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-__all__ = ["SPAN_SHARE", "LevelWall", "level_wall"]
+__all__ = ["SPAN_SHARE", "level_wall"]
 
 #: the share of a unit's plan (along the wall) its wall spans to divide it
 SPAN_SHARE = 0.5
 
 
 @_dc.dataclass(frozen=True)
-class LevelWall:
+class _LevelWall:
     """A unit's retaining wall: a point ``o`` on its AIRSIDE FACE, its unit
     direction ``d``, the unit normal ``n`` toward the upper level, its
     ``thick``ness, and the plans on either side: ``floor``, the airside
@@ -120,7 +120,7 @@ def _straight(axes: list, tol: float) -> list:
     return best
 
 
-def level_wall(storey, airport, law, cfg) -> "LevelWall | None":
+def level_wall(storey, airport, law, cfg) -> "_LevelWall | None":
     """The retaining wall between the two floors of ``storey``'s unit
     (module docstring), or ``None``.  ``cfg``: the ``[service]`` rules the
     wall-class reader takes."""
@@ -147,7 +147,7 @@ def level_wall(storey, airport, law, cfg) -> "LevelWall | None":
     half = 0.5 * max(a[3] for a in axes)
     for s in (1.0, -1.0):
         n = (-s * d[1], s * d[0])
-        w = LevelWall((p[0] - half * n[0], p[1] - half * n[1]), d, n, 2.0 * half)
+        w = _LevelWall((p[0] - half * n[0], p[1] - half * n[1]), d, n, 2.0 * half)
         beyond = _beyond(w, low)
         up = storey.footprint.difference(w.floor_side(storey.footprint))
         if beyond < min(pmin, low.area) and up.area >= pmin:
@@ -158,7 +158,7 @@ def level_wall(storey, airport, law, cfg) -> "LevelWall | None":
     return None
 
 
-def _beyond(w: LevelWall, low) -> float:
+def _beyond(w: _LevelWall, low) -> float:
     """The area of ``low`` past the wall (its own thickness is its own)."""
     if low.is_empty:
         return 0.0
