@@ -21,6 +21,7 @@ import O4_Default_Terrain_Map as DEFTER
 import O4_DEM_Utils as DEM
 import O4_DSF_Land_Pass as LANDPASS
 import O4_DSF_Pools as POOLS
+import O4_DSF_Wall_Pools as WALLS
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
 import O4_Geo_Arrays as GEO_ARRAYS
@@ -163,6 +164,13 @@ class QuadTree(dict):
         else:
             self.split_bucket(key)
             self.insert(bx, by, level + 1)
+
+    def refine(self, nodes, level):
+        """Split the bucket of every node of ``nodes`` down to ``level``."""
+        for idx in nodes:
+            (bx, by) = self.nodes[idx]
+            for depth in range(self.levels[idx], level):
+                self.split_bucket((bx[:depth], by[:depth]))
 
     def clean(self):
         for key in list(self.keys()):
@@ -1034,6 +1042,12 @@ def _build_dsf_body(tile, download_queue):
     (mesh_version, nbr_nodes, node_coords, nbr_tris, tri_idx, tri_types) \
             = MESH.read_mesh_file(mesh_filename)
 
+    # A thin steep face needs finer pools than the node count gives (#2356);
+    # read here, while the triangles still say which are a patch's (the
+    # water recut keeps the mesh's node numbers).
+    wall_nodes = WALLS.wall_nodes(node_coords, tri_idx, tri_types, nbr_tris,
+                                  tile.lat, quad_init_level)
+
     # 2 Remap tri_types in (0,1,2)
     has_water = 7 if (mesh_version >= 1.3) else 3
     tri_types[:nbr_tris] = _remap_water_tri_types(
@@ -1081,6 +1095,7 @@ def _build_dsf_body(tile, download_queue):
                 float2qquad(lons[i] - tile.lon),
                 float2qquad(lats[i] - tile.lat),
                 quad_init_level)
+    pool_quadtree.refine(wall_nodes.tolist(), WALLS.WALL_POOL_LEVEL)
     pool_quadtree.clean()
     pool_quadtree.statistics()
     
