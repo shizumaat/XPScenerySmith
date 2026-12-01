@@ -48,7 +48,7 @@ import time
 import numpy as np
 
 from ..geom import underside_map as _um
-from ..geom.place_matrix import place
+from ..geom.place_matrix import anchor_at, place
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
            "attach_undersides", "log_line"]
@@ -85,8 +85,8 @@ class _Placer:
     """Each part's placed triangles and their per-triangle masks, read once
     per ``(file, component)`` and placed per member."""
 
-    def __init__(self, cache, place_at, normal_y_min: float, band_m: float) -> None:
-        self.cache, self.place_at = cache, place_at
+    def __init__(self, cache, to_xy, normal_y_min: float, band_m: float) -> None:
+        self.cache, self.to_xy = cache, to_xy
         self.normal_y_min, self.band_m = float(normal_y_min), float(band_m)
         self._authored: dict[tuple[str, int], "tuple | None"] = {}
 
@@ -150,7 +150,7 @@ class _Placer:
             return None
         v, floor_ok = got
         lat, lon = float(member.origin[0]), float(member.origin[1])
-        at = self.place_at(lon, lat)
+        at = anchor_at(self.to_xy, lat, lon)
         out = np.empty_like(v, dtype=float)
         out[:, :, 0], out[:, :, 1] = place(at, float(member.heading_deg),
                                            v[:, :, 0], v[:, :, 2])
@@ -305,7 +305,7 @@ def _derive(airport, law, cache) -> dict:
     if part is None or getattr(airport, "frame", None) is None:
         return {"maps": {}, "sets": {}}
     ny, band, storey, wall_min = _law(law)
-    placer = _Placer(cache, airport.frame.placer(), ny, band)
+    placer = _Placer(cache, airport.frame.entry(), ny, band)
     near = _near_airside(airport)
     by_pid = {p.pid: (m, p) for u in part.units for m in u.members for p in m.parts}
     parts = {q: mp[1] for q, mp in by_pid.items()}
