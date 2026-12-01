@@ -35,6 +35,7 @@ from __future__ import annotations
 import functools as _ft
 import typing as _t
 
+from ..geom.place_matrix import OBJECT_METRES, place, xplane_m_per_deg
 from .bridge_family import CONTACT_M, DeckPrint
 from .placement_family import DECK_VERDICTS
 
@@ -182,19 +183,16 @@ def end_tops(deck: _t.Any, ends: _t.Sequence, origin: tuple[float, float],
     declaration; LEMG's bridgeDrei carries a railing at +1.80 over a road at
     +0.30 that runs on past its ring as its own approach ramps, down to
     -2.26 / -2.15 — its end lines are no ends of its road)."""
-    import math
 
     import numpy as np
 
-    from .rebake_plan import _mpd
     got = _vertices(str(getattr(deck, "authored_path", "") or ""))
     if got is None or (hard_only and not got[1]):
         return None
     v = got[0]
-    h = math.radians(float(getattr(deck, "heading_deg", 0.0) or 0.0))
-    c, sn = math.cos(h), math.sin(h)
-    east, north = v[:, 0] * c - v[:, 2] * sn, -(v[:, 0] * sn + v[:, 2] * c)
-    ml, mo = _mpd(float(origin[0]))
+    east, north = place(OBJECT_METRES, float(getattr(deck, "heading_deg", 0.0) or 0.0),
+                        v[:, 0], v[:, 2])
+    ml, mo = xplane_m_per_deg(float(origin[0]))
     out = []
     for a, b in ends[:2]:
         mx = (0.5 * (float(a[1]) + float(b[1])) - float(origin[1])) * mo

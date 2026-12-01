@@ -4251,3 +4251,12 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     ) if "auto_patch_v2." + _reader in _mods_of]
     if _more:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))
+
+# one placement law (#2356): model/frame, the object readers and
+# geom/terrain_deck place through geom/place_matrix
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if {"auto_patch_v2.model.frame", "auto_patch_v2.airport.obj8",
+            "auto_patch_v2.geom.terrain_deck",
+            "auto_patch_v2.geom.place_matrix"} & set(_mods_of):
+        CODE_MODULES[_stage] = tuple(sorted({
+            *_mods_of, *_mods("geom.deg_metres geom.place_matrix")}))

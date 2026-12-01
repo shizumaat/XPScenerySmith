@@ -121,7 +121,8 @@ def test_a_companion_plan_reads_the_airports_stands(tmp_path, monkeypatch):
         pack: object
         dsf_objects: tuple = ()
 
-    frame = types.SimpleNamespace(transformers=lambda: (lambda lo, la: (lo, la), None))
+    frame = types.SimpleNamespace(transformers=lambda: (lambda lo, la: (lo, la), None),
+                                  placer=lambda enter: enter)
     airport = _Airport(frame, types.SimpleNamespace(apt_dat_path=str(apt)))
     monkeypatch.setattr(C, "_objects", lambda c, to_xy: ())
     monkeypatch.setattr(basin_witness, "read_objects", lambda site, law, cache: ((), None))

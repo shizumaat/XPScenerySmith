@@ -44,10 +44,10 @@ from __future__ import annotations
 import hashlib
 import math
 import time
-import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import place
 from ..geom import underside_map as _um
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
@@ -85,8 +85,8 @@ class _Placer:
     """Each part's placed triangles and their per-triangle masks, read once
     per ``(file, component)`` and placed per member."""
 
-    def __init__(self, cache, to_xy, normal_y_min: float, band_m: float) -> None:
-        self.cache, self.to_xy = cache, to_xy
+    def __init__(self, cache, place_at, normal_y_min: float, band_m: float) -> None:
+        self.cache, self.place_at = cache, place_at
         self.normal_y_min, self.band_m = float(normal_y_min), float(band_m)
         self._authored: dict[tuple[str, int], "tuple | None"] = {}
 
@@ -149,12 +149,11 @@ class _Placer:
         if got is None:
             return None
         v, floor_ok = got
-        ox, oy = self.to_xy(float(member.origin[1]), float(member.origin[0]))
-        h = math.radians(float(member.heading_deg))
-        s, c = math.sin(h), math.cos(h)
+        lat, lon = float(member.origin[0]), float(member.origin[1])
+        at = self.place_at(lon, lat)
         out = np.empty_like(v, dtype=float)
-        out[:, :, 0] = ox + v[:, :, 0] * c - v[:, :, 2] * s
-        out[:, :, 1] = oy - (v[:, :, 0] * s + v[:, :, 2] * c)
+        out[:, :, 0], out[:, :, 1] = place(at, float(member.heading_deg),
+                                           v[:, :, 0], v[:, :, 2])
         out[:, :, 2] = v[:, :, 1] - float(getattr(member, "zero_y", 0.0) or 0.0)
         top = (float(p.base_y) + self.band_m) if getattr(p, "feet", ()) else -np.inf
         return out, floor_ok, np.full(len(v), top)
@@ -306,7 +305,7 @@ def _derive(airport, law, cache) -> dict:
     if part is None or getattr(airport, "frame", None) is None:
         return {"maps": {}, "sets": {}}
     ny, band, storey, wall_min = _law(law)
-    placer = _Placer(cache, airport.frame.entry(), ny, band)
+    placer = _Placer(cache, airport.frame.placer(), ny, band)
     near = _near_airside(airport)
     by_pid = {p.pid: (m, p) for u in part.units for m in u.members for p in m.parts}
     parts = {q: mp[1] for q, mp in by_pid.items()}

@@ -22,8 +22,9 @@ applied clockwise, as ``riders.agp_footprint_xy``.
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import os
+
+from ..geom.place_matrix import authored_ll
 
 __all__ = ["AgpFile", "read_agp", "placed_pieces", "ground_point",
            "lifted_text", "MOVABLE", "FIXED_ON_GROUND"]
@@ -127,11 +128,8 @@ def _to_ll(lon: float, lat: float, heading_deg: float, e: float, n: float
            ) -> tuple[float, float]:
     """``(lon, lat)`` of the AGP-frame point ``(e, n)`` of a row at
     ``(lon, lat)`` turned ``heading_deg`` clockwise."""
-    from .anchor_rule import _m_per_deg
-    ml, mo = _m_per_deg(lat)
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    return lon + (e * c + n * s) / mo, lat + (-e * s + n * c) / ml
+    la, lo = authored_ll(lat, lon, heading_deg, e, -n)
+    return lo, la
 
 
 def _local(agp: AgpFile, st: tuple[float, float]) -> tuple[float, float]:

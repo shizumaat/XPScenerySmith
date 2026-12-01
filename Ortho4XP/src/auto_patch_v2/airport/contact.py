@@ -46,6 +46,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import place
 from ..model.frame import XY
 from . import obj8 as _obj8
 from . import pool as _pool
@@ -137,11 +138,8 @@ def _place(geom: _obj8.ObjGeometry, o: _obj8.PlacedObject, ids: np.ndarray) -> n
     """The object's vertices ``ids`` in the frame with rendered y — the
     authored y read against the placement's own zero (``o.zero_y``, #1102)."""
     v = geom.vertices[ids]
-    h = math.radians(o.heading_deg)
-    sn, cs = math.sin(h), math.cos(h)
     out = np.empty((ids.shape[0], 3), dtype=float)
-    out[:, 0] = o.xy[0] + v[:, 0] * cs - v[:, 2] * sn
-    out[:, 2] = o.xy[1] - (v[:, 0] * sn + v[:, 2] * cs)
+    out[:, 0], out[:, 2] = place(o.xy, o.heading_deg, v[:, 0], v[:, 2])
     out[:, 1] = o.anchor_z + o.agl_m + (v[:, 1] - o.zero_y)
     return out
 

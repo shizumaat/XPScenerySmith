@@ -51,6 +51,7 @@ from auto_patch_v2.emit.surface import (  # noqa: E402
 )
 from auto_patch_v2.emit.wall_weld import _weld_to_walls, _WeldReport  # noqa: E402
 from auto_patch_v2.geom.deck_plan import safe_band  # noqa: E402
+from auto_patch_v2.geom.place_matrix import authored_ll, place  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.model.frame import Frame  # noqa: E402
 from auto_patch_v2.model.structures import WalledCut  # noqa: E402
@@ -68,8 +69,8 @@ OUTSIDE = ("ground", "airside", "pad", "cut")
 TOP = ("level", "stepped", "low")
 #: the cut: half width, half length, depth, the ground's level
 HALF_W, HALF_L, DEEP, GROUND = 5.0, 12.0, 4.0, 112.5
-#: ``--far``: the object of a cell is anchored here from it, so X-Plane draws its
-#: walls 0.2 m from where the engine's frame has them
+#: ``--far``: the object of a cell is anchored here from it (X-Plane's metres put
+#: its walls 0.2 m from where the frame's would)
 FAR_M = (-95.0, 70.0)
 #: cells stand this far apart in the window
 PITCH_M = 64.0
@@ -215,14 +216,14 @@ def _surface(c: Cell, law: Law, frame: Frame, phase, far=(0.0, 0.0)):
     """``(surface as merged, the cut record, solids)`` of one cell, its object
     anchored ``far`` from it; the solids where X-Plane draws them."""
     tris, outline = _solids(c)
-    at = np.asarray(phase, float)
-    placed = tris.copy()
-    placed[:, :, :2] = _turn(tris[:, :, :2], c.rotate, at)
-    region = Polygon(_turn(outline.exterior.coords, c.rotate, at))
-    plate = Polygon(_turn([(-HALF_W, -HALF_L), (HALF_W, -HALF_L), (HALF_W, HALF_L),
-                           (-HALF_W, HALF_L)], c.rotate, at))
+    put, drawn_at = _placers(c, frame, phase, far)
+    placed = np.dstack([put(tris[:, :, :2]), tris[:, :, 2]])
+    drawn = np.dstack([drawn_at(tris[:, :, :2]), tris[:, :, 2]])
+    region = Polygon(put(outline.exterior.coords))
+    plate = Polygon(put([(-HALF_W, -HALF_L), (HALF_W, -HALF_L), (HALF_W, HALF_L),
+                         (-HALF_W, HALF_L)]))
     if c.kind != "basin":
-        return _surface_of_class(c, law, frame, placed, plate, at, at + far)
+        return (*_surface_of_class(c, law, frame, placed, plate, put), drawn)
     tb = law.tables
     grid, co, bl = tb.emit.identity.min_distinct_spacing_m, tb.structures.cutout, \
         tb.structures.basin
@@ -233,14 +234,11 @@ def _surface(c: Cell, law: Law, frame: Frame, phase, far=(0.0, 0.0)):
                grid)
     assert _floors_inside([plate], rim, standoff, grid)
     floors = _region_floor(rim, standoff, [], grid)
-    anchor = at + far
-    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max),
-                          np.full((len(placed), 2), anchor))
+    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max))
     old, cut_lines.cut_triangles = cut_lines.cut_triangles, lambda *a: walls
     try:
         airport = SimpleNamespace(dem=SimpleNamespace(z=lambda x, y: GROUND), frame=frame)
-        shape, faces, seen = cut_lines.cut_faces(airport, region, (), None, law,
-                                                 GROUND - DEEP)
+        shape, faces = cut_lines.cut_faces(airport, region, (), None, law, GROUND - DEEP)
     finally:
         cut_lines.cut_triangles = old
     m = _Map(frame.transformers()[1])
@@ -254,29 +252,47 @@ def _surface(c: Cell, law: Law, frame: Frame, phase, far=(0.0, 0.0)):
     surf = GradedSurface("XXXX", "icao", frame.origin, frame.crs, frame.identity_dp,
                          tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
     cut = SimpleNamespace(id="basin:0", floor_ref="basin_floor:0", wall_ref="basin_wall:0",
-                          outline=shape, faces=tuple(faces), drawn_faces=tuple(seen))
-    return merge_sub_spacing(surf, law), cut, _as_drawn(placed, frame, anchor)
+                          outline=shape, faces=tuple(faces))
+    return merge_sub_spacing(surf, law), cut, drawn
 
 
-def _as_drawn(placed, frame: Frame, anchor):
-    """The solids where X-Plane draws them."""
-    drawn = cut_lines._drawn_at(frame)
-    flat = [drawn(tuple(anchor), q) for q in placed[:, :, :2].reshape(-1, 2)]
-    return np.dstack([np.reshape(flat, (-1, 3, 2)), placed[:, :, 2]])
+def _placers(c: Cell, frame: Frame, phase, far):
+    """``(put, drawn)``: a cell's plan points in the frame, as the engine
+    places its object (anchored ``far`` from it) and as X-Plane draws it."""
+    at = np.asarray(phase, float) + far
+    if not any(far):
+        def near(pts):
+            return _turn(pts, c.rotate, at)
+        return near, near
+    to_xy, to_ll = frame.transformers()
+    lat, lon = to_ll(*at)
+    anchor = frame.placer()(lon, lat)
+
+    def own(pts):
+        e, n = np.moveaxis(_turn(pts, c.rotate, -np.asarray(far, float)), -1, 0)
+        return e, -n
+
+    def put(pts):
+        return np.stack(place(anchor, 0.0, *own(pts)), -1)
+
+    def drawn(pts):
+        la, lo = authored_ll(lat, lon, 0.0, *own(pts))
+        return np.reshape([to_xy(x, y) for x, y in zip(
+            np.ravel(lo).tolist(), np.ravel(la).tolist(), strict=True)], (*np.shape(la), 2))
+    return put, drawn
 
 
 #: the road in a bore stands this far off its walls
 ROAD_OFF_M = 2.0
 
 
-def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor):
+def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, put):
     """The trench object's floor (``planar/object_floor_cells``: the floor's
     own plan and a fixed band) and the bore (``planar/bore_walls``)."""
     from auto_patch_v2.planar import bore_walls
     tb = law.tables
     grid, ob = tb.emit.identity.min_distinct_spacing_m, tb.structures.tunnel.object
-    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max),
-                          np.full((len(placed), 2), anchor))
+    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max))
     old = cut_lines.cut_triangles, bore_walls.cut_triangles
     cut_lines.cut_triangles = bore_walls.cut_triangles = lambda *a, **k: walls
     airport = SimpleNamespace(dem=SimpleNamespace(z=lambda x, y: GROUND), frame=frame)
@@ -288,14 +304,14 @@ def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor
             low = plate
             rim = plate.buffer(0.5 * float(ob.wall_face_max_thickness_m), join_style="mitre")
         else:
-            line = LineString(_turn([(0.0, -HALF_L), (0.0, HALF_L)], c.rotate, at))
+            line = LineString(put([(0.0, -HALF_L), (0.0, HALF_L)]))
             got = bore_walls.read((), None, law, line, (0.0, 0.0), 0.0, HALF_W - ROAD_OFF_M,
                                   floor_z, lambda x, y: GROUND, safe_band(law))
             assert got is not None
             low, rim = got.floor, got.rim
-        shape, faces, seen = cut_lines.cut_faces(airport, rim, (), None, law, floor_z,
-                                                 least_m=float(ob.wall_sample_m),
-                                                 bare_m=tb.emit.cockpit.motion_step_m)
+        shape, faces = cut_lines.cut_faces(airport, rim, (), None, law, floor_z,
+                                           least_m=float(ob.wall_sample_m),
+                                           bare_m=tb.emit.cockpit.motion_step_m)
     finally:
         cut_lines.cut_triangles, bore_walls.cut_triangles = old
     m = _Map(frame.transformers()[1])
@@ -307,8 +323,8 @@ def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor
         if c.kind == "bore":
             u, v = HALF_W + max(safe_band(law), c.thick) - 0.5, HALF_L - 0.5
             for w in (v, -v - 30.0):
-                apron = apron.difference(Polygon(_turn(
-                    [(-u, w), (u, w), (u, w + 30.0), (-u, w + 30.0)], c.rotate, at)))
+                apron = apron.difference(Polygon(put(
+                    [(-u, w), (u, w), (u, w + 30.0), (-u, w + 30.0)])))
             apron = shapely.set_precision(apron, grid)
         for part in getattr(apron, "geoms", [apron]):
             m.face("apron", "pav0", part, GROUND)
@@ -317,7 +333,7 @@ def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor
         runs = [(*ids, ids[0])]
     else:                                           # a run each side, open at the mouths
         def corner(g, u, v):
-            p = _turn([(u, v)], c.rotate, at)[0]
+            p = put([(u, v)])[0]
             return min(g.exterior.coords, key=lambda q: math.dist(q, p))
         runs = []
         ring = list(rim.exterior.coords)[:-1]
@@ -335,8 +351,7 @@ def _surface_of_class(c: Cell, law: Law, frame: Frame, placed, plate, at, anchor
     surf = GradedSurface("XXXX", "icao", frame.origin, frame.crs, frame.identity_dp,
                          tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
     return merge_sub_spacing(surf, law), WalledCut(
-        "cut:0", "basin_floor:0", "basin_wall:0", shape, tuple(faces),
-        tuple(seen)), _as_drawn(placed, frame, anchor)
+        "cut:0", "basin_floor:0", "basin_wall:0", shape, tuple(faces))
 
 
 def _mesh(surfaces, work, level):
@@ -397,7 +412,7 @@ def run(some, level: int = 3, far=(0.0, 0.0)) -> list[dict]:
         rep = _WeldReport()
         done = _weld_to_walls(surf, [cut], law, rep)
         z = {v.id: v.z for v in surf.vertices}
-        row = {"cell": c.name(), "chains": len(cut.faces), "refused": [*rep.refused, *rep.kept],
+        row = {"cell": c.name(), "chains": len(cut.faces), "refused": list(rep.refused),
                # (a bore's mouth is open: its last stretch is the mouth's)
                "block": c.thick + DEEP * math.tan(math.radians(abs(LEAN[c.lean])))
                + ROAD_OFF_M * (c.kind == "bore"),

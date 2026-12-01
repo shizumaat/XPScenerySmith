@@ -16,6 +16,7 @@ import sys
 
 import pytest
 
+from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import obj8
 from auto_patch_v2.airport import obj8_split as OS
@@ -418,7 +419,7 @@ def test_authored_offset_inverts_the_placement_affine(heading):
     every split body lands rotated off its own anchor."""
     lat0, lon0 = 40.4622735, -3.5552834
     x, z = 137.0, -42.0
-    ml, mo = AR._m_per_deg(lat0)
+    ml, mo = xplane_m_per_deg(lat0)
     h = math.radians(heading)
     east = x * math.cos(h) - z * math.sin(h)
     north = -(x * math.sin(h) + z * math.cos(h))
@@ -4910,7 +4911,7 @@ def test_16d_1_written_components_reads_a_draped_page_beside_a_solid_body(
         assert box is not None and len(box) == 4
         assert box[0] <= box[2] and box[1] <= box[3]
         assert tris.shape[0] > 0
-    _ml, mo = AR._m_per_deg(40.0)
+    _ml, mo = xplane_m_per_deg(40.0)
     wide = max(draped, key=lambda c: c[1].shape[0])
     assert wide[2][3] - wide[2][1] == pytest.approx(8.0 / mo, rel=1e-6)
 

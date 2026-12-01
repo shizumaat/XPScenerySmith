@@ -30,7 +30,7 @@ import typing as _t
 import numpy as np
 
 from . import obj8_grade as _og
-from .placement_contact import m_per_deg_exact
+from ..geom.place_matrix import xplane_m_per_deg
 
 __all__ = ["ProfileLaw", "cluster_base_profile", "profile_job",
            "compose_job", "compose_jobs"]
@@ -69,7 +69,7 @@ def profile_job(unit: _t.Any, member_ix: _t.Sequence[int], law: ProfileLaw,
     composed and nothing is published (every FEET cluster takes it; HECA
     4,565 of 6,151, OTHH 22,233 of 24,521).
 
-    THE FRAME is metres east/north about the UNIT's own anchor.  Each
+    THE FRAME is object metres east/north about the UNIT's own anchor.  Each
     member's base polygons are AUTHORED ``(x, z)``; they are rotated by
     that member's ``heading_deg`` and translated to its ``Member.origin``
     (``obj8_grade._place``, the ``placement_affine`` matrix).  The
@@ -95,7 +95,7 @@ def profile_job(unit: _t.Any, member_ix: _t.Sequence[int], law: ProfileLaw,
     if not any((m.base_profile or {}).get("planes") for m in mems):
         return None
     lat0, lon0 = float(unit.anchor[0]), float(unit.anchor[1])
-    ml, mo = m_per_deg_exact(lat0)
+    ml, mo = xplane_m_per_deg(lat0)
     placed = all(getattr(m, "origin", None) is not None for m in mems)
     rows = []
     for m in mems:

@@ -55,6 +55,8 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import ll_authored
+
 __all__ = ["frame_rider_seats", "FRAME_RIDER", "MOVE_MIN_M", "DECK_RIDER",
            "frame_moves", "rider_seats", "over_objects"]
 
@@ -294,11 +296,7 @@ def frame_moves(dump: _t.Any, pack_root: str, splits: _t.Sequence[_t.Any],
 def _local(f: _FrameMove, lat: float, lon: float) -> tuple[float, float]:
     """``(x, z)`` of ``(lat, lon)`` in the frame's authored plan (the
     inverse of ``obj8._to_frame``)."""
-    e = (lon - f.lon) * _M_PER_DEG * math.cos(math.radians(f.lat))
-    n = (lat - f.lat) * _M_PER_DEG
-    h = math.radians(f.heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    return e * c - n * s, -(e * s + n * c)
+    return ll_authored(f.lat, f.lon, f.heading_deg, lat, lon)
 
 
 def _stands_on(frames: _t.Sequence[_FrameMove], lat: float, lon: float,

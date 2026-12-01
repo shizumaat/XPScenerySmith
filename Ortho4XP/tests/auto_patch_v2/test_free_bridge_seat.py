@@ -214,14 +214,14 @@ def test_a_pylon_top_near_an_end_does_not_set_the_end_top(tmp_path):
     never the maximum within a reach (an upper surface at 11.56 beside it,
     OTHH Bridge_01's LOD0_003)."""
     from auto_patch_v2.airport.airside_deck_seat import end_tops
-    from auto_patch_v2.airport.rebake_plan import _mpd
+    from auto_patch_v2.geom.place_matrix import xplane_m_per_deg as _mpd
     path = _obj(tmp_path / "deck.obj", [_quad(-8.0, -25.0, 8.0, 25.0, 3.5),
                                         _quad(-8.0, 19.0, 8.0, 25.0, 11.56)])
     origin = (40.0, -3.0)
     ml, mo = _mpd(40.0)
     # obj z = +25 stands 25 m SOUTH of the origin (north = -z)
-    lines = [((40.0 - 25.0 / ml, -3.0 - 8.0 / mo), (40.0 - 25.0 / ml, -3.0 + 8.0 / mo)),
-             ((40.0 + 25.0 / ml, -3.0 - 8.0 / mo), (40.0 + 25.0 / ml, -3.0 + 8.0 / mo))]
+    lines = [((40.0 - 24.99 / ml, -3.0 - 7.9 / mo), (40.0 - 24.99 / ml, -3.0 + 7.9 / mo)),
+             ((40.0 + 24.99 / ml, -3.0 - 7.9 / mo), (40.0 + 24.99 / ml, -3.0 + 7.9 / mo))]
     m = _member(authored_path=path, deck_top_y=11.56)
     assert all(abs(t - 3.5) < 1e-6 for t in DE._plate_end_tops(m, lines, origin, 5.0))
     assert abs(end_tops(m, (list(lines[0]), list(lines[1])), origin, 5.0)[0] - 11.56) < 1e-6

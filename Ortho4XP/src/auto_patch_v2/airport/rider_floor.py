@@ -42,12 +42,13 @@ Anything else is doubt and the rider stays with its group.  Name-free.
 from __future__ import annotations
 
 import functools
-import math
 import typing as _t
 
 import numpy as np
 import shapely
 from shapely.geometry import Point
+
+from ..geom.place_matrix import PlacedXY, place, xplane_m_per_deg
 
 __all__ = ["free_rider_witness", "UP_FACE_NY_MIN", "COVER_EPS_M2"]
 
@@ -84,12 +85,10 @@ def _placed(member: _t.Any, xz: np.ndarray, ml: float, mo: float
     """Authored plan ``(x, z)`` to the contents frame's metres ``(lon *
     mo, lat * ml)`` at ``member``'s origin and heading (the rotation of
     ``obj8._to_frame``)."""
-    h = math.radians(float(member.heading_deg))
-    s, c = math.sin(h), math.cos(h)
-    x, z = xz[..., 0], xz[..., 1]
-    o = member.origin
-    return np.stack([float(o[1]) * mo + (x * c - z * s),
-                     float(o[0]) * ml - (x * s + z * c)], -1)
+    lat, lon = float(member.origin[0]), float(member.origin[1])
+    xml, xmo = xplane_m_per_deg(lat)
+    at = PlacedXY((lon * mo, lat * ml), (mo / xmo, ml / xml))
+    return np.stack(place(at, float(member.heading_deg), xz[..., 0], xz[..., 1]), -1)
 
 
 def _covered(member: _t.Any, foot: _t.Any, top_y: float,

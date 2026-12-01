@@ -39,7 +39,8 @@ import shapely
 from shapely.geometry import Polygon
 from shapely.strtree import STRtree
 
-from .anchor_rule import _m_per_deg
+from ..geom.place_matrix import PlacedXY, xplane_m_per_deg
+
 
 __all__ = ["REACH_M", "SHARE", "HideRow", "Structure", "OverlapPair",
            "Frame", "airport_regions", "structures", "overlaps"]
@@ -103,18 +104,18 @@ def _what(rows: _t.Sequence[HideRow]) -> str:
 
 
 class Frame(_t.NamedTuple):
-    """Metres east / north of ``(lon0, lat0)`` (one scale for the region)."""
+    """OBJECT metres east / north of ``(lon0, lat0)`` (one scale for the region)."""
 
     lon0: float
     lat0: float
 
     def xy(self, lon: float, lat: float) -> tuple[float, float]:
-        mlat, mlon = _m_per_deg(self.lat0)
-        return ((lon - self.lon0) * mlon, (lat - self.lat0) * mlat)
+        mlat, mlon = xplane_m_per_deg(self.lat0)
+        return PlacedXY(((lon - self.lon0) * mlon, (lat - self.lat0) * mlat))
 
     def lonlat_box(self, poly: Polygon) -> tuple[float, float, float, float]:
         """``poly``'s bounds back in degrees ``(w, s, e, n)``."""
-        mlat, mlon = _m_per_deg(self.lat0)
+        mlat, mlon = xplane_m_per_deg(self.lat0)
         x0, y0, x1, y1 = poly.bounds
         return (self.lon0 + x0 / mlon, self.lat0 + y0 / mlat,
                 self.lon0 + x1 / mlon, self.lat0 + y1 / mlat)

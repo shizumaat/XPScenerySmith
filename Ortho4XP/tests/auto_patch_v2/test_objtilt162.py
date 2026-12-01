@@ -23,6 +23,7 @@ import sys
 
 import numpy as np
 
+from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import obj8
 from auto_patch_v2.airport import obj8_grade as OG
@@ -32,7 +33,7 @@ from auto_patch_v2.airport import placement_seat_tilt as PST
 
 # the site's own numbers (base-profile spec §0 fact 1 / §8a Q1)
 LAT, LON = 39.2200, -106.8690
-ML, MO = AR._m_per_deg(LAT)
+ML, MO = xplane_m_per_deg(LAT)
 APRON_GRADE = 0.0136           # the hard 1.5 % cap carries pav7 at 1.36 %
 SHELTER_LEN_M = 247.0
 SHELTER_WIDE_M = 46.0

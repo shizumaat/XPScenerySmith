@@ -29,12 +29,13 @@ import weakref
 
 import numpy as np
 
+from ..geom.place_matrix import place
 from ..geom import author_ground as _ag
 from . import obj8 as _obj8
 from .object_cut import _face_normals_y
 
 __all__ = ["author_ground", "around", "ground_of", "depth_under", "row_depth_under",
-           "zero_of", "floor_share", "placed_all", "xp"]
+           "zero_of", "floor_share", "placed_all"]
 
 
 class _Below(_t.NamedTuple):
@@ -74,22 +75,14 @@ def floor_share(g: "_obj8.ObjGeometry | None", law) -> float:
     return float(area[_face_normals_y(v, t) >= ob.plate_normal_y_min].sum()) / tot
 
 
-def xp(px: np.ndarray, py: np.ndarray, o, scale) -> tuple:
-    """Frame positions of an OBJ's metres laid out as X-Plane lays them
-    (``model.frame.xplane_metre_scale``: its sphere, the frame's WGS84)."""
-    return (o.xy[0] + (px - o.xy[0]) * scale[0], o.xy[1] + (py - o.xy[1]) * scale[1])
-
-
-def placed_all(o, g, zero: float, scale=(1.0, 1.0)) -> np.ndarray:
+def placed_all(o, g, zero: float) -> np.ndarray:
     """Every solid face of ``o`` in the frame, absolute z (A2)."""
-    a, b, d, e, xo, yo = _obj8.placement_affine(o.xy, o.heading_deg)
     F = g.vertices[g.solid]
-    px, py = xp(a * F[:, :, 0] + b * F[:, :, 2] + xo, d * F[:, :, 0] + e * F[:, :, 2] + yo,
-                o, scale)
+    px, py = place(o.xy, o.heading_deg, F[:, :, 0], F[:, :, 2])
     return np.stack([px, py, zero + F[:, :, 1]], axis=2)
 
 
-def author_ground(placed, cache, law, msl, scale=(1.0, 1.0), shares=None,
+def author_ground(placed, cache, law, msl, shares=None,
                   ground=None) -> "_ag.AuthorGround":
     """The pack's own ground (``geom/author_ground``): the near-horizontal
     faces of every placement whose solid is a plate (near-horizontal faces
@@ -111,7 +104,7 @@ def author_ground(placed, cache, law, msl, scale=(1.0, 1.0), shares=None,
             continue
         hz = _face_normals_y(g.vertices, g.solid) >= ob.plate_normal_y_min
         if hz.any():
-            f = placed_all(p, g, zero_of(p, msl), scale)[hz]
+            f = placed_all(p, g, zero_of(p, msl))[hz]
             if ground is not None:
                 c = f.mean(axis=1)
                 gz = np.asarray(ground(c[:, 0], c[:, 1]), float).ravel()
@@ -138,7 +131,6 @@ def ground_of(airport, objects, cache, law) -> _Ground:
     got = _MEMO.get(cache)
     if got is not None and got[0] == key:
         return got[1]
-    from ..model.frame import xplane_metre_scale
     from .dem import dem_z_many
     msl = _msl_of(airport)
 
@@ -146,8 +138,7 @@ def ground_of(airport, objects, cache, law) -> _Ground:
         return dem_z_many(airport.dem, xs, ys)
     placed = [o for o in objects if o.resolved is not None
               and not _obj8.is_stock_library_resource(o.path)]
-    ag = author_ground(placed, cache, law, msl,
-                       xplane_metre_scale(airport.frame.origin[0]), None, dem)
+    ag = author_ground(placed, cache, law, msl, None, dem)
     out = _Ground(ag, dem, msl)
     _MEMO[cache] = (key, out)
     return out

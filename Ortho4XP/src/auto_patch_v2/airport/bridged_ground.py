@@ -69,6 +69,7 @@ import typing as _t
 import numpy as np
 import shapely
 
+from ..geom.place_matrix import as_placed, place, unplace
 from ..geom.terrain_deck import CELL_M
 from .msl_feet import static_triangles
 
@@ -124,18 +125,13 @@ def _to_frame(x: np.ndarray, z: np.ndarray, xy: _t.Sequence[float],
               heading: float) -> tuple[np.ndarray, np.ndarray]:
     """Authored plan ``(x, z)`` -> frame ``(east, north)`` (the rotation
     ``terrain_model`` and ``pack_ground`` place by)."""
-    h = math.radians(heading)
-    s, c = math.sin(h), math.cos(h)
-    return xy[0] + x * c - z * s, xy[1] - (x * s + z * c)
+    return place(xy, heading, x, z)
 
 
 def _to_authored(e: np.ndarray, n: np.ndarray, xy: _t.Sequence[float],
                  heading: float) -> tuple[np.ndarray, np.ndarray]:
     """The inverse of :func:`_to_frame`."""
-    h = math.radians(heading)
-    s, c = math.sin(h), math.cos(h)
-    de, dn = e - xy[0], n - xy[1]
-    return de * c - dn * s, -de * s - dn * c
+    return unplace(xy, heading, e, n)
 
 
 def _tops(tris: np.ndarray, x: np.ndarray, z: np.ndarray) -> np.ndarray:
@@ -338,7 +334,7 @@ def _models(airport: _t.Any, objects: _t.Sequence[_t.Any], cache: _t.Any) -> dic
             continue
         zeros = [a.zero for a in ends]
         out[str(o.id)] = TerrainModel(
-            str(o.id), str(o.path), (float(o.xy[0]), float(o.xy[1])),
+            str(o.id), str(o.path), as_placed(o.xy),
             float(o.heading_deg), float(min(zeros)), 0.0, 0.0, 0.0, 0.0, 0.0,
             file=str(o.resolved), seat_by=SEAT_BY, erode_m=ERODE_M, cut_floor_m=storey,
             spread_m=float(max(zeros) - min(zeros)))

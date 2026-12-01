@@ -48,12 +48,14 @@ surface callable; nothing is written here.
 """
 from __future__ import annotations
 
+import functools
 import math
 import os
 import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import authored_ll
 from ..model.placement import KIND_AGL
 
 __all__ = ["buried_rows", "outline_stations",
@@ -94,15 +96,8 @@ def outline_stations(v: np.ndarray, step_m: float = STEP_M) -> np.ndarray:
 def _placer(row: _t.Any) -> _t.Callable[[float, float], tuple[float, float]]:
     """OBJ8 ``(x, z)`` -> ``(lat, lon)`` for ``row`` (``msl_feet._foot_needs``'
     convention: ``east = x cos h - z sin h``, ``north = -(x sin h + z cos h)``)."""
-    from .anchor_rule import _m_per_deg
-    lat, lon = float(row.lat), float(row.lon)
-    h = math.radians(float(row.heading_deg))
-    c, s = math.cos(h), math.sin(h)
-    ml, mo = _m_per_deg(lat)
-
-    def to(x: float, z: float) -> tuple[float, float]:
-        return lat - (x * s + z * c) / ml, lon + (x * c - z * s) / mo
-    return to
+    return functools.partial(authored_ll, float(row.lat), float(row.lon),
+                             float(row.heading_deg))
 
 
 def _hill_beside(row: _t.Any, v: np.ndarray, surface: Surface,

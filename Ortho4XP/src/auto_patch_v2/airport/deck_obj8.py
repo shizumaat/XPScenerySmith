@@ -43,6 +43,7 @@ import shapely
 from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 
+from ..geom.place_matrix import authored_ll, ll_authored
 from . import deck_texture as _tex
 
 __all__ = ["DeckFrame", "DeckLine", "DeckLight", "DeckSkin", "DeckStrip", "DeckDecal",
@@ -53,40 +54,24 @@ __all__ = ["DeckFrame", "DeckLine", "DeckLight", "DeckSkin", "DeckStrip", "DeckD
 DECK_MARK = "# o4 generated deck"
 
 XY = tuple[float, float]
-_WGS_A = 6378137.0
-_WGS_E2 = 6.69437999014e-3
 
 
 @_dc.dataclass(frozen=True)
 class DeckFrame:
     """The placement's local frame: ``to_local(lon, lat) -> (x, z)`` and
-    back, on the WGS84 tangent plane at the anchor (mm-exact over a deck's
-    100 m), rotated by the heading as X-Plane rotates the object."""
+    back, in the metres X-Plane lays the object out in (``geom/place_matrix``),
+    rotated by the heading as X-Plane rotates the object."""
 
     lon: float
     lat: float
     heading_deg: float = 0.0
 
-    def _radii(self) -> tuple[float, float]:
-        s = math.sin(math.radians(self.lat))
-        w = math.sqrt(1.0 - _WGS_E2 * s * s)
-        m = _WGS_A * (1.0 - _WGS_E2) / (w ** 3)        # meridian
-        n = _WGS_A / w                                  # prime vertical
-        return m * math.pi / 180.0, n * math.cos(math.radians(self.lat)) * math.pi / 180.0
-
     def to_local(self, lon: float, lat: float) -> XY:
-        m_lat, m_lon = self._radii()
-        east, north = (lon - self.lon) * m_lon, (lat - self.lat) * m_lat
-        h = math.radians(self.heading_deg)
-        return (east * math.cos(h) - north * math.sin(h),
-                -(east * math.sin(h) + north * math.cos(h)))
+        return ll_authored(self.lat, self.lon, self.heading_deg, lat, lon)
 
     def to_lonlat(self, x: float, z: float) -> XY:
-        h = math.radians(self.heading_deg)
-        east = x * math.cos(h) - z * math.sin(h)
-        north = -(x * math.sin(h) + z * math.cos(h))
-        m_lat, m_lon = self._radii()
-        return (self.lon + east / m_lon, self.lat + north / m_lat)
+        lat, lon = authored_ll(self.lat, self.lon, self.heading_deg, x, z)
+        return lon, lat
 
 
 @_dc.dataclass(frozen=True)

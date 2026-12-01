@@ -83,7 +83,7 @@ def _one(st: DeckStack, by_id: dict, fl, end_ground, notes: list) -> DeckStack:
         o = by_id.get(pid)
         f = faces_of(str(o.resolved), memo) if o is not None and o.resolved else None
         placed[pid] = None if f is None else (
-            f, place(f, float(o.xy[0]), float(o.xy[1]), float(o.heading_deg),
+            f, place(f, o.xy, float(o.heading_deg),
                           float(st.zero_z)))
     decks, grounds = [], []
     for pid, res in st.members:

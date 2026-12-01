@@ -84,17 +84,16 @@ def _road_zero(p, ground) -> float:
     return float(end[0]) - float(p.depth_m)
 
 
-def _plan(q, cache, scale) -> np.ndarray:
+def _plan(q, cache) -> np.ndarray:
     """``q``'s solid triangles in plan (frame metres; empty with none)."""
     g = cache.geometry(q.resolved) if q.resolved else None
     if g is None or not len(g.solid):
         return np.zeros(0, object)
-    t = shapely.polygons(placed_all(q, g, 0.0, scale)[:, :, :2])
+    t = shapely.polygons(placed_all(q, g, 0.0)[:, :, :2])
     return t[shapely.area(t) > 1e-6]
 
 
-def _frame(o, foot, objects: _t.Sequence, seen: _t.AbstractSet[str], cache, law,
-           scale) -> list:
+def _frame(o, foot, objects: _t.Sequence, seen: _t.AbstractSet[str], cache, law) -> list:
     """The placements portal ``o``'s seat leads (#2266): co-placed with it
     (``hanging_objects._co_placed``, ``cover_placement_tol_m``) AND standing
     in the structure it belongs to -- half a placement's solid plan within
@@ -108,9 +107,9 @@ def _frame(o, foot, objects: _t.Sequence, seen: _t.AbstractSet[str], cache, law,
     datum hangs a whole airport off one origin) keep their own seats."""
     ob = law.tables.structures.tunnel.object
     tol, reach = float(ob.cover_placement_tol_m), float(ob.bore_end_tolerance_m)
-    mates = {q.id: (q, _plan(q, cache, scale)) for q in objects
+    mates = {q.id: (q, _plan(q, cache)) for q in objects
              if q.id not in seen and q.resolved and _co_placed(o, q, tol)}
-    own = _plan(o, cache, scale)
+    own = _plan(o, cache)
     plan = unary_union([foot, *own]).buffer(reach)
     led: list = []
     grew = True
@@ -134,8 +133,7 @@ def _frame(o, foot, objects: _t.Sequence, seen: _t.AbstractSet[str], cache, law,
     return led
 
 
-def read_portal_floors(portals: _t.Sequence, objects: _t.Sequence, cache, law, ground,
-                       scale=(1.0, 1.0), taken: _t.AbstractSet[str] = frozenset()
+def read_portal_floors(portals: _t.Sequence, objects: _t.Sequence, cache, law, ground, taken: _t.AbstractSet[str] = frozenset()
                        ) -> tuple[list, list[str]]:
     """``(floors, notes)``: an ``object_floor.ObjectFloor`` for every
     roofed portal (no tall floor, no entrance face, no hanging walls) with a
@@ -165,7 +163,7 @@ def read_portal_floors(portals: _t.Sequence, objects: _t.Sequence, cache, law, g
         hz = g.solid[_face_normals_y(g.vertices, g.solid) >= ob.plate_normal_y_min]
         if not len(hz):
             continue
-        F = placed_all(o, _types.SimpleNamespace(vertices=g.vertices, solid=hz), zero, scale)
+        F = placed_all(o, _types.SimpleNamespace(vertices=g.vertices, solid=hz), zero)
         # its FLOOR: the lowest faces standing under its roof top by more
         # than cover_flush_m — a portal with no floor plate (the road is
         # the terrain) states none, and its bore's mouth ramp stays the cut
@@ -184,9 +182,9 @@ def read_portal_floors(portals: _t.Sequence, objects: _t.Sequence, cache, law, g
                          f"({float(p.zero_z):.2f} vs {zero:.2f}), but no floor of a plate's "
                          f"worth under its roof: its bore's mouth ramp stays the cut")
             continue
-        frame = _frame(o, foot, objects, seen, cache, law, scale)
+        frame = _frame(o, foot, objects, seen, cache, law)
         decked = hard_deck_share(foot, (o, *frame), cache, law, lambda _q, _z=zero: _z,
-                                 float(faces[:, :, 2].min()), scale)
+                                 float(faces[:, :, 2].min()))
         if decked >= law.tables.structures.deck.on_fraction:
             # the road under a HARD-DECK bridge of its frame (``planar/
             # deck_bridge``, class A, 22n) is that bridge's: its seat is the
