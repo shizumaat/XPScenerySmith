@@ -16,16 +16,17 @@ from concurrent.futures import ThreadPoolExecutor
 
 import shapely
 
-__all__ = ["buffers"]
+__all__ = ["WORKERS", "buffers"]
 
-#: threads at most (the solver's own thread pools take 4, ``solve/linear``)
-_WORKERS = 4
+#: threads unless the caller says (the solver's own thread pools take 4)
+WORKERS = 4
 
 
 def buffers(geom, distances: _t.Iterable[float],
-            repair: _t.Callable = lambda g: g) -> dict[float, _t.Any]:
+            repair: _t.Callable = lambda g: g,
+            workers: int = WORKERS) -> dict[float, _t.Any]:
     """``{d: repair(geom.buffer(d))}`` for every distinct ``d`` of
-    ``distances``, the buffers taken on up to ``_WORKERS`` threads."""
+    ``distances``, the buffers taken on up to ``workers`` threads."""
     todo = sorted(set(distances))
     if len(todo) < 2:
         return {d: repair(geom.buffer(d)) for d in todo}
@@ -34,6 +35,6 @@ def buffers(geom, distances: _t.Iterable[float],
     def one(d: float):
         return repair(shapely.from_wkb(wkb).buffer(d))
 
-    with ThreadPoolExecutor(min(_WORKERS, len(todo)),
+    with ThreadPoolExecutor(min(max(1, workers), len(todo)),
                             thread_name_prefix="o4-buffers") as pool:
         return dict(zip(todo, pool.map(one, todo), strict=True))

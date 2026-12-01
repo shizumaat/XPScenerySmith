@@ -446,6 +446,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.model.pulse",
     "auto_patch_v2.model.rebake",
     "auto_patch_v2.model.registries",
+    "auto_patch_v2.model.speed_cuts",
     "auto_patch_v2.model.structures",
     "auto_patch_v2.model.wall_reach",
     "auto_patch_v2.model.walled_plate",
