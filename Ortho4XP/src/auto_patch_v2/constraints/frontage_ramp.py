@@ -80,22 +80,37 @@ def _walk(planar: PlanarMap, src: _t.Mapping[int, tuple[float, tuple]],
     return best
 
 
+def _on_ground(rec) -> bool:
+    """Whether a kerb record's groundside floor is GROUND a road ramps on: a
+    storey DOWN (the landside's own ground), or the level past the retaining
+    wall the pack draws (``planar/upper_level``).  A storey UP without a
+    wall is the upper kerb's deck: no road is filled up to it (MEASURED
+    OMDB: its kerb roads would rise 3-5 m)."""
+    return float(rec["y"]) < 0.0 or rec.get("level") is not None
+
+
+def _ground_floors(planar: PlanarMap) -> set[tuple[str, float]]:
+    """``{(block, rise)}`` of every kerb record on ground (:func:`_on_ground`)."""
+    from ..model.registries import LANDSIDE_KERB
+    held = getattr(getattr(planar, "registries", None), "held", None) or {}
+    return {(str(b), float(rec["y"])) for b, h in held.items()
+            for rec in h.get(LANDSIDE_KERB, ()) if _on_ground(rec)}
+
+
 def level_vertices(planar: PlanarMap) -> dict[int, tuple[str, float]]:
     """``{vertex: (block, rise)}`` of every face of a frontage block's
     LEVEL -- the landing minted on a block carrying a kerb record
     (``planar/kerb_frontage``) at the record's rise: the groundside floor
     inside the building, which a road meets where it enters it
     (``planar/frontage_roads``)."""
-    from ..model.registries import LANDSIDE_KERB
     reg = getattr(planar, "registries", None)
-    held = getattr(reg, "held", None) or {}
+    floors = _ground_floors(planar)
     refs: dict[str, tuple[str, float]] = {}
     for k, lv in sorted((getattr(reg, "landings", None) or {}).items()):
-        recs = held.get(str(lv.get("block")), {}).get(LANDSIDE_KERB, ())
-        for rec in recs:
-            if lv.get("deck") is None and lv.get("y") is not None \
-                    and abs(float(lv["y"]) - float(rec["y"])) < 0.01:
-                refs[str(k)] = (str(lv["block"]), float(rec["y"]))
+        for b, y in floors:
+            if b == str(lv.get("block")) and lv.get("deck") is None \
+                    and lv.get("y") is not None and abs(float(lv["y"]) - y) < 0.01:
+                refs[str(k)] = (b, y)
     if not refs:
         return {}
     from .platform import landing_vertices
@@ -108,7 +123,9 @@ def _sources(planar: PlanarMap, law: Law, kerb, targets) -> dict[int, tuple[floa
     of a frontage level's face (``[design] pad_frontage_m`` +
     ``groundside_cutback_m``), at its distance to the nearest of its
     vertices."""
-    src = {k: (0.0, kerb[k]) for k in set(kerb) & _road_vertices(planar, law)}
+    floors = _ground_floors(planar)
+    src = {k: (0.0, kerb[k]) for k in set(kerb) & _road_vertices(planar, law)
+           if (str(kerb[k][0]), float(kerb[k][1])) in floors}
     land = level_vertices(planar)
     free = [v for v in targets if v not in kerb and v in planar.vertices]
     if land and free:

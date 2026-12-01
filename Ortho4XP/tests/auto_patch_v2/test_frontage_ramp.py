@@ -42,7 +42,8 @@ def _map(ground: float, contact_only: bool = False):
     return NS(faces=faces, edges=edges, ring_vertices=lambda ring: ring,
               vertices={v: NS(xy=p, dem_z=ground) for v, p in xy.items()},
               road_ramp_z=rr, road_contact_edge={2: (9, 7, 0.0, 5.0)},
-              registries=NS(held={}, landings={}))
+              registries=NS(held={"b": {LANDSIDE_KERB: (
+                  {"y": 4.1, "level": box(0, -5, 2, 5)}, {"y": -5.7})}}, landings={}))
 
 
 def _rows(ground: float, contact_only: bool = False) -> ConstraintSet:
@@ -172,3 +173,13 @@ def test_a_road_entering_the_block_is_on_its_level_to_the_edge():
 def test_no_road_no_piece():
     P, air, L = box(0.0, 0.0, 100.0, 60.0), box(-50.0, 0.0, 0.0, 60.0), box(60.0, 10.0, 90.0, 50.0)
     assert frontage_roads(L, P, air, NS(osm_ways=[]), LAW, 3.0, 1.0) == []
+
+
+def test_a_storey_up_without_a_wall_ramps_no_road(band):
+    """The upper kerb of a building with no retaining wall is its deck: no
+    road is filled up to it (``frontage_ramp._on_ground``)."""
+    band(4.1)
+    pm = _map(47.0)
+    pm.registries = NS(held={"b": {LANDSIDE_KERB: ({"y": 4.1},)}},
+                       landings={"b/p1": {"block": "b", "y": 4.1, "deck": None}})
+    assert fr._band_seeds(pm, LAW) == {} and fr.level_vertices(pm) == {}
