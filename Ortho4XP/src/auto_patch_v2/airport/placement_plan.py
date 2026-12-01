@@ -126,6 +126,7 @@ from . import cut_deck_seat as _cds  # noqa: E402
 from . import entrance_seat as _ens  # noqa: E402
 from . import split_guard as _sg  # noqa: E402
 from . import deck_plates as _dpl  # noqa: E402
+from . import cut_rise as _rise  # noqa: E402
 from . import drawn_anchor as _da  # noqa: E402
 from . import terrain_shaped as _tsh  # noqa: E402
 from .airside_deck_seat import (  # noqa: E402
@@ -444,7 +445,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         # (``deck_plates``), then (#2075) no body is anchored where X-Plane
         # drops it (``drawn_anchor``)
         r = _dpl.split_record(r, mm, fp, surface, counts)
-        return _da.drawn_as_placed(r, exclusions, surface, tile_box, counts)
+        r = _da.drawn_as_placed(r, exclusions, surface, tile_box, counts)
+        # #2356 row 21: no body drapes on a walled cut's rise (``cut_rise``)
+        return _rise.bodies_off_rise(r, getattr(surface, "rises", None), surface)
     counts: dict[str, int] = {"placements": 0, "split": 0, "kept": 0, "bodies": 0,
                               "files": 0, "one_body": 0, "anim": 0, "unparsable": 0,
                               "no_bodies": 0, "write_error": 0,

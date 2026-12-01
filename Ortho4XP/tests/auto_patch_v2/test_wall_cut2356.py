@@ -1,0 +1,203 @@
+"""Twin for the wall-cut law in the basin class (#2356; spec
+``wall-cut-20261201.md`` section 3): the wall reader (``airport/cut_faces``),
+the true lines (``planar/cut_lines``), the emit wall weld and the rows off a
+rise; and a sample of the spec's synthetic matrix through Triangle4XP and
+the tile DSF (``tools/harness/wall_matrix.py``, which runs all of it)."""
+from __future__ import annotations
+
+import dataclasses
+import math
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pytest
+
+O4 = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(O4 / "tools" / "harness"), str(O4 / "tools")]
+
+import drawn_walls  # noqa: E402
+import wall_matrix as WM  # noqa: E402
+from auto_patch_v2.airport import cut_rise  # noqa: E402
+from auto_patch_v2.airport.cut_faces import _CutTriangles, _read_face  # noqa: E402
+from auto_patch_v2.emit import wall_weld as WW  # noqa: E402
+from auto_patch_v2.geom.dsf_cell import cell_diagonal_m  # noqa: E402
+from auto_patch_v2.law import Law  # noqa: E402
+from auto_patch_v2.model.frame import Frame, xplane_metre_scale  # noqa: E402
+from check_grade_lib.families import wall_face_step as WF  # noqa: E402
+from check_grade_lib.rows import Way  # noqa: E402
+
+LAW, FRAME = Law.for_airport("XXXX"), Frame("XXXX", (45.41, 7.41), 11)
+OUT = np.array([1.0, 0.0])
+
+
+def _sheet(profile, flip=False):
+    """Triangles of a (x, z) profile swept along y; drawn toward -x / up."""
+    out = []
+    for (xa, za), (xb, zb) in zip(profile, profile[1:], strict=False):
+        a, b, c, d = (xa, -5, za), (xa, 5, za), (xb, 5, zb), (xb, -5, zb)
+        q = [(a, b, c), (a, c, d)]
+        out += [t[::-1] for t in q] if flip else q
+    return out
+
+
+def _read(tris, floor=0.0, ground=4.0):
+    walls = _CutTriangles(np.array(tris, float), 0.3)
+    got = _read_face(walls, np.array([0.0, 0.0]), OUT, floor, ground, 2.0, 0.7071)
+    return got and (round(got[0], 3), round(got[1], 3), round(got[2], 3))
+
+
+def test_the_inside_face_and_where_the_object_ends():
+    cap_only = _sheet([(-0.35, 0.0), (-0.35, 4.0), (0.0, 4.0)])
+    assert _read(cap_only) == (-0.35, 0.0, 0.0)
+    box = cap_only + _sheet([(0.0, 4.0), (0.0, 2.0)])
+    assert _read(box) == (-0.35, 0.0, 0.0)
+    # drawn from both sides, a cap joining them: still the inside one
+    assert _read(box + _sheet([(0.0, 4.0), (0.0, -1.0)], True)) == (-0.35, 0.0, 0.0)
+    # a building's face: no outside
+    door = _sheet([(0.0, 0.0), (0.0, 12.0), (9.0, 12.0)])
+    assert _read(door) == (0.0, 0.0, 0.0)
+    # a leaning face: how far back it stands at the ground
+    assert _read(_sheet([(-0.5, 0.0), (-0.15, 4.0), (0.0, 4.0)])) == (-0.5, 0.0, 0.35)
+
+
+def test_what_is_no_face_of_the_cut():
+    bank = _sheet([(-4.0, 0.0), (0.0, 4.0)])
+    assert _read(bank) is None
+    hung = _sheet([(0.0, 3.0), (0.0, 6.0)])        # its foot over the middle
+    assert _read(hung) is None
+    kerb = _sheet([(-0.1, 0.0), (-0.1, 0.3), (0.0, 0.3)])
+    assert _read(kerb) is None
+    # a wall whose own bank rises behind it, under the ground
+    assert _read(_sheet([(-1.0, 0.0), (-1.0, 2.5), (6.0, 4.0)])) is None
+
+
+def _cell(**kw):
+    c = WM.Cell(**{**dict(thick=0.35, rotate=17.0, lean="vertical", outside="airside",
+                          top="level"), **kw})
+    return WM._surface(c, LAW, FRAME, (0.13, 0.11))
+
+
+def test_the_cell_is_the_one_the_instruments_read():
+    assert cell_diagonal_m(47.0) == pytest.approx(drawn_walls.cell_diagonal_m(47.0), abs=0)
+
+
+def test_low_stands_s_behind_the_face_and_high_on_the_outside():
+    _surf, cut, _s = _cell()
+    (f,) = cut.faces
+    s = cell_diagonal_m(45.41)
+    assert f.closed and len(f.face) == len(f.low) == len(f.high) == 5
+    for face, low, high in zip(f.face, f.low, f.high, strict=True):
+        assert math.dist(face, low) == pytest.approx(s * math.sqrt(2), abs=1e-6)
+        assert math.dist(face, high) == pytest.approx(0.35 * math.sqrt(2), abs=1e-6)
+    # a single face: the rise starts behind it, no closer than 2 s to LOW
+    (f,) = _cell(thick=0.0)[1].faces
+    assert math.dist(f.face[0], f.high[0]) == pytest.approx(3 * s * math.sqrt(2), abs=1e-6)
+
+
+def test_the_weld_moves_the_rings_and_no_height():
+    surf, cut, _s = _cell()
+    rep = WW._WeldReport()
+    done = WW._weld_to_walls(surf, [cut], LAW, rep)
+    z = {v.id: v.z for v in surf.vertices}
+    assert rep.moved and not rep.refused
+    assert all(z.get(v.id, v.z) == v.z for v in done.vertices)
+    assert WW.WALLED_KEY == cut_rise.WALLED_KEY
+    assert done.provenance[cut_rise.WALLED_KEY] == [["basin_floor:0", "basin_wall:0"]]
+    # the census reads every station on its line, and no hairline pair
+    to_xy, to_ll = FRAME.transformers()
+    nodes = {str(v.id): v.ll for v in done.vertices}
+    ways = [Way("1", f.role, f.ref, "", [str(i) for i in (*f.ring, f.ring[0])], [], {})
+            for f in done.faces if f.role == "tunnel_trench"]
+    rims = [Way("2", "", b.ref, "", [str(i) for i in b.vertices], [0] * len(b.vertices), {})
+            for b in done.breaklines]
+    ways = [dataclasses.replace(w, ref="basin_floor:0") for w in ways]
+    rims = [dataclasses.replace(w, ref="basin_wall:0") for w in rims]
+    lines = WW._wall_lines([(cut, cut.faces)], to_ll)
+    assert WF.check_wall_face_step(lines, nodes, ways, rims,
+                                   lambda la, lo: to_xy(lo, la)) == []
+    drops = WF.drop_rings(lines, nodes, ways, rims)
+    low, high = drops[0]
+    p, (a, b) = next(iter(low)), [nodes[i] for i in rims[0].nids[:2]]
+    assert WF.one_drop(drops, p, a, b) and not WF.one_drop(drops, p, a, p)
+    assert not WF.one_drop([], p, a, b)
+
+
+def test_a_cut_with_no_face_is_not_touched():
+    surf, cut, _s = _cell()
+    assert WW._weld_to_walls(surf, [NS(faces=())], LAW) is surf
+    pub = {"axes": [[45.0, 7.0]]}
+    walled = WW.wall_welded(surf, NS(basins=[NS(faces=())]), None, LAW, pytest.fail)
+    assert walled.surface is surf and walled.published(pub) == pub
+
+
+def test_a_published_vertex_goes_where_its_vertex_goes():
+    old, new = (45.4100000012, 7.41), (45.41000123, 7.4100045)
+    w = WW._Walled(None, [{"ref": "basin_wall:0"}], {(round(old[0], 8), old[1]): new})
+    pub = w.published({"edges": [{"a": list(old), "b": [45.5, 7.5], "budget_m": 0.1}],
+                       "flat": (old, 3.0)})
+    assert pub["edges"] == [{"a": list(new), "b": [45.5, 7.5], "budget_m": 0.1}]
+    assert pub["flat"] == (new, 3.0) and pub["wall_lines"] == w.lines
+
+
+def test_no_row_drapes_on_the_rise():
+    surf, cut, _s = _cell()
+    doc = WW._weld_to_walls(surf, [cut], LAW).to_dict()
+    assert cut_rise.rises_from_graded_doc({**doc, "provenance": {}}) is None
+    rises = cut_rise.rises_from_graded_doc(doc)
+    to_ll = FRAME.transformers()[1]
+    turned = WM._turn(np.array([[5.15, 0.0], [0.0, 0.0], [5.0 + 0.35 + 0.05, 0.0],
+                                [5.0 + 0.35 + 0.2, 0.0]]), 17.0, np.array([0.13, 0.11]))
+    on = [to_ll(*q) for q in turned]
+    assert [rises.holds(*q) for q in on] == [True, False, True, False]
+    rows = [NS(lat=la, lon=lo, kind="OBJECT", elevation=None, heading_deg=10.0, def_path="a.obj")
+            for la, lo in on]
+    seats = cut_rise.rise_rows(NS(placements=rows), rises, lambda la, lo: 100.0, {2})
+    assert [(m.index, m.elevation, m.why) for m in seats] == [(0, 100.0, "rise")]
+    body = dataclasses.make_dataclass("B", ["anchor", ("msl_z", object, None),
+                                            ("lift_m", float, 0.5)])
+    rec = dataclasses.make_dataclass("R", ["bodies"])
+    b = [body(NS(lat=la, lon=lo, surface_z=None)) for la, lo in on[:2]]
+    got = cut_rise.bodies_off_rise(rec(tuple(b)), rises, lambda la, lo: 100.0)
+    assert [x.msl_z for x in got.bodies] == [100.5, None]
+
+
+def test_the_lines_stand_where_x_plane_draws_the_wall():
+    c = WM.Cell(0.35, 17.0, "vertical", "airside", "level")
+    surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11), WM.FAR_M)
+    (own,), (seen,) = cut.faces, cut.drawn_faces
+    e, n = xplane_metre_scale(45.41)
+    anchor = np.array([0.13, 0.11]) + WM.FAR_M
+    for p, q in zip(own.face, seen.face, strict=True):
+        assert math.dist(anchor + (np.array(p) - anchor) * (e, n), q) < 0.004
+    assert 0.1 < seen.shift_m < 0.3 and (seen.t0, seen.t1) == (own.t0, own.t1)
+    rep, taken = WW._WeldReport(), []
+    WW._weld_to_walls(surf, [cut], LAW, rep, taken)
+    assert taken == [(cut, cut.drawn_faces)] and not rep.refused and not rep.kept
+
+
+def test_a_cut_is_wholly_in_one_frame():
+    surf, cut, _s = _cell()
+    (far,) = (dataclasses.replace(f, shift_m=2.9) for f in cut.drawn_faces)
+    # a floor line that crosses itself: the weld refuses what it inserts and moves
+    (f,) = cut.drawn_faces
+    a, b, c, d, _a = f.low
+    crossed = dataclasses.replace(f, low=(a, c, b, d, a))
+    for no in ((), (far,), (crossed,)):
+        rep, taken = WW._WeldReport(), []
+        done = WW._weld_to_walls(surf, [NS(**{**vars(cut), "drawn_faces": no})], LAW, rep, taken)
+        own = NS(**{**vars(cut), "drawn_faces": ()})
+        want = WW._weld_to_walls(surf, [own], LAW)
+        assert done == want and len(rep.kept) == 1 and "engine frame kept" in rep.line("XXXX")
+        assert taken[0][1] == cut.faces
+
+
+def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
+    """Every 19th cell of the spec's matrix, meshed and written as a DSF; every
+    third of those with its object anchored off it."""
+    try:
+        rows = WM.run(WM.cells()[::19], 3) + WM.run(WM.cells()[::57], 3, WM.FAR_M)
+    except (OSError, SystemExit, RuntimeError) as exc:      # no Triangle4XP / DSFTool here
+        pytest.skip(str(exc)[:80])
+    assert [r["cell"] for r in rows if not r["ok"]] == []

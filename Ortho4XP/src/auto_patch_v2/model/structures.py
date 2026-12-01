@@ -841,6 +841,29 @@ class Channel:
 
 
 @_dc.dataclass(frozen=True)
+class CutFace:
+    """A stretch of a cut's outline along which the pack draws a face (#2356;
+    ``planar/cut_lines``): the outline places ``t0`` .. ``t1`` of its first
+    and last station (counter-clockwise; past the start when ``t1 < t0``),
+    ``closed`` the whole way round; the lines ``face``, ``low`` and ``high``
+    (frame metres, the wall on their RIGHT; a closed line repeats its first
+    point); the wall's least and median thickness (0 a single face), and how
+    far its top stops under the ground at worst."""
+
+    t0: float
+    t1: float
+    closed: bool
+    face: tuple[XY, ...]
+    low: tuple[XY, ...]
+    high: tuple[XY, ...]
+    thickness_min_m: float = 0.0
+    thickness_m: float = 0.0
+    uncovered_m: float = 0.0
+    #: how far X-Plane's metres put these lines from the engine's
+    shift_m: float = 0.0
+
+
+@_dc.dataclass(frozen=True)
 class Basin:
     """A below-grade FACILITY derived from the pack's own objects
     (RULINGS 2026-08-26; 2026-09-06b (1)/(3); ``structures.toml [basin]``,
@@ -948,6 +971,13 @@ class Basin:
     #: the outer rings (frame) of the car park in front of its upper walls,
     #: void faces of ``wall_ref`` whose bare vertices stand at the upper floor
     forecourt: tuple[tuple[XY, ...], ...] = ()
+    #: THE FACES THE PACK DRAWS ALONG THE CUT (#2356, ``planar/cut_lines``),
+    #: and the outline (frame, counter-clockwise) their places run along
+    faces: tuple[CutFace, ...] = ()
+    #: the same stretches with their lines where X-PLANE draws the faces (its
+    #: own metre; the weld alone reads them); empty without such a reading
+    drawn_faces: tuple[CutFace, ...] = ()
+    outline: tuple[XY, ...] = ()
 
     def clearance(self, law_clearance_m: float) -> float:
         """The plate clearance this basin states (:attr:`clearance_m`, else

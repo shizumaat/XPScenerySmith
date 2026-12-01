@@ -186,6 +186,11 @@ NOT_IMPLEMENTED: dict[str, str] = {
     "drainage_minimum":
         "the version-deferred groundside drainage minimum (RULINGS "
         "2026-08-13b/08-14): no curvature law on v2's surfaces to read",
+    # #2356 (RULINGS 2026-12-01b)
+    "wall_face_step":
+        "prices the EMITTED rings after the wall weld against the sidecar's "
+        "``wall_lines``; the design surface carries the arrangement's rings, "
+        "which the weld moves",
     # §39 (2) (owner RULINGS 2026-09-13bk/13bt/13bu)
     "hairline_pair":
         "needs the TILE's foreign constrained edges (the ``shore_edges`` "

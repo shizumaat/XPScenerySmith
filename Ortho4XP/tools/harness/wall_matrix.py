@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""THE WALL-CUT MATRIX (#2356; spec ``wall-cut-20261201.md`` section 7): a
+synthetic walled cut per cell -- wall thickness x rotation x lean x what
+stands outside x the wall's top -- taken through the engine's own stages
+(``airport/cut_faces`` + ``planar/cut_lines`` on the drawn solids, the basin
+class's rings, the 0.5 m arrangement, ``emit`` merge and wall weld, the
+vector writer, Triangle4XP, the ``.mesh`` and the tile DSF) and read back by
+``drawn_walls`` against the same solids.  Cells share one synthetic tile
+window; nothing is fetched and nothing outside a temporary folder is written.
+
+    venv/bin/python tools/harness/wall_matrix.py            # every cell
+    venv/bin/python tools/harness/wall_matrix.py --sample 24
+
+Bars per cell (``drawn_walls``): hidden face 5 cm, ground 2 s into the cut,
+outside ground 5 cm where the wall is at least 3 s thick; and no vertex the
+weld kept changed height.  Exit 1 on a failing cell.
+"""
+from __future__ import annotations
+
+import os as _o4os
+import sys as _o4sys
+
+_O4 = _o4os.path.dirname(_o4os.path.dirname(_o4os.path.dirname(_o4os.path.abspath(__file__))))
+_o4sys.path[:0] = [_o4os.path.join(_O4, p) for p in ("tools/harness", "tools/fixtures", "tools",
+                                                     "src")]
+import O4_Console_Encoding as _o4console  # noqa: E402
+
+_o4console.configure_console_streams()
+
+import argparse  # noqa: E402
+import dataclasses  # noqa: E402
+import itertools  # noqa: E402
+import math  # noqa: E402
+import os  # noqa: E402
+import sys  # noqa: E402
+import tempfile  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+import drawn_site as ds  # noqa: E402
+import drawn_walls  # noqa: E402
+import numpy as np  # noqa: E402
+import shapely  # noqa: E402
+from auto_patch_v2.airport.cut_faces import _CutTriangles  # noqa: E402
+from auto_patch_v2.emit.osm_adapter import merge_sub_spacing  # noqa: E402
+from auto_patch_v2.emit.surface import (  # noqa: E402
+    GradedSurface,
+    SurfaceBreakline,
+    SurfaceFace,
+    SurfaceVertex,
+)
+from auto_patch_v2.emit.wall_weld import _weld_to_walls, _WeldReport  # noqa: E402
+from auto_patch_v2.law import Law  # noqa: E402
+from auto_patch_v2.model.frame import Frame  # noqa: E402
+from auto_patch_v2.planar import cut_lines  # noqa: E402
+from auto_patch_v2.planar.basin_geometry import _floors_inside, _region_floor, _rim  # noqa: E402
+from auto_patch_v2.planar.structure_geometry import rim_standoff, rim_yield_m  # noqa: E402
+from shapely.geometry import Polygon  # noqa: E402
+
+__all__ = ["Cell", "cells", "run"]
+
+THICK = (0.0, 0.05, 0.2, 0.35, 0.5, 0.7071, 1.0, 2.0)
+ROTATE = (0.0, 17.0, 36.0, 45.0)
+LEAN = {"vertical": 0.0, "batter": 5.0, "overhang": -5.0}
+OUTSIDE = ("ground", "airside", "pad", "cut")
+TOP = ("level", "stepped", "low")
+#: the cut: half width, half length, depth, the ground's level
+HALF_W, HALF_L, DEEP, GROUND = 5.0, 12.0, 4.0, 112.5
+#: ``--far``: the object of a cell is anchored here from it, so X-Plane draws its
+#: walls 0.2 m from where the engine's frame has them
+FAR_M = (-95.0, 70.0)
+#: cells stand this far apart in the window
+PITCH_M = 64.0
+
+
+@dataclasses.dataclass(frozen=True)
+class Cell:
+    """One matrix cell."""
+
+    thick: float
+    rotate: float
+    lean: str
+    outside: str
+    top: str
+
+    def name(self) -> str:
+        return f"t{self.thick:g} r{self.rotate:g} {self.lean} {self.outside} {self.top}"
+
+
+def cells() -> list[Cell]:
+    return [Cell(*c) for c in itertools.product(THICK, ROTATE, LEAN, OUTSIDE, TOP)]
+
+
+def _quad(a, b, c, d):
+    return [(a, b, c), (a, c, d)]
+
+
+def _wall(p, q, n, t, back, top, depth0):
+    """A wall along ``p -> q`` (plan; the cut on its left), ``n`` outward:
+    its inside face (leaning ``back`` by the top), its cap and, where it has
+    a thickness, its outside face."""
+    def at(u, off, z):
+        return (*(u + n * off), z)
+    lo, hi = GROUND - DEEP, top
+    b = back * (hi - lo) / DEEP
+    # OBJ8 draws the side whose vertices run clockwise
+    out = _quad(at(p, 0, lo), at(q, 0, lo), at(q, b, hi), at(p, b, hi))[::1]
+    if t > 0.0:
+        o = max(b + t, 0.0)
+        out += _quad(at(p, b, hi), at(q, b, hi), at(q, o, hi), at(p, o, hi))
+        out += _quad(at(q, o, depth0), at(p, o, depth0), at(p, o, hi), at(q, o, hi))
+    return out
+
+
+def _solids(c: Cell):
+    """``(triangles (m, 3, 3), outline polygon)`` in the cell's own frame."""
+    back = DEEP * math.tan(math.radians(LEAN[c.lean]))
+    tops = {"level": GROUND, "stepped": GROUND, "low": GROUND - 1.0}
+    top = tops[c.top]
+    corners = [np.array(q, float) for q in ((-HALF_W, -HALF_L), (HALF_W, -HALF_L),
+                                            (HALF_W, HALF_L), (-HALF_W, HALF_L))]
+    # the outline: the solids' plan (of a stepped wall the half that ends first)
+    tall = {"low": DEEP - 1.0, "stepped": DEEP + 0.5 * (back < 0.0)}.get(c.top, DEEP)
+    reach = max(back * tall / DEEP + c.thick, 0.0)
+    tris = []
+    z0 = GROUND - DEEP
+    a, b, d, e = ((*q, z0) for q in corners)
+    tris += _quad(a, e, d, b)                       # the floor, drawn upward
+    for k in range(4):
+        p, q = corners[k], corners[(k + 1) % 4]
+        u = (q - p) / math.dist(p, q)
+        n = np.array([u[1], -u[0]])
+        if c.outside == "pad" and k == 2:
+            # a building's face, its roof running on behind it
+            w = GROUND + 8.0
+            tris += _quad((*p, z0), (*q, z0), (*q, w), (*p, w))
+            tris += _quad((*p, w), (*q, w), (*(q + n * 10.0), w), (*(p + n * 10.0), w))
+            continue
+        grow = u * (reach if c.thick > 0.0 else 0.0)
+        if c.top == "stepped":
+            m = (p + q) / 2.0
+            tris += _wall(p - grow, m, n, c.thick, back, GROUND + 0.5, GROUND - 0.4)
+            tris += _wall(m, q + grow, n, c.thick, back, top, GROUND - 0.4)
+        else:
+            tris += _wall(p - grow, q + grow, n, c.thick, back, top, min(top, GROUND) - 0.4)
+    if c.outside == "cut":                          # the wall between two cuts
+        h = c.thick / 2.0
+        for s in (-1.0, 1.0):
+            p, q = np.array([s * h, -HALF_L]), np.array([s * h, HALF_L])
+            if s > 0:
+                p, q = q, p
+            # its faces look away from each other
+            tris += _quad((*q, z0), (*p, z0), (*p, GROUND), (*q, GROUND))
+        if h > 0.0:
+            tris += _quad((-h, -HALF_L, GROUND), (-h, HALF_L, GROUND), (h, HALF_L, GROUND),
+                          (h, -HALF_L, GROUND))
+    end = 0.0 if c.outside == "pad" else reach
+    outline = Polygon([(-HALF_W - reach, -HALF_L - reach), (HALF_W + reach, -HALF_L - reach),
+                       (HALF_W + reach, HALF_L + end), (-HALF_W - reach, HALF_L + end)])
+    return np.array(tris, float), outline
+
+
+def _turn(pts, deg, at):
+    r = math.radians(deg)
+    m = np.array([[math.cos(r), math.sin(r)], [-math.sin(r), math.cos(r)]])
+    return np.asarray(pts, float)[..., :2] @ m + at
+
+
+class _Map:
+    """The arrangement of one cell: vertices by lattice point, faces."""
+
+    def __init__(self, to_ll):
+        self.ids, self.verts, self.faces, self.breaks, self.to_ll = {}, [], [], [], to_ll
+
+    def vertex(self, q, z):
+        k = (round(q[0], 6), round(q[1], 6))
+        if k not in self.ids:
+            self.ids[k] = len(self.verts)
+            self.verts.append(SurfaceVertex(self.ids[k], self.to_ll(*q), z))
+        return self.ids[k]
+
+    def ring(self, coords, z):
+        return tuple(self.vertex(q, z) for q in list(coords)[:-1])
+
+    def face(self, role, ref, poly, z):
+        self.faces.append(SurfaceFace(len(self.faces), role, ref,
+                                      self.ring(poly.exterior.coords, z),
+                                      tuple(self.ring(h.coords, z) for h in poly.interiors), ""))
+
+
+def _surface(c: Cell, law: Law, frame: Frame, phase, far=(0.0, 0.0)):
+    """``(surface as merged, the cut record, solids)`` of one cell, its object
+    anchored ``far`` from it; the solids where X-Plane draws them."""
+    tris, outline = _solids(c)
+    at = np.asarray(phase, float)
+    placed = tris.copy()
+    placed[:, :, :2] = _turn(tris[:, :, :2], c.rotate, at)
+    region = Polygon(_turn(outline.exterior.coords, c.rotate, at))
+    plate = Polygon(_turn([(-HALF_W, -HALF_L), (HALF_W, -HALF_L), (HALF_W, HALF_L),
+                           (-HALF_W, HALF_L)], c.rotate, at))
+    tb = law.tables
+    grid, co, bl = tb.emit.identity.min_distinct_spacing_m, tb.structures.cutout, \
+        tb.structures.basin
+    shell = float(region.exterior.distance(plate.exterior))
+    _i, standoff = rim_standoff(shell, co)
+    yields = [0.0] if shell < bl.min_solid_thickness_m else [rim_yield_m(shell, co)]
+    rim = _rim(region.buffer(yields[0], join_style="mitre") if yields[0] > 1e-9 else region, 0.0,
+               grid)
+    assert _floors_inside([plate], rim, standoff, grid)
+    floors = _region_floor(rim, standoff, [], grid)
+    anchor = at + far
+    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max),
+                          np.full((len(placed), 2), anchor))
+    old, cut_lines.cut_triangles = cut_lines.cut_triangles, lambda *a: walls
+    try:
+        airport = SimpleNamespace(dem=SimpleNamespace(z=lambda x, y: GROUND), frame=frame)
+        shape, faces, seen = cut_lines.cut_faces(airport, region, (), None, law,
+                                                 GROUND - DEEP)
+    finally:
+        cut_lines.cut_triangles = old
+    m = _Map(frame.transformers()[1])
+    for f in floors:
+        m.face("tunnel_trench", "basin_floor:0", f, GROUND - DEEP)
+    if c.outside in ("airside", "pad"):
+        apron = shapely.set_precision(region.buffer(8.0, join_style="mitre"), grid)
+        m.face("apron", "pav0", apron.difference(rim), GROUND)
+    ids = m.ring(rim.exterior.coords, GROUND)
+    m.breaks.append(SurfaceBreakline(0, "structure_rim", "basin_wall:0", (*ids, ids[0])))
+    surf = GradedSurface("XXXX", "icao", frame.origin, frame.crs, frame.identity_dp,
+                         tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
+    cut = SimpleNamespace(id="basin:0", floor_ref="basin_floor:0", wall_ref="basin_wall:0",
+                          outline=shape, faces=tuple(faces), drawn_faces=tuple(seen))
+    drawn = cut_lines._drawn_at(frame)
+    flat = [drawn(tuple(anchor), q) for q in placed[:, :, :2].reshape(-1, 2)]
+    return merge_sub_spacing(surf, law), cut, np.dstack(
+        [np.reshape(flat, (-1, 3, 2)), placed[:, :, 2]])
+
+
+def _mesh(surfaces, work, level):
+    """The DSF triangles ``(m, 3, 3)`` (lon, lat, z) of the welded surfaces."""
+    import make_mesh_dsf_fixture as fx
+    vm = fx.VECT.Vector_Map()
+    vm.insert_way(fx._square(*fx.FRAME, 0.0), "DUMMY", check=True)
+    seeds = []
+    for s in surfaces:
+        ll = {v.id: (v.ll[1] - fx.LON, v.ll[0] - fx.LAT, v.z) for v in s.vertices}
+        for ids in [f.ring for f in s.faces] + [h for f in s.faces for h in f.holes] + \
+                [b.vertices[:-1] for b in s.breaklines]:
+            vm.insert_way(np.array([ll[i] for i in (*ids, ids[0])]), fx.VMAP.PATCH_RING_MARKER,
+                          check=True)
+        seeds += [np.array(Polygon([ll[i][:2] for i in f.ring],
+                                   [[ll[i][:2] for i in h] for h in f.holes])
+                           .representative_point().coords[0]) for f in s.faces]
+    vm.seeds["INTERP_ALT"] = seeds
+    vm.snap_to_grid(9)
+    vm.write_node_file(os.path.join(work, fx.STEM + ".node"))
+    vm.write_poly_file(os.path.join(work, fx.STEM + ".poly"))
+    dem = fx.dem_window()
+    np.full((dem.nydem, dem.nxdem), GROUND, np.float32).tofile(
+        os.path.join(work, fx.STEM + ".alt"))
+    res = fx.run_triangle(work)
+    if res.returncode:
+        raise SystemExit(f"Triangle4XP: {(res.stdout + res.stderr)[-400:]}")
+    fx.run_mesh_stage(work)
+    import O4_DSF_Utils as DSF
+    old, DSF.quad_init_level = DSF.quad_init_level, level
+    try:
+        dsf = fx.run_dsf_stage(work, "full_ortho")
+    finally:
+        DSF.quad_init_level = old
+    path = os.path.join(work, "out.dsf")
+    with open(path, "wb") as fh:
+        fh.write(dsf)
+    box = (fx.LON + fx.FRAME[0], fx.LAT + fx.FRAME[0], fx.LON + fx.FRAME[1],
+           fx.LAT + fx.FRAME[1])
+    return ds.tile_triangles(path, box, ds.dsftool(), None)
+
+
+def run(some, level: int = 3, far=(0.0, 0.0)) -> list[dict]:
+    """One row per cell of ``some`` (at most one window's worth), meshed
+    together in a tile whose point pools start at ``level``."""
+    import make_mesh_dsf_fixture as fx
+    law = Law.for_airport("XXXX")
+    k_lon = 111320.0 * math.cos(math.radians(fx.LAT + fx.FRAME[0]))
+    across = int((fx.FRAME[1] - fx.FRAME[0]) * k_lon / PITCH_M) - 1
+    out, welded = [], []
+    for k, c in enumerate(some):
+        lat = fx.LAT + fx.FRAME[0] + (k // across + 1) * PITCH_M / 111320.0
+        lon = fx.LON + fx.FRAME[0] + (k % across + 1) * PITCH_M / k_lon
+        assert lat < fx.LAT + fx.FRAME[1] - PITCH_M / 222640.0, "more cells than the window holds"
+        frame = Frame("XXXX", (lat, lon), 11)
+        surf, cut, solids = _surface(c, law, frame, (0.13 * (k % 4), 0.11 * (k % 5)),
+                                     far)
+        rep = _WeldReport()
+        done = _weld_to_walls(surf, [cut], law, rep)
+        z = {v.id: v.z for v in surf.vertices}
+        row = {"cell": c.name(), "chains": len(cut.faces), "refused": [*rep.refused, *rep.kept],
+               "block": c.thick + DEEP * math.tan(math.radians(abs(LEAN[c.lean]))),
+               "lifted": sum(z.get(v.id, v.z) != v.z for v in done.vertices)}
+        out.append(row)
+        welded.append((frame, done, solids, row))
+    with tempfile.TemporaryDirectory() as work:
+        drawn = _mesh([w[1] for w in welded], work, level)
+    for frame, done, solids, row in welded:
+        site = ds.Frame(*frame.origin)
+        to_ll = frame.transformers()[1]
+        flat = np.array([to_ll(x, y) for x, y in solids[:, :, :2].reshape(-1, 2)])
+        e, n = site.enter(flat[:, 0], flat[:, 1])
+        sol = np.dstack([e.reshape(-1, 3), n.reshape(-1, 3), solids[:, :, 2]])
+        e, n = site.enter(drawn[:, :, 1], drawn[:, :, 0])
+        ground = drawn_walls._near(np.dstack([e, n, drawn[:, :, 2]]), np.zeros(2), 30.0)
+        ll = {v.id: v.ll for v in done.vertices}
+        rims = [[ll[i] for i in b.vertices] for b in done.breaklines]
+        # no cut through the block where two walls meet
+        corner, drawn_walls.CORNER_M = drawn_walls.CORNER_M, drawn_walls.CORNER_M + row["block"]
+        rows = drawn_walls.site_rows(rims, site, 30.0, ground, sol)
+        drawn_walls.CORNER_M = corner
+        bad = [r for r in rows if r["fails"]]
+        row.update(cuts=len(rows), failed=len(bad),
+                   hidden_cm=max((r["hidden_cm"] for r in rows), default=0.0),
+                   reach_m=max((r["reach_m"] for r in rows), default=0.0),
+                   outside_cm=max((abs(r["outside_cm"]) for r in rows), default=0.0),
+                   why=bad[0]["fails"] if bad else [])
+        row["ok"] = bool(rows) and not bad and not row["refused"] and not row["lifted"]
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--sample", type=int, default=0, help="every N-th of the matrix, N cells")
+    ap.add_argument("--only", default="", help="cells whose name holds this text")
+    ap.add_argument("--level", type=int, nargs="*", default=[3, 6])
+    ap.add_argument("--far", action="store_true", help="the objects anchored off their cuts")
+    args = ap.parse_args(argv)
+    todo = [c for c in cells() if args.only in c.name()]
+    if args.sample:
+        todo = todo[::max(1, len(todo) // args.sample)]
+    failed = 0
+    for level in args.level:
+        for k in range(0, len(todo), 288):
+            for r in run(todo[k:k + 288], level, FAR_M if args.far else (0.0, 0.0)):
+                if not r["ok"]:
+                    failed += 1
+                    print(f"FAIL level {level} {r['cell']}: {r['failed']} of {r['cuts']} cuts, "
+                          f"hidden {r['hidden_cm']:.0f} cm, reach {r['reach_m']:.2f} m, outside "
+                          f"{r['outside_cm']:.0f} cm, {r['chains']} chain(s) {r['why']} "
+                          f"{r['refused'][:2]}")
+                sys.stdout.flush()
+    print(f"{len(todo) * len(args.level)} cells, {failed} FAIL")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
