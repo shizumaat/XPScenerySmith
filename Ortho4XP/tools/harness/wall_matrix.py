@@ -337,10 +337,10 @@ def _mesh(surfaces, work, level):
     seeds = []
     for s in surfaces:
         ll = {v.id: (v.ll[1] - fx.LON, v.ll[0] - fx.LAT, v.z) for v in s.vertices}
-        for ids in [f.ring for f in s.faces] + [h for f in s.faces for h in f.holes] + \
-                [b.vertices[:-1] for b in s.breaklines]:
-            vm.insert_way(np.array([ll[i] for i in (*ids, ids[0])]), fx.VMAP.PATCH_RING_MARKER,
-                          check=True)
+        rings = [f.ring for f in s.faces] + [h for f in s.faces for h in f.holes]
+        # (a rim run ends on the floor's corners: it is no ring)
+        for ids in [(*r, r[0]) for r in rings] + [b.vertices for b in s.breaklines]:
+            vm.insert_way(np.array([ll[i] for i in ids]), fx.VMAP.PATCH_RING_MARKER, check=True)
         seeds += [np.array(Polygon([ll[i][:2] for i in f.ring],
                                    [[ll[i][:2] for i in h] for h in f.holes])
                            .representative_point().coords[0]) for f in s.faces]
