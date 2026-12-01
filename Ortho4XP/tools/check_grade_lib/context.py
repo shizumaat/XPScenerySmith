@@ -251,6 +251,9 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     # #2239 / #2241: trench floor vertices pinched to a deck -- LAW INPUT for
     # ``deck_floor_pinch``
     "deck_floor_pinch": "deck_floor_pinch",
+    # #2356: each walled cut edge's true lines -- LAW INPUT for
+    # ``wall_face_step`` (NOT MEASURED without the key)
+    "wall_lines": "wall_lines",
     # issue #623 THE GROUND ENVELOPE: ``[lowest, highest]`` lawful elevation
     # of the map (``auto_patch_v2/solve/ground_band.py``) — LAW INPUT for
     # ``sentinel_elevation``.  A patch with no key is read against its own
