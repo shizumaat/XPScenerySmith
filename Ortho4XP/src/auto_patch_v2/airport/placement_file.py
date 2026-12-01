@@ -20,9 +20,9 @@ import path — ``placement_plan`` re-exports all of them.
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import typing as _t
 
+from ..geom.place_matrix import ll_authored
 from ..model.rebake import Member, Unit
 from . import anchor_rule as _ar
 from . import bridge_family as _bf
@@ -79,12 +79,8 @@ def authored_offset(anchor_lat: float, anchor_lon: float, y_zero: float,
     north) about y — ``obj8.placement_affine``'s own convention:
     ``east = x·cos h − z·sin h``, ``north = −(x·sin h + z·cos h)``.  This
     is that map inverted."""
-    ml, mo = _ar._m_per_deg(placement_lat)
-    e = (anchor_lon - placement_lon) * mo
-    n = (anchor_lat - placement_lat) * ml
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    return (e * c - n * s, y_zero, -e * s - n * c)
+    x, z = ll_authored(placement_lat, placement_lon, heading_deg, anchor_lat, anchor_lon)
+    return (x, y_zero, z)
 
 
 def _geom_pts(raw: _t.Sequence[_Raw], grp: _t.Sequence[int]

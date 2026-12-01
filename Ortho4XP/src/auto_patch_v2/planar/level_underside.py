@@ -19,6 +19,8 @@ Nothing here names a pack, a resource or an airport.
 """
 from __future__ import annotations
 
+from ..geom.place_matrix import place
+
 __all__ = ["underside_over"]
 
 #: a triangle this flat (its y span) is a horizontal surface
@@ -96,7 +98,6 @@ def _overhead(g, o, heading_deg: float, above_y: float, region) -> list:
     Array arithmetic in the order ``obj8._to_frame`` writes it, in float64,
     so every plan coordinate is the scalar reading's to the bit (#1951: the
     per-triangle loop was ~30 s per planar pass at KMCI)."""
-    import math
 
     import numpy as np
     import shapely
@@ -110,11 +111,8 @@ def _overhead(g, o, heading_deg: float, above_y: float, region) -> list:
     idx = np.nonzero(keep)[0]
     if not idx.size:
         return []
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
     x, z = V[T[idx]][:, :, 0], V[T[idx]][:, :, 2]
-    px = (o[0] + x * c) - z * s
-    py = o[1] - (x * s + z * c)
+    px, py = place(o, heading_deg, x, z)
     # #2176: a triangle whose plan box misses the region's meets no part of
     # it, so only the rest are made polygons and asked (a terminal's
     # triangles over one road under it)

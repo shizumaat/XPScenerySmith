@@ -67,6 +67,7 @@ from shapely import contains_xy
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring, unary_union
 
+from ..geom.place_matrix import place
 from ..geom.centreline import ribbon_centreline
 from ..geom.lowest_face import every_z_at
 from .deck_carry import route_chains
@@ -180,10 +181,8 @@ def placed_faces(vertices: np.ndarray, tri: np.ndarray, xy: XY,
     if not len(tri):
         return np.zeros((0, 3, 3))
     v = np.asarray(vertices, float)[np.asarray(tri, int)]
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    x, y, z = v[..., 0], v[..., 1], v[..., 2]
-    return np.stack([xy[0] + x * c - z * s, xy[1] - (x * s + z * c), y], axis=-1)
+    east, north = place(xy, heading_deg, v[..., 0], v[..., 2])
+    return np.stack([east, north, v[..., 1]], axis=-1)
 
 
 def up_faces(faces: np.ndarray, normal_min: float) -> np.ndarray:

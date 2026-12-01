@@ -37,6 +37,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import as_placed
 from ..geom.terrain_deck import target_at
 from . import terrain_model as _tm
 from .bridged_ground import SEAT_BY
@@ -77,7 +78,7 @@ def _cuts(airport: _t.Any) -> list:
         erode = m.erode_m if m.erode_m is not None else ERODE_M
         fit = cut_fit(grid, m.z0 + float(lift or 0.0), m.heading, erode,
                       float(getattr(m, "cut_floor_m", 0.0)))
-        out.append((str(oid), _dc.replace(fit, xy=(float(m.xy[0]), float(m.xy[1])))))
+        out.append((str(oid), _dc.replace(fit, xy=as_placed(m.xy))))
     return out
 
 

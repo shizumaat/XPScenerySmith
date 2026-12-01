@@ -33,7 +33,6 @@ the rows keep their authored drape.
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import os
 import typing as _t
 
@@ -41,6 +40,7 @@ import numpy as np
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from ..geom.place_matrix import as_placed, place
 from ..geom.terrain_deck import UNDER_M, DeckGrid, TerrainFit
 from .terrain_shaped import dem_many_of, fit, grid_of_triangles
 
@@ -68,10 +68,7 @@ def _hard_triangles(g: _t.Any) -> np.ndarray:
 def _to_frame(p: np.ndarray, xy: _t.Sequence[float], heading_deg: float) -> np.ndarray:
     """Authored ``(x, z)`` of ``p`` -> frame ``(east, north)`` (the rigid
     frame ``TerrainFit.local`` inverts)."""
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    x, z = p[..., 0], p[..., 2]
-    return np.stack([xy[0] + x * c - z * s, xy[1] - (x * s + z * c)], axis=-1)
+    return np.stack(place(xy, heading_deg, p[..., 0], p[..., 2]), axis=-1)
 
 
 def _runway_cover(tris: np.ndarray, xy, heading_deg: float, runway_area) -> float:
@@ -132,7 +129,7 @@ def _ground_fits(airport: _t.Any, objects: _t.Sequence[_t.Any], cache: _t.Any,
         z0 = got[0]
         for m in members:
             g = grid if m.id == o.id else _EMPTY
-            out[m.id] = TerrainFit(m.id, m.path, tuple(m.xy), float(m.heading_deg), z0,
+            out[m.id] = TerrainFit(m.id, m.path, as_placed(m.xy), float(m.heading_deg), z0,
                                    cover if m.id == o.id else 0.0,
                                    grid.area_m2 if m.id == o.id else 0.0, 0.0, g,
                                    ground=True)

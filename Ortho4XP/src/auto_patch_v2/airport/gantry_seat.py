@@ -16,6 +16,7 @@ import math
 import os
 import typing as _t
 
+from ..geom.place_matrix import OBJECT_METRES, place, xplane_m_per_deg
 from .centreline_seat import CENTRELINE_END, _local, on_extended_centreline
 
 __all__ = ["gantry_seats", "without_rows"]
@@ -31,14 +32,11 @@ def _plan(frames: _t.Sequence[_t.Any]) -> "tuple[tuple, _t.Any, _t.Any] | None":
     import shapely
 
     from ..model.frame import rotated_rectangle
-    from .anchor_rule import _m_per_deg
     la, lo = frames[0].lat, frames[0].lon
     shadow = []
     for f in frames:
-        h = math.radians(f.heading_deg)
-        x, z = f.deck.tris[:, :, 0], f.deck.tris[:, :, 2]
-        shadow.append(np.stack([x * math.cos(h) - z * math.sin(h),
-                                -x * math.sin(h) - z * math.cos(h)], axis=-1))
+        shadow.append(np.stack(place(OBJECT_METRES, f.heading_deg, f.deck.tris[:, :, 0],
+                                     f.deck.tris[:, :, 2]), axis=-1))
     tris = shapely.polygons(np.concatenate(shadow))
     tris = tris[shapely.area(tris) > 1e-6]
     if not tris.size:
@@ -49,7 +47,7 @@ def _plan(frames: _t.Sequence[_t.Any]) -> "tuple[tuple, _t.Any, _t.Any] | None":
     c = [np.array(q) for q in list(box.exterior.coords)[:4]]
     if math.dist(c[0], c[1]) < math.dist(c[1], c[2]):
         c = c[1:] + c[:1]                       # c0-c1 and c2-c3 are the long sides
-    ml, mo = _m_per_deg(la)
+    ml, mo = xplane_m_per_deg(la)
     ends = tuple((la + float(m[1]) / ml, lo + float(m[0]) / mo)
                  for m in ((c[0] + c[3]) / 2.0, (c[1] + c[2]) / 2.0))
     return ends, box, tris

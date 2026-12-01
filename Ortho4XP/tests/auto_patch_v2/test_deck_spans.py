@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import types
 
+from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
 from auto_patch_v2.airport import deck_plates as dp
 from auto_patch_v2.geom.deck_spans import _profile_spans, span_cut, span_pieces
 from shapely.geometry import Polygon
@@ -46,7 +47,7 @@ def test_flat_ground_has_no_span():
 
 def test_span_frame_keeps_span_bands_and_drops_the_rest():
     lat0, lon0 = 35.0, -78.0
-    ml, mo = 110950.0, 91290.0
+    ml, mo = xplane_m_per_deg(35.0)
 
     def ll(x: float, y: float) -> tuple[float, float]:
         return lat0 + y / ml, lon0 + x / mo
@@ -70,7 +71,7 @@ def test_span_frame_keeps_span_bands_and_drops_the_rest():
 
 def _span_member(cap):
     lat0, lon0 = 35.0, -78.0
-    ml, mo = 110950.0, 91290.0
+    ml, mo = xplane_m_per_deg(35.0)
 
     def ll(x: float, y: float) -> tuple[float, float]:
         return lat0 + y / ml, lon0 + x / mo
@@ -134,7 +135,7 @@ def test_the_cap_holds_the_pavement_grade_never_the_bend():
     assert abs((db - da) - 2.0) < 0.02 and "deck_span_over_cap" not in counts
 
     def steep(_la: float, lo: float) -> float:
-        return 100.0 + 0.02 * (lo - (-78.0)) * 91290.0
+        return 100.0 + 0.02 * (lo - (-78.0)) * xplane_m_per_deg(35.0)[1]
     counts = {}
     (_xa, _za, da), (_xb, _zb, db) = dp._band_seats(
         dp.frame_plates([m], 2.0, {}), steep, counts)[1][2][0][1]

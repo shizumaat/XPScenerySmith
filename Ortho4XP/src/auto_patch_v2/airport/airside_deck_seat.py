@@ -33,6 +33,7 @@ import math
 import os
 import typing as _t
 
+from ..geom.place_matrix import authored_ll
 from ..model.free_bridge import FREE_PLATE
 from . import anchor_rule as _ar
 from .bridge_approach import _median
@@ -293,7 +294,6 @@ def slab_points(m: _t.Any, origin: "tuple[float, float] | None"
     if origin is None or not path or not os.path.isfile(path):
         return []
     from . import obj8 as _obj8
-    from .rebake_plan import _mpd
     try:
         g = _obj8.parse_obj8(path)
     except (OSError, ValueError):
@@ -302,14 +302,11 @@ def slab_points(m: _t.Any, origin: "tuple[float, float] | None"
     if not len(tri):
         return []
     ix = sorted({int(i) for t in tri for i in t})
-    ml, mo = _mpd(float(origin[0]))
-    h = math.radians(float(getattr(m, "heading_deg", 0.0) or 0.0))
-    c, sn = math.cos(h), math.sin(h)
+    at = (float(origin[0]), float(origin[1]), float(getattr(m, "heading_deg", 0.0) or 0.0))
     out = []
     for i in ix:
         x, y, z = (float(v) for v in g.vertices[i][:3])
-        east, north = x * c - z * sn, -(x * sn + z * c)
-        out.append((float(origin[0]) + north / ml, float(origin[1]) + east / mo, y))
+        out.append((*authored_ll(*at, x, z), y))
     return out
 
 

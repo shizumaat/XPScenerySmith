@@ -41,6 +41,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import place
 from ..law import Law
 from ..law.reference_code import runway_status
 from ..law.tables import runway_safety_area_length_m, zone2_half_width_m
@@ -109,10 +110,7 @@ def _placed_tris(o, g) -> np.ndarray:
     if g.animated.shape[0]:
         tris = tris[~g.animated]
     v = g.vertices[tris]                                   # (m, 3, 3): x, y, z
-    h = math.radians(float(o.heading_deg))
-    sn, cs = math.sin(h), math.cos(h)
-    X = o.xy[0] + v[:, :, 0] * cs - v[:, :, 2] * sn
-    Y = o.xy[1] - (v[:, :, 0] * sn + v[:, :, 2] * cs)
+    X, Y = place(o.xy, float(o.heading_deg), v[:, :, 0], v[:, :, 2])
     return np.stack([X, Y, v[:, :, 1]], axis=2)
 
 

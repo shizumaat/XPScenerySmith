@@ -23,7 +23,7 @@ keyed by everything ``part_attrs`` reads of the placement — exactly — and a
 hit is the reading the placing would derive, bit for bit.
 
 KEY (per file content, in the per-file store, kind ``part``): the
-component index, the placement's heading, anchor ``xy``, ``anchor_z``,
+component index, the placement's heading, anchor ``xy`` and metre scale, ``anchor_z``,
 ``agl_m`` and ``zero_y``, the line / scatter class, and the four foot
 numbers.  A pack whose DSF, DEM at the anchors and files did not change is
 served whole; any of them moved is a miss for that placement only.
@@ -32,13 +32,15 @@ from __future__ import annotations
 
 import typing as _t
 
+from ..geom.place_matrix import scale_of
+
 __all__ = ["PartBook"]
 
 
 def _part_key(ci: int, o: _t.Any, is_line: bool, is_scat: bool, params: tuple) -> tuple:
     """Everything ``contact.part_attrs`` reads of component ``ci`` placed
     by ``o`` (module doc), as exact values."""
-    return (int(ci), float(o.heading_deg), float(o.xy[0]), float(o.xy[1]),
+    return (int(ci), float(o.heading_deg), float(o.xy[0]), float(o.xy[1]), *scale_of(o.xy),
             float(o.anchor_z), float(o.agl_m), float(o.zero_y), bool(is_line),
             bool(is_scat), tuple(float(p) for p in params))
 

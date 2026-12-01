@@ -30,17 +30,16 @@ polygon ones), one box per row placing it; the grid rule then decides
 """
 from __future__ import annotations
 
-import math
 import os
 import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import authored_ll
+
 __all__ = ["def_index", "object_layers"]
 
 Box = tuple[float, float, float, float]          # lon0, lat0, lon1, lat1
-_M_PER_DEG_LAT = 110_540.0
-_M_PER_DEG_LON = 111_320.0
 #: the rows that place an object (token 1 its definition)
 _ROWS = ("OBJECT", "OBJECT_AGL", "OBJECT_MSL")
 
@@ -103,12 +102,8 @@ def _placed(ph: _ObjPhoto, lon: float, lat: float, heading: float
     """The lon/lat box of the photo placed at a row, and how far its
     image's ``u`` axis turns off the parallels (``pack_drapes._turn_deg``)."""
     from .pack_drapes import _turn_deg
-    h = math.radians(heading)
-    x, z, u = ph.xzu[:, 0], ph.xzu[:, 1], ph.xzu[:, 2]
-    east = x * math.cos(h) - z * math.sin(h)
-    north = -(x * math.sin(h) + z * math.cos(h))
-    lons = lon + east / (_M_PER_DEG_LON * math.cos(math.radians(lat)))
-    lats = lat + north / _M_PER_DEG_LAT
+    u = ph.xzu[:, 2]
+    lats, lons = authored_ll(lat, lon, heading, ph.xzu[:, 0], ph.xzu[:, 1])
     box = (float(lons.min()), float(lats.min()), float(lons.max()), float(lats.max()))
     return box, _turn_deg(list(zip(lons.tolist(), lats.tolist(), u.tolist(), strict=True)))
 

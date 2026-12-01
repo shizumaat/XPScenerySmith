@@ -899,7 +899,11 @@ def deck_cut(db: DeckBridge, axis: LineString, ramp, outer, inset: float,
         # a rim the floor merely comes NEAR is a rim too: the floor stops
         # ``rim_off`` short of it (LFPG Building53: 0.6 m off, welded on)
         outer = outer.difference(uncut)
-        ramp = ramp.difference(uncut.buffer(rim_off, join_style="mitre"))
+        # an input GEOS left invalid is repaired first (LFPG under #2356's
+        # placement: "side location conflict")
+        ramp, off = (q if q.is_valid else q.buffer(0.0)
+                     for q in (ramp, uncut.buffer(rim_off, join_style="mitre")))
+        ramp = ramp.difference(off)
     if roads is not None and not roads.is_empty:
         # a road BESIDE the cut, never the cut's own carriageway (round 2,
         # KIAH obj24551: the road ran on through the bank to the deck's
