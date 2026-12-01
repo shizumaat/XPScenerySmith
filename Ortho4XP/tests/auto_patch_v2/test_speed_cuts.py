@@ -10,15 +10,14 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 import shapely
-from shapely.geometry import GeometryCollection, LinearRing, LineString, Point, Polygon
-from shapely.ops import unary_union
-
 from auto_patch.engine_v2 import speed_cuts_off
 from auto_patch_v2.airport import pack_local
 from auto_patch_v2.classify import taxi_shoulder
 from auto_patch_v2.geom import geos_memo, many_buffers
 from auto_patch_v2.model import speed_cuts as cuts
 from auto_patch_v2.solve import project, small_ipm
+from shapely.geometry import GeometryCollection, LinearRing, LineString, Point, Polygon
+from shapely.ops import unary_union
 
 
 @pytest.fixture(autouse=True)
@@ -194,7 +193,7 @@ def test_the_precision_grid_is_part_of_the_content():
     unions = [unary_union([p]) for p in part]
     with geos_memo.scope():
         for _ in range(2):
-            for g, w, o, p, u in zip((on, off), want, onward, part, unions):
+            for g, w, o, p, u in zip((on, off), want, onward, part, unions, strict=True):
                 got = g.buffer(0.3)
                 assert got.wkb == w.wkb and got.buffer(0.2).wkb == o
                 assert shapely.get_precision(got) == shapely.get_precision(w)
