@@ -874,6 +874,9 @@ class CutFace:
     #: a walled cut's: the parts of ``high`` along which the wall's top reaches
     #: the ground, ``(t0, t1, line)`` each; the rim goes onto no other part
     flush: tuple[tuple[float, float, tuple[XY, ...]], ...] | None = None
+    #: the wall's top along it: ``(x, y, z)`` per station, at its outside (none
+    #: of a pit whose rim is a building's)
+    crest: tuple[tuple[float, float, float], ...] = ()
 
 
 @_dc.dataclass(frozen=True)

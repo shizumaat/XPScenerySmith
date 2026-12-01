@@ -8,7 +8,10 @@ fold the short edges made here) every floor vertex along a walled edge moves
 onto LOW and every rim vertex onto HIGH, in every ring that carries it; the
 lines' own corners are inserted; a floor vertex the line makes redundant goes
 (a rim vertex is its neighbours' too, and stays).  HEIGHTS ARE UNTOUCHED: a
-moved vertex keeps its own, an inserted one takes its edge's.
+moved vertex keeps its own, an inserted one takes its edge's.  One exception: a
+BARE rim vertex on HIGH, carried by no surface, stood at the DEM's reading of
+the wall's line, which is the cut's own side blurred; it is raised to the
+ground a wall's thickness outside, never over the wall's top (``_level_rim``).
 
 Two floors of one cut the arrangement holds a lattice apart are joined at the
 wall, so LOW has no gap.  A line that ends inside a side of
@@ -20,8 +23,8 @@ A WALLED CUT that is no basin (``model/structures.WalledCut``: a pit, a dock, a
 tunnel) moves STRUCTURE ONLY: a vertex a pavement's or a pad's ring carries
 stays where the map put it, and no corner goes into such an edge; HIGH is
 taken only along the stretches whose wall's top reaches the ground
-(``CutFace.flush``), else the rise above the top is the class's own bank,
-behind the wall.  The floor goes to LOW all the same.
+(``CutFace.flush``) or whose rim is bare, else the rise above the top is the
+class's own bank, behind the wall.  The floor goes to LOW all the same.
 """
 from __future__ import annotations
 
@@ -53,6 +56,8 @@ __all__ = ["WALLED_KEY", "wall_welded"]
 #: (``airport/cut_rise`` reads it; that layer may not be imported here)
 WALLED_KEY = "walled_cuts"
 
+#: two vertices this close are one place
+TOUCH_M = 0.01
 #: an edge runs along the outline rather than at it within this cosine
 _FACING_COS = math.cos(math.radians(45.0))
 
@@ -69,6 +74,7 @@ class _WeldReport:
     inserted: int = 0
     dropped: int = 0
     joined: int = 0
+    raised: int = 0
     refused: list[str] = _dc.field(default_factory=list)
     #: ``(cut id, stretch)``: the stretches a vertex was moved onto
     lined: set[tuple[str, int]] = _dc.field(default_factory=set)
@@ -80,15 +86,16 @@ class _WeldReport:
     def line(self, icao: str) -> str:
         return (f"[{icao}] wall weld (#2356): {self.cuts} walled cut(s), {self.moved} "
                 f"vertices moved onto their wall's lines, {self.inserted} corner(s) inserted, "
-                f"{self.dropped} dropped, {self.joined} floor seam(s) joined, "
+                f"{self.dropped} dropped, {self.joined} floor seam(s) joined, {self.raised} bare rim vertices raised, "
                 f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused))
 
 
 class _Weld(RingJogs):
     """One surface's weld, cut by cut."""
 
-    def __init__(self, surface: GradedSurface, law: Law, rep: _WeldReport):
-        self.surface, self.rep = surface, rep
+    def __init__(self, surface: GradedSurface, law: Law, rep: _WeldReport,
+                 ground: _t.Callable[[float, float], float] | None = None):
+        self.surface, self.rep, self.ground = surface, rep, ground
         self.to_xy, self.to_ll = Frame(surface.icao, surface.origin, surface.identity_dp,
                                        surface.crs).transformers()
         self.ll = {v.id: v.ll for v in surface.vertices}
@@ -221,7 +228,10 @@ class _Weld(RingJogs):
         self.walled, self.held, self.at = walled, {}, {}
         self.reach = 0.5 * self.thick + self.ring_floor if floor_ref.startswith(
             OBJECT_FLOOR_REF) else 2.0 * self.thick
-        rises = [r for k, f in enumerate(faces) for r in rises_of(f, k)] if walled else faces
+        rises = [r for k, f in enumerate(faces) for r in rises_of(
+            _dc.replace(f, flush=None) if self._bare(rims, Outline(outline, faces), k, f)
+            else f, k)
+                 ] if walled else faces
         outs = {"floor": Outline(outline, faces), "rim": Outline(outline, rises)}
         along = {"floor": self._assign(floors, outs["floor"], True),
                  "rim": self._assign(rims, outs["rim"], False)}
@@ -301,10 +311,45 @@ class _Weld(RingJogs):
                            for (kind, k), line in lines.items() if id(line) in on}
         if walled:
             self.rep.flush.update(self._on_high(name, rims, faces, rises, lines, place))
+        self._level_rim(rims, outs["rim"], rises, faces)
         self.welded.append([floor_ref, wall_ref, [i for _k, i in floors], [i for _k, i in rims],
                             [[list(self.to_ll(*q)) for q in (
                                 *f.low, *reversed(self._rise_end(f, k, rims, along, rises)))]
                              for k, f in enumerate(faces)] if runs else []])
+
+    def _bare(self, rims: _t.Sequence[_Key], out: Outline, k: int, face) -> bool:
+        """Is every rim vertex of the stretch ``k`` the rim's alone?"""
+        if self.ground is None or not face.crest:
+            return False
+        mine = {i for key in rims for i in self.seqs[key]
+                if i not in self.ends and out.face_at(self.xy(i))[0] == k}
+        return bool(mine) and all(self.carriers[i] <= set(rims) for i in mine)
+
+    def _level_rim(self, rims: _t.Sequence[_Key], out: Outline, rises: _t.Sequence,
+                   faces: _t.Sequence) -> None:
+        """The bare rim vertices of the cut that stand on HIGH are raised to
+        the outside ground, no higher than the wall's top there (module doc)."""
+        if self.ground is None:
+            return                      # (heights asked for by none)
+        for i in {i for key in rims for i in self.seqs[key]} - self.ends:
+            p = self.xy(i)
+            k = out.face_at(p)[0]
+            if k is None or not self.carriers[i] <= set(rims):
+                continue
+            face = faces[rises[k].k if hasattr(rises[k], "k") else k]
+            high = LineString(rises[k].high)
+            if not face.crest or high.distance(Point(p)) > self.s:
+                continue
+            u = float(high.project(Point(p)))
+            (ax, ay), (bx, by) = (high.interpolate(q).coords[0] for q in (
+                max(0.0, u - self.s), min(high.length, u + self.s)))
+            n = math.hypot(bx - ax, by - ay)
+            z = float(self.ground(p[0] + (by - ay) / n * self.thick,
+                                  p[1] - (bx - ax) / n * self.thick))
+            top = min(face.crest, key=lambda c: math.dist(c[:2], p))[2]
+            if min(z, top) > self.z[i]:
+                self.z[i] = min(z, top)
+                self.rep.raised += 1
 
     def _placed(self, place: dict, lines: _t.Mapping, along: _t.Mapping, rim_out: Outline,
                 name: str = "") -> dict:
@@ -709,14 +754,44 @@ class _Weld(RingJogs):
 
     # -- the surface -----------------------------------------------------------
 
+    def _one_vertex(self) -> None:
+        """An inserted vertex beside one of its ring at the same place is that
+        one (two lines of one wall end where a map vertex already stands)."""
+        new = {i for ids in self.extra.values() for i in ids}
+        same: dict[int, int] = {}
+
+        def at(i: int) -> int:
+            while i in same:
+                i = same[i]
+            return i
+        for key in sorted(self.seqs):
+            if not new & set(self.seqs[key]):
+                continue
+            for a, b in self.closed_edges(key):
+                a, b = at(a), at(b)
+                i, j = (a, b) if a in new else (b, a)
+                if i != j and i in new and math.dist(self.xy(i), self.xy(j)) <= TOUCH_M:
+                    same[i] = j
+        for key, ids in self.seqs.items():
+            if not same.keys() & set(ids):
+                continue
+            got = [at(i) for i in ids]
+            got = [i for k, i in enumerate(got) if k == 0 or i != got[k - 1]]
+            if key[0] != "break" and len(got) > 1 and got[0] == got[-1]:
+                got.pop()
+            self.seqs[key] = got
+        self.rep.inserted -= len(same)
+
     def result(self) -> GradedSurface:
+        self._one_vertex()
         self.rep.moved = len(self.moved)
         live = {i for ids in self.seqs.values() for i in ids}
         verts = []
         for v in self.surface.vertices:
             if v.id in live:
-                verts.append(_dc.replace(v, ll=self.to_ll(*self.moved[v.id]))
-                             if v.id in self.moved else v)
+                verts.append(_dc.replace(v, z=self.z[v.id], ll=self.to_ll(*self.moved[v.id]))
+                             if v.id in self.moved else _dc.replace(v, z=self.z[v.id])
+                             if self.z[v.id] != v.z else v)
         for new in self.extra.values():
             verts += [SurfaceVertex(i, self.to_ll(*self.xy(i)), self.z[i])
                       for i in new if i in live]
@@ -747,15 +822,16 @@ def _threaded(ids: _t.Sequence[int], a: int, b: int, new: _t.Sequence[int], clos
 
 
 def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
-                   report: _WeldReport | None = None) -> GradedSurface:
+                   report: _WeldReport | None = None,
+                   ground: _t.Callable[[float, float], float] | None = None) -> GradedSurface:
     """``surface`` with the rings of every cut of ``cuts`` (a ``Basin`` or a
     ``WalledCut``: its ``id``, ``floor_ref``, ``wall_ref``, ``outline`` and
     ``faces``) that has faces on their lines (module doc); the same object
-    where none has."""
+    where none has.  ``ground``: the DEM by place (:meth:`_Weld._level_rim`)."""
     cuts = [c for c in cuts if getattr(c, "faces", ())]
     if not cuts:
         return surface
-    weld = _Weld(surface, law, report if report is not None else _WeldReport())
+    weld = _Weld(surface, law, report if report is not None else _WeldReport(), ground)
     for c in cuts:
         weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces, isinstance(c, WalledCut))
     done = weld.result()
@@ -825,7 +901,7 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
     if not cuts:
         return _Walled(surface, [], {})
     rep = _WeldReport()
-    done = _weld_to_walls(surface, cuts, law, rep)
+    done = _weld_to_walls(surface, cuts, law, rep, airport.dem.z)
     out(rep.line(airport.icao))
     now = {v.id: v.ll for v in done.vertices}
 

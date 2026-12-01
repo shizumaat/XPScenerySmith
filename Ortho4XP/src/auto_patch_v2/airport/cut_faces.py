@@ -46,7 +46,7 @@ class FaceHit:
     it has none); ``lean_m`` how far back of its foot the face stands at the
     ground's level; ``tangent`` the face's own plan direction; ``span`` the
     plan points of the face's triangles there; ``uncovered_m`` how far the
-    wall's top stops under the ground."""
+    wall's top stops under the ground, ``top_z`` that top."""
 
     t: float
     edge: int
@@ -57,6 +57,7 @@ class FaceHit:
     span: tuple[XY, ...]
     foot_z: float
     uncovered_m: float
+    top_z: float = math.inf
 
 
 class _CutTriangles:
@@ -355,5 +356,5 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
             tang = -tang
         out.append(FaceHit(t, edge, tuple(p + n * foot_s), tuple(p + n * out_s), lean,
                            tuple(tang), tuple(map(tuple, tris.tris[ids][:, :, :2].reshape(-1, 2))),
-                           foot_z, max(0.0, g - top)))
+                           foot_z, max(0.0, g - top), top))
     return out

@@ -244,6 +244,50 @@ def test_a_rim_goes_to_high_only_where_the_wall_reaches_the_ground(monkeypatch):
     assert part.rep.flush and not part.rep.refused
 
 
+def test_a_bare_rim_stands_at_the_outside_ground_no_higher_than_the_wall(monkeypatch):
+    """The rim read the DEM in the cut's blurred side (CYYZ #2237: 1.1 m of
+    ditch behind the wall); airside's vertex keeps its own."""
+    for top, want in ((5.0, 0.0), (-0.6, -0.6)):
+        c = WM.Cell(thick=0.35, rotate=17.0, lean="vertical", outside="ground", top="level",
+                    kind="floor")
+        surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
+        cut = dataclasses.replace(cut, faces=tuple(dataclasses.replace(
+            f, flush=(), crest=tuple((x, y, WM.GROUND + top) for x, y, _z in f.crest))
+            for f in cut.faces))
+        rim = {i for b in surf.breaklines for i in b.vertices}
+        low = dataclasses.replace(surf, vertices=tuple(
+            dataclasses.replace(v, z=WM.GROUND - 1.5) if v.id in rim else v for v in surf.vertices))
+        rep = WW._WeldReport()
+        done = WW._weld_to_walls(low, [cut], LAW, rep, lambda x, y: WM.GROUND)
+        z = {v.id: v.z for v in done.vertices}
+        assert {z[i] for b in done.breaklines for i in b.vertices} == {WM.GROUND + want}
+        assert rep.raised == len({i for b in done.breaklines for i in b.vertices})
+        high = LineString(cut.faces[0].high)
+        to_xy = FRAME.transformers()[0]
+        ll = {v.id: v.ll for v in done.vertices}
+        assert max(high.distance(Point(to_xy(ll[i][1], ll[i][0]))) for i in rim) < 1e-3
+    surf, cut, _s = WM._surface(dataclasses.replace(c, outside="airside"), LAW, FRAME, (0.1, 0.1))
+    done = WW._weld_to_walls(surf, [cut], LAW, rep := WW._WeldReport(), lambda x, y: 999.0)
+    assert not rep.raised and {v.z for v in done.vertices} == {v.z for v in surf.vertices}
+
+
+def test_no_two_vertices_of_a_ring_stand_at_one_place():
+    """CYYZ #2238: a corner inserted where a map vertex already stood, 2 m lower."""
+    surf, cut, _s = _cell(outside="ground")
+    weld = WW._Weld(surf, LAW, WW._WeldReport())
+    (b,) = surf.breaklines
+    i, j = b.vertices[:2]
+    weld.extra[i, j] = [weld.next_id, weld.next_id + 1]
+    for n, q in ((weld.next_id, i), (weld.next_id + 1, j)):
+        weld._xy[n], weld.z[n] = weld.xy(q), weld.z[q] - 2.0
+        weld.ll[n] = weld.to_ll(*weld.xy(q))
+    key = ("break", b.id)
+    weld.seqs[key] = [i, *weld.extra[i, j], *b.vertices[1:]]
+    done = weld.result()
+    assert done.breaklines[0].vertices == b.vertices
+    assert done.vertices == surf.vertices
+
+
 def test_a_face_no_drawn_floor_runs_to_is_no_wall_of_the_cut():
     wall = _sheet([(-0.2, 0.0), (-0.2, 4.0), (0.0, 4.0)])
     at = (np.zeros(2), OUT, 0.0, 4.0, 2.0, 0.7071)
