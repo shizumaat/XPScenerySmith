@@ -28,11 +28,10 @@ import numpy as np
 import shapely
 from shapely.strtree import STRtree
 
-from . import obj8 as _obj8
 from ..model.frame import XY
+from . import obj8 as _obj8
 
-__all__ = ["CutTriangles", "FaceHit", "cut_triangles", "outline_stations",
-           "read_face", "read_outline"]
+__all__ = ["FaceHit", "cut_triangles", "read_outline"]
 
 #: two drawn edges this close are one edge (OBJ text precision, T-cracks)
 TOUCH_M = 0.01
@@ -59,7 +58,7 @@ class FaceHit:
     uncovered_m: float
 
 
-class CutTriangles:
+class _CutTriangles:
     """Placed solid triangles ``(m, 3, 3)`` (east, north, z), indexed in
     plan."""
 
@@ -161,7 +160,7 @@ class _Section:
 
     def stands_on_floor(self, foot) -> bool:
         """Does a floor drawn upward run from the cut to the face's ``foot``?"""
-        for (a, b), up, wall in zip(self.segs.tolist(), self.up, self.wall):
+        for (a, b), up, wall in zip(self.segs.tolist(), self.up, self.wall, strict=True):
             lo, hi = sorted((a, b))
             if not wall and up > 0.0 and lo[0] < foot[0] - TOUCH_M <= hi[0]:
                 f = min(1.0, (foot[0] - lo[0]) / (hi[0] - lo[0]))
@@ -170,7 +169,7 @@ class _Section:
         return False
 
 
-def cut_triangles(objects: _t.Iterable, cache, law, near) -> CutTriangles | None:
+def cut_triangles(objects: _t.Iterable, cache, law, near) -> _CutTriangles | None:
     """Every placement's solids within the plan geometry ``near``, placed."""
     x0, y0, x1, y1 = near.bounds
     out = []
@@ -187,11 +186,11 @@ def cut_triangles(objects: _t.Iterable, cache, law, near) -> CutTriangles | None
         lo, hi = p.min(axis=1), p.max(axis=1)
         out.append(p[(lo[:, 0] <= x1) & (hi[:, 0] >= x0) & (lo[:, 1] <= y1) & (hi[:, 1] >= y0)])
     tris = np.concatenate(out) if out else np.zeros((0, 3, 3))
-    return CutTriangles(tris, float(law.tables.structures.walled_plate.wall_normal_y_max)) \
+    return _CutTriangles(tris, float(law.tables.structures.walled_plate.wall_normal_y_max)) \
         if len(tris) else None
 
 
-def read_face(tris: CutTriangles, p, n, floor_z: float, ground_z: float, depth_m: float,
+def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth_m: float,
               reach_m: float):
     """The wall of the section through ``p`` along the outward unit ``n``, or
     ``None``: ``(s foot, s outside, lean, foot z, top z, triangles)``, ``s``
@@ -210,7 +209,8 @@ def read_face(tris: CutTriangles, p, n, floor_z: float, ground_z: float, depth_m
             else floor_z
         mid = (low + ground_z) / 2.0
         at = sec.at(col, mid)
-        if at and float(foot[1]) <= mid and inner <= min(at) and max(at) <= reach_m:
+        crest = max(sec.at(col, float(segs[col, 1, 1].max())), default=inner)
+        if at and float(foot[1]) <= mid and crest >= -depth_m - TOUCH_M and max(at) <= reach_m:
             here = col[(segs[col, 0, 1] <= mid) & (segs[col, 1, 1] >= mid)]
             cols.append((float(np.median(at)), col, sec.out[here], mid, foot))
     if not cols:
@@ -226,13 +226,13 @@ def read_face(tris: CutTriangles, p, n, floor_z: float, ground_z: float, depth_m
     _s, col, _out, mid, foot = cols[k]
     foot_s, foot_z = float(foot[0]), float(foot[1])
     top = float(segs[col, 1, 1].max())
-    head = max(sec.at(col, min(ground_z, top)), default=foot_s)
+    head, crest = (max(sec.at(col, q), default=foot_s) for q in (min(ground_z, top), top))
     got = sec.grown(col, segs[:, 1, 1] >= mid)
     under = got[segs[got, 0, 1] < ground_z - TOUCH_M]
-    if top < ground_z - TOUCH_M and segs[under][:, :, 0].max() > head + depth_m + TOUCH_M:
+    if top < ground_z - TOUCH_M and segs[under][:, :, 0].max() > crest + depth_m + TOUCH_M:
         return None             # a bank of the object's own rises behind it
     far, out_s = float(segs[got][:, :, 0].max()), foot_s
-    if far - head <= depth_m + TOUCH_M:
+    if far - crest <= depth_m + TOUCH_M:
         outer = [s for c in columns if c is not col and np.isin(c, got).any()
                  for s in sec.at(c, ground_z)]
         out_s = max(outer) if outer and max(outer) > head + TOUCH_M else max(far, foot_s)
@@ -245,7 +245,7 @@ def read_face(tris: CutTriangles, p, n, floor_z: float, ground_z: float, depth_m
     return foot_s, out_s, max(head - foot_s, 0.0), foot_z, top, ids[np.abs(along) <= TOUCH_M]
 
 
-def outline_stations(ring: _t.Sequence[XY], step_m: float):
+def _outline_stations(ring: _t.Sequence[XY], step_m: float):
     """``(edge, t, point, outward normal)`` along the closed ``ring``: the
     middles of equal runs of at most ``step_m`` on each edge."""
     pts = np.asarray(ring, float)
@@ -254,7 +254,7 @@ def outline_stations(ring: _t.Sequence[XY], step_m: float):
     nxt = np.roll(pts, -1, axis=0)
     area = float(np.sum(pts[:, 0] * nxt[:, 1] - nxt[:, 0] * pts[:, 1]))
     t0 = 0.0
-    for k, (a, b) in enumerate(zip(pts, nxt)):
+    for k, (a, b) in enumerate(zip(pts, nxt, strict=True)):
         d = b - a
         size = float(math.hypot(*d))
         if size > 0.0:
@@ -267,18 +267,18 @@ def outline_stations(ring: _t.Sequence[XY], step_m: float):
         t0 += size
 
 
-def read_outline(ring: _t.Sequence[XY], tris: CutTriangles,
+def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
                  floor_at: _t.Callable[[float, float], float],
                  ground_at: _t.Callable[[float, float], float], step_m: float,
                  depth_m: float, reach_m: float) -> list[FaceHit | None]:
     """The wall of every station of the cut's outline ``ring`` (module doc),
     ``None`` where no face covers the drop."""
     out: list[FaceHit | None] = []
-    for edge, t, p, n in outline_stations(ring, step_m):
+    for edge, t, p, n in _outline_stations(ring, step_m):
         g = float(ground_at(*p))
         inside = p - n * TOUCH_M
         f = float(floor_at(*inside))
-        got = None if math.isnan(g) or g <= f else read_face(tris, p, n, f, g, depth_m, reach_m)
+        got = None if math.isnan(g) or g <= f else _read_face(tris, p, n, f, g, depth_m, reach_m)
         if got is None:
             out.append(None)
             continue

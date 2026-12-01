@@ -20,7 +20,7 @@ sys.path[:0] = [str(O4 / "tools" / "harness"), str(O4 / "tools")]
 import drawn_walls  # noqa: E402
 import wall_matrix as WM  # noqa: E402
 from auto_patch_v2.airport import cut_rise  # noqa: E402
-from auto_patch_v2.airport.cut_faces import CutTriangles, read_face  # noqa: E402
+from auto_patch_v2.airport.cut_faces import _CutTriangles, _read_face  # noqa: E402
 from auto_patch_v2.emit import wall_weld as WW  # noqa: E402
 from auto_patch_v2.geom.dsf_cell import cell_diagonal_m  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
@@ -43,8 +43,8 @@ def _sheet(profile, flip=False):
 
 
 def _read(tris, floor=0.0, ground=4.0):
-    walls = CutTriangles(np.array(tris, float), 0.3)
-    got = read_face(walls, np.array([0.0, 0.0]), OUT, floor, ground, 2.0, 0.7071)
+    walls = _CutTriangles(np.array(tris, float), 0.3)
+    got = _read_face(walls, np.array([0.0, 0.0]), OUT, floor, ground, 2.0, 0.7071)
     return got and (round(got[0], 3), round(got[1], 3), round(got[2], 3))
 
 
@@ -98,8 +98,8 @@ def test_low_stands_s_behind_the_face_and_high_on_the_outside():
 
 def test_the_weld_moves_the_rings_and_no_height():
     surf, cut, _s = _cell()
-    rep = WW.WallWeldReport()
-    done = WW.weld_to_walls(surf, [cut], LAW, rep)
+    rep = WW._WeldReport()
+    done = WW._weld_to_walls(surf, [cut], LAW, rep)
     z = {v.id: v.z for v in surf.vertices}
     assert rep.moved and not rep.refused
     assert all(z.get(v.id, v.z) == v.z for v in done.vertices)
@@ -113,7 +113,7 @@ def test_the_weld_moves_the_rings_and_no_height():
             for b in done.breaklines]
     ways = [dataclasses.replace(w, ref="basin_floor:0") for w in ways]
     rims = [dataclasses.replace(w, ref="basin_wall:0") for w in rims]
-    lines = WW.wall_lines([cut], to_ll)
+    lines = WW._wall_lines([cut], to_ll)
     assert WF.check_wall_face_step(lines, nodes, ways, rims,
                                    lambda la, lo: to_xy(lo, la)) == []
     drops = WF.drop_rings(lines, nodes, ways, rims)
@@ -125,7 +125,7 @@ def test_the_weld_moves_the_rings_and_no_height():
 
 def test_a_cut_with_no_face_is_not_touched():
     surf, cut, _s = _cell()
-    assert WW.weld_to_walls(surf, [NS(faces=())], LAW) is surf
+    assert WW._weld_to_walls(surf, [NS(faces=())], LAW) is surf
     pub = {"axes": [[45.0, 7.0]]}
     walled = WW.wall_welded(surf, NS(basins=[NS(faces=())]), None, LAW, pytest.fail)
     assert walled.surface is surf and walled.published(pub) == pub
@@ -133,7 +133,7 @@ def test_a_cut_with_no_face_is_not_touched():
 
 def test_a_published_vertex_goes_where_its_vertex_goes():
     old, new = (45.4100000012, 7.41), (45.41000123, 7.4100045)
-    w = WW.Walled(None, [{"ref": "basin_wall:0"}], {(round(old[0], 8), old[1]): new})
+    w = WW._Walled(None, [{"ref": "basin_wall:0"}], {(round(old[0], 8), old[1]): new})
     pub = w.published({"edges": [{"a": list(old), "b": [45.5, 7.5], "budget_m": 0.1}],
                        "flat": (old, 3.0)})
     assert pub["edges"] == [{"a": list(new), "b": [45.5, 7.5], "budget_m": 0.1}]
@@ -142,7 +142,7 @@ def test_a_published_vertex_goes_where_its_vertex_goes():
 
 def test_no_row_drapes_on_the_rise():
     surf, cut, _s = _cell()
-    doc = WW.weld_to_walls(surf, [cut], LAW).to_dict()
+    doc = WW._weld_to_walls(surf, [cut], LAW).to_dict()
     assert cut_rise.rises_from_graded_doc({**doc, "provenance": {}}) is None
     rises = cut_rise.rises_from_graded_doc(doc)
     to_ll = FRAME.transformers()[1]

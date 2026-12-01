@@ -40,7 +40,7 @@ import drawn_site as ds  # noqa: E402
 import drawn_walls  # noqa: E402
 import numpy as np  # noqa: E402
 import shapely  # noqa: E402
-from auto_patch_v2.airport.cut_faces import CutTriangles  # noqa: E402
+from auto_patch_v2.airport.cut_faces import _CutTriangles  # noqa: E402
 from auto_patch_v2.emit.osm_adapter import merge_sub_spacing  # noqa: E402
 from auto_patch_v2.emit.surface import (  # noqa: E402
     GradedSurface,
@@ -48,7 +48,7 @@ from auto_patch_v2.emit.surface import (  # noqa: E402
     SurfaceFace,
     SurfaceVertex,
 )
-from auto_patch_v2.emit.wall_weld import WallWeldReport, weld_to_walls  # noqa: E402
+from auto_patch_v2.emit.wall_weld import _weld_to_walls, _WeldReport  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.model.frame import Frame  # noqa: E402
 from auto_patch_v2.planar import cut_lines  # noqa: E402
@@ -115,7 +115,9 @@ def _solids(c: Cell):
     top = tops[c.top]
     corners = [np.array(q, float) for q in ((-HALF_W, -HALF_L), (HALF_W, -HALF_L),
                                             (HALF_W, HALF_L), (-HALF_W, HALF_L))]
-    reach = max(max(back, 0.0) + c.thick, 0.0) if c.thick > 0.0 else max(back, 0.0)
+    # the outline: the solids' plan (of a stepped wall the half that ends first)
+    tall = {"low": DEEP - 1.0, "stepped": DEEP + 0.5 * (back < 0.0)}.get(c.top, DEEP)
+    reach = max(back * tall / DEEP + c.thick, 0.0)
     tris = []
     z0 = GROUND - DEEP
     a, b, d, e = ((*q, z0) for q in corners)
@@ -177,7 +179,8 @@ class _Map:
         return tuple(self.vertex(q, z) for q in list(coords)[:-1])
 
     def face(self, role, ref, poly, z):
-        self.faces.append(SurfaceFace(len(self.faces), role, ref, self.ring(poly.exterior.coords, z),
+        self.faces.append(SurfaceFace(len(self.faces), role, ref,
+                                      self.ring(poly.exterior.coords, z),
                                       tuple(self.ring(h.coords, z) for h in poly.interiors), ""))
 
 
@@ -200,7 +203,7 @@ def _surface(c: Cell, law: Law, frame: Frame, phase):
                grid)
     assert _floors_inside([plate], rim, standoff, grid)
     floors = _region_floor(rim, standoff, [], grid)
-    walls = CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max))
+    walls = _CutTriangles(placed, float(tb.structures.walled_plate.wall_normal_y_max))
     old, cut_lines.cut_triangles = cut_lines.cut_triangles, lambda *a: walls
     try:
         airport = SimpleNamespace(dem=SimpleNamespace(z=lambda x, y: GROUND), frame=frame)
@@ -276,8 +279,8 @@ def run(some, level: int = 3) -> list[dict]:
         assert lat < fx.LAT + fx.FRAME[1] - PITCH_M / 222640.0, "more cells than the window holds"
         frame = Frame("XXXX", (lat, lon), 11)
         surf, cut, solids = _surface(c, law, frame, (0.13 * (k % 4), 0.11 * (k % 5)))
-        rep = WallWeldReport()
-        done = weld_to_walls(surf, [cut], law, rep)
+        rep = _WeldReport()
+        done = _weld_to_walls(surf, [cut], law, rep)
         z = {v.id: v.z for v in surf.vertices}
         row = {"cell": c.name(), "chains": len(cut.faces), "refused": list(rep.refused),
                "block": c.thick + DEEP * math.tan(math.radians(abs(LEAN[c.lean]))),

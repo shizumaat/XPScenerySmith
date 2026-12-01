@@ -1276,7 +1276,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                                 for ring in wedges]
     header = {"o4_apt_dat": airport.pack.apt_dat_path, "o4_pack": airport.pack.name,
               "o4_replay": "v2_solve_replay"}
-    paths = write_patch(surf_out, law, emit_dir, walled.published(pub), header, face_tags(pm, law, airport))
+    paths = write_patch(surf_out, law, emit_dir, walled.published(pub), header,
+                        face_tags(pm, law, airport))
     print(f"    emitted {paths.patch} ({paths.ways} ways, {paths.nodes} nodes) in "
           f"{time.perf_counter() - t:.1f} s")
     if objects:

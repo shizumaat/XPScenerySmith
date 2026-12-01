@@ -4199,3 +4199,13 @@ for _stages, _names in (
 ):
     for _stage in _stages.split():
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))
+
+# the wall cut (#2356): the reader and the true lines from planar on, the
+# rise rows with the pack reading, the weld at emit
+for _stages, _names in (
+        ("classify planar road_profile channels shapes jetway_strip constraints.assembly "
+         "late_cut solve emit late_solve verify", "airport.cut_rise geom.dsf_cell"),
+        ("planar late_cut solve emit late_solve", "airport.cut_faces planar.cut_lines"),
+        ("emit", "emit.wall_weld")):
+    for _stage in _stages.split():
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))

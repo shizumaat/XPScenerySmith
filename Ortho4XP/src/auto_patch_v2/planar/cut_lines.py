@@ -28,7 +28,7 @@ from ..airport.cut_faces import TOUCH_M, FaceHit, cut_triangles, read_outline
 from ..geom.dsf_cell import cell_diagonal_m
 from ..model.structures import CutFace
 
-__all__ = ["cut_faces", "face_chains", "note"]
+__all__ = ["cut_faces", "note"]
 
 
 @_dc.dataclass
@@ -61,7 +61,7 @@ class _Run:
         # one station across a neighbour's edge is no outside of this wall
         mid = [sorted(off[max(0, min(i - 1, len(off) - 3)):][:3])[len(off[:3]) // 2]
                for i in range(len(off))]
-        pts = [(self.ends[0], mid[0]), *zip(a, mid), (self.ends[1], mid[-1])]
+        pts = [(self.ends[0], mid[0]), *zip(a, mid, strict=True), (self.ends[1], mid[-1])]
         pts = [q for i, q in enumerate(pts) if i == 0 or q[0] > pts[i - 1][0] + 1e-9]
         if len(pts) < 2:
             return [(self.ends[0], mid[0]), (self.ends[1], mid[-1])]
@@ -195,20 +195,38 @@ def _meet(a: _Run, b: _Run, reach: float) -> bool:
             and b.along(x) >= min(b.along(q) for q in b.hits[0].span) - TOUCH_M)
 
 
-def _without_posts(runs: list[_Run], reach: float) -> list[_Run]:
-    """``runs`` less each single station standing in the corner its two
-    neighbours draw (a panel, a post: the floor runs on behind it)."""
+def _without_posts(runs: list[_Run], rim: LineString, reach: float) -> list[_Run]:
+    """``runs`` less what stands IN FRONT of the cut's wall (a panel, a post,
+    a pilaster: the floor runs on behind it): a single station in the corner
+    its two neighbours draw, and a run further inside one straight stretch of
+    the outline than the parallel runs either side of it."""
     out = list(runs)
     k = 1
     while k < len(out) - 1:
-        if len(out[k].hits) == 1 and _meet(out[k - 1], out[k + 1], reach):
+        a, r, b = out[k - 1:k + 2]
+        if (len(r.hits) == 1 and _meet(a, b, reach)) or _proud(a, r, b, rim):
             del out[k]
+            k = max(1, k - 1)
         else:
             k += 1
     return out
 
 
-def face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach: float
+def _proud(a: _Run, r: _Run, b: _Run, rim: LineString) -> bool:
+    if min(float(a.d @ r.d), float(r.d @ b.d)) < 1.0 - 1e-3:
+        return False
+    at = [np.array(rim.interpolate(h.t).coords[0])
+          for h in (a.hits[-1], r.hits[0], r.hits[-1], b.hits[0])]
+    d = at[3] - at[0]
+    n = np.array([d[1], -d[0]]) / max(math.hypot(*d), 1e-12)
+    if max(abs(float((q - at[0]) @ n)) for q in at) > TOUCH_M:
+        return False
+    own = max(float((np.asarray(h.foot) - at[0]) @ n) for h in r.hits)
+    return own < min(float((np.asarray(h.foot) - at[0]) @ n)
+                     for h in (a.hits[-1], b.hits[0])) - TOUCH_M
+
+
+def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach: float
                 ) -> list[CutFace]:
     """The walled stretches of the outline ``ring`` (counter-clockwise; open),
     one :class:`~model.structures.CutFace` per chain of stations."""
@@ -246,7 +264,7 @@ def face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach: 
     out, rim = [], LineString([*ring, ring[0]])
     for runs in (_runs(p, s) for p in parts):
         shut = closed and len(runs) > 2
-        runs = _without_posts(runs, reach)
+        runs = _without_posts(runs, rim, reach)
         part = [h for r in runs for h in r.hits]
         if not shut:
             runs[0].ends[0] = _reach_end(runs[0], part[0], ring, False)
@@ -275,7 +293,7 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law, floor_z: float
         return outline, []
     hits = read_outline(outline, tris, lambda x, y: floor_z, airport.dem.z,
                         float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach)
-    return outline, face_chains(outline, hits, cell_diagonal_m(float(airport.frame.origin[0])),
+    return outline, _face_chains(outline, hits, cell_diagonal_m(float(airport.frame.origin[0])),
                                 depth)
 
 

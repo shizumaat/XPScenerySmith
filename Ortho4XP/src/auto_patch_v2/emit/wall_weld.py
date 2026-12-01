@@ -20,8 +20,8 @@ from __future__ import annotations
 import dataclasses as _dc
 import math
 import typing as _t
+from itertools import pairwise
 
-import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
 
@@ -33,8 +33,7 @@ from .graded import RIM_KIND
 from .ring_fold import refuse_moves_that_fold, ring_is_simple
 from .surface import GradedSurface, SurfaceVertex
 
-__all__ = ["WallWeldReport", "weld_to_walls", "Walled", "wall_lines",
-           "wall_welded"]
+__all__ = ["wall_welded"]
 
 #: an edge runs along the outline rather than at it within this cosine
 _FACING_COS = math.cos(math.radians(45.0))
@@ -43,8 +42,8 @@ _Key = tuple[str, int]
 
 
 @_dc.dataclass
-class WallWeldReport:
-    """What :func:`weld_to_walls` did; ``refused`` names each vertex it left
+class _WeldReport:
+    """What :func:`_weld_to_walls` did; ``refused`` names each vertex it left
     where the planar map put it (``"<cut> floor|rim lat,lon"``)."""
 
     cuts: int = 0
@@ -69,9 +68,9 @@ class _Line:
         self.closed = closed
         self.length = float(self.ls.length)
         self.at = [0.0]
-        for a, b in zip(pts, pts[1:]):
+        for a, b in pairwise(pts):
             self.at.append(self.at[-1] + math.dist(a, b))
-        self.corners = list(zip(self.at, pts))[:-1] if closed else list(zip(self.at, pts))
+        self.corners = list(zip(self.at, pts, strict=True))[:-1 if closed else None]
 
     def place(self, p: XY, slack: float) -> float | None:
         """The place on the line of a point standing beside it, or ``None``
@@ -116,7 +115,7 @@ class _Line:
 class _Weld:
     """One surface's weld, cut by cut."""
 
-    def __init__(self, surface: GradedSurface, law: Law, rep: WallWeldReport):
+    def __init__(self, surface: GradedSurface, law: Law, rep: _WeldReport):
         self.surface, self.rep = surface, rep
         self.to_xy, self.to_ll = Frame(surface.icao, surface.origin, surface.identity_dp,
                                        surface.crs).transformers()
@@ -154,8 +153,8 @@ class _Weld:
     def closed_edges(self, key: _Key) -> list[tuple[int, int]]:
         ids = self.seqs[key]
         if key[0] == "break":
-            return list(zip(ids, ids[1:]))
-        return list(zip(ids, ids[1:] + ids[:1]))
+            return list(pairwise(ids))
+        return list(pairwise([*ids, ids[0]]))
 
     # -- one cut -------------------------------------------------------------
 
@@ -204,7 +203,7 @@ class _Weld:
         lines = [LineString([self.xy(a), self.xy(b)]) for _k, (a, b) in edges]
         tree = STRtree(lines)
         got: dict[tuple[int, int], int] = {}
-        for j, (key, (a, b)) in enumerate(edges):
+        for j, (_key, (a, b)) in enumerate(edges):
             pa, pb = self.xy(a), self.xy(b)
             size = math.dist(pa, pb)
             if size <= 0.0:
@@ -355,10 +354,10 @@ class _Weld:
         has it, at the edge's own height; taken back when a ring folds."""
         path = [self.xy(a), *pts, self.xy(b)]
         run = [0.0]
-        for p, q in zip(path, path[1:]):
+        for p, q in pairwise(path):
             run.append(run[-1] + math.dist(p, q))
         new = []
-        for p, r in zip(pts, run[1:]):
+        for p, r in zip(pts, run[1:-1], strict=True):
             i, self.next_id = self.next_id, self.next_id + 1
             self._xy[i] = p
             f = r / run[-1] if run[-1] > 0.0 else 0.0
@@ -499,15 +498,15 @@ def _threaded(ids: _t.Sequence[int], a: int, b: int, new: _t.Sequence[int], clos
     return out
 
 
-def weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
-                  report: WallWeldReport | None = None) -> GradedSurface:
+def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
+                  report: _WeldReport | None = None) -> GradedSurface:
     """``surface`` with the rings of every cut of ``cuts`` (a ``Basin``: its
     ``id``, ``floor_ref``, ``wall_ref``, ``outline`` and ``faces``) that has
     faces on their lines (module doc); the same object where none has."""
     cuts = [c for c in cuts if getattr(c, "faces", ())]
     if not cuts:
         return surface
-    weld = _Weld(surface, law, report if report is not None else WallWeldReport())
+    weld = _Weld(surface, law, report if report is not None else _WeldReport())
     for c in cuts:
         weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces)
     done = weld.result()
@@ -515,18 +514,19 @@ def weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
         [c.floor_ref, c.wall_ref] for c in cuts]})
 
 
-def wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple]) -> list[dict]:
+def _wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple]) -> list[dict]:
     """Sidecar ``wall_lines``: every walled stretch of every cut as the
     census reads it (``wall_face_step``, ``hairline_pair``): the foot of the face, the wall's
     side of it and where its rise ends, as ``[lat, lon]``."""
     def ll(line):
         return [[round(float(c), 9) for c in to_ll(*q)] for q in line]
-    return [{"ref": c.wall_ref, "floor": c.floor_ref, "behind": "right", "face": ll(f.face), "high": ll(f.high)}
+    return [{"ref": c.wall_ref, "floor": c.floor_ref, "behind": "right",
+             "face": ll(f.face), "high": ll(f.high)}
             for c in cuts for f in getattr(c, "faces", ())]
 
 
 @_dc.dataclass(frozen=True)
-class Walled:
+class _Walled:
     """The surface welded to its walls, the sidecar's ``wall_lines`` and
     where each moved vertex stood (its ``(lat, lon)`` at the identity) and
     stands."""
@@ -561,16 +561,16 @@ def _relocated(v, moves: _t.Mapping):
 
 
 def wall_welded(surface: GradedSurface, planar, airport, law: Law,
-                out: _t.Callable[[str], None]) -> Walled:
+                out: _t.Callable[[str], None]) -> _Walled:
     """``surface`` welded to the walls of the map's cuts (the same object,
     and nothing said, where none has a face)."""
     cuts = [c for c in planar.basins if getattr(c, "faces", ())]
     if not cuts:
-        return Walled(surface, [], {})
-    rep = WallWeldReport()
-    done = weld_to_walls(surface, cuts, law, rep)
+        return _Walled(surface, [], {})
+    rep = _WeldReport()
+    done = _weld_to_walls(surface, cuts, law, rep)
     out(rep.line(airport.icao))
     now = {v.id: v.ll for v in done.vertices}
     moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): now[v.id]
              for v in surface.vertices if now.get(v.id, v.ll) != v.ll}
-    return Walled(done, wall_lines(cuts, airport.frame.transformers()[1]), moves)
+    return _Walled(done, _wall_lines(cuts, airport.frame.transformers()[1]), moves)

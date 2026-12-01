@@ -20,7 +20,7 @@ from shapely.ops import unary_union
 from ..geom.dsf_cell import cell_diagonal_m
 from .drawn_anchor import _old_row
 
-__all__ = ["WALLED_KEY", "Rises", "rises_from_graded_doc", "bodies_off_rise", "rise_rows"]
+__all__ = ["WALLED_KEY", "rises_from_graded_doc", "bodies_off_rise", "rise_rows"]
 
 #: the graded surface's provenance key: ``[[floor ref, wall ref], ...]`` of
 #: the cuts welded to their walls (``emit/wall_weld``, the writer)
@@ -29,7 +29,7 @@ _M = 111320.0
 
 
 @_dc.dataclass(frozen=True)
-class Rises:
+class _Rises:
     """The rises of one surface, grown by ``2 s``, in metres about an origin."""
 
     lat: float
@@ -45,7 +45,7 @@ def _local(lat0: float, lon0: float, lat: float, lon: float) -> tuple[float, flo
     return (lon - lon0) * _M * math.cos(math.radians(lat0)), (lat - lat0) * _M
 
 
-def rises_from_graded_doc(d: _t.Mapping[str, _t.Any]) -> "Rises | None":
+def rises_from_graded_doc(d: _t.Mapping[str, _t.Any]) -> "_Rises | None":
     """The rises of a parsed ``<ICAO>.graded.json``; ``None`` without a
     walled cut."""
     cuts = (d.get("provenance") or {}).get(WALLED_KEY) or ()
@@ -66,10 +66,10 @@ def rises_from_graded_doc(d: _t.Mapping[str, _t.Any]) -> "Rises | None":
         out.append(rim.difference(low))
     area = unary_union(out).buffer(2.0 * cell_diagonal_m(lat0))
     shapely.prepare(area)
-    return Rises(float(lat0), float(lon0), area)
+    return _Rises(float(lat0), float(lon0), area)
 
 
-def bodies_off_rise(record: _t.Any, rises: "Rises | None", surface: _t.Any) -> _t.Any:
+def bodies_off_rise(record: _t.Any, rises: "_Rises | None", surface: _t.Any) -> _t.Any:
     """``record`` (``placement_record.Split``) with every body anchored on a
     rise seated by its row, at the height its anchor drew its zero at."""
     if rises is None:
@@ -82,7 +82,7 @@ def bodies_off_rise(record: _t.Any, rises: "Rises | None", surface: _t.Any) -> _
     return _dc.replace(record, bodies=tuple(out)) if out != list(record.bodies) else record
 
 
-def rise_rows(dump: _t.Any, rises: "Rises | None", surface: _t.Callable,
+def rise_rows(dump: _t.Any, rises: "_Rises | None", surface: _t.Callable,
               taken: _t.Collection[int]) -> tuple:
     """The :class:`~model.placement.MslSeat` of every draped row of ``dump``
     (not ``taken`` by another seat) anchored on a rise."""
