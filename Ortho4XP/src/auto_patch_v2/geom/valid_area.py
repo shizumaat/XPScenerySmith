@@ -63,7 +63,7 @@ def _covered_area(geom):
 
 def meet(a, b):
     """``a.intersection(b)``, under :func:`minus`'s rule (LEMD, #2356: a frontage
-    ribbon that crosses itself)."""
+    lens whose mitred buffer crosses itself)."""
     try:
         return a.intersection(b)
     except shapely.errors.GEOSException:
