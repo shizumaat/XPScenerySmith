@@ -30,7 +30,9 @@ resources."  This module owns the pure halves, any pack, any tile:
   shrubs to X-Plane 12 ground cover of no greater height), and its own
   flat tree OBJECTS (``kind="object"``) to the X-Plane 12 3D tree
   species of the same kind — under the same "this install provides it
-  as 3D" rule.  Both in the tile's CLIMATE (issue #1965,
+  as 3D" rule.  A THIRD-PARTY LIBRARY's flat ``.for`` (issue #2300) is
+  read from its ``TREE`` rows too, trees only (:mod:`.pack_trees_library`);
+  a file X-Plane itself ships has the map alone.  All in the tile's CLIMATE (issue #1965,
   :mod:`.pack_climate`): the ``climate`` argument of :func:`old_forests`.
 * THE RENAME — :func:`_rename_definitions`: the dump text with the mapped
   ``POLYGON_DEF`` rows pointing at their targets.  Only those rows change;
@@ -59,6 +61,7 @@ from .obj8 import resolve_resource
 from .pack_art import FIRST_PATHS, count_uses, declared_definitions
 from .pack_climate import Climate
 from .pack_forests_map import FOREST_MAP
+from .pack_trees_library import library_forest_target
 from .pack_trees_map import FAMILIES, GRASS_M, PLANTERS
 
 __all__ = ["old_forests",
@@ -170,7 +173,7 @@ def old_forests(pack_root: str, source: str | _t.Sequence[str],
     LOWER-CASED names the index does not carry but a seasonal or
     excluding export provides; asked only for a target the index lacks.
     ``climate`` (or a function answering it, asked only for the pack's
-    own trees) picks their X-Plane 12 species and forests; ``None`` is
+    own and a third-party library's trees) picks their X-Plane 12 species and forests; ``None`` is
     the temperate default."""
     if index is None:
         return None
@@ -194,8 +197,13 @@ def old_forests(pack_root: str, source: str | _t.Sequence[str],
         if (not local and also_exported is not None
                 and p.lower() in also_exported()):
             continue        # a seasonal export (3D) wins over a backup's file
-        want = (_pt.local_forest_target(phys, clim()) if local
-                else FOREST_MAP.get(forest_key(phys, default_scenery), ""))
+        own = forest_key(phys, default_scenery)     # X-Plane's own file
+        if local:
+            want = _pt.local_forest_target(phys, clim())
+        elif own:
+            want = FOREST_MAP.get(own, "")
+        else:
+            want = library_forest_target(phys, p, clim())
         found.append(("polygon", i, path,
                       _target(want, index, kinds, also_exported), local))
     found.extend(_tree_objects(pack_root, decl["object"], index, kinds,
@@ -446,14 +454,13 @@ def log_line(pack: str, old: _t.Sequence[OldForest]) -> str:
 
 def target_lines(old: _t.Sequence[OldForest], climate: Climate | None
                  ) -> list[str]:
-    """The build log's account of the pack's own trees (issue #1965): the
-    climate they were chosen for, and each definition's X-Plane 12
-    target (``kept`` = the pack's own file stays)."""
-    own = [f for f in old if f.local]
-    if not own:
+    """The build log's account of every flat definition (issues #1965,
+    #2300): the climate the pack's own and the libraries' trees were
+    chosen for, and each definition's X-Plane 12 target (``kept`` = its
+    own file stays)."""
+    if not old:
         return []
     c = climate
     out = [f"climate {c.tag} (from {c.source})" if c is not None
            else "climate: temperate default (none read)"]
-    out += [f"{f.path} -> {f.target or 'kept'}" for f in own]
-    return out
+    return out + [f"{f.path} -> {f.target or 'kept'}" for f in old]

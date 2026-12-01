@@ -72,7 +72,7 @@ from .pack_trees_map import (
 )
 
 __all__ = ["FlatTrees", "flat_trees", "local_forest_target", "for_top_m",
-           "name_words", "object_family",
+           "read_for", "is_sparse", "name_words", "object_family",
            "convert_objects", "body_base", "POINT_FOREST"]
 
 #: quads whose plan centres are this close are one tree
@@ -329,7 +329,7 @@ def _size_for(family: str, height: float) -> str:
 
 # ── a pack's own .for ────────────────────────────────────────────────────
 
-def _read_for(path: str
+def read_for(path: str
               ) -> tuple[list[float], list[tuple[float, float, float]]] | None:
     """A ``.for``'s ``SPACING`` and ``TREE`` rows as ``(freq, aspect,
     max height)``; ``None`` when unreadable or treeless."""
@@ -357,15 +357,22 @@ def _read_for(path: str
 
 def for_top_m(path: str) -> float | None:
     """The tallest tree a ``.for`` file draws; ``None`` when unreadable."""
-    read = _read_for(path)
+    read = read_for(path)
     return None if read is None else max(r[2] for r in read[1])
 
 
-def local_forest_target(path: str, climate: Climate | None = None) -> str:
+def is_sparse(spacing: _t.Sequence[float]) -> bool:
+    """Whether a ``.for``'s ``SPACING`` is a sparse forest's."""
+    return bool(spacing) and sum(spacing) / 2 > SPARSE_SPACING_M
+
+
+def local_forest_target(path: str, climate: Climate | None = None,
+                        name: str = "") -> str:
     """The X-Plane 12 3D forest for a pack's own flat ``.for`` in
     ``climate`` (``None``: the temperate default); ``""`` for ground
-    cover or an unreadable file (module doc)."""
-    read = _read_for(path)
+    cover or an unreadable file (module doc).  ``name``: the path whose
+    words name the plant, when it is not the file's own."""
+    read = read_for(path)
     if read is None:
         return ""
     spacing, rows = read
@@ -379,16 +386,15 @@ def local_forest_target(path: str, climate: Climate | None = None) -> str:
         # draw 2-13 m trees (``1200 forests/sum/shrub_tmp.for``: ash,
         # aspen, locust) — the owner's LGAV read: grass by the runways
         # came out as small trees.  Shrubs take barberry; grass keeps its own.
-        return _planter(low_class(path, top, coni))
-    words = name_words(path)
+        return _planter(low_class(name or path, top, coni))
+    words = name_words(name or path)
     if words & GRASS_WORDS:
         return ""           # tall reeds or grass are never trees
     if any(w.startswith("palm") for w in words):
         # a palm stays a palm, the region's (issue #1965)
         return _size_for(regional_family("palm", climate), tall)
     kind = ("coni" if coni >= 0.75 else "broad" if coni <= 0.25 else "mixed")
-    sparse = bool(spacing) and sum(spacing) / 2 > SPARSE_SPACING_M
-    return g8_forest(kind, sparse, climate)
+    return g8_forest(kind, is_sparse(spacing), climate)
 
 
 def low_class(path: str, top: float, coni: float) -> str:
