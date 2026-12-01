@@ -359,8 +359,7 @@ def _chain(runs: list[_Run], closed: bool, ring: _t.Sequence, rim: LineString, r
     off = [max(0.0, math.dist(h.foot, h.outside)) for h in part]
     return CutFace(t0, t1, shut, face, low, high, min(off), float(np.median(off)),
                    max(h.uncovered_m for h in part),
-                   None if bare_m is None else _flush(part, high, t0, t1, rim.length, bare_m),
-                   () if bare_m == -math.inf else tuple((*h.outside, h.top_z) for h in part))
+                   None if bare_m is None else _flush(part, high, t0, t1, rim.length, bare_m))
 
 
 def _flush(part: _t.Sequence[FaceHit], high: _t.Sequence, t0: float, t1: float, around: float,
@@ -432,8 +431,7 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     hits = read_outline(outline, tris, floor if callable(floor) else lambda x, y: floor,
                         ground or airport.dem.z,
                         float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach,
-                        drawn_floor, within, inside_m, own, wrong,
-                        None if bare_m is None else ground or airport.dem.z)
+                        drawn_floor, within, inside_m, own, wrong)
     if roof is not None:
         hits = [h and (_dc.replace(h, uncovered_m=0.0) if roof.contains(Point(h.outside)) else h)
                 for h in hits]

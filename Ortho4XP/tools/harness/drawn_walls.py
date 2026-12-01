@@ -46,9 +46,6 @@ HALF_M, STEP_M = 9.0, 0.01
 MIN_DROP_M, MIN_WALL_M = 0.3, 0.15
 #: ground this far over the visible floor is ground in front of the face
 OVER_M = 0.03
-#: a floor falls across no steeper than this (a road's crossfall); the ground
-#: at the face is read over the floor's own line, carried to it
-CROSS_MAX = 0.03
 
 
 def cell_diagonal_m(lat):
@@ -184,17 +181,6 @@ def _leaning(segs, w, vis):
     return at
 
 
-def _floor_line(r, z, floor):
-    """``r -> z`` of the cut's floor: the line it falls across on, or level at
-    ``floor`` where what stands before the face is no plane of a crossfall."""
-    m = (r > 0.5) & (r < 4.0)
-    if m.sum() > 2:
-        k, c = np.polyfit(r[m], z[m], 1)
-        if abs(k) <= CROSS_MAX and np.abs(k * r[m] + c - z[m]).max() <= OVER_M:
-            return lambda x: np.maximum(k * np.asarray(x, float) + c, floor)
-    return lambda x: np.full(np.shape(x), floor)
-
-
 def measure(ss, zz, segs, w):
     """The readings of one wall of :func:`read_walls` (module doc), or None
     where the drawn mesh does not cover it."""
@@ -213,10 +199,9 @@ def measure(ss, zz, segs, w):
     def ground(x):
         return float(np.interp(x, r, z))
     floor, level = float(z[band].min()), float(np.median(z[far]))
-    base = _floor_line(r, z, floor)
-    vis = max(w["foot"], float(base(0.0)))
+    vis = max(w["foot"], floor)
     inside = r > 0
-    over = z[inside] > np.maximum(w["foot"], base(r[inside])) + OVER_M
+    over = z[inside] > vis + OVER_M
     k = len(over) if over.all() else int(np.argmin(over))
     low = np.flatnonzero((r > r_out - 4.0) & (r < 4.0)
                          & (z <= floor + max(0.03, 0.02 * (level - floor))))
@@ -232,7 +217,7 @@ def measure(ss, zz, segs, w):
         # (the ground is sampled every STEP_M: nothing nearer the face is read)
         hidden = float(np.mean([ground(a + STEP_M) > q + 1e-3
                                 for a, q in zip(f, zs, strict=True)]) * (zs[-1] - zs[0]))
-        seen = (z > np.maximum(w["foot"], base(r)) + OVER_M) & (r < 4.0) & (r > f.min())
+        seen = (z > vis + OVER_M) & (r < 4.0) & (r > f.min())
         ahead = r[seen] - np.interp(z[seen], zs, f)
         reach, thick = float(max(ahead.max(initial=0.0), 0.0)), float(max(0.0, (f - r_out).min()))
     return {"inside": sg, "s_in": w["s_in"], "s_out": s_out, "foot": vis,

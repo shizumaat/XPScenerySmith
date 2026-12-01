@@ -69,22 +69,6 @@ def test_the_inside_face_and_where_the_object_ends():
     assert _read(_sheet([(-0.5, 0.0), (-0.15, 4.0), (0.0, 4.0)])) == (-0.5, 0.0, 0.35)
 
 
-def test_a_leaning_walls_thickness_is_square_to_it_and_its_outside_is_at_the_ground():
-    """CYYZ #2237: a 2 m wall that leans 5 degrees is 2.04 m across at its cap;
-    the DEM at its line is the cut's own side, the ground beyond it is not."""
-    lean = 8.0 * math.tan(math.radians(5.0))
-    wall = _sheet([(0.0, 0.0), (lean, 8.0), (lean + 2.005, 7.8), (2.005, -0.2)])
-    walls = _CutTriangles(np.array(wall, float), 0.3)
-    at = (walls, np.array([1.0, 0.0]), OUT, 0.0, 4.0, 2.0, 2.5)
-    foot, out, *_r, crest = _read_face(*at, out_z=8.5)
-    assert foot == pytest.approx(-1.0, abs=0.01)
-    assert out == pytest.approx(lean + 1.005, abs=0.02) and crest == pytest.approx(7.8, abs=0.01)
-    # thicker than a wall: a slab, no outside
-    slab = _sheet([(0.0, 0.0), (lean, 8.0), (lean + 2.3, 7.8), (2.3, -0.2)])
-    foot, out, *_r = _read_face(_CutTriangles(np.array(slab, float), 0.3), *at[1:], out_z=8.5)
-    assert out == foot
-
-
 def test_what_is_no_face_of_the_cut():
     bank = _sheet([(-4.0, 0.0), (0.0, 4.0)])
     assert _read(bank) is None
@@ -258,33 +242,6 @@ def test_a_rim_goes_to_high_only_where_the_wall_reaches_the_ground(monkeypatch):
     on, off = ({i for i in part.rim if (xy[i][0] > 1.2) == side} for side in (False, True))
     assert on <= part.moved and not off & part.moved and part.floor & part.moved
     assert part.rep.flush and not part.rep.refused
-
-
-def test_a_bare_rim_stands_at_the_outside_ground_no_higher_than_the_wall(monkeypatch):
-    """The rim read the DEM in the cut's blurred side (CYYZ #2237: 1.1 m of
-    ditch behind the wall); airside's vertex keeps its own."""
-    for top, want in ((5.0, 0.0), (-0.6, -0.6)):
-        c = WM.Cell(thick=0.35, rotate=17.0, lean="vertical", outside="ground", top="level",
-                    kind="floor")
-        surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
-        cut = dataclasses.replace(cut, faces=tuple(dataclasses.replace(
-            f, flush=(), crest=tuple((x, y, WM.GROUND + top) for x, y, _z in f.crest))
-            for f in cut.faces))
-        rim = {i for b in surf.breaklines for i in b.vertices}
-        low = dataclasses.replace(surf, vertices=tuple(
-            dataclasses.replace(v, z=WM.GROUND - 1.5) if v.id in rim else v for v in surf.vertices))
-        rep = WW._WeldReport()
-        done = WW._weld_to_walls(low, [cut], LAW, rep, lambda x, y: WM.GROUND)
-        z = {v.id: v.z for v in done.vertices}
-        assert {z[i] for b in done.breaklines for i in b.vertices} == {WM.GROUND + want}
-        assert rep.raised == len({i for b in done.breaklines for i in b.vertices})
-        high = LineString(cut.faces[0].high)
-        to_xy = FRAME.transformers()[0]
-        ll = {v.id: v.ll for v in done.vertices}
-        assert max(high.distance(Point(to_xy(ll[i][1], ll[i][0]))) for i in rim) < 1e-3
-    surf, cut, _s = WM._surface(dataclasses.replace(c, outside="airside"), LAW, FRAME, (0.1, 0.1))
-    done = WW._weld_to_walls(surf, [cut], LAW, rep := WW._WeldReport(), lambda x, y: 999.0)
-    assert not rep.raised and {v.z for v in done.vertices} == {v.z for v in surf.vertices}
 
 
 def test_no_two_vertices_of_a_ring_stand_at_one_place():

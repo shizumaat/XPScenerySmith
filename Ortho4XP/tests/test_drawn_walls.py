@@ -69,16 +69,6 @@ def test_the_drop_inside_the_wall_passes():
     assert rows and all(r["verdict"] == "PASS" for r in rows), rows[0]
 
 
-def test_a_floor_that_falls_across_hides_no_face():
-    """A 2 % crossfall; a bank in front of the face stays one (CYYZ #2237)."""
-    def ground(foot, rise):
-        return _sheet([(-40, DEEP), (-HALF - THICK, DEEP), (-HALF - 0.03, -0.2),
-                       (HALF - foot, 0.0), (HALF + 0.03, rise), (HALF + THICK, DEEP), (40, DEEP)])
-    assert all(r["verdict"] == "PASS" for r in _rows(ground(0.0, 0.0), _walls()))
-    east = [r for r in _rows(ground(1.5, 0.5), _walls()) if r["lon"] > LON]
-    assert east and all(r["verdict"] == "FAIL" for r in east)
-
-
 def test_a_rise_that_starts_outside_the_wall_is_not_flush():
     rows = _rows(_ground(0.03, THICK + 0.4), _walls())
     assert rows and all(r["fails"] == [f"outside ground {r['outside_cm']:+.0f} cm at the wall"]
