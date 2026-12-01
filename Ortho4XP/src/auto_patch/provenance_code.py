@@ -1121,6 +1121,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.planar.deck_bridge",
     "auto_patch_v2.planar.deck_carve",
     "auto_patch_v2.planar.deck_end_top",
+    "auto_patch_v2.planar.deck_footing",
     "auto_patch_v2.planar.deck_gen_cover",
     "auto_patch_v2.planar.deck_gen_pairs",
     "auto_patch_v2.planar.deck_generated",

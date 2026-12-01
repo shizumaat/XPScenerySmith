@@ -4071,6 +4071,10 @@ for _stage in ("planar", "solve", "late_cut", "late_solve", "emit"):
         "geom.deck_end_edge geom.deck_plan planar.deck_apron planar.deck_ring_cut")}))
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("planar.deck_lone")}))
+# #2363: a frame's footing and its own body's pad, beside the hard decks
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.planar.deck_bridge" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("planar.deck_footing")}))
 for _stage in ("emit", "verify"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "geom.deck_end_edge verify.deck_pinch verify.frame")}))
