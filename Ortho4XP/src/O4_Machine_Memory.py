@@ -65,7 +65,8 @@ peak up front (its recorded history, :mod:`O4_Machine_Jobs` /
 Dead records go on read: an unlocked record older than ``fresh_s``, or one
 whose holder process is gone (a lock a forked child inherited), is removed
 by any reader; every ``sweep_s`` a reading also sweeps the tile holds
-(``t-``) and WANT marks no one else reads often.
+(``t-``) and WANT marks no one else reads often, and the shared-memory
+blocks dead processes left (``O4_Machine_Shm``; a :func:`claim` does too).
 
 Standard library only (with :mod:`O4_Parallel_Utils`' memory probes); it
 never raises into a build: a ledger that cannot be written reserves nothing.
@@ -184,6 +185,7 @@ def claim(new_role: str, label: str = "") -> None:
         if label:
             os.environ.setdefault(ENV_LABEL, label)
     session_id()
+    _sweep_blocks()
 
 
 # -- the machine's processes ------------------------------------------------
@@ -590,6 +592,20 @@ def _sweep() -> None:
         return
     _SWEPT[0] = now
     _live_records("t")
+    _sweep_blocks()
+
+
+def _sweep_blocks() -> None:
+    """Free the shared-memory blocks dead owners left (#2354)."""
+    import O4_Machine_Shm as blocks  # it imports this module
+
+    try:
+        freed = blocks.sweep()
+    except Exception:
+        return
+    if freed:
+        _say("Machine memory ledger: freed %d shared-memory block(s) a "
+             "killed process left." % freed)
 
 
 def _read_body(path: str) -> "dict | None":

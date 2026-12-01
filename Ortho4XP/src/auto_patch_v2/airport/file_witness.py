@@ -67,9 +67,14 @@ def _as_str(path: _t.Any) -> "str | None":
 
 
 def _is_machine_state(path: str) -> bool:
-    import O4_Machine_Memory as _memory   # the ledger's one path reader
-    root = _memory.ledger_dir()
-    return os.path.abspath(path).startswith(os.path.abspath(root) + os.sep)
+    import O4_Machine_Memory as _memory  # the ledger's one path reader
+    import O4_Machine_Shm as _blocks  # and the block records' (#2354)
+
+    path = os.path.abspath(path)
+    if path.startswith("/proc/"):         # who a process is (its liveness)
+        return True
+    return any(path.startswith(os.path.abspath(root) + os.sep)
+               for root in (_memory.ledger_dir(), _blocks.record_dir()))
 
 
 def _hook(event: str, args: tuple) -> None:

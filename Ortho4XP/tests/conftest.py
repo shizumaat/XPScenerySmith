@@ -575,10 +575,17 @@ def _machine_ledger_is_per_test(monkeypatch, tmp_path_factory, request):
     real builds there, and no test sees this machine's memory pressure or
     a running X-Plane: each test has its own ledger folder, the pressure
     reads normal and no process is X-Plane.  The ledger twins set their
-    own.  The folder is only named here."""
+    own.  The folder is only named here.
+
+    Nor does a test SWEEP the user's shared-memory records
+    (``O4_Machine_Shm``, #2354): under a test's stubbed ``os.kill`` every
+    living owner reads as gone.  The records are still WRITTEN there — a
+    killed suite's blocks are what the next engine or lane frees."""
     global _LEDGER_BASE
     import O4_Machine_Memory as MEMORY
+    import O4_Machine_Shm as BLOCKS
     import O4_Parallel_Utils as PARALLEL_UTILS
+    monkeypatch.setattr(BLOCKS, "sweep", lambda: 0)
     if _LEDGER_BASE is None:
         _LEDGER_BASE = str(tmp_path_factory.mktemp("machine_ledger"))
     slot = hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]

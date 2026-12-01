@@ -115,6 +115,7 @@ import numpy as np
 from multiprocessing import connection as _mpc
 from multiprocessing import shared_memory as _shm
 
+import O4_Machine_Shm as _shm_records
 import O4_Machine_Slots as _slots
 
 from . import frame_entry as _fe
@@ -826,6 +827,7 @@ class SharedArrays:
                 arr = np.ascontiguousarray(arr)
                 blk = _shm.SharedMemory(create=True, size=max(1, arr.nbytes))
                 self._blocks.append(blk)
+                _shm_records.note(blk.name)    # before its data (#2354)
                 np.ndarray(arr.shape, arr.dtype, buffer=blk.buf)[...] = arr
                 self.spec[name] = (blk.name, arr.dtype.str, tuple(arr.shape), serial)
                 self.nbytes += arr.nbytes
@@ -845,11 +847,17 @@ class SharedArrays:
         if names.intersection(attached()):
             detach()                       # this process read them itself (one core)
         for blk in blocks:
-            for step in (blk.close, blk.unlink):
-                try:
-                    step()
-                except Exception:
-                    pass
+            try:
+                blk.close()
+            except Exception:
+                pass
+            try:
+                blk.unlink()
+            except FileNotFoundError:      # a worker's: already unlinked
+                pass
+            except Exception:
+                continue                   # its record stays for the sweep
+            _shm_records.drop(blk.name)
 
 
 #: counts the array sets THIS process has shared (``SharedArrays.spec``)
