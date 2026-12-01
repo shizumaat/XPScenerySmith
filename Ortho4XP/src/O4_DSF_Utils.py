@@ -1036,6 +1036,7 @@ def _build_dsf_body(tile, download_queue):
 
     # 2 Remap tri_types in (0,1,2)
     has_water = 7 if (mesh_version >= 1.3) else 3
+    patch_tris = CLIFF.patch_tris(tri_types)
     tri_types[:nbr_tris] = _remap_water_tri_types(
         tri_types[:nbr_tris], tile.use_masks_for_inland, has_water)
 
@@ -2038,7 +2039,7 @@ def _build_dsf_body(tile, download_queue):
             numpy.asarray(tri_types)[:nbr_tris],
             node_icoords, idx_node_to_idx_pool, pool_param, point_pools,
             cliff_band, pool_nbr, dico_customzl, textured_tris,
-            dico_terrains, overlay_terrains, cliff_arm)
+            dico_terrains, overlay_terrains, cliff_arm, patch_tris)
         bTERT += cliff_tert
 
     # Cold/warm telemetry for the tile time model (read by the engine

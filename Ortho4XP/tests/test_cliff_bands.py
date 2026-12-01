@@ -118,10 +118,10 @@ def test_dsf_draws_base_and_hill_under_the_cliff(tmp_path, monkeypatch):
                                 tex("base.dds", 2992, 2992), (35, 40),
                                 (57, 62))
     monkeypatch.setattr(LIBRARY, "region_cliff_textures",
-                        lambda t, ll, regions: [tex("rock.dds", 2832, 708)]
+                        lambda t, ll, regions, _p: [tex("rock.dds", 2832, 708)]
                         * len(regions))
     monkeypatch.setattr(LIBRARY, "region_slope_bands",
-                        lambda t, ll, regions: [bands] * len(regions))
+                        lambda t, ll, regions, _p: [bands] * len(regions))
     monkeypatch.setattr(LIBRARY, "install_texture", lambda tile, t: (
         "_shared/" + os.path.basename(t.dds), "link"))
 

@@ -257,7 +257,7 @@ def test_xpface_arm_lays_the_cliff_texture_in_face_charts(tmp_path,
     material = ("SUPER_ROUGHNESS 0.5",
                 "DECAL_LIB lib/g10/decals/maquify_1_alpha_key.dcl")
     monkeypatch.setattr(LIBRARY, "region_cliff_textures",
-                        lambda tile, lonlat, regions: [
+                        lambda tile, lonlat, regions, _p: [
                             LIBRARY._CliffTexture(str(dds), 2160.0, 1080.0,
                                                  material)
                         ] * len(regions))
@@ -467,6 +467,14 @@ def test_a_region_without_a_cliff_landclass_takes_the_nearest(monkeypatch):
     regions = [numpy.array([0]), numpy.array([1])]
     assert [t.dds for t in LIBRARY.region_cliff_textures(
         tile, lonlat, regions)] == ["/near_b.ter.dds", "/far.ter.dds"]
+    # ... and an airport's own ground keeps none (its cuttings and walls)
+    marked = CLIFF.patch_tris(numpy.array([8 | 64, 1]))
+    on_patch = CLIFF._on_patch(marked, 3)
+    assert on_patch.tolist() == [True, False, False]
+    assert LIBRARY.region_cliff_textures(
+        tile, lonlat, regions, on_patch)[0] is None
+    assert LIBRARY.region_cliff_textures(
+        tile, lonlat, regions, ~on_patch)[0].dds == "/near_b.ter.dds"
     monkeypatch.setattr(LIBRARY, "_cliff_texture", lambda ter: None)
     assert LIBRARY.region_cliff_textures(tile, lonlat, regions) == [None] * 2
     assert terrain_map.nearest_terrain_indices([13.0], [38.0], []) == [-1]

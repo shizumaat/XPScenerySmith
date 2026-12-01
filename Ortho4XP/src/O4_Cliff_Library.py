@@ -279,13 +279,14 @@ def _dds_size(path):
     return (columns, rows) if rows and columns else None
 
 
-def _region_landclasses(tile, lonlat, region_tris, warn):
+def _region_landclasses(tile, lonlat, region_tris, warn, on_patch=None):
     """Per region, the physical ``.ter`` of the landclass the default DSF
     has under most of its triangles, or, when that one has no cliff
     texture (water, a flat class), of the nearest landclass of the tile
-    that has one (None when none has); an empty list when the default DSF
-    or the X-Plane install cannot be read (``warn`` then names the arm
-    that needed it)."""
+    that has one (None when none has; never for a region with a triangle
+    of ``on_patch`` (m,) bool, airport ground); an empty list
+    when the default DSF or the X-Plane install cannot be read (``warn``
+    then names the arm that needed it)."""
     terrain_map = DEFTER.DefaultTerrainMap.from_tile(tile.lat, tile.lon,
                                                      scenery_dir())
     root = getattr(terrain_map, "_xplane_root", None)
@@ -301,7 +302,8 @@ def _region_landclasses(tile, lonlat, region_tris, warn):
         path = Counter(paths).most_common(1)[0][0] if paths else ""
         out.append(library.get(path))
     bare = [r for r, texture in enumerate(_per_landclass(out, _cliff_texture))
-            if texture is None]
+            if texture is None and not (
+                on_patch is not None and on_patch[region_tris[r]].any())]
     for r, ter in zip(bare, _nearest_cliff_landclasses(
             terrain_map, library, [lonlat[region_tris[r]] for r in bare]),
             strict=True):
@@ -334,20 +336,22 @@ def _per_landclass(ters, read):
     return [seen[ter] for ter in ters]
 
 
-def region_cliff_textures(tile, lonlat, region_tris):
+def region_cliff_textures(tile, lonlat, region_tris, on_patch=None):
     """Per region, the cliff texture of its landclass
     (:func:`_region_landclasses`; None when it has none); ``lonlat`` is
     every mesh triangle's (3, 2) lon, lat.  An empty list when the default
     DSF or the X-Plane install cannot be read."""
     return _per_landclass(_region_landclasses(
-        tile, lonlat, region_tris, "cliff_textures=xpface"), _cliff_texture)
+        tile, lonlat, region_tris, "cliff_textures=xpface", on_patch),
+        _cliff_texture)
 
 
-def region_slope_bands(tile, lonlat, region_tris):
+def region_slope_bands(tile, lonlat, region_tris, on_patch=None):
     """Per region, the :class:`_SlopeBands` of the same landclass as
     :func:`region_cliff_textures` (None when it has none)."""
     return _per_landclass(_region_landclasses(
-        tile, lonlat, region_tris, "the cliff overlay's slope bands"),
+        tile, lonlat, region_tris, "the cliff overlay's slope bands",
+        on_patch),
         _slope_bands)
 
 
