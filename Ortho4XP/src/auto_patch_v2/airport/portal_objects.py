@@ -134,6 +134,11 @@ class Portal:
     #: (``constraints/airside_top``); a ROOFED portal's roof plan (#1689 R2
     #: A2: the reach its seat leads its frame within); ``None`` otherwise
     top_plan: object = None
+    #: RULINGS 2026-11-30h: a mouth HUNG from its scene's datum -- its back
+    #: plates' triangles ``((x, y, z) x 3, ...)`` in the airport frame,
+    #: absolute (``airport/hung_face``): the ground behind the mouth welds to
+    #: their rear edge (``planar/mouth_back``); ``()`` for any other pin
+    back: tuple = ()
     #: #1689 R3: a ROOFED portal's OWN FOOTPRINT -- the plan of its genuine
     #: solids, roof, walls and wings (frame metres): the frame its seat
     #: leads stands in it (``terrain_shaped.portal_frame_records``) and a

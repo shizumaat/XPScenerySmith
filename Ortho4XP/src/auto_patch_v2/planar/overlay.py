@@ -43,6 +43,7 @@ from ..model.registries import Registries
 from ..model.wall_reach import is_wall_fill_ref
 from .chords import abeam_stations, densify, densify_within, ring_lines, stations
 from .lidar_road import survey_road_trenches
+from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
 from .road_yield import road_carriageways, rsa_carriageways
 from .terrain_edge import EdgeReport, road_edges
@@ -54,6 +55,7 @@ from .weld import WeldStats, weld_cells
 from .ridge_reach import reach_pavement_edge
 from .shore import pack_shore_walls
 from .zones import shore_declarations, shore_region, shore_wedge_m, zone_regions
+from .entrance_skirt import BACK_REF, back_road_zone
 from .fill_bank import fill_bank_pieces
 from .stack_ground import bridge_corridor_lines, deck_end_road_zone, stack_ground_pieces
 from .agp_ground import agp_ground_pieces
@@ -414,6 +416,20 @@ def build_arrangement(airport: Airport, classification: Classification,
     for ref, g in _bank:
         regions.append(Region("graded_strip", ref, g, None, None,
                               role_side(law, "graded_strip"), "zone"))
+    # RULINGS 2026-11-30h (1): the strip between the zones and the road behind a
+    # hung tunnel mouth is one ground with both (``planar/mouth_strip``)
+    back_zone, back_step = back_road_zone(cells, [Polygon(c.ring, c.holes) for c in cells], law)
+    held = [Polygon(c.ring, c.holes) for c in ribbon_cells]
+    for ref, g in mouth_strips(
+            back_zone, float(law.tables.structures.tunnel.object.entrance_skirt_m),
+            [r.polygon for r in regions if r.source == "zone"],
+            [r.polygon for r in regions if r.role in ROAD_ROLES or r.ref.startswith(BACK_REF)]
+            + [p for p, c in zip(held, ribbon_cells, strict=True) if c.role in ROAD_ROLES],
+            [r.polygon for r in regions] + held
+            + [Polygon(k) for k in classification.keepouts if len(k) >= 3],
+            2.0 * input_quantum_m(law)):
+        regions.append(Region("graded_strip", ref, g, None, None,
+                              role_side(law, "graded_strip"), "zone"))
     # #1971 v2 §3.2: a deck stack's ground (its caps, the ground under its
     # decks and round their ends) is graded ground of its own
     if getattr(airport, "deck_stacks", ()):
@@ -583,6 +599,7 @@ def build_arrangement(airport: Airport, classification: Classification,
     # #1971 v2 §3.4: a road's ribbon carries a vertex every sample step
     # where it comes off a deck stack's end (``planar/stack_ground``)
     end_zone, end_step = deck_end_road_zone(airport, law)
+    # RULINGS 2026-11-30h: and beside a hung tunnel mouth's back (``back_zone``)
     # #2070: a road's ring chord follows its ground (``planar/ground_chords``),
     # never on the designed ramp it leaves an airside contact on; a
     # structure's deck or ramp states its own level, never the ground's
@@ -613,6 +630,8 @@ def build_arrangement(airport: Airport, classification: Classification,
                     ring = ground(ring)
                 if end_zone is not None and r.role in ROAD_ROLES:
                     ring = densify_within(ring, end_zone, end_step)
+                if back_zone is not None and (r.role in ROAD_ROLES or r.source == "zone"):
+                    ring = densify_within(ring, back_zone, back_step)
                 if r.ref in pad_refs and r.role in ROAD_ROLES and r.ref not in stated:
                     ring = abeam_stations(ring, *_abeam, face=r.polygon,
                                           keep_off=_keep_off)

@@ -26,6 +26,7 @@ from ..model.airport import Airport
 from ..model.constraints import Band, ConstraintSet, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
 from .edge_floor import seat_pair
+from .mouth_back import road_climb
 from .public_road_release import contact_cap, steep_vertex_caps
 
 __all__ = ["GEN", "RULING", "RULING_CEILING", "JOIN_RULING",
@@ -143,8 +144,12 @@ def road_ramp_rows(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         return []
     vis = float(law.tables.emit.cockpit.visual_m)
     rows: list[Row] = []
+    # RULINGS 2026-11-30h (3): a road crossing a tunnel mouth's top climbs to it
+    climb, governed = road_climb(planar, law)
     for v in sorted(targets):
-        t = float(targets[v])
+        if v in governed:
+            continue
+        t = max(float(targets[v]), climb.get(v, -math.inf))
         ref = next((planar.faces[f].ref for f in planar.vertices[v].incident_faces
                     if planar.faces[f].ref), "")
         src = Source(GEN, RULING, (f"vertex:{v}", ref))

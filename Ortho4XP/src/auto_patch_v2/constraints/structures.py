@@ -86,6 +86,7 @@ from ..model.structures import (SKIRT_ROLE, UNDERPASS_NOTE, Basin, Tunnel, deck_
                                 is_deck_apron_ref, profile_z)
 from .airside_top import TOP_FLUSH, top_seat, top_seats
 from .entrance_skirt import skirt_pins
+from .mouth_back import strip_rows
 from .edge_floor import DECK_FLOOR, edge_seats_of, seat_pair, sloped_floor_rows
 from .airside_floor import lead, off_airside
 from .precedence import view
@@ -442,6 +443,7 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
             skirt_pins(planar, airport, law, tn, faces_by_ref, vw.vertex_faces,
                        (*structure_roles, SKIRT_ROLE), shared, pin, inputs,
                        held=None if top_at is None else held)
+            rows.extend(strip_rows(planar, law, tn, inputs))
             for v in held:
                 pins.pop(v, None)
                 rows.extend(seat_pair(v, (top_at[0], 0.0), Source(GEN, TOP_FLUSH, inputs)))
