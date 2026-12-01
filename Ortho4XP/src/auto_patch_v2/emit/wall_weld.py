@@ -26,7 +26,6 @@ from itertools import pairwise
 from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
 
-from ..airport.cut_rise import WALLED_KEY
 from ..geom.dsf_cell import cell_diagonal_m
 from ..law import Law
 from ..model.frame import XY, Frame
@@ -34,7 +33,11 @@ from .graded import RIM_KIND
 from .ring_fold import refuse_moves_that_fold, ring_is_simple
 from .surface import GradedSurface, SurfaceVertex
 
-__all__ = ["wall_welded"]
+__all__ = ["WALLED_KEY", "wall_welded"]
+
+#: the graded provenance key naming the welded cuts, ``[[floor ref, wall ref],
+#: ...]`` (``airport/cut_rise`` reads it; that layer may not be imported here)
+WALLED_KEY = "walled_cuts"
 
 #: an edge runs along the outline rather than at it within this cosine
 _FACING_COS = math.cos(math.radians(45.0))
@@ -339,9 +342,13 @@ class _Weld:
         for key in keys:
             for a, b in self.closed_edges(key):
                 ks = along.get((a, b))
-                if not ks or (a, b) in self.extra or (b, a) in self.extra:
+                if (a, b) in self.extra or (b, a) in self.extra:
                     continue
                 pa, pb = place.get(a), place.get(b)
+                if not ks:
+                    if kind == "floor" and (pts := self._open_side(a, b, pa, pb, place)):
+                        self._put(name, kind, a, b, pts)
+                    continue
                 if pa and pb and pa[1] is pb[1]:
                     if (a, b) in self.open_mid:
                         continue        # (the open side between a line's two ends)
@@ -351,6 +358,25 @@ class _Weld:
                                      kind == "floor", out)
                 if pts:
                     self._put(name, kind, a, b, pts)
+
+    def _open_side(self, a: int, b: int, pa, pb, place: dict) -> list[XY]:
+        """The vertices of a floor's edge along a side with no face: a floor
+        corner the lattice took back from a wall's end runs out along the
+        wall to the class's band (``ring_floor``) from that end."""
+        def out(i: int, at, q: XY) -> list[XY]:
+            if at is None or at[1].closed:
+                return []
+            line, u = at[1], at[2]
+            end = line.nearest_end(q)
+            to = end + math.copysign(self.ring_floor, u - end)
+            way = to - u
+            if not 2.0 * self.s < abs(way) <= self.ring_floor + self.grid or way * (end - u) < 0.0:
+                return []
+            if any(j != i and m is line and 0.0 < (w - u) * math.copysign(1.0, way) <= abs(way)
+                   for j, (_k, m, w) in place.items()):
+                return []               # another floor of the cut stands there
+            return [line.point(to)]
+        return [*out(a, pa, self.xy(b)), *out(b, pb, self.xy(a))]
 
     def _path(self, a: int, b: int, pa, pb, runs: _t.Sequence[_Line], floor: bool,
               out: "_Outline") -> list[XY]:

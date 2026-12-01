@@ -103,6 +103,7 @@ def test_the_weld_moves_the_rings_and_no_height():
     z = {v.id: v.z for v in surf.vertices}
     assert rep.moved and not rep.refused
     assert all(z.get(v.id, v.z) == v.z for v in done.vertices)
+    assert WW.WALLED_KEY == cut_rise.WALLED_KEY
     assert done.provenance[cut_rise.WALLED_KEY] == [["basin_floor:0", "basin_wall:0"]]
     # the census reads every station on its line, and no hairline pair
     to_xy, to_ll = FRAME.transformers()
