@@ -13,12 +13,18 @@ at the corner of their lines, or step where they have none.  A stretch of the
 outline with no face between two chains keeps the class's own bank.  The
 arrangement keeps its rings: ``emit/wall_weld`` moves the emitted vertices
 onto these lines after the solve.
+
+X-Plane lays an object's metres on its own sphere: a face ``d`` m from its
+object's anchor is drawn up to 0.3 % of ``d`` from where the engine's frame
+has it.  Every other reader keeps the engine's frame; the lines are given a
+second time, from the same stations where X-Plane draws them, for the weld.
 """
 from __future__ import annotations
 
 import dataclasses as _dc
 import math
 import typing as _t
+from functools import lru_cache
 
 import numpy as np
 from shapely.geometry import LineString, Point
@@ -26,6 +32,7 @@ from shapely.geometry.polygon import orient
 
 from ..airport.cut_faces import TOUCH_M, FaceHit, cut_triangles, read_outline
 from ..geom.dsf_cell import cell_diagonal_m
+from ..model.frame import XPLANE_EARTH_R, XY, Frame
 from ..model.structures import CutFace
 
 __all__ = ["cut_faces", "note"]
@@ -378,8 +385,8 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
               ground: _t.Callable[[float, float], float] | None = None,
               zeros: _t.Mapping[str, float] | None = None, depth_m: float | None = None,
               least_m: float = 0.0, within: bool = False, drawn_floor: bool = True,
-              inside_m: float | None = None) -> tuple[tuple, list[CutFace]]:
-    """``(outline, faces)``: the walled edges of the cut admitted over
+              inside_m: float | None = None) -> tuple[tuple, list[CutFace], list[CutFace]]:
+    """``(outline, faces, drawn)``: the walled edges of the cut admitted over
     ``region`` (polygon) with its floor at ``floor`` (one level, or the
     cut's own floor per place), read off every placement's solids (module
     doc); the outline counter-clockwise and open, the faces' ``t0`` / ``t1``
@@ -387,20 +394,67 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     ``airport/cut_faces.cut_triangles``; ``depth_m``: how far inside the
     outline a wall's face is read (a wall's greatest thickness); ``least_m``:
     :func:`_face_chains`; ``within`` / ``drawn_floor`` /
-    ``inside_m``: ``airport/cut_faces``."""
+    ``inside_m``: ``airport/cut_faces``; ``drawn``: :func:`_drawn_chains`."""
     ob, cutout = law.tables.structures.tunnel.object, law.tables.structures.cutout
     depth = float(ob.wall_face_max_thickness_m if depth_m is None else depth_m)
     reach = float(cutout.ring_floor_m)
     outline = tuple(orient(region).exterior.coords)[:-1]
     tris = cut_triangles(objects, cache, law, region.exterior.buffer(2.0 * depth + reach), zeros)
     if tris is None:
-        return outline, []
+        return outline, [], []
     hits = read_outline(outline, tris, floor if callable(floor) else lambda x, y: floor,
                         ground or airport.dem.z,
                         float(law.tables.emit.identity.min_distinct_spacing_m), depth, reach,
                         drawn_floor, within, inside_m)
-    return outline, _face_chains(outline, hits, cell_diagonal_m(float(airport.frame.origin[0])),
-                                depth, least_m)
+    s = cell_diagonal_m(float(airport.frame.origin[0]))
+    faces = _face_chains(outline, hits, s, depth, least_m)
+    return outline, faces, _drawn_chains(outline, hits, faces, s, depth, airport.frame,
+                                         least_m)
+
+
+def _drawn_at(frame: Frame) -> _t.Callable[[XY, XY], np.ndarray]:
+    """``(anchor, q)`` -> where X-Plane draws the point the engine's frame
+    has at ``q`` of the object placed at ``anchor``: its offset from the
+    anchor in degrees of X-Plane's sphere."""
+    to_xy, to_ll = frame.transformers()
+    deg = XPLANE_EARTH_R * math.pi / 180.0
+    at = lru_cache(None)(to_ll)
+
+    def drawn(anchor: XY, q: XY) -> np.ndarray:
+        lat, lon = at(*anchor)
+        return np.array(to_xy(lon + (q[0] - anchor[0]) / (deg * math.cos(math.radians(lat))),
+                              lat + (q[1] - anchor[1]) / deg))
+    return drawn
+
+
+def _drawn_chains(outline: _t.Sequence, hits: _t.Sequence[FaceHit | None],
+                  faces: _t.Sequence[CutFace], s: float, reach: float, frame: Frame,
+                  least_m: float = 0.0) -> list[CutFace]:
+    """``faces`` again with their lines where X-Plane draws them; none where a
+    station's object is unknown or the stretches do not read the same there."""
+    got = [h for h in hits if h]
+    if not faces or any(h.anchor is None for h in got):
+        return []
+    drawn = _drawn_at(frame)
+
+    def moved(h: FaceHit) -> FaceHit:
+        foot = drawn(h.anchor, h.foot)
+        t = drawn(h.anchor, tuple(np.add(h.foot, h.tangent))) - foot
+        return _dc.replace(h, foot=tuple(foot), outside=tuple(drawn(h.anchor, h.outside)),
+                           tangent=tuple(t / math.hypot(*t)),
+                           span=tuple(tuple(drawn(h.anchor, q)) for q in h.span))
+    # a corner of the outline goes with the station nearest it
+    ring, t, size = [], 0.0, LineString([*outline, outline[0]]).length
+    for k, q in enumerate(outline):
+        near = min(got, key=lambda h: min(abs(h.t - t), size - abs(h.t - t)))
+        ring.append(tuple(drawn(near.anchor, q)))
+        t += math.dist(q, outline[(k + 1) % len(outline)])
+    out = _face_chains(ring, [h and moved(h) for h in hits], s, reach, least_m)
+    if [f.closed for f in out] != [f.closed for f in faces]:
+        return []
+    shift = max(math.dist(h.foot, drawn(h.anchor, h.foot)) for h in got)
+    return [_dc.replace(f, t0=g.t0, t1=g.t1, shift_m=shift)
+            for f, g in zip(out, faces, strict=True)]
 
 
 def note(faces: _t.Sequence[CutFace]) -> str:

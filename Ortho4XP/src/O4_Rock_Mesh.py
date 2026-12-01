@@ -90,9 +90,11 @@ def _lidar_heights(paths, west, north, step, shape):
     """The held lidar ``paths`` (coarsest first) at the ``shape`` points
     from ``(west, north)`` south-east, bilinear between its postings and
     never averaged over more; NaN where none answers."""
+    values = numpy.full(shape, numpy.nan)
+    if not paths:                              # nothing to warp: GDAL is not needed
+        return values
     from osgeo import gdal
 
-    values = numpy.full(shape, numpy.nan)
     for path in paths:
         try:
             warped = gdal.Warp("", path, options=gdal.WarpOptions(

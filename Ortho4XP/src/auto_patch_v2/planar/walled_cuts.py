@@ -126,11 +126,15 @@ def bore_faces(airport, near: Near, cache, law, axis: LineString, inward, s_top:
         got, deck, across_dir(deck), band, (-u[0], -u[1]))
 
 
-def _long(faces: _t.Sequence, law) -> list:
-    """The stretches of a wall's length (``[tunnel.object]
-    hull_min_length_m``): a pier, a post, a wall's end is none."""
+def _cut(law, cid: str, floor_ref: str, wall_ref: str, outline, faces, drawn
+         ) -> list[tuple[WalledCut, str]]:
+    """The cut with its stretches of a wall's length (``[tunnel.object]
+    hull_min_length_m``: a pier, a post, a wall's end is none), in both
+    frames, and its note; none without one."""
     least = float(law.tables.structures.tunnel.object.hull_min_length_m)
-    return [f for f in faces if LineString(f.face).length >= least]
+    on = [k for k, f in enumerate(faces) if LineString(f.face).length >= least]
+    own, seen = (tuple(g[k] for k in on) if g else () for g in (faces, drawn))
+    return [(WalledCut(cid, floor_ref, wall_ref, outline, own, seen), note(own))] if own else []
 
 
 def _object_floor_cuts(airport, near: Near, cache, law, floors) -> list[tuple[WalledCut, str]]:
@@ -149,14 +153,11 @@ def _object_floor_cuts(airport, near: Near, cache, law, floors) -> list[tuple[Wa
         for k, part in enumerate(polygon_parts_with_area(
                 unary_union(fl.footprint).buffer(band, join_style="mitre"), 0.25)):
             solid = Polygon(part.exterior)
-            outline, faces = cut_faces(airport, solid, near.at(solid.buffer(2.0 * band)), cache,
-                                       law, floor, zeros=zeros, inside_m=inside,
-                                       least_m=float(ob.wall_sample_m))
-            faces = _long(faces, law)
-            if faces:
-                out.append((WalledCut(fl.id + (f"#{k}" if k else ""), fl.id,
-                                      (FLOOR_WALL_REF + fl.id[len(FLOOR_REF):]).split("@")[0],
-                                      outline, tuple(faces)), note(faces)))
+            got = cut_faces(airport, solid, near.at(solid.buffer(2.0 * band)), cache,
+                            law, floor, zeros=zeros, inside_m=inside,
+                            least_m=float(ob.wall_sample_m))
+            out += _cut(law, fl.id + (f"#{k}" if k else ""), fl.id,
+                        (FLOOR_WALL_REF + fl.id[len(FLOOR_REF):]).split("@")[0], *got)
     return out
 
 
@@ -171,15 +172,12 @@ def _tunnel_cuts(airport, near: Near, cache, law, tunnels, decks
         if region.geom_type != "Polygon":
             continue
         over = _decks_over(decks, tn)
-        outline, faces = cut_faces(airport, region, near.at(region.buffer(reach)), cache, law,
-                                   _tunnel_floor(tn, over), ground=_ground_over(airport, over),
-                                   zeros=_zeros(over), depth_m=None if tn.faced else safe_band(law),
-                                   within=not tn.faced, drawn_floor=False, least_m=float(
-                                       law.tables.structures.tunnel.object.wall_sample_m))
-        faces = _long(faces, law)
-        if faces:
-            out.append((WalledCut(tn.id, tn.ramp_refs[0], tn.wall_ref, outline, tuple(faces)),
-                        note(faces)))
+        got = cut_faces(airport, region, near.at(region.buffer(reach)), cache, law,
+                        _tunnel_floor(tn, over), ground=_ground_over(airport, over),
+                        zeros=_zeros(over), depth_m=None if tn.faced else safe_band(law),
+                        within=not tn.faced, drawn_floor=False, least_m=float(
+                            law.tables.structures.tunnel.object.wall_sample_m))
+        out += _cut(law, tn.id, tn.ramp_refs[0], tn.wall_ref, *got)
     return out
 
 

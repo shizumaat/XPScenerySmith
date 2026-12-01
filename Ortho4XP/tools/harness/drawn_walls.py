@@ -214,7 +214,8 @@ def measure(ss, zz, segs, w):
         # OWN place; the thickness is the least, at any level
         zs = np.linspace(vis, max(min(w["top"], level), vis + 0.01), 201)
         f = np.array([sg * (face(q) - w["s_in"]) for q in zs])
-        hidden = float(np.mean([ground(a + 0.005) > q + 1e-3
+        # (the ground is sampled every STEP_M: nothing nearer the face is read)
+        hidden = float(np.mean([ground(a + STEP_M) > q + 1e-3
                                 for a, q in zip(f, zs, strict=True)]) * (zs[-1] - zs[0]))
         seen = (z > vis + OVER_M) & (r < 4.0) & (r > f.min())
         ahead = r[seen] - np.interp(z[seen], zs, f)
