@@ -8,7 +8,7 @@ The sidecar ``wall_lines`` names every walled cut edge, one record per wall:
 * ``behind`` ``"left"`` or ``"right"``: the wall's side of ``face``;
 * ``high``   where the rise must end (the wall's outside line, never closer
   than 2 s to LOW), ``[[lat, lon], ...]``;
-* ``ref``    the structure.
+* ``ref``    the structure; ``floor`` its floor faces' ref.
 
 The patch's own rings answer to them, every ``STATION_M``: the floor ring
 (``tunnel_trench`` / ``tunnel_ramp``) stands 0 to 2 s behind ``face``, the
@@ -81,6 +81,25 @@ def check_wall_face_step(wall_lines, nodes, ways, rims, ll_to_m) -> List[Violati
                     out.append(_row(p, (p[0] + dx, p[1] + dy), math.hypot(dx, dy), w, rec,
                                     "high"))
     return out
+
+
+def drop_rings(wall_lines, nodes, ways, rims):
+    """``(floor points, rim points)`` of every walled cut of ``wall_lines``:
+    the two ends of one drop stand a wall apart BY LAW, so ``hairline_pair``
+    reads no pair between them (spec section 4 row 14)."""
+    out = []
+    for floor, wall in sorted({(r.get("floor"), r.get("ref")) for r in wall_lines or ()}):
+        low = {nodes[n] for w in ways if floor and w.ref.split("#")[0] == floor
+               for n in w.nids if n in nodes}
+        high = {nodes[n] for w in rims if w.ref == wall for n in w.nids if n in nodes}
+        out.append((low, high))
+    return out
+
+
+def one_drop(drops, p, a, b) -> bool:
+    """Are a vertex and an edge the two ends of one cut's drop?"""
+    return any((p in low and a in high and b in high)
+               or (p in high and a in low and b in low) for low, high in drops)
 
 
 def _stations(pts):

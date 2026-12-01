@@ -8769,7 +8769,7 @@ _HAIRLINE_IDENTITY_DP = 11
 
 
 def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
-                         spacing_m: float) -> List[Violation]:
+                         spacing_m: float, wall_lines=None) -> List[Violation]:
     """§39 (2) NO EDGE BESIDE ANOTHER — the ``hairline_pair`` family,
     ANGLE-FREE and VERTEX-SUBJECT (owner RULINGS 2026-09-13bk, amended
     13bt (1') and 13bu (i)).
@@ -8871,6 +8871,7 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
         return v
 
     out: List[Violation] = []
+    drops = _fam_wall_face.drop_rings(wall_lines, nodes, ways, feature_ways)
     # (1)/(2) THE VERTEX against every foreign edge, and against its own
     # endpoints — one pass, worst foreign feature per vertex
     vertex_of: Dict[Tuple[float, float], Way] = {}
@@ -8887,6 +8888,8 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
                     fa, fb, fw = foreign[i]
                     if fw is w or p == fa or p == fb:
                         continue          # its OWN way, or it IS the vertex
+                    if _fam_wall_face.one_drop(drops, p, fa, fb):
+                        continue          # the two ends of one wall's drop (#2356)
                     pa, pb = fxy[i]
                     gap = d_pt_seg(q, pa, pb)
                     if gap > spacing:
@@ -13500,7 +13503,7 @@ def run_checks(
                     _check_hairline_pair(
                         shore_edges_ll, nodes, ways,
                         [w for v in open_features.values() for w in v],
-                        proximity_m))
+                        proximity_m, wall_lines))
     _pv("EMITTED VERTEX laid BESIDE a foreign constrained edge or vertex, "
         "or an emitted SEGMENT under the identity spacing (owner RULINGS "
         "2026-09-13bk/13bt/13bu §39, ANGLE-FREE: LEMD's bank foot 0.06 mm "

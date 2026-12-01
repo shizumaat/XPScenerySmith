@@ -1224,6 +1224,9 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     surf_out = weld_to_shore(surf_out, law, shore, wrep)
     surf_out = merge_sub_spacing(surf_out, law, wrep)
     print("    " + wrep.line(icao))
+    from auto_patch_v2.emit.wall_weld import wall_welded
+    walled = wall_welded(surf_out, pm, airport, law, lambda ln: print("    " + ln))
+    surf_out = walled.surface
     # issue #1275: the emitted rings the mesh would drop, as the build reads them
     from auto_patch_v2.emit.ring_fold import ring_folds
     _folds = ring_folds(surf_out)
@@ -1273,7 +1276,7 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                                 for ring in wedges]
     header = {"o4_apt_dat": airport.pack.apt_dat_path, "o4_pack": airport.pack.name,
               "o4_replay": "v2_solve_replay"}
-    paths = write_patch(surf_out, law, emit_dir, pub, header, face_tags(pm, law, airport))
+    paths = write_patch(surf_out, law, emit_dir, walled.published(pub), header, face_tags(pm, law, airport))
     print(f"    emitted {paths.patch} ({paths.ways} ways, {paths.nodes} nodes) in "
           f"{time.perf_counter() - t:.1f} s")
     if objects:

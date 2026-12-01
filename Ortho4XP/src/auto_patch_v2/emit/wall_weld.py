@@ -1,0 +1,573 @@
+"""THE WALL WELD (#2356; spec ``wall-cut-20261201.md`` section 4, owner
+RULINGS 2026-12-01b): the emitted rings of a cut go onto the lines the pack's
+own walls give them (``planar/cut_lines``).
+
+The arrangement keeps its rings: lattice, at least ``ring_floor_m`` apart,
+topology only.  After the solve and after ``merge_sub_spacing`` (which would
+fold the short edges made here) every floor vertex along a walled edge moves
+onto LOW and every rim vertex onto HIGH, in every ring that carries it; the
+lines' own corners are inserted; a floor vertex the line makes redundant goes
+(a rim vertex is its neighbours' too, and stays).  HEIGHTS ARE UNTOUCHED: a
+moved vertex keeps its own, an inserted one takes its edge's.
+
+Two floors of one cut the arrangement holds a lattice apart are joined at the
+wall, so LOW has no gap.  A move that would fold a ring is refused
+(``emit/ring_fold``), and so is one that would put a floor outside its rim;
+each is named.  A cut with no face read is not touched.
+"""
+from __future__ import annotations
+
+import dataclasses as _dc
+import math
+import typing as _t
+
+import shapely
+from shapely.geometry import LineString, Point, Polygon
+from shapely.strtree import STRtree
+
+from ..geom.dsf_cell import cell_diagonal_m
+from ..law import Law
+from ..model.frame import XY, Frame
+from .graded import RIM_KIND
+from .ring_fold import refuse_moves_that_fold, ring_is_simple
+from .surface import GradedSurface, SurfaceVertex
+
+__all__ = ["WallWeldReport", "weld_to_walls", "Walled", "wall_lines",
+           "wall_welded"]
+
+#: an edge runs along the outline rather than at it within this cosine
+_FACING_COS = math.cos(math.radians(45.0))
+
+_Key = tuple[str, int]
+
+
+@_dc.dataclass
+class WallWeldReport:
+    """What :func:`weld_to_walls` did; ``refused`` names each vertex it left
+    where the planar map put it (``"<cut> floor|rim lat,lon"``)."""
+
+    cuts: int = 0
+    moved: int = 0
+    inserted: int = 0
+    dropped: int = 0
+    joined: int = 0
+    refused: list[str] = _dc.field(default_factory=list)
+
+    def line(self, icao: str) -> str:
+        return (f"[{icao}] wall weld (#2356): {self.cuts} walled cut(s), {self.moved} "
+                f"vertices moved onto their wall's lines, {self.inserted} corner(s) inserted, "
+                f"{self.dropped} dropped, {self.joined} floor seam(s) joined, "
+                f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused[:8]))
+
+
+class _Line:
+    """One true line and the edges' place on it."""
+
+    def __init__(self, pts: _t.Sequence[XY], closed: bool):
+        self.ls = LineString(pts)
+        self.closed = closed
+        self.length = float(self.ls.length)
+        self.at = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            self.at.append(self.at[-1] + math.dist(a, b))
+        self.corners = list(zip(self.at, pts))[:-1] if closed else list(zip(self.at, pts))
+
+    def place(self, p: XY, slack: float) -> float | None:
+        """The place on the line of a point standing beside it, or ``None``
+        when it stands more than ``slack`` past one of its ends."""
+        u = float(self.ls.project(Point(p)))
+        if self.closed or 0.0 < u < self.length:
+            return u
+        ends = self.ls.coords[:2] if u <= 0.0 else self.ls.coords[-1:-3:-1]
+        (x0, y0), (x1, y1) = ends
+        past = ((x0 - p[0]) * (x1 - x0) + (y0 - p[1]) * (y1 - y0)) / math.hypot(x1 - x0, y1 - y0)
+        return u if past <= slack else None
+
+    def nearest_end(self, p: XY) -> float:
+        return 0.0 if float(self.ls.project(Point(p))) < self.length / 2.0 else self.length
+
+    def ahead(self, u: float, v: float) -> float:
+        """The signed way from ``u`` to ``v`` (the short way round a closed
+        line)."""
+        d = v - u
+        if self.closed and abs(d) > self.length / 2.0:
+            d -= math.copysign(self.length, d)
+        return d
+
+    def between(self, u: float, v: float, gap: float) -> list[XY]:
+        """The line's own corners strictly between two places (``gap`` clear
+        of either), in order from ``u``."""
+        way = self.ahead(u, v)
+        got = []
+        for at, q in self.corners:
+            d = self.ahead(u, at)
+            if self.closed and d * way < 0.0:
+                d += math.copysign(self.length, way)
+            if gap < d * math.copysign(1.0, way) < abs(way) - gap:
+                got.append((abs(d), q))
+        return [q for _d, q in sorted(got)]
+
+    def point(self, u: float) -> XY:
+        p = self.ls.interpolate(u)
+        return (p.x, p.y)
+
+
+class _Weld:
+    """One surface's weld, cut by cut."""
+
+    def __init__(self, surface: GradedSurface, law: Law, rep: WallWeldReport):
+        self.surface, self.rep = surface, rep
+        self.to_xy, self.to_ll = Frame(surface.icao, surface.origin, surface.identity_dp,
+                                       surface.crs).transformers()
+        self.ll = {v.id: v.ll for v in surface.vertices}
+        self.z = {v.id: v.z for v in surface.vertices}
+        self.seqs: dict[_Key, list[int]] = {}
+        for f in surface.faces:
+            self.seqs["ring", f.id] = list(f.ring)
+            for k, h in enumerate(f.holes):
+                self.seqs[f"hole{k}", f.id] = list(h)
+        for b in surface.breaklines:
+            self.seqs["break", b.id] = list(b.vertices)
+        self.carriers: dict[int, set[_Key]] = {}
+        for k, ids in self.seqs.items():
+            for i in ids:
+                self.carriers.setdefault(i, set()).add(k)
+        self.s = cell_diagonal_m(float(surface.origin[0]))
+        self.grid = float(law.tables.emit.identity.min_distinct_spacing_m)
+        self.ring_floor = float(law.tables.structures.cutout.ring_floor_m)
+        self.next_id = max(self.ll, default=-1) + 1
+        self._xy: dict[int, XY] = {}
+        #: the edges' inserted vertices, and what each moved vertex is
+        self.extra: dict[tuple[int, int], list[int]] = {}
+        self.moved: dict[int, XY] = {}
+
+    def xy(self, i: int) -> XY:
+        return self.moved[i] if i in self.moved else self._map_xy(i)
+
+    def _map_xy(self, i: int) -> XY:
+        if i not in self._xy:
+            lat, lon = self.ll[i]
+            self._xy[i] = self.to_xy(lon, lat)
+        return self._xy[i]
+
+    def closed_edges(self, key: _Key) -> list[tuple[int, int]]:
+        ids = self.seqs[key]
+        if key[0] == "break":
+            return list(zip(ids, ids[1:]))
+        return list(zip(ids, ids[1:] + ids[:1]))
+
+    # -- one cut -------------------------------------------------------------
+
+    def cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
+            faces: _t.Sequence) -> None:
+        floors = [("ring", f.id) for f in self.surface.faces
+                  if f.ref.split("#")[0] == floor_ref]
+        rims = [("break", b.id) for b in self.surface.breaklines
+                if b.kind == RIM_KIND and b.ref.split("#")[0].split("@")[0] == wall_ref]
+        if not floors or not rims:
+            return
+        self.rep.cuts += 1
+        out = _Outline(outline, faces, self.grid / 2.0)
+        along = {"floor": self._assign(floors, out, True), "rim": self._assign(rims, out, False)}
+        place: dict[int, tuple[str, _Line, float]] = {}
+        for kind, got in along.items():
+            for k, f in enumerate(faces):
+                line = _Line(f.low if kind == "floor" else f.high, f.closed)
+                for i in sorted({i for e, at in got.items() if at == k for i in e}):
+                    u = line.place(self.xy(i), self.grid / math.sqrt(2.0))
+                    if u is None or i in place:
+                        continue
+                    # a rim vertex past the wall's end is its neighbour's
+                    # edge's; a floor's corner stands inside both
+                    if (kind == "floor" or out.face_at(self.xy(i), 0.0)[0] == k
+                            or math.dist(line.point(u), self.xy(i)) < 2.0 * self.s):
+                        place[i] = (kind, line, u)
+        self._to_corners(place)
+        self._one_each(place)
+        before = dict(self.moved)
+        for i, (_k, line, u) in place.items():
+            self.moved[i] = line.point(u)
+        self._drop(floors, place, along["floor"])
+        self._refuse_folds(name, place, before)
+        for kind, keys in (("floor", floors), ("rim", rims)):
+            self._insert(name, kind, keys, along[kind], place, faces)
+        self._join_floors(floors, place)
+        self._inside(name, floors, rims, place, before)
+
+    def _assign(self, keys: _t.Sequence[_Key], out: "_Outline", floor: bool
+                ) -> dict[tuple[int, int], int]:
+        """The edges that run along a walled stretch of the outline, with the
+        stretch: an edge of the rim stands on it; one of a floor faces it
+        with nothing of the floor between."""
+        edges = [(k, e) for k in keys for e in self.closed_edges(k)]
+        lines = [LineString([self.xy(a), self.xy(b)]) for _k, (a, b) in edges]
+        tree = STRtree(lines)
+        got: dict[tuple[int, int], int] = {}
+        for j, (key, (a, b)) in enumerate(edges):
+            pa, pb = self.xy(a), self.xy(b)
+            size = math.dist(pa, pb)
+            if size <= 0.0:
+                continue
+            n = max(1, int(math.ceil(size / self.grid)))
+            for m in range(n):
+                f = (m + 0.5) / n
+                p = (pa[0] + f * (pb[0] - pa[0]), pa[1] + f * (pb[1] - pa[1]))
+                k, q = out.face_at(p)
+                if k is None or (floor and not self._faces_out(p, q, pa, pb, size, j, lines, tree)):
+                    continue
+                got[a, b] = k
+                break
+        return got
+
+    @staticmethod
+    def _faces_out(p: XY, q: XY, pa: XY, pb: XY, size: float, j: int, lines, tree) -> bool:
+        d = math.dist(p, q)
+        if d <= 0.0:
+            return True
+        across = abs((q[0] - p[0]) * (pb[1] - pa[1]) - (q[1] - p[1]) * (pb[0] - pa[0]))
+        if across < _FACING_COS * d * size:
+            return False
+        ray = LineString([p, q])
+        return not any(int(i) != j and lines[int(i)].crosses(ray) for i in tree.query(ray))
+
+    def _to_corners(self, place: dict) -> None:
+        """The vertex nearest each corner of a line, within ``2 s`` of it,
+        stands ON it (no constrained edge shorter than the two lines' gap)."""
+        near: dict[tuple[int, float], list] = {}
+        for i, (_kind, line, u) in place.items():
+            for at, _q in line.corners:
+                d = abs(line.ahead(at, u))
+                if d < 2.0 * self.s:
+                    near.setdefault((id(line), at), []).append((d, i, line))
+        for (_l, at), got in near.items():
+            _d, i, line = min(got, key=lambda g: (g[0], g[1]))
+            place[i] = (place[i][0], line, at)
+
+    def _one_each(self, place: dict) -> None:
+        """Two rim vertices never take one place: the farther stays."""
+        at: dict[tuple[int, float], list] = {}
+        for i, (kind, line, u) in place.items():
+            if kind == "rim":
+                at.setdefault((id(line), u), []).append(
+                    (math.dist(line.point(u), self.xy(i)), i))
+        for got in at.values():
+            for _d, i in sorted(got)[1:]:
+                place.pop(i)
+
+    def _refuse_folds(self, name: str, place: dict, before: dict) -> None:
+        keys = sorted({k for i in place for k in self.carriers[i]})
+        rings = {k: self.seqs[k] for k in keys
+                 if k[0] != "break" or self.seqs[k][0] == self.seqs[k][-1]}
+        rings = {k: (ids[:-1] if ids[0] == ids[-1] else ids) for k, ids in rings.items()}
+        moved = {i: self._as_ll(self.xy(i)) for i in place}
+        was = {i: self._as_ll(before[i] if i in before else self._map_xy(i))
+               for k in rings for i in rings[k]}
+        back = refuse_moves_that_fold(rings, {}, moved, was, lambda i: self.ll[i])
+        self._undo(name, back, place, before)
+
+    @staticmethod
+    def _as_ll(q: XY) -> tuple[float, float]:
+        return (q[1], q[0])             # the fold check reads (lat, lon) as (y, x)
+
+    def _undo(self, name: str, ids: _t.Iterable[int], place: dict, before: dict) -> None:
+        for i in ids:
+            if i not in place:
+                continue
+            kind = place.pop(i)[0]
+            if i in before:
+                self.moved[i] = before[i]
+            else:
+                self.moved.pop(i, None)
+            lat, lon = self.ll[i]
+            self.rep.refused.append(f"{name} {kind} {lat:.7f},{lon:.7f}")
+
+    def _drop(self, floors: _t.Sequence[_Key], place: dict, along: dict) -> None:
+        """A floor vertex that stands on its line where the one before it
+        does, or behind it, is redundant (a lattice staircase)."""
+        for key in floors:
+            while True:
+                ids = self.seqs[key]
+                n = len(ids)
+                ways = [self._way(place, ids[k], ids[(k + 1) % n])
+                        if (ids[k], ids[(k + 1) % n]) in along else None for k in range(n)]
+                sign = math.copysign(1.0, sum(w for w in ways if w is not None) or 1.0)
+                bad = [k for k in range(n) if ways[k] is not None
+                       and ways[k] * sign < 2.0 * self.s]
+                pick = next((j for k in bad for j in ((k + 1) % n, k)
+                             if len(self.carriers[ids[j]]) == 1
+                             and not self._on_corner(place, ids[j])), None)
+                if pick is None or n <= 4:
+                    break
+                i, a, b = ids[pick], ids[pick - 1], ids[(pick + 1) % n]
+                k = along.pop((a, i), None)
+                k2 = along.pop((i, b), None)
+                if k is not None or k2 is not None:
+                    along[a, b] = k2 if k is None else k
+                self.seqs[key] = ids[:pick] + ids[pick + 1:]
+                self.carriers.pop(i)
+                place.pop(i)
+                self.moved.pop(i, None)
+                self.rep.dropped += 1
+
+    @staticmethod
+    def _on_corner(place: dict, i: int) -> bool:
+        _k, line, u = place[i]
+        return any(u == at for at, _q in line.corners)
+
+    @staticmethod
+    def _way(place: dict, a: int, b: int) -> float | None:
+        if a not in place or b not in place or place[a][1] is not place[b][1]:
+            return None
+        return place[a][1].ahead(place[a][2], place[b][2])
+
+    def _insert(self, name: str, kind: str, keys: _t.Sequence[_Key], along: dict, place: dict,
+                faces: _t.Sequence) -> None:
+        for key in keys:
+            for a, b in self.closed_edges(key):
+                k = along.get((a, b))
+                if k is None or (a, b) in self.extra or (b, a) in self.extra:
+                    continue
+                pa, pb = place.get(a), place.get(b)
+                if pa and pb:
+                    if pa[1] is not pb[1]:
+                        continue
+                    line, u, v = pa[1], pa[2], pb[2]
+                    pts = line.between(u, v, 2.0 * self.s)
+                else:
+                    f = faces[k]
+                    line = (pa or pb or (None, _Line(f.low if kind == "floor" else f.high,
+                                                     f.closed)))[1]
+                    if line.closed:
+                        continue
+                    u = pa[2] if pa else line.nearest_end(self.xy(a))
+                    v = pb[2] if pb else line.nearest_end(self.xy(b))
+                    pts = line.between(u, v, 2.0 * self.s)
+                    if not pa and abs(u - v) > 2.0 * self.s:
+                        pts = [line.point(u)] + pts
+                    if not pb and abs(u - v) > 2.0 * self.s:
+                        pts = pts + [line.point(v)]
+                if pts:
+                    self._put(name, kind, a, b, pts)
+
+    def _put(self, name: str, kind: str, a: int, b: int, pts: list[XY]) -> None:
+        """Insert ``pts`` into the edge ``a``-``b`` of every sequence that
+        has it, at the edge's own height; taken back when a ring folds."""
+        path = [self.xy(a), *pts, self.xy(b)]
+        run = [0.0]
+        for p, q in zip(path, path[1:]):
+            run.append(run[-1] + math.dist(p, q))
+        new = []
+        for p, r in zip(pts, run[1:]):
+            i, self.next_id = self.next_id, self.next_id + 1
+            self._xy[i] = p
+            f = r / run[-1] if run[-1] > 0.0 else 0.0
+            self.z[i] = self.z[a] + f * (self.z[b] - self.z[a])
+            new.append(i)
+        carriers = [k for k in self.carriers[a] & self.carriers[b]
+                    if any({x, y} == {a, b} for x, y in self.closed_edges(k))]
+        was = {k: self.seqs[k] for k in carriers}
+        for k in carriers:
+            self.seqs[k] = _threaded(was[k], a, b, new, k[0] != "break")
+        for k in carriers:
+            if self._simple(was[k], k) and not self._simple(self.seqs[k], k):
+                self.seqs.update(was)
+                lat, lon = self.to_ll(*pts[0])
+                self.rep.refused.append(f"{name} {kind} corner {lat:.7f},{lon:.7f}")
+                return
+        self.extra[a, b] = new
+        for i in new:
+            self.carriers[i] = set(carriers)
+        self.rep.inserted += len(new)
+
+    def _simple(self, ids: _t.Sequence[int], key: _Key) -> bool:
+        if key[0] == "break":
+            if ids[0] != ids[-1]:
+                return True
+            ids = ids[:-1]
+        return ring_is_simple([self.xy(i) for i in ids])
+
+    def _join_floors(self, floors: _t.Sequence[_Key], place: dict) -> None:
+        """Two floors of the cut that end on one line a lattice apart share
+        the vertex of one of them (the arrangement's gap is no wall's)."""
+        ends = []                       # (line, place, key, vertex, way out)
+        for key in floors:
+            ids = self.seqs[key]
+            for k, i in enumerate(ids):
+                if i not in place:
+                    continue
+                for j in (ids[k - 1], ids[(k + 1) % len(ids)]):
+                    if j not in place:
+                        ends.append((place[i][1], place[i][2], key, i))
+        for line, u, key, i in ends:
+            for other, v, key2, i2 in ends:
+                if other is not line or key2 == key or i == i2 or (i not in place):
+                    continue
+                if abs(line.ahead(u, v)) > 2.0 * self.ring_floor or len(self.carriers[i]) != 1:
+                    continue
+                if any(p is line and 0.0 < line.ahead(u, w) * line.ahead(u, v)
+                       and abs(line.ahead(u, w)) < abs(line.ahead(u, v)) - 1e-9
+                       for _k, p, w in place.values()):
+                    continue
+                trial = [i2 if x == i else x for x in self.seqs[key]]
+                if i2 in self.seqs[key] or not self._simple(trial, key):
+                    continue
+                a, b = (Polygon([self.xy(x) for x in r]) for r in (trial, self.seqs[key2]))
+                if a.intersection(b).area > 1e-6:
+                    continue
+                self.seqs[key] = trial
+                self.carriers[i2].add(key)
+                self.carriers.pop(i)
+                place.pop(i)
+                self.moved.pop(i, None)
+                self.rep.joined += 1
+
+    def _inside(self, name: str, floors: _t.Sequence[_Key], rims: _t.Sequence[_Key],
+                place: dict, before: dict) -> None:
+        """No floor edge crosses the cut's rim: the moves of a vertex whose
+        edge does are taken back, and it is named."""
+        for _ in range(len(place) + 1):
+            rim = [LineString([self.xy(a), self.xy(b)]) for k in rims
+                   for a, b in self.closed_edges(k)]
+            tree = STRtree(rim)
+            bad = sorted({i for k in floors for e in self.closed_edges(k)
+                          for i in e if i in place
+                          if tree.query(LineString([self.xy(x) for x in e]),
+                                        predicate="intersects").size})
+            if not bad:
+                return
+            self._undo(name, bad, place, before)
+
+    # -- the surface -----------------------------------------------------------
+
+    def result(self) -> GradedSurface:
+        self.rep.moved = len(self.moved)
+        live = {i for ids in self.seqs.values() for i in ids}
+        verts = []
+        for v in self.surface.vertices:
+            if v.id in live:
+                verts.append(_dc.replace(v, ll=self.to_ll(*self.moved[v.id]))
+                             if v.id in self.moved else v)
+        for new in self.extra.values():
+            verts += [SurfaceVertex(i, self.to_ll(*self._xy[i]), self.z[i])
+                      for i in new if i in live]
+        faces = tuple(_dc.replace(f, ring=tuple(self.seqs["ring", f.id]),
+                                  holes=tuple(tuple(self.seqs[f"hole{k}", f.id])
+                                              for k in range(len(f.holes))))
+                      for f in self.surface.faces)
+        breaks = tuple(_dc.replace(b, vertices=tuple(self.seqs["break", b.id]))
+                       for b in self.surface.breaklines)
+        return _dc.replace(self.surface, vertices=tuple(verts), faces=faces, breaklines=breaks)
+
+
+class _Outline:
+    """A cut's outline with its walled stretches."""
+
+    def __init__(self, outline: _t.Sequence[XY], faces: _t.Sequence, slack: float):
+        self.ring = LineString([*outline, outline[0]])
+        self.length = float(self.ring.length)
+        self.faces, self.slack = faces, slack
+
+    def face_at(self, p: XY, slack: float | None = None) -> tuple[int | None, XY]:
+        """The stretch the outline's nearest point to ``p`` stands on (``None``:
+        no face; its ends ``slack`` further), and that point."""
+        slack = self.slack if slack is None else slack
+        pt = Point(p)
+        t = float(self.ring.project(pt))
+        q = self.ring.interpolate(t)
+        for k, f in enumerate(self.faces):
+            lo, hi = f.t0 - slack, f.t1 + slack
+            if f.closed or (lo <= t <= hi if f.t0 <= f.t1 else t >= lo or t <= hi):
+                return k, (q.x, q.y)
+        return None, (q.x, q.y)
+
+
+def _threaded(ids: _t.Sequence[int], a: int, b: int, new: _t.Sequence[int], closed: bool
+              ) -> list[int]:
+    """``ids`` with ``new`` between ``a`` and ``b`` (reversed where the
+    sequence runs ``b``-``a``)."""
+    out: list[int] = []
+    n = len(ids)
+    for k, i in enumerate(ids):
+        out.append(i)
+        if k + 1 < n or closed:
+            j = ids[(k + 1) % n]
+            if (i, j) == (a, b):
+                out += new
+            elif (i, j) == (b, a):
+                out += reversed(new)
+    return out
+
+
+def weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
+                  report: WallWeldReport | None = None) -> GradedSurface:
+    """``surface`` with the rings of every cut of ``cuts`` (a ``Basin``: its
+    ``id``, ``floor_ref``, ``wall_ref``, ``outline`` and ``faces``) that has
+    faces on their lines (module doc); the same object where none has."""
+    cuts = [c for c in cuts if getattr(c, "faces", ())]
+    if not cuts:
+        return surface
+    weld = _Weld(surface, law, report if report is not None else WallWeldReport())
+    for c in cuts:
+        weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces)
+    return weld.result()
+
+
+def wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple]) -> list[dict]:
+    """Sidecar ``wall_lines``: every walled stretch of every cut as the
+    census reads it (``wall_face_step``, ``hairline_pair``): the foot of the face, the wall's
+    side of it and where its rise ends, as ``[lat, lon]``."""
+    def ll(line):
+        return [[round(float(c), 9) for c in to_ll(*q)] for q in line]
+    return [{"ref": c.wall_ref, "floor": c.floor_ref, "behind": "right", "face": ll(f.face), "high": ll(f.high)}
+            for c in cuts for f in getattr(c, "faces", ())]
+
+
+@_dc.dataclass(frozen=True)
+class Walled:
+    """The surface welded to its walls, the sidecar's ``wall_lines`` and
+    where each moved vertex stood (its ``(lat, lon)`` at the identity) and
+    stands."""
+
+    surface: GradedSurface
+    lines: list[dict]
+    moves: dict[tuple[float, float], tuple[float, float]]
+
+    def published(self, pub: _t.Mapping) -> dict:
+        """``pub`` as the welded patch publishes it: a point that is a moved
+        vertex is where the vertex stands now (the census finds its node by
+        it); ``pub`` itself, unchanged, where no cut is walled."""
+        if not self.lines:
+            return dict(pub)
+        return {**{k: _relocated(v, self.moves) for k, v in pub.items()},
+                "wall_lines": self.lines}
+
+
+#: a published coordinate is at least this precise (decimals of a degree)
+_PUB_DP = 8
+
+
+def _relocated(v, moves: _t.Mapping):
+    if isinstance(v, dict):
+        return {k: _relocated(x, moves) for k, x in v.items()}
+    if not isinstance(v, (list, tuple)):
+        return v
+    if len(v) >= 2 and isinstance(v[0], float) and isinstance(v[1], float):
+        to = moves.get((round(v[0], _PUB_DP), round(v[1], _PUB_DP)))
+        return v if to is None else type(v)((*to, *v[2:]))
+    return type(v)(_relocated(x, moves) for x in v)
+
+
+def wall_welded(surface: GradedSurface, planar, airport, law: Law,
+                out: _t.Callable[[str], None]) -> Walled:
+    """``surface`` welded to the walls of the map's cuts (the same object,
+    and nothing said, where none has a face)."""
+    cuts = [c for c in planar.basins if getattr(c, "faces", ())]
+    if not cuts:
+        return Walled(surface, [], {})
+    rep = WallWeldReport()
+    done = weld_to_walls(surface, cuts, law, rep)
+    out(rep.line(airport.icao))
+    now = {v.id: v.ll for v in done.vertices}
+    moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): now[v.id]
+             for v in surface.vertices if now.get(v.id, v.ll) != v.ll}
+    return Walled(done, wall_lines(cuts, airport.frame.transformers()[1]), moves)
