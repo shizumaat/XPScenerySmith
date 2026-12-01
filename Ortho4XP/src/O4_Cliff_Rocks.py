@@ -28,8 +28,7 @@ import O4_Geo_Utils as GEO
 import O4_Lidar_Shoreline as LIDAR_SHORE
 import O4_UI_Utils as UI
 
-__all__ = ["inside_ring", "photoless_rocks", "rock_alpha",
-           "shows_only_water"]
+__all__ = ["inside_ring", "photoless_rocks", "rock_alpha"]
 
 #: The photo inside a ring and round it is compared by these percentiles.
 DARK_PERCENTILE, BRIGHT_PERCENTILE = 10.0, 90.0
@@ -46,7 +45,7 @@ def inside_ring(ring, xy):
     return inside
 
 
-def shows_only_water(rock, sea):
+def _shows_only_water(rock, sea):
     """Can the photo of a rock not be told from the sea's?  ``rock`` and
     ``sea``: the luma of the pixels inside the ring and round it."""
     (dark, bright) = numpy.percentile(
@@ -143,7 +142,7 @@ def _judge(ring, tile, product, water, photos, read):
     if not len(sea):
         return None, "no sea round it"
     wanted = (DARK_PERCENTILE, BRIGHT_PERCENTILE)
-    return shows_only_water(rock, sea), (
+    return _shows_only_water(rock, sea), (
         "luma p10/p90 %.0f/%.0f, the sea round it %.0f/%.0f" % (
             *numpy.percentile(rock, wanted), *numpy.percentile(sea, wanted)))
 
