@@ -132,3 +132,45 @@ floor's side, no kerb vertex), which reads 48.44 between floor and kerb.
 Airside movers, `--drop-generator kerb_frontage_level` vs the arm
 (`airside_value_delta`): 0 > 0.01 m in every frame (row-side 7,031,
 solve-owned 4,306 nodes).
+
+# Step 3 — the retaining wall divides the two levels (lane lphli4, owner 2026-11-29T15:48Z)
+
+Owner: "The whole airside level runs straight up to the retaining wall … Everything
+north-west of that wall is one level up, the objects there all sit flat on the ground
+terrain at that upper level. No tunnels and no trenches." General rule, no airport code.
+
+## Attribution (PHLI, 1.0.604 code, replay of `frames/lphli-pads/PHLI.pkl`)
+
+| What stands wrong | Row / pass |
+|---|---|
+| 47.52 m under the whole terminal and its kerb | `classify/storey_edge._floor`: the airside floor was the UPPER parts' own footprint (step 1's body), so every pad and the apron `pav63#4` under it was floor, 45-75 m past the wall |
+| the kerb corridor 3-4 m down, the "tunnel" | `planar/deck_bridge`: `dsf:obj7663` (hard deck, frame from +4.1) read as a bridge, `[tunnel] clearance_m` floor 5.0 m under it |
+| the piers' collars | `planar/pad_fill.pier_fills` `building11/landing0`, `/landing1`, off the same floor |
+| the road steps at the kerb (-217 3.10 m, -552 2.54 m) | `building15` held at its own airside seat between the two |
+
+## The rule
+
+W1 `airport/level_wall.level_wall`: the unit's wall-class components standing on its
+airside floor and a storey tall; pieces on one straight line are one wall, spanning half
+the unit or more, the upper storey on one side, less than a pad's worth of the airside
+floor past it. W2 the airside floor is the unit's plan up to the wall's airside face; the
+plan past it is the LEVEL, one flat level at the storey's rise. W3 a level's ground is
+never cut unless an object reaches below the level. No wall drawn: the storey edge, as
+steps 1-2.
+
+## Consumer census (RULINGS 2026-08-30l)
+
+| Consumer | Reads | Ruling |
+|---|---|---|
+| `storey_edge._floor`, `knife_storeys` | the floor | the plan up to the wall; the lot is cut off it and split at the level's edge (`_at_level`) |
+| §27 `airside_edge_flip` | the band | unchanged (the lot's verdict, not its extent) |
+| `roles._cut_back_groundside` | `STOREY_Y_KEY` | unchanged: the level's lots weld to the pads' upper level |
+| `planar/overlay` | cells | `past_wall`, `off_floor` (a lot welded to a pad's rim inside the wall ends behind it) |
+| `low_level.plan_up`, `_upper_split` | storey lots | the level is a storey lot; a pad keeping a block on the floor is split at the wall; `_pads_past`: a pad wholly past it is the main block's landing |
+| `pad_fill`, `landing` | blocks | unchanged (no fill is minted past the wall at PHLI) |
+| `deck_bridge.deck_bridges` | pack decks | `on_upper_level`: no bridge unless the frame reaches `floor_sunken_min_m` under the level's base |
+| `deck_takeover`, `survey_deck_cut`, stage 1's map | `deck_bridges` | read the same list |
+| `kerb_frontage` (planar, rows, wall exempt, publication, census) | the record | + `level`: every groundside vertex on it takes `z_D + rise`; a pairwise row across the level's riser is withdrawn |
+| `frontage_ramp` | kerb vertices | roads ramp from the level (step 3 of the terminal-frontage spec) |
+| basins, object floors, emit | -- | none edited (lanes lwall3/lwall4) |
+| stage keys | `stage_code`, `O4_Step_Code`, `provenance_code` | `airport.level_wall`, `planar.upper_level` |
