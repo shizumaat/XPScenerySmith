@@ -475,7 +475,9 @@ class _Weld:
     def _drop(self, floors: _t.Sequence[_Key], place: dict, along: dict) -> None:
         """A floor vertex that stands on its line where the one before it
         does, or behind it, is redundant (a lattice staircase, or a jog of
-        the planar ring across its wall)."""
+        the planar ring across its wall); in a walled cut, one nearer it than
+        the lattice's own spacing."""
+        least = self.grid * (1.0 - 1e-3) if self.walled else 2.0 * self.s
         for key in floors:
             while True:
                 ids = self.seqs[key]
@@ -486,7 +488,7 @@ class _Weld:
                         for w, e in zip(ways, steps, strict=True)]
                 sign = math.copysign(1.0, sum(w for w in ways if w is not None) or 1.0)
                 bad = [k for k in range(n) if ways[k] is not None
-                       and ways[k] * sign < 2.0 * self.s]
+                       and ways[k] * sign < least]
                 pick = next((j for k in bad for j in ((k + 1) % n, k)
                              if len(self.carriers[ids[j]]) == 1
                              and not self._on_corner(place, ids[j])), None)
