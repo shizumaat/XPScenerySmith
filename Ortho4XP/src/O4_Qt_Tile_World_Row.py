@@ -11,7 +11,8 @@ package first, then the placeholder: ``o4_engine.world_tile_remove``;
 confirmed first).  A built tile waiting for X-Plane to finish loading it,
 or in over the version X-Plane loaded, says so, the latter with "Reload
 scenery" (#2175, ``WorldTilesWaiting``, ``TEXT.waiting_note``); one that
-did not go in at all says why and what to do (#2226).  Hidden
+did not go in at all says so in place of "Built", with why and what to do
+(#2226).  Hidden
 when the World pack holds nothing of the tile and nothing waits.
 """
 from __future__ import annotations
@@ -102,6 +103,8 @@ class TileWorldRow(QWidget):
         self._shown = (tuple(tile) if tile else None, fields)
         status = TEXT.pane_status(fields)
         waiting = self._waiting_text(tile)
+        if status and tile:
+            status = TEXT.not_installed(self._name(tile), self._waiting[2]) or status
         changed = self._tile != (tuple(tile) if tile else None)
         self._tile = tuple(tile) if tile and (status or waiting) else None
         if changed:

@@ -2204,7 +2204,14 @@ final class BuildModel: ObservableObject {
     /// #1341: a finished row's gold (or red) status was clicked — show
     /// that tile's end-of-build messages again, with the report buttons.
     func reopenIssues(_ coord: TileCoord) {
-        guard let tile = activity.issues[coord] else { return }
+        var tile = activity.issues[coord]
+        if let refused = worldTilesWaiting?.failure(tile: coord.key) {   // #2226
+            tile = O4TileIssues(tileKey: coord.key, lat: coord.lat, lon: coord.lon, built: true,
+                                failures: tile?.failures ?? [],
+                                warnings: (tile?.warnings ?? []) + [refused],
+                                notes: tile?.notes ?? [])
+        }
+        guard let tile else { return }
         reopenedIssues += 1
         // Negative ids never meet the run reports' own (1, 2, …).
         runIssues = O4RunIssues(id: -reopenedIssues, tiles: [tile])

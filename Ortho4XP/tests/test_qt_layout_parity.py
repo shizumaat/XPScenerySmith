@@ -993,6 +993,22 @@ def test_both_apps_raise_a_tile_the_world_pack_refused(window, monkeypatch):
     assert len(shown) == 1 and shown[0][0].warnings == [FAILED_ENTRY]
     window._on_world_tiles_waiting(event)       # raised once
     assert len(shown) == 1
+    # Ask 4: the badge, in place of "Built", on pane, map and Activity row.
+    assert row.status_label.text() == FAILED_ENTRY["badge"]
+    assert window._not_installed[(46, -115)] == (
+        FAILED_ENTRY["badge"], row.waiting_label.text())
+    assert window.map._not_installed == window._not_installed
+    pane = (SWIFT / "TileWorldRow.swift").read_text(encoding="utf-8")
+    assert "tilesWaiting?.badge(tile: coord.key)" in pane
+    activity = (SWIFT / "ActivityRow.swift").read_text(encoding="utf-8")
+    assert "refused?.badge ?? progress.label" in activity
+    assert "statusHelp: refused?.why" in activity
+    canvas = (SWIFT / "MapCanvasView.swift").read_text(encoding="utf-8")
+    assert "worldTilesWaiting?.failed" in canvas and ".help(cursorRefused)" in canvas
+    # It went in: back to what the World pack holds.
+    window._on_world_tiles_waiting(EV.WorldTilesWaiting())
+    assert row.status_label.text().startswith("Built (in the World pack)")
+    assert window.map._not_installed == {}
 
 
 def test_both_maps_share_the_tile_legend_and_the_stale_row(window):

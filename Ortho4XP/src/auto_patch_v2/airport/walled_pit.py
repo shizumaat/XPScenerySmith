@@ -32,6 +32,12 @@ own RIM:
    under its rim stands under that ground — a road ramp that dips under
    its datum at one end and climbs to a viaduct between its parapets is
    no pit (#2091, OTHH TerminalRoads_03_002).
+   And it is the GROUP'S LOWEST FLOOR (#2302, :func:`_storey_over`): a
+   floor standing over the ground its row is drawn on (its zero less its
+   AGL lift) whose outline stands on walls of the frame hanging under it
+   is an upper storey or a roof -- the group's ground is at those walls'
+   feet, not the DEM a far datum stands it under (LEMD T4's pier floor,
+   +4.1 on a hall whose shared origin reads 20 m under its ground).
 6. THE SEAT — the rim lands on the ground around the pit (the author's
    plates near the design ground, else the DEM; ``below_grade_witness
    .around``, the frame's own faces left out).  A rim standing 0 ..
@@ -371,6 +377,13 @@ def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, walls: Walls,
                      f"{100 * ob.pit_sunken_min_share:.0f} %): a ramp climbing out of the "
                      f"ground between its parapets, not a pit")
         return None
+    floor = _floor_y_at(o, v, under, floor_y, tk)
+    over = floor_y + float(o.agl_m)
+    if (stands := _storey_over(outline, pts, (o, *mates), walls, floor, over, law)):
+        notes.append(f"{what}: walls round its floor, but the floor stands {over:.2f} m over "
+                     f"its group's zero on walls of its frame hanging under {100 * stands:.0f} % "
+                     f"of its outline: an upper storey or a roof of its group, not a pit")
+        return None
     proud = zero + rim_y - r.z
     lift = 0.0 if 0.0 <= proud <= ob.authored_crest_max_m else -proud
     # the pit's plan (its walls' tops among it) seats the frame; the floor
@@ -390,7 +403,7 @@ def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, walls: Walls,
     fz = float(faces[:, :, 2].min())
     # rule 7 (owner RULINGS 2026-11-17 (a)): only an OPEN TRENCH banks its open
     # edges -- its floor under no roof
-    hung = _hung(outline, pts, (o, *covers), walls, _floor_y_at(o, v, under, floor_y, tk), law)
+    hung = _hung(outline, pts, (o, *covers), walls, floor, law)
     trench = _open_trench(roofed, hung, law)
     inside = [p for p in mates if p not in covers and _in_pit(p, plan, cache, tk)]
     k = sum(1 for n in notes if n.startswith(f"object floor walled pit {_base(o.path)}@"))
@@ -442,6 +455,25 @@ def _hung(outline, pts: np.ndarray, frame, walls: Walls, floor, law) -> float:
         ok = (lo <= fl[si]) & (hi >= fl[si])
         hit[si[ok]] = True
     return float(hit.mean())
+
+
+def _storey_over(outline, pts: np.ndarray, frame, walls: Walls, floor, over: float,
+                 law) -> float:
+    """Rule 5, the GROUP'S LOWEST FLOOR (owner 2026-12-01T13:49Z, #2302): the
+    share of ``outline`` along which a wall of the ``frame`` -- ANY co-placed
+    placement, the pit's walls only rise from the floor -- hangs under the
+    floor (:func:`_hung`: ``cover_flush_m`` or more), where the floor stands
+    ``over`` the ground its row is drawn on and that share reaches
+    ``floor_walled_min_share``; else 0.0 (a pit).  Measured (the walled pits
+    of the newest captures): LEMD T4 pier 0.93, its roofs 0.86-0.98, cargo
+    1.00, EFHK ``infra_*`` 0.78-0.85, KBNA terminal ``part12`` 0.62 and
+    ``part19`` 0.58; every other pit 0.0 (OMDB ``duong_2`` stands at y 8.09
+    under its row's AGL -8), OTHH ``TerminalRoads_02_000`` under its zero."""
+    ob = law.tables.structures.tunnel.object
+    if over <= 0.0:
+        return 0.0
+    stands = _hung(outline, pts, frame, walls, floor, law)
+    return stands if stands >= float(ob.floor_walled_min_share) else 0.0
 
 
 def _slice(prof: np.ndarray, at: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

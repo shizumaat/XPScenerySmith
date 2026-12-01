@@ -52,3 +52,13 @@ extension BuildModel {
         return note
     }
 }
+
+extension BuildModel {
+    /// A built tile the World pack refused (#2226): the engine's badge in
+    /// place of "Built" and its three sentences as the tooltip; nil for any
+    /// other tile. Qt: `O4_Qt_Tile_Failures.not_installed`.
+    func notInstalled(_ coord: TileCoord) -> (badge: String, why: String)? {
+        guard let badge = worldTilesWaiting?.badge(tile: coord.key), !badge.isEmpty else { return nil }
+        return (badge, O4WorldStateText.waitingNote(tile: coord.key, worldTilesWaiting))
+    }
+}

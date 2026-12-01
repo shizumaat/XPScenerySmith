@@ -24,21 +24,25 @@ struct ActivityRow: View {
     var body: some View {
         let progress = activity.tiles[coord]
             ?? TileProgress(state: .queued, label: "queued", percent: 0)
+        let refused = progress.state == .done ? buildModel.notInstalled(coord) : nil
         let text = ProgressRowText(
             tileKey: coord.key, tag: activity.runTags[coord] ?? buildModel.titleTag(coord),
             status: progress.state == .active
-                ? "\(progress.label) · \(Int(progress.percent))%" : progress.label,
+                ? "\(progress.label) · \(Int(progress.percent))%" : refused?.badge ?? progress.label,
             clock: activity.tileClocks[coord])
-        let hasIssues = activity.issues[coord] != nil && BuildActivityModel.isFinished(progress)
+        let hasIssues = (activity.issues[coord] != nil || refused != nil)
+            && BuildActivityModel.isFinished(progress)
         let tone = ActivityOrder.tone(state: progress.state.rawValue, label: progress.label,
                                       hasIssues: hasIssues
-                                          && activity.issues[coord]?.hasProblem == true)
+                                          && (refused != nil
+                                              || activity.issues[coord]?.hasProblem == true))
         VStack(alignment: .leading) {
             TileProgressRowLines(
                 text: text, statusColor: SelectedRowStyle.tint(Self.color(tone), prominence),
                 titleDimmed: BuildActivityModel.isFinished(progress),
                 compact: compact,
                 onStatusTap: hasIssues ? { buildModel.reopenIssues(coord) } : nil,
+                statusHelp: refused?.why ?? O4TileFailureCopy.reopenHelp,
                 strip: activity.stepStrips[coord]
             ) {
                 ActivityProgressBar(

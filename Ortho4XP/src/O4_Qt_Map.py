@@ -380,6 +380,7 @@ class MapView(QGraphicsView):
         # world_state.WorldTile}, from the scan's ScanBatch.world.
         self._world = {}
         self._conflicts = set()      # (lat, lon) with mixed imagery sources
+        self._not_installed = {}     # (lat, lon) -> (badge, tooltip), #2226
         self._stale = {}             # (lat, lon) -> stale verdict (#1958)
         self._customized = set()     # (lat, lon) with tile settings (#1350)
         self._custom_patched = set()  # (lat, lon) with a custom patch (#1229)
@@ -569,6 +570,21 @@ class MapView(QGraphicsView):
         warning-badge set, computed off the UI thread by the window."""
         self._conflicts = set(conflicts)
         self.viewport().update()
+
+    def set_not_installed(self, tiles):
+        """Built tiles the World pack refused (#2226): ``{(lat, lon):
+        (badge, tooltip)}``, an orange "!" and the tile's hover text."""
+        tiles = dict(tiles)
+        if tiles != self._not_installed:
+            self._not_installed = tiles
+            self.viewport().update()
+
+    def _not_installed_text(self, pos):
+        """The hover text at viewport ``pos``, "" off a refused tile."""
+        point = self.mapToScene(pos)
+        lat, lon = GEO.pix_to_wgs84(point.x(), point.y(), SCENE_ZL)
+        return "\n".join(self._not_installed.get(
+            (math.floor(lat), math.floor(lon)), ()))
 
     def set_stale(self, stale):
         """Built tiles whose airport pack changed since the build (#1958):
@@ -1343,6 +1359,7 @@ class MapView(QGraphicsView):
         truncated, owner 2026-11-12T22:05Z)."""
         if event.type() == QEvent.ToolTip:
             text = QTKEY.tooltip_at(self._key_hits, QPointF(event.pos()))
+            text = text or self._not_installed_text(event.pos())
             if text:
                 QToolTip.showText(event.globalPos(), text, self.viewport())
                 return True
@@ -1503,6 +1520,9 @@ class MapView(QGraphicsView):
 
         if progress:
             self._draw_progress_badge(painter, r, px, progress)
+        if (tile in self._not_installed and built is not None and px > 14
+                and (not progress or progress[0] == "done")):
+            self._draw_not_installed_badge(painter, r)
 
     def _draw_scenery_regions(self, painter, lat_lo, lat_hi, lon_lo, lon_hi):
         """Gray boundary outlines of other installed ortho/mesh packages.
@@ -1642,6 +1662,19 @@ class MapView(QGraphicsView):
         painter.setPen(outline)
         painter.setBrush(QColor(SETTINGS_BADGE_COLOR))
         painter.drawEllipse(center, size / 2, size / 2)
+        painter.setBrush(Qt.NoBrush)
+
+    def _draw_not_installed_badge(self, painter, r):
+        """Over the done badge (or alone, after the run): the tile was
+        built and the World pack refused it (#2226)."""
+        radius = min(r.width(), r.height()) * 0.14
+        rect = QRectF(r.center().x() - radius, r.center().y() - radius,
+                      2 * radius, 2 * radius)
+        painter.setPen(QPen(QColor(STOPPED_COLOR), 0))
+        painter.setBrush(QColor(STOPPED_COLOR))
+        painter.drawEllipse(rect)
+        painter.setPen(QPen(QColor("#FFFFFF")))
+        painter.drawText(rect, Qt.AlignCenter, "!")
         painter.setBrush(Qt.NoBrush)
 
     def _draw_progress_badge(self, painter, r, px, progress):

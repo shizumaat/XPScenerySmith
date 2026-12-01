@@ -33,7 +33,8 @@ FAILED_ENTRY = {**FAIL.fold([FAIL.record(
     "world_publish_failed", "+46-115.ter: missing ../a.dds",
     reason="Files its scenery names were missing or unreadable when it "
            "was copied into the World pack.")], "+46-115", built=True,
-    report_button=True)[0], "tile": "+46-115", "utc": "2026-11-26T05:00:00Z"}
+    report_button=True)[0], "tile": "+46-115", "utc": "2026-11-26T05:00:00Z",
+    "badge": "Built, not installed"}
 
 
 @pytest.fixture(autouse=True)

@@ -133,6 +133,22 @@ def test_finished_rows_stay_dimmed_in_finish_order(window):
     assert window._map_progress() == {}
 
 
+def test_a_built_tile_the_world_pack_refused_never_reads_done(window):
+    """#2226 ask 4: the badge and its tooltip, until the publish succeeds."""
+    from tests.test_world_staged_sweep import FAILED_ENTRY
+    entry = {**FAILED_ENTRY, "tile": "+48-006"}
+    _three_tile_run_one_warned(window)
+    status = window._tile_rows[PLAIN][1]
+    window._on_world_tiles_waiting(EV.WorldTilesWaiting(failed=(entry,)))
+    assert status.text() == entry["badge"] and status.is_clickable()
+    assert entry["why"] in status.toolTip() and entry["remedy"] in status.toolTip()
+    window._reopen_tile_issues(PLAIN)
+    assert len(window._pack_art_boxes) == 1
+    window._pack_art_boxes[0].close()
+    window._on_world_tiles_waiting(EV.WorldTilesWaiting())
+    assert status.text() == "done ✓" and not status.is_clickable()
+
+
 def test_the_warning_status_is_gold_and_reopens_the_dialog(window,
                                                           monkeypatch):
     zoomed = []
