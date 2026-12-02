@@ -793,6 +793,12 @@ def cmd_plan(args: argparse.Namespace) -> int:
         with open(args.plan_out, "w") as fh:
             fh.write(last_plan.to_json())
         print("  plan ->", args.plan_out)
+    if args.groups:
+        # RULINGS 2026-12-02a (spec stage 0): the footprint groups seated on
+        # one zero each, against today's bodies, over this run's surface
+        sys.path.insert(0, HERE)
+        import group_census
+        group_census.seat_census(plan_, _ss.splits, watched, law, args.groups)
     if args.touch_out:
         # #2110 R3: the touch pass's group table (``SplitSet.touch_table``)
         with open(args.touch_out, "w") as fh:
@@ -1117,6 +1123,10 @@ def _main(argv: list[str] | None = None) -> int:
                          "(rebake_plan.with_kept) before the replay")
     pl.add_argument("--touch-out", default="",
                     help="#2110 R3: write the touch pass's group table here")
+    pl.add_argument("--groups", default="", metavar="OUT.json",
+                    help="the GROUP CENSUS on this run (tools/group_census.py, "
+                         "RULINGS 2026-12-02a): the footprint groups on one zero each "
+                         "against today's bodies")
     pl.add_argument("--plan-out", default="",
                     help="write the replayed o4_v2_placement_<ICAO>.json here "
                          "(lane-local) to diff against the shipped one")

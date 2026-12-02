@@ -108,28 +108,35 @@ def _width_m(g: _t.Any) -> float:
     return float(g.area) / max(float(np.hypot(x1 - x0, y1 - y0)), 1e-9)
 
 
-def free_line_pids(u: _t.Any, reach_m: float) -> frozenset[int]:
+def free_line_pids(u: _t.Any, reach_m: float,
+                   outlines: "_t.Callable[[_t.Any], list] | None" = None) -> frozenset[int]:
     """The part ids of the plan unit ``u`` that are FREE LINES: every part of
     a line file, and of a mixed one a standing part every ring of which is
     line-shaped (``line_object.is_line_outline``), no wider than ``reach_m``
-    and stands free (module doc)."""
-    from .touch_graph import local_metres
+    and stands free (module doc).  ``outlines`` serves a caller that holds
+    the parts' ring polygons in metres already (``footprint_view``); by
+    default they are read here, about the unit's anchor (:func:`polygons`)."""
     law = free_law()
     parts = [p for m in getattr(u, "members", ()) or () for p in getattr(m, "parts", ()) or ()]
     out = {p.pid for p in parts if getattr(p, "line", False)}
-    xy = local_metres(float(u.anchor[0]), float(u.anchor[1]))
+    if outlines is None:
+        from .touch_graph import local_metres
+        xy = local_metres(float(u.anchor[0]), float(u.anchor[1]))
+
+        def outlines(p: _t.Any) -> list:
+            return polygons(p, xy)
     cand = {}
     for p in parts:
         if p.pid in out or not law.stands(p) or not (
                 0.0 < float(getattr(p, "height_m", 0.0) or 0.0) < law.line.line_object_max_h):
             continue
-        gs = polygons(p, xy)
+        gs = outlines(p)
         if gs and all(_lo.is_line_outline(g, float(p.height_m), law.line)
                       and _width_m(g) <= reach_m for g in gs):
             cand[p.pid] = gs
     if cand:
         solids = Solids([g for p in parts if p.pid not in cand and law.solid(p)
-                         for g in polygons(p, xy)])
+                         for g in outlines(p)])
         out.update(q for q, gs in cand.items()
                    if all(solids.free_shape(g, reach_m) for g in gs))
     return frozenset(out)

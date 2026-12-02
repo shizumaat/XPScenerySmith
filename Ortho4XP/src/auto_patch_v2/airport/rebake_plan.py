@@ -364,6 +364,11 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
     flat = _flat_datum(airport, to_ll)
     if flat is not None:
         counts["flat_site"] = int(flat.substitutes)
+    # RULINGS 2026-12-02a stage 1: the load's footprint groups, carried for
+    # the object stage (read by nothing yet)
+    fv = getattr(part, "footprint", None)
+    groups = () if fv is None else tuple(sorted(fv.group_of(
+        {p.pid for u in units for m in u.members for p in m.parts}).items()))
     return RebakePlan(airport.icao, airport.pack.name, part.pack_root, tuple(units),
                       part.skipped, counts, part.contacts, flat, part.abutments,
                       authored_seats=tuple(dict(r) for r in authored_seats),
@@ -372,7 +377,8 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
                       adapted_frame_pids=tuple(sorted(
                           getattr(part, "adapted_frame_pids", ()) or ())),
                       origin_tile=_origin_tile(airport),
-                      perimeters=tuple(dict(r) for r in perimeters))
+                      perimeters=tuple(dict(r) for r in perimeters),
+                      footprint_groups=groups)
 
 
 def _witness(pack_root: "str | None", airport) -> _t.Callable[..., "str | None"]:
