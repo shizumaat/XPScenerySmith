@@ -85,6 +85,7 @@ from ..law.tables import role_side
 from ..model.stage_one import from_full, full_map  # one derivation for both maps
 from ..model.structures import DECK_GROUND_REF, DeckBridge, deck_reach
 from .deck_end_top import EDGE_M, line_tops, slab_faces
+from .deck_footing import footed
 from .deck_route import carried_route
 from .deck_walls import inner_faces, wall_faces, wall_strip
 from .upper_level import on_upper_level, upper_levels
@@ -428,6 +429,8 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
             r, n = _road_dir(db), across_dir(db)
             db = _dc.replace(db, walls=wall_faces(cache, frame, db.bottom_y,
                                                   0.5 * (db.top_a + db.top_b), r, n))
+            # #2363: a bottom under the level its walls stand on is a footing
+            db = footed(db, cache, frame, airport, law, r, n, notes)
             notes.extend(_floor_pair_note(db))
             objs.append(db)
         gap = wall_inset(law)          # #2239 R2: never under the safe band

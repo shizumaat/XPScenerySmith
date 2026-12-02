@@ -60,6 +60,7 @@ from .survey_deck_cut import cut_pavement, region_union, survey_deck_cuts
 from .grade_separation import road_crossings
 from ..geom.parts import polygon_parts_with_area
 from .deck_carve import deck_carve
+from .deck_footing import own_pads_off
 from .deck_generated import carried_off
 from .deck_ring_cut import ring_cut
 from .deck_pack_cover import hidden_cells_off
@@ -454,7 +455,9 @@ def build(airport: Airport, classification: Classification, law: Law,
     classification, cut_notes = carried_off(classification, decks, law)
     # the pads and walls read off the pack placements it hides are no ground
     classification, hid_notes = hidden_cells_off(classification, (*decks, *held_back))
-    deck_notes = list(deck_notes) + cut_notes + hid_notes
+    # #2363: nor is the pad a pack bridge's own body makes, over its road
+    classification, own_notes = own_pads_off(classification, decks, airport)
+    deck_notes = list(deck_notes) + cut_notes + hid_notes + own_notes
     # #2099 R3 D6: a deck mouth's group walls plan its ramps -- the groups
     # of the deck mouths are formed here, before the structure pass
     decks, group_notes = group_walled(decks, airport, objects, cache, law)
