@@ -25,7 +25,8 @@ import dataclasses as _dc
 import math
 import os
 
-__all__ = ["AgpFile", "read_agp", "placed_pieces", "ground_point",
+__all__ = ["AgpFile", "read_agp", "placed_pieces", "draped_pieces",
+           "ground_point",
            "lifted_text", "MOVABLE", "FIXED_ON_GROUND"]
 
 #: the placement keyword a datum lift moves (its 4th field is the height)
@@ -54,6 +55,9 @@ class AgpFile:
     ground: tuple[float, float]
     rotation: float
     other: tuple[str, ...]
+    #: the ``OBJ_DRAPED`` rows ``(s, t, rot, index)``: pieces X-Plane lays
+    #: on the ground at their own point, whatever the datum (#2274)
+    draped: tuple[tuple[float, float, float, int], ...] = ()
 
 
 @_dc.dataclass(frozen=True)
@@ -80,6 +84,7 @@ def read_agp(path: str) -> AgpFile | None:
     base = os.path.dirname(path)
     objects: list[str] = []
     deltas: list[tuple[float, float, float, float, int]] = []
+    draped: list[tuple[float, float, float, int]] = []
     other: set[str] = set()
     anchor = ground = None
     sc_s = sc_t = width = height = None
@@ -96,6 +101,8 @@ def read_agp(path: str) -> AgpFile | None:
             elif k == MOVABLE and len(t) >= 6:
                 deltas.append((float(t[1]), float(t[2]), float(t[3]),
                                float(t[4]), int(t[5])))
+            elif k == "OBJ_DRAPED" and len(t) >= 5:
+                draped.append((float(t[1]), float(t[2]), float(t[3]), int(t[4])))
             elif k == "ANCHOR_PT" and len(t) >= 3:
                 anchor = (float(t[1]), float(t[2]))
             elif k == "GROUND_PT" and len(t) >= 3:
@@ -120,7 +127,7 @@ def read_agp(path: str) -> AgpFile | None:
     mpp = (width / sc_s, height / (sc_t or sc_s))
     anchor = anchor or (0.0, 0.0)
     return AgpFile(path, tuple(objects), tuple(deltas), mpp, anchor,
-                   ground or anchor, rotation, tuple(sorted(other)))
+                   ground or anchor, rotation, tuple(sorted(other)), tuple(draped))
 
 
 def _to_ll(lon: float, lat: float, heading_deg: float, e: float, n: float
@@ -139,20 +146,33 @@ def _local(agp: AgpFile, st: tuple[float, float]) -> tuple[float, float]:
             (st[1] - agp.anchor[1]) * agp.mpp[1])
 
 
-def placed_pieces(agp: AgpFile, lon: float, lat: float, heading_deg: float
-                  ) -> tuple[_Piece, ...]:
-    """Every ``OBJ_DELTA`` piece of ``agp`` placed by a row at ``(lon,
-    lat)`` heading ``heading_deg`` (an index past the ``OBJECT`` list
-    places nothing)."""
+def _placed(agp: AgpFile, rows, lon: float, lat: float, heading_deg: float
+            ) -> tuple[_Piece, ...]:
     hdg = heading_deg + agp.rotation
     out = []
-    for s, t, rot, h, i in agp.deltas:
+    for s, t, rot, h, i in rows:
         if not 0 <= i < len(agp.objects):
             continue
         e, n = _local(agp, (s, t))
         plon, plat = _to_ll(lon, lat, hdg, e, n)
         out.append(_Piece(agp.objects[i], plon, plat, hdg + rot, h))
     return tuple(out)
+
+
+def placed_pieces(agp: AgpFile, lon: float, lat: float, heading_deg: float
+                  ) -> tuple[_Piece, ...]:
+    """Every ``OBJ_DELTA`` piece of ``agp`` placed by a row at ``(lon,
+    lat)`` heading ``heading_deg`` (an index past the ``OBJECT`` list
+    places nothing)."""
+    return _placed(agp, agp.deltas, lon, lat, heading_deg)
+
+
+def draped_pieces(agp: AgpFile, lon: float, lat: float, heading_deg: float
+                  ) -> tuple[_Piece, ...]:
+    """Every ``OBJ_DRAPED`` piece, as :func:`placed_pieces` (height 0: each
+    stands on the ground under its own point)."""
+    return _placed(agp, [(s, t, r, 0.0, i) for s, t, r, i in agp.draped],
+                   lon, lat, heading_deg)
 
 
 def ground_point(agp: AgpFile, lon: float, lat: float, heading_deg: float

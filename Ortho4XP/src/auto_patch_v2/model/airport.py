@@ -554,6 +554,11 @@ class Airport:
     #: on-ground ``.agp`` rows an authored connector floor joins, their
     #: provisional governor and predicted datums.  Empty = none.
     agp_groups: tuple = ()
+    #: #2274 THE FIXED-ON-GROUND BUILDINGS (``airport/fixed_body``,
+    #: read at the pack stage): the walled bodies the pack's ``.agp`` rows
+    #: drape, with the plane each was authored to stand on
+    #: (``geom/pad_base_slope``).  Empty = none (or an older capture).
+    fixed_bodies: tuple = ()
     #: issue #1633 round 3 THE RETAINING WALLS READ AS TWO LEVELS
     #: (``airport/wall_sides.WallSides``: footprint, upper and lower side
     #: bands, smear, the object's top): a road is never on both sides of

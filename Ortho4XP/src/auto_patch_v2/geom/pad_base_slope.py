@@ -25,6 +25,10 @@ gradient in its AUTHORED frame.  This module only:
   outline covers the most of the pad, as ``pad_blocks.unit_base`` reads a
   pad's unit) when every placement of the cluster's resources agrees.
 
+A FIXED-ON-GROUND BUILDING (#2274) is one more row of the same index: its
+pack member is an ``.agp`` row's draped piece, in no unit and no cluster,
+and its plane is the one its own foot line was authored for.
+
 READERS (the consumer census, RULINGS 2026-08-30l, in
 ``tests/auto_patch_v2/test_pad_base_slope.py``): ``planar/platform`` (a
 sloped pad is not HELD flat at a datum), ``constraints/pad_relief`` (the
@@ -41,7 +45,7 @@ from shapely.geometry import Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-__all__ = ["SlopeField", "sloped_pads"]
+__all__ = ["SlopeField", "has_bases", "sloped_pads"]
 
 
 @_dc.dataclass(frozen=True)
@@ -59,6 +63,9 @@ class SlopeField:
     authored: float
     grade: float
     member: str
+    #: a fixed-on-ground body's feet (#2274, ``geom/seat_plane``): ``(x, y,
+    #: low, high)``, the ground there over the ground at ``(x0, y0)``
+    feet: tuple[tuple[float, float, float, float], ...] = ()
 
     def offset(self, x: float, y: float) -> float:
         """Metres the authored base stands above its value at the origin."""
@@ -143,10 +150,31 @@ def _cluster_index(airport: _t.Any, law: _t.Any) -> tuple[list, _t.Any]:
                     math.hypot(f.gx - fs[0].gx, f.gy - fs[0].gy) <= agree for f in fs):
                 field = fs[0]
         rows.append((unary_union(polys), field))
+    rows += _fixed_rows(airport, to_xy, cap)
     tree = STRtree([g for g, _f in rows]) if rows else None
     _INDEX.clear()
     _INDEX[id(airport)] = (airport, law, rows, tree)
     return rows, tree
+
+
+def _fixed_rows(airport: _t.Any, to_xy: _t.Callable, cap: float) -> list:
+    """The index rows of the fixed-on-ground buildings with a seat plane
+    (#2274, ``airport/fixed_body``): X-Plane stands them on the ground under
+    one point and nothing re-seats them, so they are in no cluster."""
+    rows = []
+    for b in getattr(airport, "fixed_bodies", ()) or ():
+        polys = [Polygon([to_xy(lo, la) for la, lo in r]).buffer(0.0) for r in b.rings]
+        field = _member_field(b, to_xy, cap) if polys and b.seat is not None else None
+        if field is not None:
+            feet = tuple((*to_xy(lo, la), low, high) for la, lo, low, high in b.feet)
+            rows.append((unary_union(polys), _dc.replace(field, feet=feet)))
+    return rows
+
+
+def has_bases(airport: _t.Any) -> bool:
+    """Whether any pack body could found a sloped pad."""
+    return airport is not None and bool(getattr(airport, "clusters", None)
+                                        or getattr(airport, "fixed_bodies", None))
 
 
 def sloped_pads(pads: _t.Iterable[tuple[str, Polygon]], airport: _t.Any, law: _t.Any
@@ -154,8 +182,8 @@ def sloped_pads(pads: _t.Iterable[tuple[str, Polygon]], airport: _t.Any, law: _t
     """``{pad ref: its authored plane}`` for every pad ``(ref, plan
     polygon)`` whose cluster — the one covering most of it, and at least
     half of it — stands on a sloped base plane (module doc).  Empty where
-    the airport carries no clusters or the law is disarmed."""
-    if airport is None or not getattr(airport, "clusters", None):
+    the airport carries no clusters and no fixed-on-ground building or the law is disarmed."""
+    if not has_bases(airport):
         return {}
     if float(law.tables.structures.base_profile.sloped_pad_rms_m) <= 0.0:
         return {}

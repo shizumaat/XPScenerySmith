@@ -69,6 +69,17 @@ CENSUS = [
      "a relief that is ONE plane (census pad_airside_weld + verify)",
      "NEW (19q): the census's _planar_relief delegates here; the census within-shape already "
      "reads a pad pair against the plane (check_grade pad_relief_by_nid offsets)"),
+    # #2274: the fixed-on-ground buildings, one more population of the index
+    ("auto_patch_v2.airport.fixed_body", "attach_fixed_bodies",
+     "Airport.fixed_bodies at the pack stage", "NEW: the draped .agp buildings"),
+    ("auto_patch_v2.geom.pad_base_slope", "has_bases",
+     "clusters or fixed bodies", "NEW: the one gate of both readers"),
+    ("auto_patch_v2.constraints.pad_relief", "pad_slope_feet",
+     "the feet a fixed body's plane keeps", "NEW: read by pad_slope_ceiling's plane rows"),
+    ("auto_patch_v2.constraints.platform", "plane_weights",
+     "a pad's plane at a point", "SPLIT out of coplanar_rows, rows unchanged"),
+    ("auto_patch_v2.airport.agp_pieces", "draped_pieces",
+     "the OBJ_DRAPED rows", "NEW: placed_pieces / lifted_text unchanged"),
 ]
 
 

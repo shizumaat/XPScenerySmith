@@ -698,6 +698,10 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     from auto_patch_v2.airport import unit_underside as _under
     airport, (_us, _ust) = _under.attach_undersides(airport, law, ocache, cached=False)
     print(_under.log_line(icao, airport.undersides, _us, _ust))
+    # #2274: the buildings the pack drapes
+    from auto_patch_v2.airport import fixed_body as _fixed_body
+    airport = _fixed_body.attach_fixed_bodies(airport, law, ocache)
+    print(_fixed_body.log_line(icao, airport.fixed_bodies))
     from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law)       # issue #516
     from auto_patch_v2.airport.entrance_shade import entrance_pins
@@ -2429,11 +2433,15 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         # #2099 F2 P4a: the entrance pins, then the wall re-seats, the wall
         # class (issue #1633) and the unit fences (spec 2068 A2 F1), under the
         # current tree, in the build's order
+        from auto_patch_v2.airport import fixed_body as _fixed_body
         from auto_patch_v2.airport.entrance_shade import entrance_pins
         from auto_patch_v2.airport.unit_fence import attach_unit_fences
         from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
         from auto_patch_v2.airport.wall_shade import attach_wall_shade
         from auto_patch_v2.classify import load_rules as _load_rules
+        # #2274: the draped buildings, under the current tree
+        airport = _fixed_body.attach_fixed_bodies(airport, law, _ocache)
+        print(_fixed_body.log_line(airport.icao, airport.fixed_bodies))
         _epins = entrance_pins(airport, _objs, _ocache, law)
         airport = attach_wall_reseats(airport, _epins)
         airport = attach_wall_shade(airport, _load_rules().service)

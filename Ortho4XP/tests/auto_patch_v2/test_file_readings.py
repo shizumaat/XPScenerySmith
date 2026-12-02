@@ -30,6 +30,7 @@ from auto_patch_v2.airport import contact as C  # noqa: E402
 from auto_patch_v2.airport import deck_signature as D  # noqa: E402
 from auto_patch_v2.airport import file_readings as FR  # noqa: E402
 from auto_patch_v2.airport import file_readings_code as FRC  # noqa: E402
+from auto_patch_v2.airport import fixed_body as FB  # noqa: E402
 from auto_patch_v2.airport import obj8 as O  # noqa: E402
 from auto_patch_v2.airport import pack_partition as PP  # noqa: E402
 from auto_patch_v2.airport import pack_work as W  # noqa: E402
@@ -56,6 +57,7 @@ def _readers(path: str, law) -> dict:
         "base": lambda: cache().base_profile(path, law),
         "deck": lambda: D.elevated_deck(cache(), path, law),
         "terrain_shape": lambda: TM._shape(path),
+        "fixed_body": lambda: FB._read_body(O.parse_obj8(path), law),
         "part": lambda: C.member_attrs((_placed(path), cache().geometry(path),
                                         list(enumerate(cache().components(path)))),
                                        False, False, 1.0, 4, 5.0, 12),
