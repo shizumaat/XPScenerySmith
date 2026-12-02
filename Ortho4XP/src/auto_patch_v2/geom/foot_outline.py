@@ -94,7 +94,7 @@ def _lowest(ring, a, b, ya, yb, top, fl, wall_m: float) -> np.ndarray:
     import shapely
     u = np.unique(np.round(np.r_[a, b], 6))
     out = []
-    for u0, u1 in zip(u[:-1], u[1:]):
+    for u0, u1 in zip(u[:-1], u[1:], strict=True):
         m = 0.5 * (u0 + u1)
         hit = np.flatnonzero((a <= m) & (b >= m))
         if not len(hit) or u1 - u0 <= _GRID_M:
