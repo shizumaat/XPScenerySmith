@@ -135,6 +135,17 @@ def test_the_weld_moves_the_rings_and_no_height():
     low, _high = WF.drop_rings(lines, {**nodes, "9": (45.42, 7.41)}, [far], rims)[0]
     assert (45.42, 7.41) not in low and p in low
     assert not WF.one_drop([], p, a, b)
+    # T-rows (SPEC-L0c W4): every read stretch is published; one the weld refused
+    # or undid is a row at every station, and exempts no pair or step
+    assert lines and all(r["welded"] for r in lines)
+    off = WW._wall_lines([(cut, cut.faces)], to_ll, set())
+    assert len(off) == len(lines) and not any(r["welded"] for r in off)
+    rows = WF.check_wall_face_step(off, nodes, ways, rims, lambda la, lo: to_xy(lo, la))
+    n = sum(len(list(WF._stations([to_xy(q[1], q[0]) for q in r["face"]]))) for r in off)
+    assert rows and len(rows) == n and all(r.reading.startswith("unwelded") for r in rows)
+    assert WF.drop_rings(off, nodes, ways, rims) == [] and not WF.walled_rims(off, nodes, rims)
+    assert not WF.across_wall(off, lambda la, lo: to_xy(lo, la))(to_xy(7.41, 45.41),
+                                                                  to_xy(7.42, 45.41))
 
 
 def test_a_cut_with_no_face_is_not_touched():
