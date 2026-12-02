@@ -565,3 +565,13 @@ def test_a_welded_floor_vertex_never_stands_on_its_own_rims_segment():
     assert acute.rep.off_rim == 1 and y == pytest.approx(-0.03, abs=1e-6)
     assert min(LineString([(5.0, 0.004), q]).distance(Point(x, y))
                for q in ((15.0, -1.0), (15.0, -0.5))) < 1e-9
+    # at a rim's corner the place is off both of its segments
+    corner = Stub()
+    corner._xy.update({11: (5.0, 10.0), 1: (5.0, 0.0), 4: (4.99, 0.01)})
+    corner.seqs[("break", 9)] = [10, 0, 1, 11]
+    corner.seqs[("ring", 7)] = [0, 4, 2, 3]
+    corner._xy.update({2: (4.0, -5.0)})
+    corner._off_own_rim()
+    q = Point(corner.moved[4])
+    assert min(LineString([corner._xy[a], corner._xy[b]]).distance(q)
+               for a, b in ((0, 1), (1, 11))) >= 0.0299
