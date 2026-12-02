@@ -39,28 +39,19 @@ class FloorOffRim:
     def _off_segments(self, i: int, segs: _t.Sequence[tuple[int, int]],
                       floors: _t.Sequence[_Key]) -> None:
         """Vertex ``i`` a cell diagonal off every rim segment it stands on:
-        square to the segment into its floor, else (a corner whose floor leaves
-        the rim at a shallow angle) along one of its own floor edges; a place
-        on another segment is no place (a rim's corner).  None where no such
-        place is its floor's."""
-        lines = [LineString([self.xy(a), self.xy(b)]) for a, b in segs]
-        lines = [g for g in lines if g.length > 0.0]
+        along one of its own floor edges that leaves the segment (the ring
+        keeps its shape), else square to the segment into its floor; none where
+        neither is its floor's."""
+        for a, b in segs:
+            p, line = Point(self.xy(i)), LineString([self.xy(a), self.xy(b)])
+            if line.length <= 0.0 or line.distance(p) >= self.s:
+                continue
+            to = self._along_own_edge(i, line, floors) or self._square_in(i, line, floors)
+            if to is not None:
+                self.moved[i] = to
+                self.rep.off_rim += 1
 
-        def clear(q) -> bool:
-            return all(g.distance(Point(q)) >= 0.999 * self.s for g in lines)
-        on = [g for g in lines if g.distance(Point(self.xy(i))) < self.s]
-        if not on:
-            return
-        for line in on:
-            for to in (self._square_in(i, line, floors), *self._along_own_edges(i, line, floors)):
-                if to is not None and clear(to):
-                    self.moved[i] = to
-                    self.rep.off_rim += 1
-                    return
-
-    def _along_own_edges(self, i: int, line: LineString, floors: _t.Sequence[_Key]):
-        """The places a cell diagonal off ``line`` along each of ``i``'s own
-        floor edges that leaves it."""
+    def _along_own_edge(self, i: int, line: LineString, floors: _t.Sequence[_Key]):
         p = self.xy(i)
         for k in floors:
             ids = self.seqs[k]
@@ -80,7 +71,8 @@ class FloorOffRim:
                     mid = 0.5 * (lo + hi)
                     lo, hi = (mid, hi) if line.distance(
                         Point(p[0] + u[0] * mid, p[1] + u[1] * mid)) < self.s else (lo, mid)
-                yield (p[0] + u[0] * hi, p[1] + u[1] * hi)
+                return (p[0] + u[0] * hi, p[1] + u[1] * hi)
+        return None
 
     def _square_in(self, i: int, line: LineString, floors: _t.Sequence[_Key]):
         q = line.interpolate(line.project(Point(self.xy(i))))
