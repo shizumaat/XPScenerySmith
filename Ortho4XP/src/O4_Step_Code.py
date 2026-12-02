@@ -867,6 +867,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.geom.rotated_rect",
     "auto_patch_v2.geom.route_over_pad",
     "auto_patch_v2.geom.runway_contact",
+    "auto_patch_v2.geom.foot_outline",
     "auto_patch_v2.geom.seat_plane",
     "auto_patch_v2.geom.shape_class",
     "auto_patch_v2.geom.slope_bound",
