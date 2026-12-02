@@ -81,9 +81,14 @@ def test_a_road_between_apron_and_stands_flips_only_with_the_stands(law):
         final = [["apron", "a", apron, None, {}, "apron"],
                  ["service_road", "r", road, None, {}, "service_road"]]
         airside_edge_flip(final, [], law, rules, stands=stands)
-        return final[1]
+        return final
     # the apron alone is 100 m of 616 m: under §37 (2)'s share, a road
-    assert run(())[0] == "service_road"
-    # with the stand ground behind it, 200 m of 616 m: the road is apron
-    got = run(stand_ground(ap, [apron, road], _tree(ap), 50.0))
-    assert got[0] == "apron" and got[4]["airside_edge_was"] == "service_road"
+    assert run(())[1][0] == "service_road"
+    # with the stand ground behind it, 200 m of 616 m: the road flips --
+    # where aircraft reach it (RULINGS 2026-12-02b): the 100 m between the
+    # apron and the stands is apron, the 8 m-wide wings beyond stay road
+    final = run(stand_ground(ap, [apron, road], _tree(ap), 50.0))
+    got = [f for f in final if f[4].get("airside_edge_was") == "service_road"]
+    assert len(got) == 1 and got[0][0] == "apron"
+    assert got[0][2].bounds[0] > -1.0 and got[0][2].bounds[2] < 101.0
+    assert {f[0] for f in final if f[1] in ("r", "r#lot1")} == {"service_road"}
