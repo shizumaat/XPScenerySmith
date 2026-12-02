@@ -8,15 +8,11 @@ and an ``.agp`` row is never re-seated, so it is in no footprint unit and no
 cluster.  Its ground is the only thing that can seat it, and
 ``geom/pad_base_slope`` reads the plane published here.
 
-THE READ is the underside map's (``geom/underside_map``): the piece's static
-solid triangles in its own frame, on half its cell (a station stands
-to a quarter metre, so a foot line fits within the rms law), the ground contacts being
-what stands within ``[basin] contact_band_m`` of the seat.  A wall has no
-plan area, so its edges are sampled onto the grid as foot samples
-(:func:`_wall_samples`).  The OUTER stations -- those open to the outside of
-the plan, never a court's or a hall's inner edge -- give the seat plane
-(``geom/seat_plane``): a wall's foot, or the edge of the paved floor the
-building itself carries out to the ground.  Nothing here names an airport; no DEM, no mesh."""
+THE READ is the body's own edges (``geom/foot_outline``, RULINGS
+2026-12-01h (4)): the outline of its low solid and the lowest mesh edge on
+it, exact, with no grid; ``geom/seat_plane`` reads the seat plane off those
+pieces: a wall's foot, or the edge of the paved floor the building itself
+carries out to the ground.  Nothing here names an airport; no DEM, no mesh."""
 from __future__ import annotations
 
 import dataclasses as _dc
@@ -26,6 +22,7 @@ import typing as _t
 import numpy as np
 
 from ..geom import underside_map as _um
+from ..geom.foot_outline import foot_rings
 from ..geom.seat_plane import SeatPlane, seat_plane
 
 __all__ = ["attach_fixed_bodies", "log_line"]
@@ -63,26 +60,6 @@ class _Reading:
     rings: _Rings = ()
 
 
-def _wall_samples(walls: np.ndarray, step: float) -> np.ndarray:
-    """Points along every edge of the triangles ``walls`` at most half a
-    cell apart."""
-    e = np.concatenate([walls[:, [0, 1]], walls[:, [1, 2]], walls[:, [2, 0]]])
-    k = np.maximum(np.ceil(np.hypot(*(e[:, 1, :2] - e[:, 0, :2]).T) / (0.5 * step)), 1
-                   ).astype(np.int64)
-    i = np.repeat(np.arange(len(e)), k + 1)
-    at = np.arange(len(i)) - np.repeat(np.r_[0, np.cumsum(k + 1)[:-1]], k + 1)
-    s = (at / k[i])[:, None]
-    return e[i, 0] * (1.0 - s) + e[i, 1] * s
-
-
-def _outer(P: np.ndarray, ii: np.ndarray, jj: np.ndarray) -> np.ndarray:
-    """Which cells ``(ii, jj)`` of the plan ``P`` touch its outside."""
-    from scipy import ndimage
-    lab, _n = ndimage.label(np.pad(~P, 1, constant_values=True))
-    out = ndimage.binary_dilation(lab == lab[0, 0])
-    return out[ii + 1, jj + 1]
-
-
 def _triangles(geom) -> "tuple[np.ndarray, np.ndarray] | None":
     """The static solid triangles as ``(east, north, y)`` of the authored
     frame and their unit normals' ``|y|``."""
@@ -100,21 +77,6 @@ def _triangles(geom) -> "tuple[np.ndarray, np.ndarray] | None":
     return np.stack([v[:, :, 0], -v[:, :, 2], v[:, :, 1]], axis=2).astype(float), ny
 
 
-def _outline(g: "_um.Layers") -> _Rings:
-    """The plan of ``g``'s covered cells as outer rings."""
-    from shapely.geometry import box
-    from shapely.ops import unary_union
-    boxes = []
-    for i, row in enumerate(np.isfinite(g.top)):
-        edge = np.flatnonzero(np.diff(np.r_[False, row, False].astype(np.int8)))
-        n = g.n0 + i * g.step
-        boxes += [box(g.e0 + a * g.step, n, g.e0 + b * g.step, n + g.step)
-                  for a, b in zip(edge[::2], edge[1::2], strict=True)]
-    u = unary_union(boxes)
-    return tuple(tuple((float(x), float(y)) for x, y in p.exterior.coords[:-1])
-                 for p in getattr(u, "geoms", (u,)))
-
-
 def _read_body(geom, law) -> _Reading:
     """Whether one OBJ8 is a building, and its seat plane and outline in
     its authored frame.  No building: its solid plan under ``[building_pad]
@@ -127,31 +89,21 @@ def _read_body(geom, law) -> _Reading:
     if np.prod(np.ptp(tri[:, :, :2].reshape(-1, 2), axis=0)) < st.building_pad.min_area_m2:
         return _Reading(False)
     flat = ny >= float(st.basin.floor_plate_normal_y_min)
-    band = float(st.basin.contact_band_m)
-    storey = float(st.building_pad.low_level_min_step_m)
     walls = tri[~flat]
     if not len(walls) or np.ptp(walls[:, :, 2]) < _um.WALL_M:
         return _Reading(False)
-    pts = _wall_samples(walls, 0.5 * _um.CELL_M)
-    g = _um.rasterise_layers(tri, flat, np.full(len(tri), band), step=0.5 * _um.CELL_M,
-                             feet=pts[pts[:, 2] <= band])
-    if g is None or float(np.isfinite(g.top).sum()) * g.step ** 2 \
-            < st.building_pad.min_area_m2:
-        return _Reading(False)
-    P = _um._contact_plan(g, storey)
-    s = _um._stations(g, P, storey)
-    out = _outer(P, s["ii"], s["jj"])
-    if not out.any():
-        return _Reading(True)
     bp = st.base_profile
+    tol = float(bp.sloped_pad_rms_m)
+    rings = foot_rings(tri, flat, storey_m=float(st.building_pad.low_level_min_step_m),
+                       min_area_m2=float(st.building_pad.min_area_m2), tol_m=tol,
+                       wall_m=_um.WALL_M)
+    if not rings:
+        return _Reading(False)
     plane = seat_plane(
-        s["e"][out], s["n"][out], s["lo"][out],
-        np.isin(s["kind"][out], (_um.KINDS.index("wall"), _um.KINDS.index("skirt"))),
-        cell=g.step, min_run_m=float(bp.sloped_min_extent_m),
-        min_grade=float(law.tables.emit.within_shape.pad_slope_max), max_grade=float(bp.sloped_max),
-        rms_m=float(bp.sloped_pad_rms_m), float_m=float(bp.sloped_pad_rms_m),
-        bury_m=float(law.tables.emit.cockpit.visual_m))
-    return _Reading(True, plane, _outline(g) if plane is not None else ())
+        [p for _r, p in rings], gap_m=_um.CELL_M, min_run_m=float(bp.sloped_min_extent_m),
+        min_grade=float(law.tables.emit.within_shape.pad_slope_max),
+        max_grade=float(bp.sloped_max), tol_m=tol, bury_m=float(law.tables.emit.cockpit.visual_m))
+    return _Reading(True, plane, tuple(r for r, _p in rings) if plane is not None else ())
 
 
 def _reading(cache, path: str, law) -> _Reading:
@@ -205,5 +157,5 @@ def log_line(icao: str, bodies: _t.Sequence[_FixedBody]) -> str:
     got = [b for b in bodies if b.seat is not None]
     return (f"[{icao}] fixed-on-ground buildings (#2274): {len(bodies)} draped, "
             f"{len(got)} with a seat plane" + "".join(
-                f"; {b.resource} {100 * b.seat.grade:.2f} % over {b.seat.run_m:.1f} m, rms "
-                f"{b.seat.rms_m:.3f} m, worst float {b.seat.float_max_m:+.2f} m" for b in got))
+                f"; {b.resource} {100 * b.seat.grade:.2f} % over {b.seat.run_m:.1f} m, max dev "
+                f"{b.seat.dev_m:.3f} m, worst float {b.seat.float_max_m:+.2f} m" for b in got))

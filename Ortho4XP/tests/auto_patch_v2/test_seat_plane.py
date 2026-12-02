@@ -1,6 +1,7 @@
 """#2274 A FIXED-ON-GROUND BUILDING IS SEATED BY ITS GROUND: the seat plane a
 draped ``.agp`` building's foot line authored (``airport/fixed_body``,
-``geom/seat_plane``), on synthetic OBJ8 boxes."""
+``geom/foot_outline``, ``geom/seat_plane``; read from the OBJ's own edges,
+RULINGS 2026-12-01h (4)), on synthetic OBJ8 boxes."""
 from __future__ import annotations
 
 import math
@@ -26,20 +27,29 @@ def _quad(a, b, c, d):
     return [(a, b, c), (a, c, d)]
 
 
-def _wall(x0, z0, x1, z1, lo0, lo1, top=TOP):
-    return _quad((x0, lo0, z0), (x1, lo1, z1), (x1, top, z1), (x0, top, z0))
+def _wall(x0, z0, x1, z1, lo0, lo1, top=TOP, seg=None):
+    """A wall quad, meshed in pieces at most ``seg`` long when given."""
+    k = 1 if seg is None else max(1, int(math.ceil(math.hypot(x1 - x0, z1 - z0) / seg)))
+    out = []
+    for i in range(k):
+        a, b = i / k, (i + 1) / k
+        xa, za, la = x0 + a * (x1 - x0), z0 + a * (z1 - z0), lo0 + a * (lo1 - lo0)
+        xb, zb, lb = x0 + b * (x1 - x0), z0 + b * (z1 - z0), lo0 + b * (lo1 - lo0)
+        out += _quad((xa, la, za), (xb, lb, zb), (xb, top, zb), (xa, top, za))
+    return out
 
 
 def _flat(x0, z0, x1, z1, y):
     return _quad((x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1))
 
 
-def _box(x0=-24.0, x1=6.0, z0=-6.0, z1=14.0, north=(0.0, 0.0), other=0.0, floor=None):
+def _box(x0=-24.0, x1=6.0, z0=-6.0, z1=14.0, north=(0.0, 0.0), other=0.0, floor=None,
+         seg=None):
     """A walled box: its north wall's foot from ``north[0]`` (west) to
     ``north[1]`` (east), every other foot at ``other``."""
-    t = _wall(x0, z0, x1, z0, *north)
+    t = _wall(x0, z0, x1, z0, *north, seg=seg)
     for a, b, c, d in ((x1, z0, x1, z1), (x1, z1, x0, z1), (x0, z1, x0, z0)):
-        t += _wall(a, b, c, d, other, other)
+        t += _wall(a, b, c, d, other, other, seg=seg)
     t += _flat(x0, z0, x1, z1, TOP)
     if floor is not None:
         t += _flat(x0, z0, x1, z1, floor)
@@ -57,12 +67,13 @@ def _seat(tris):
     return FB._read_body(_geom(tris), LAW).seat
 
 
-def _hill():
+def _hill(seg=None, floor=0.6, dy=0.0):
     """One wall foot climbing west at 2.3 %, skirts elsewhere, a floor at
-    +0.6 and an annex on +0.6 at the uphill end."""
+    +0.6 and an annex on +0.6 at the uphill end; every level ``dy`` up."""
     g = 0.023
-    return (_box(north=(24.0 * g, -6.0 * g), other=-0.9, floor=0.6)
-            + _box(-34.0, -24.0, -4.0, 8.0, (0.6, 0.6), 0.6))
+    t = (_box(north=(24.0 * g, -6.0 * g), other=-0.9, floor=floor, seg=seg)
+         + _box(-34.0, -24.0, -4.0, 8.0, (0.6, 0.6), 0.6, seg=seg))
+    return [tuple((x, y + dy, z) for x, y, z in tri) for tri in t]
 
 
 def test_a_climbing_wall_foot_gives_the_seat_plane():
@@ -70,7 +81,7 @@ def test_a_climbing_wall_foot_gives_the_seat_plane():
     assert s is not None
     assert s.gx == pytest.approx(-0.023, abs=0.0005)
     assert s.gn == pytest.approx(0.0, abs=0.0005)
-    assert s.run_m >= 20.0 and s.rms_m <= 0.05 and s.float_max_m <= 0.05
+    assert s.run_m >= 20.0 and s.dev_m <= 0.05 and s.float_max_m <= 0.05
 
 
 def test_level_feet_give_none():
@@ -104,7 +115,7 @@ def test_outside_stairs_give_none():
 
 
 def test_a_wall_floating_over_the_plane_refuses_it():
-    t = _hill() + _box(8.0, 28.0, -4.0, 8.0, (0.6, 0.6), 0.6)   # downhill, on +0.6
+    t = _hill() + _box(8.0, 30.0, -4.0, 8.0, (0.6, 0.6), 0.6)   # downhill, on +0.6
     assert _seat(t) is None
 
 
@@ -114,9 +125,8 @@ def test_the_feet_bound_the_ground_at_the_run_and_at_a_wall_over_the_seat():
     assert annex and all(hi == pytest.approx(1.1, abs=0.02) for _e, _n, _lo, hi in annex)
     skirts = [f for f in s.feet if f[1] < -13.0]
     assert skirts and all(math.isinf(f[3]) for f in skirts)
-    run = [f for f in s.feet if f[1] > 5.0 and -20.0 < f[0] < 4.0]
-    assert run and all(lo == pytest.approx(-0.023 * e - 0.05, abs=0.03)
-                       for e, _n, lo, _h in run)
+    run = [f for f in s.feet if f[1] > 5.0 and abs(f[2] + 0.023 * f[0] + 0.05) <= 0.01]
+    assert {round(f[0]) for f in run} == {-24, 6}          # the run's two ends
 
 
 def test_a_small_piece_and_a_bare_roof_are_no_building():
@@ -149,7 +159,7 @@ PAD = Polygon([(-20, -10), (0, -10), (0, 4), (-20, 4)])
 def test_a_pad_under_a_fixed_body_takes_its_plane():
     f = PBS.sloped_pads([("building1", PAD)], _airport(_body()), LAW)["building1"]
     assert f.offset(-20.0, 0.0) == pytest.approx(0.46, abs=0.02)
-    assert len(f.feet) > 50
+    assert len(f.feet) == len(_body().feet) > 0
 
 
 def test_the_plane_turns_with_the_heading():
@@ -180,10 +190,38 @@ def test_the_feet_rows_read_the_pads_own_plane():
     assert all(v != 4 for r in rows for v, _k in r.terms)      # the airside rim's plane
 
 
-def test_the_run_reader_is_exact_on_a_line():
-    s = np.arange(0.0, 30.0, 0.5)
-    ln, g, v0, rms = SP._longest(s, 1.0 + 0.03 * s, 20.0, 0.01, 0.08, 0.05)
-    assert (ln, g, v0, rms) == pytest.approx((29.5, 0.03, 1.0, 0.0), abs=1e-6)
+@pytest.mark.parametrize("seg", [0.3, 1.0, 5.0])
+def test_the_read_does_not_move_with_the_mesh(seg):
+    s = _seat(_hill(seg=seg))
+    assert s is not None and s.gx == pytest.approx(-0.023, abs=0.0001)
+    assert s.run_m == pytest.approx(30.0, abs=0.05)
+
+
+@pytest.mark.parametrize("dy", [1.0, -2.0], ids=["a deck over the point", "a sheet under it"])
+def test_a_run_off_the_seat_is_no_plane(dy):
+    """X-Plane puts y = 0 on the ground at the body's point: a graded run
+    whose line passes a metre over it or two under it is not a foot."""
+    assert _seat(_hill(dy=dy)) is None
+
+
+def test_a_walled_body_with_no_floor_reads_its_outline_from_the_walls():
+    s = _seat(_hill(floor=None))
+    assert s is not None and s.gx == pytest.approx(-0.023, abs=0.0005)
+
+
+def test_an_eave_over_a_sloped_foot_is_not_the_foot():
+    t = _hill() + _flat(-25.0, -7.5, 7.0, 15.0, 3.5)       # overhangs every wall
+    s = _seat(t)
+    assert s is not None and s.gx == pytest.approx(-0.023, abs=0.0005)
+
+
+def test_the_plane_turns_with_the_body():
+    c, d = math.cos(math.radians(37.0)), math.sin(math.radians(37.0))
+    t = [tuple((x * c - z * d, y, x * d + z * c) for x, y, z in tri) for tri in _hill()]
+    s = _seat(t)
+    assert s is not None and s.grade == pytest.approx(0.023, abs=0.0005)
+    # authored east turned by 37 degrees about y (x east, z south)
+    assert (s.gx, s.gn) == pytest.approx((-0.023 * c, 0.023 * d), abs=0.0005)
 
 
 # ── the .agp read ────────────────────────────────────────────────────────

@@ -46,7 +46,8 @@ READER_MODULES: dict[str, tuple[str, ...]] = {
         "terrain_model", "terrain_rock", "terrain_shaped", "terrain_shell")
     ) + ("auto_patch_v2.geom.terrain_deck",),
     # ``fixed_body.read_body`` (#2274): a draped building's seat plane
-    "fixed_body": (_A + "fixed_body", _A + "obj8", "auto_patch_v2.geom.seat_plane",
+    "fixed_body": (_A + "fixed_body", _A + "obj8", "auto_patch_v2.geom.foot_outline",
+                   "auto_patch_v2.geom.seat_plane",
                    "auto_patch_v2.geom.underside_map"),
     # ``contact.part_attrs`` of a component at one placement, exactly
     # (``part_readings``; census recommendation 2)
