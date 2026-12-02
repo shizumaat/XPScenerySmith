@@ -6,9 +6,10 @@ under it is drawn to.  Pure shape: the recogniser is
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 
 import numpy as np
+
+from .place_matrix import unplace
 
 __all__ = ["CELL_M", "UNDER_M", "DeckGrid", "TerrainFit", "target_at"]
 
@@ -86,11 +87,8 @@ class TerrainFit:
     def local(self, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Frame ``(east, north)`` -> authored plan ``(x, z)`` (the inverse
         of the placement's rigid frame: heading clockwise, ``-z`` north)."""
-        h = math.radians(self.heading_deg)
-        s, c = math.sin(h), math.cos(h)
-        dx = np.asarray(x, dtype=float) - self.xy[0]
-        dy = np.asarray(y, dtype=float) - self.xy[1]
-        return dx * c - dy * s, -(dx * s + dy * c)
+        return unplace(self.xy, self.heading_deg,
+                       np.asarray(x, dtype=float), np.asarray(y, dtype=float))
 
 
 def target_at(f: TerrainFit, x: np.ndarray, y: np.ndarray, dem: np.ndarray

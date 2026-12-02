@@ -19,6 +19,8 @@ Nothing here names a pack, a resource or an airport.
 """
 from __future__ import annotations
 
+from ..geom.place_matrix import anchor_at, place
+
 __all__ = ["underside_over"]
 
 #: a triangle this flat (its y span) is a horizontal surface
@@ -40,7 +42,7 @@ def underside_over(members, cache, to_xy, region, floor_y: float, step: float = 
         g = cache.geometry(path) if cache is not None and path else None
         if g is None or not g.solid.shape[0]:
             continue
-        o = to_xy(float(m.origin[1]), float(m.origin[0]))
+        o = anchor_at(to_xy, float(m.origin[0]), float(m.origin[1]))
         tris.extend(_overhead(g, o, float(getattr(m, "heading_deg", 0.0) or 0.0),
                               floor_y + OVER_FLOOR_M, region))
     if not tris:
@@ -96,7 +98,6 @@ def _overhead(g, o, heading_deg: float, above_y: float, region) -> list:
     Array arithmetic in the order ``obj8._to_frame`` writes it, in float64,
     so every plan coordinate is the scalar reading's to the bit (#1951: the
     per-triangle loop was ~30 s per planar pass at KMCI)."""
-    import math
 
     import numpy as np
     import shapely
@@ -110,11 +111,8 @@ def _overhead(g, o, heading_deg: float, above_y: float, region) -> list:
     idx = np.nonzero(keep)[0]
     if not idx.size:
         return []
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
     x, z = V[T[idx]][:, :, 0], V[T[idx]][:, :, 2]
-    px = (o[0] + x * c) - z * s
-    py = o[1] - (x * s + z * c)
+    px, py = place(o, heading_deg, x, z)
     # #2176: a triangle whose plan box misses the region's meets no part of
     # it, so only the rest are made polygons and asked (a terminal's
     # triangles over one road under it)

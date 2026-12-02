@@ -57,6 +57,7 @@ import typing as _t
 import numpy as np
 from scipy.spatial import cKDTree
 
+from ..geom.place_matrix import OBJECT_METRES, XPLANE_EARTH_R
 from .dsf_additions import def_insert_at
 from .obj8 import _to_frame, parse_obj8, resolve_resource
 from .pack_art import MissingDef, declared_definitions, omit_definitions
@@ -105,7 +106,7 @@ SPARSE_SPACING_M = 10.0
 #: DSF polygon parameter of a point forest at full density (512 + 255)
 POINT_FOREST = 767
 #: X-Plane's earth radius, metres (local frame -> degrees)
-EARTH_R = 6378145.0
+EARTH_R = XPLANE_EARTH_R
 
 _WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
 _BODY = re.compile(r"__b\d+(?:_[0-9a-f]+)?\.obj$", re.IGNORECASE)
@@ -457,7 +458,7 @@ def _points(place: tuple[float, float, float], trees: FlatTrees, box
     k_lon = k_lat / max(math.cos(math.radians(lat0)), 1e-6)
     out: dict[str, list[tuple[float, float]]] = {}
     for x, z, h in trees.trees:
-        e, n = _to_frame((0.0, 0.0), heading, x, z)
+        e, n = _to_frame(OBJECT_METRES, heading, x, z)
         lon, lat = lon0 + e * k_lon, lat0 + n * k_lat
         if box is not None and not (box[0] <= lon <= box[2] and box[1] <= lat <= box[3]):
             continue

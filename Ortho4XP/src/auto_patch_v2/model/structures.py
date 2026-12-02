@@ -878,8 +878,6 @@ class CutFace:
     #: a walled cut's: the parts of ``high`` along which the wall's top reaches
     #: the ground, ``(t0, t1, line)`` each; the rim goes onto no other part
     flush: tuple[tuple[float, float, tuple[XY, ...]], ...] | None = None
-    #: how far X-Plane's metres put these lines from the engine's
-    shift_m: float = 0.0
 
 
 @_dc.dataclass(frozen=True)
@@ -894,8 +892,6 @@ class WalledCut:
     wall_ref: str
     outline: tuple[XY, ...]
     faces: tuple[CutFace, ...]
-    #: :attr:`Basin.drawn_faces`
-    drawn_faces: tuple[CutFace, ...] = ()
 
 
 @_dc.dataclass(frozen=True)
@@ -1009,9 +1005,6 @@ class Basin:
     #: THE FACES THE PACK DRAWS ALONG THE CUT (#2356, ``planar/cut_lines``),
     #: and the outline (frame, counter-clockwise) their places run along
     faces: tuple[CutFace, ...] = ()
-    #: the same stretches with their lines where X-PLANE draws the faces (its
-    #: own metre; the weld alone reads them); empty without such a reading
-    drawn_faces: tuple[CutFace, ...] = ()
     outline: tuple[XY, ...] = ()
 
     def clearance(self, law_clearance_m: float) -> float:

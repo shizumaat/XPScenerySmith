@@ -59,6 +59,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import as_placed, place
 from ..geom.terrain_deck import CELL_M
 from . import terrain_model as _tm
 from .file_verdict import FileVerdict
@@ -184,7 +185,7 @@ def placement_skins(placements: _t.Sequence[tuple],
         shape = shapes[dpath]
         if shape is None:
             continue
-        xy2 = (float(xy[0]), float(xy[1]))
+        xy2 = as_placed(xy)
         z0 = float(dem_z(*xy2))
         if not math.isfinite(z0):
             continue
@@ -262,10 +263,7 @@ def _zero_footprint(members: _t.Iterable[tuple[np.ndarray, float]],
 
 def _to_frame(xy: tuple[float, float], heading: float, ring: np.ndarray) -> tuple:
     """Plan ``(x, z)`` -> frame ``(east, north)`` (``terrain_model._world``)."""
-    h = math.radians(heading)
-    s, c = math.sin(h), math.cos(h)
-    x, z = ring[:, 0], ring[:, 1]
-    e, n = xy[0] + x * c - z * s, xy[1] - (x * s + z * c)
+    e, n = place(xy, heading, ring[:, 0], ring[:, 1])
     return tuple((round(float(a), 3), round(float(b), 3)) for a, b in zip(e, n, strict=True))
 
 

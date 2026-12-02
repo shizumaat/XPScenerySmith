@@ -21,17 +21,19 @@ import drawn_walls  # noqa: E402
 import wall_matrix as WM  # noqa: E402
 from auto_patch_v2.airport import cut_rise  # noqa: E402
 from auto_patch_v2.airport.cut_faces import _CutTriangles, _read_face  # noqa: E402
+from auto_patch_v2.airport.terrain_cut import projector  # noqa: E402
 from auto_patch_v2.emit import wall_weld as WW  # noqa: E402
 from auto_patch_v2.geom.deck_plan import safe_band  # noqa: E402
 from auto_patch_v2.geom.dsf_cell import cell_diagonal_m  # noqa: E402
+from auto_patch_v2.geom.place_matrix import OBJECT_METRES, place  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
-from auto_patch_v2.model.frame import Frame, xplane_metre_scale  # noqa: E402
+from auto_patch_v2.model.frame import Frame  # noqa: E402
 from auto_patch_v2.model.structures import Tunnel  # noqa: E402
 from auto_patch_v2.planar import bore_walls as BW  # noqa: E402
 from auto_patch_v2.planar import cut_feet as CFEET  # noqa: E402
 from check_grade_lib.families import wall_face_step as WF  # noqa: E402
 from check_grade_lib.rows import Way  # noqa: E402
-from shapely.geometry import LineString, Polygon, box  # noqa: E402
+from shapely.geometry import LineString, Point, Polygon, box  # noqa: E402
 
 LAW, FRAME = Law.for_airport("XXXX"), Frame("XXXX", (45.41, 7.41), 11)
 OUT = np.array([1.0, 0.0])
@@ -119,7 +121,7 @@ def test_the_weld_moves_the_rings_and_no_height():
             for b in done.breaklines]
     ways = [dataclasses.replace(w, ref="basin_floor:0") for w in ways]
     rims = [dataclasses.replace(w, ref="basin_wall:0") for w in rims]
-    lines = WW._wall_lines([(cut, cut.faces)], to_ll)
+    lines = WW._wall_lines([cut], to_ll)
     assert WF.check_wall_face_step(lines, nodes, ways, rims,
                                    lambda la, lo: to_xy(lo, la)) == []
     drops = WF.drop_rings(lines, nodes, ways, rims)
@@ -201,12 +203,12 @@ def _pit(outside, **kw):
                           top="level", kind="floor"), **kw})
     surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
     rep = WW._WeldReport()
-    done = WW._weld_to_walls(surf, [cut], LAW, rep, taken := [])
+    done = WW._weld_to_walls(surf, [cut], LAW, rep)
     ll = {v.id: v.ll for v in done.vertices}
     moved = {v.id for v in surf.vertices if v.id in ll and ll[v.id] != v.ll}
     rim = {i for b in surf.breaklines for i in b.vertices}
     floor = {i for f in surf.faces if f.role == "tunnel_trench" for i in f.ring}
-    return NS(cut=cut, rep=rep, done=done, moved=moved, rim=rim, floor=floor, taken=taken)
+    return NS(cut=cut, rep=rep, done=done, moved=moved, rim=rim, floor=floor)
 
 
 def test_a_rim_a_pavement_carries_stays_and_its_floor_goes():
@@ -220,7 +222,7 @@ def test_a_rim_a_pavement_carries_stays_and_its_floor_goes():
     assert set(f.ring) | {i for h in f.holes for i in h} <= {
         v.id for v in apron.done.vertices if v.id not in apron.moved}
     # the census reads LOW there and no HIGH
-    lines = WW._wall_lines(apron.taken, FRAME.transformers()[1], apron.rep.lined, apron.rep.flush)
+    lines = WW._wall_lines([apron.cut], FRAME.transformers()[1], apron.rep.lined, apron.rep.flush)
     assert lines and all(r["flush"] == [] for r in lines)
 
 
@@ -338,34 +340,64 @@ def test_the_floor_runs_under_what_stands_in_the_cut(monkeypatch):
     assert CFEET.footed([tn], [NS(id="d")], object(), LAW, [])[0] == [tn]
 
 
-def test_the_lines_stand_where_x_plane_draws_the_wall():
-    c = WM.Cell(0.35, 17.0, "vertical", "airside", "level")
-    surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11), WM.FAR_M)
-    (own,), (seen,) = cut.faces, cut.drawn_faces
-    e, n = xplane_metre_scale(45.41)
-    anchor = np.array([0.13, 0.11]) + WM.FAR_M
-    for p, q in zip(own.face, seen.face, strict=True):
-        assert math.dist(anchor + (np.array(p) - anchor) * (e, n), q) < 0.004
-    assert 0.1 < seen.shift_m < 0.3 and (seen.t0, seen.t1) == (own.t0, own.t1)
-    rep, taken = WW._WeldReport(), []
-    WW._weld_to_walls(surf, [cut], LAW, rep, taken)
-    assert taken == [(cut, cut.drawn_faces)] and not rep.refused and not rep.kept
+def _far_wall(lat, hdg):
+    """An object anchored 3 km east and 2 km north of the frame's origin, a
+    walled trench at 1 km from its own anchor; ``(airport, object, cache, the
+    trench's plan in the frame, its faces' plan where X-Plane draws them)``."""
+    frame = Frame("XXXX", (lat, 7.41), 11)
+    to_xy, to_ll = frame.transformers()
+    la, lo = to_ll(3000.0, 2000.0)
+    at, (cx, cz) = frame.placer()(lo, la), (900.0, -450.0)
+    tris = _side(5.0, 1.0) + _side(-5.0, -1.0) + [
+        [(-5.0, -15.0, 0.0), (5.0, 15.0, 0.0), (5.0, -15.0, 0.0)],
+        [(-5.0, -15.0, 0.0), (-5.0, 15.0, 0.0), (5.0, 15.0, 0.0)]]
+    v = np.array([(x + cx, z, cz - y) for t in tris for (x, y, z) in t])
+    geom = NS(vertices=v, solid=np.arange(len(v)).reshape(-1, 3))
+
+    own_ll = projector(la, lo)[1]               # the sphere about the anchor itself
+
+    def drawn(x, y):
+        lon, lat = own_ll(*place(OBJECT_METRES, hdg, x + cx, cz - y))
+        return np.array(to_xy(float(lon), float(lat)))
+
+    def engine(x, y):
+        return place(at, hdg, x + cx, cz - y)
+    obj = NS(id="o", resolved="o.obj", plan_bbox=Polygon([engine(x, y) for x, y in (
+        (-5, -15), (5, -15), (5, 15), (-5, 15))]), xy=at, heading_deg=hdg, base_z=0.0)
+    airport = NS(frame=frame, dem=NS(z=lambda x, y: 4.0))
+    return airport, obj, NS(geometry=lambda _r: geom), engine, drawn
 
 
-def test_a_cut_is_wholly_in_one_frame():
-    surf, cut, _s = _cell()
-    (far,) = (dataclasses.replace(f, shift_m=2.9) for f in cut.drawn_faces)
-    # a floor line that crosses itself: the weld refuses what it inserts and moves
-    (f,) = cut.drawn_faces
-    a, b, c, d, _a = f.low
-    crossed = dataclasses.replace(f, low=(a, c, b, d, a))
-    for no in ((), (far,), (crossed,)):
-        rep, taken = WW._WeldReport(), []
-        done = WW._weld_to_walls(surf, [NS(**{**vars(cut), "drawn_faces": no})], LAW, rep, taken)
-        own = NS(**{**vars(cut), "drawn_faces": ()})
-        want = WW._weld_to_walls(surf, [own], LAW)
-        assert done == want and len(rep.kept) == 1 and "engine frame kept" in rep.line("XXXX")
-        assert taken[0][1] == cut.faces
+@pytest.mark.parametrize("lat", [45.41, -41.33, 64.0])
+@pytest.mark.parametrize("hdg", [0.0, 68.0, 211.5])
+def test_every_published_line_is_on_the_drawn_face(lat, hdg):
+    """Nothing is scaled twice and nothing once too few: the face, LOW, HIGH,
+    the bore's floor, the feet and the sidecar's lines of an object far from its anchor."""
+    airport, obj, cache, engine, drawn = _far_wall(lat, hdg)
+    region = Polygon([engine(x, y) for x, y in ((-5.2, -14), (5.2, -14), (5.2, 14), (-5.2, 14))])
+    _ring, faces = WM.cut_lines.cut_faces(airport, region, [obj], cache, LAW, 0.0)
+    sides = [LineString([drawn(x, -15.0), drawn(x, 15.0)]) for x in (-5.0, 5.0)]
+    s = cell_diagonal_m(lat)
+    assert len(faces) == 2
+    for f in faces:
+        side = min(sides, key=lambda g: g.distance(LineString(f.face)))
+        for line, off in ((f.face, 0.0), (f.low, s), (f.high, 3.0 * s)):
+            far = [abs(side.distance(Point(q)) - off) for q in line]
+            assert max(far) < 0.01, (line, far)
+    to_xy, to_ll = airport.frame.transformers()
+    for r in WW._wall_lines([NS(id="c", floor_ref="f", wall_ref="w", faces=faces)], to_ll):
+        assert all(min(g.distance(Point(to_xy(lo, la))) for g in sides) < 0.01
+                   for la, lo in r["face"])
+    # the bore between them, and the feet the mouth's floor reads
+    line = LineString([engine(0.0, -15.0), engine(0.0, 15.0)])
+    got = BW.read([obj], cache, LAW, line, engine(0.0, 0.0), 0.0, 4.0, lambda x, y: 0.0,
+                  lambda x, y: 4.0, safe_band(LAW))
+    want = Polygon([drawn(x, y) for x, y in ((-5, -15), (5, -15), (5, 15), (-5, 15))])
+    assert got.floor.symmetric_difference(want).area < 0.02 * want.length
+    tris = CFEET.cut_triangles([obj], cache, LAW, region)
+    flat = tris.tris[:, :, :2].reshape(-1, 2)
+    want = np.array([drawn(x - 900.0, -450.0 - z) for x, _y, z in cache.geometry("").vertices])
+    assert np.hypot(*(flat - want).T).max() < 0.01
 
 
 def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():

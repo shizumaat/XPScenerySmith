@@ -56,6 +56,8 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import place
+
 __all__ = ["ChainLaw", "piece_of", "Placed", "joints", "chain_seats",
            "ELONGATION", "EDGE_EPS_M", "WHY"]
 
@@ -147,9 +149,7 @@ class Placed:
 def _world(p: Placed, x: float, z: float) -> tuple[float, float]:
     """An authored ``(x, z)`` of ``p`` in the scope frame (OBJ8: x east, z
     south, rotated clockwise by the heading)."""
-    h = math.radians(p.heading)
-    s, c = math.sin(h), math.cos(h)
-    return (p.xy[0] + x * c - z * s, p.xy[1] - (x * s + z * c))
+    return place(p.xy, p.heading, x, z)
 
 
 def _edges(p: Placed) -> list[tuple[str, tuple[float, float], float, float]]:

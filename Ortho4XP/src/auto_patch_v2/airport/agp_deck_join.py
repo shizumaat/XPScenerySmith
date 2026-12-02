@@ -28,6 +28,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import PlacedXY, xplane_m_per_deg
 from ..model.agp_group import AgpGroup, DeckJoin
 from .agp_group import members_of
 
@@ -59,21 +60,19 @@ class DeckFloors:
 
     def _en(self, xy) -> tuple[float, float]:
         """Frame ``xy`` in the floors' local east / north metres."""
-        from .anchor_rule import _m_per_deg
         lat, lon = self.to_ll(*xy)
-        ml, mo = _m_per_deg(self.lat0)
+        ml, mo = xplane_m_per_deg(self.lat0)
         return ((lon - self.lon0) * mo, (lat - self.lat0) * ml)
 
     def _box(self, row: str) -> "tuple | None":
         if row not in self._boxes:
-            from .anchor_rule import _m_per_deg
             from .riders import agp_footprint_xy
             m = self._member(row)
             box = None
             if m is not None and m.agp.deltas:
-                ml, mo = _m_per_deg(self.lat0)
-                ring = agp_footprint_xy(m.agp.path, ((m.lon - self.lon0) * mo,
-                                                     (m.lat - self.lat0) * ml), m.heading_deg)
+                ml, mo = xplane_m_per_deg(self.lat0)
+                at = PlacedXY(((m.lon - self.lon0) * mo, (m.lat - self.lat0) * ml))
+                ring = agp_footprint_xy(m.agp.path, at, m.heading_deg)
                 if ring:
                     box = (min(p[0] for p in ring), min(p[1] for p in ring),
                            max(p[0] for p in ring), max(p[1] for p in ring))

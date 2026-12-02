@@ -174,3 +174,87 @@ def test_every_groundside_vertex_on_the_level_is_the_levels(monkeypatch):
     kerb, _wall = kf.kerb_vertices(pm, LAW)
     # 1: on the level, whatever its own ground; 2: the kerb within 3 m; 3: the lot's own
     assert set(kerb) == {1, 2}
+
+
+def test_a_pad_split_at_the_wall_hangs_its_level_on_the_units_main_block():
+    """RULINGS 2026-12-01i (3), #2356 L0 at PHLI: a held pad with a pad's
+    worth on the floor AND a piece past the wall is split at the wall, and
+    its piece is the unit's ONE level -- a landing of the unit's main block,
+    never of its own smaller block (whose datum tilted the piece 4 m)."""
+    from auto_patch_v2.planar import low_level as ll
+    from auto_patch_v2.planar.overlay import Region
+    from shapely.strtree import STRtree
+    floor, level = box(0.0, 0.0, 300.0, 25.0), box(0.0, 25.0, 300.0, 80.0)
+    past = ul._PastWall(floor, ((level, 4.1, (0,)),))
+    ap, _m, _st = _unit()
+    pads = {"a": box(90.0, 2.0, 200.0, 60.0), "d": box(210.0, 2.0, 260.0, 60.0)}
+
+    def reg_of(ref, g):
+        return Region("building", ref, g, None, None, "groundside", "cell")
+    out = [reg_of(k, g) for k, g in pads.items()]
+    groups = {k: [r] for k, r in zip(pads, out, strict=True)}
+    air = [box(-50.0, -90.0, 350.0, 0.0)]
+    reg = types.SimpleNamespace(held={"a": {}, "d": {}}, landings={})
+    ll._upper_split(groups, {}, out, STRtree(air), air, [], LAW, 0.5, reg, ap, past)
+    assert reg.landings["a/p1"]["block"] == "a"
+    rec = reg.landings["d/p1"]
+    assert rec["block"] == "a" and rec["split_at_wall"] == "d" and rec["y"] == 4.1
+    assert ul.unit_blocks(pads, past, ap, LAW, reg) == [(-pads["a"].area, "a", 0),
+                                                       (-pads["d"].area, "d", None)]
+    assert ul.level_block([], [(0,)]) is None
+
+
+@pytest.mark.parametrize("key", ["past_wall", "split_at_wall"])
+def test_a_level_past_the_wall_is_spanned_by_its_landing_rows_only(key):
+    """RULINGS 2026-12-01i Q3 / SPEC-L0c G3: the storey's plane never tilts;
+    a pad row across the riser at the wall is withdrawn, the landing row and
+    the rows inside the level are kept."""
+    from auto_patch_v2.constraints import riser
+    from auto_patch_v2.model.constraints import Diff, Linear, Source
+
+    def face(i, ref, role, ring):
+        return types.SimpleNamespace(id=i, ref=ref, role=role, ring=ring, holes=())
+    faces = {0: face(0, "d", "building", (1, 2)), 1: face(1, "d/p1#strip", "building", (2, 3)),
+             2: face(2, "d/p1", "building", (3, 4))}
+    src = Source("pad_slope", "r")
+    land = Source("landing_rows", "r", ("landing:d/p1", "d/p1", "platform:a"))
+    rows = [Diff(2, 3, 0.01, 1.0, src), Diff(3, 4, 0.01, 1.0, src),
+            Linear(((3, 1.0), (1, -1.0)), 4.1, 4.1, land)]
+    rec = {"block": "a", "kind": "upper_level", "y": 4.1, key: "d"}
+    pm = types.SimpleNamespace(faces=faces, ring_vertices=lambda ring: ring,
+                               registries=types.SimpleNamespace(landings={"d/p1": rec}))
+    assert riser.riser_exempt(list(rows), pm, {}) == rows[1:]
+
+
+def _split_levels(pads, held):
+    from auto_patch_v2.planar import low_level as ll
+    from auto_patch_v2.planar.overlay import Region
+    from shapely.strtree import STRtree
+    floor, level = box(0.0, 0.0, 300.0, 25.0), box(0.0, 25.0, 300.0, 80.0)
+    past = ul._PastWall(floor, ((level, 4.1, (0,)),))
+    ap, _m, _st = _unit()
+    out = [Region("building", k, g, None, None, "groundside", "cell") for k, g in pads.items()]
+    groups = {r.ref: [r] for r in out if r.ref in held}
+    air = [box(-50.0, -90.0, 350.0, 0.0)]
+    reg = types.SimpleNamespace(held={k: {} for k in held}, landings={})
+    done: dict = {}
+    ll._upper_split(groups, done, out, STRtree(air), air, [], LAW, 0.5, reg, ap, past)
+    level = unary_union([r.polygon for rs in done.values() for r in rs
+                         if r.ref.endswith("/p1")])
+    return reg.landings, level
+
+
+def test_a_units_level_does_not_depend_on_how_its_plan_is_cut_into_pads():
+    """SPEC-L0c G2 (#2356 L0): one unit cut into pads two ways -- a pad
+    straddling the wall, or the same ground as a floor pad and a pad wholly
+    past the wall -- stands on ONE level, of the same block, the riser on the
+    same line."""
+    a = box(90.0, 2.0, 200.0, 60.0)
+    one, lv1 = _split_levels({"a": a, "d": box(210.0, 2.0, 260.0, 60.0)}, ("a", "d"))
+    two, lv2 = _split_levels({"a": a, "d1": box(210.0, 2.0, 260.0, 25.0),
+                              "d2": box(210.0, 25.0, 260.0, 60.0)}, ("a", "d1"))
+    for got in (one, two):
+        assert {r["block"] for r in got.values()} == {"a"}
+        assert {r["y"] for r in got.values()} == {4.1}
+    assert lv1.bounds[1] == pytest.approx(lv2.bounds[1], abs=0.01)
+    assert lv1.area == pytest.approx(lv2.area, rel=0.01)

@@ -1049,7 +1049,12 @@ def _inside_gate(piece, gate, near_m: float = 0.0, pavement=None) -> bool:
     within ``near_m`` (``[buildings] pad_gate_near_m``) of it.  SPJC
     ``dsf:fac201`` (Cargo_Terminal, 3,542 m2) stands 0.47 m beyond the
     apt.dat boundary, facing ``building16`` across the truck court.  A
-    piece STRADDLING the gate is still judged by its area alone."""
+    piece STRADDLING the gate is still judged by its area alone -- unless it
+    reaches no further than ``near_m`` INTO it: "within ``near_m`` of the
+    boundary" reads the same on both sides of the line (#2356 L0, X-Plane's
+    metre scale: OTHH's 54,663 m2 garage pad stood 0.18 m outside in the
+    engine's old frame and crosses by a 62 m2 sliver where X-Plane draws it;
+    the sliver dropped the whole pad and about 50 bodies lost their ground)."""
     if gate.contains(piece):
         return True
     inside = piece.intersection(gate).area if gate.intersects(piece) else 0.0
@@ -1059,7 +1064,9 @@ def _inside_gate(piece, gate, near_m: float = 0.0, pavement=None) -> bool:
         paved = piece.intersection(pavement).area
         if paved > 0.0 and paved >= PAD_GATE_MIN_FRACTION * piece.area:
             return True
-    return near_m > 0.0 and inside == 0.0 and piece.distance(gate) <= near_m
+    if near_m <= 0.0 or piece.distance(gate) > near_m:
+        return False
+    return inside == 0.0 or not piece.intersects(gate.buffer(-near_m))
 
 
 #: #6 (lane ``nestedpads``): a pad standing at least this far (m2) into a

@@ -34,6 +34,7 @@ import math
 import os
 import typing as _t
 
+from ..geom.place_matrix import place
 from ..law import Law
 from . import obj8 as _obj8
 
@@ -132,10 +133,7 @@ def agp_footprint_xy(path: str, xy: tuple[float, float], heading_deg: float
     if got is None:
         return None
     local, rotation = got
-    th = math.radians(heading_deg + rotation)
-    s, c = math.sin(th), math.cos(th)
-    x0, y0 = xy
-    return tuple((x0 + ex * c + ny * s, y0 - ex * s + ny * c) for ex, ny in local)
+    return tuple(place(xy, heading_deg + rotation, ex, -ny) for ex, ny in local)
 
 
 def obj_half_extent_m(path: str) -> float | None:

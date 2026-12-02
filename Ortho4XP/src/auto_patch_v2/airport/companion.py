@@ -149,6 +149,7 @@ def find(airport, mod_cache_root: str, lat: int, lon: int,
     region_p = prep(region)
     near_p = prep(region.buffer(float(margin_m)))
     to_xy = airport.frame.transformers()[0]
+    place_at = airport.frame.placer(to_xy)
     ref = airport.frame.origin
     feet_of: dict[str, _t.Any] = {}
 
@@ -175,7 +176,7 @@ def find(airport, mod_cache_root: str, lat: int, lon: int,
             if not fs:
                 return False
             import shapely
-            xy = [_to_frame(p.coords[0], pl.heading_deg, x, z) for x, z in fs]
+            xy = [_to_frame(place_at(pl.lon, pl.lat), pl.heading_deg, x, z) for x, z in fs]
             return bool(shapely.contains_xy(region, [q[0] for q in xy],
                                             [q[1] for q in xy]).all())
         return inside, also
@@ -242,7 +243,7 @@ def _feet(path: "str | None", band_m: float) -> "tuple[tuple[float, float], ...]
     return tuple({(round(float(x), 2), round(float(z), 2)) for x, z in low[:, (0, 2)]})
 
 
-def _objects(c: Companion, to_xy) -> tuple[DsfObject, ...]:
+def _objects(c: Companion, place_at) -> tuple[DsfObject, ...]:
     """The admitted rows as the loader mints them (``load``: ``dsf:obj<i>``
     is row ``i`` of the companion's own dump; the AUTHORED file read)."""
     objs = []
@@ -250,7 +251,7 @@ def _objects(c: Companion, to_xy) -> tuple[DsfObject, ...]:
         resolved, _restored = authored_source(os.path.join(c.root, pl.def_path), c.root)
         agl = float(pl.elevation) if pl.kind in ("OBJECT_AGL", "OBJECT_MSL") \
             and pl.elevation is not None else 0.0
-        objs.append(DsfObject(f"dsf:obj{i}", pl.def_path, to_xy(pl.lon, pl.lat),
+        objs.append(DsfObject(f"dsf:obj{i}", pl.def_path, place_at(pl.lon, pl.lat),
                               pl.heading_deg, None, False, None, agl, resolved, pl.kind))
     return tuple(objs)
 
@@ -264,9 +265,10 @@ def plans(airport, law, companions: _t.Sequence[Companion]) -> list:
     from .pack_partition import partition_pack
     from .rebake_plan import plan as rebake_plan
     to_xy = airport.frame.transformers()[0]
+    place_at = airport.frame.placer(to_xy)
     out = []
     for c in companions:
-        site = _dc.replace(airport, dsf_objects=_objects(c, to_xy),
+        site = _dc.replace(airport, dsf_objects=_objects(c, place_at),
                            pack=SceneryPack(c.name, "", "", (), (), root=c.root))
         cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m,
                               quantum(law))

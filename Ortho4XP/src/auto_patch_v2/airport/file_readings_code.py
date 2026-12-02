@@ -53,6 +53,9 @@ READER_MODULES: dict[str, tuple[str, ...]] = {
     # (``part_readings``; census recommendation 2)
     "part": tuple(_A + m for m in ("contact", "obj8", "part_readings")),
 }
+# every reading imports the one placement law (#2356)
+READER_MODULES = {k: (*m, "auto_patch_v2.geom.deg_metres", "auto_patch_v2.geom.place_matrix")
+                  for k, m in READER_MODULES.items()}
 
 try:
     import O4_Code_Closure as _closure_module

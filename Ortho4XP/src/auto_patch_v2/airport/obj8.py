@@ -52,6 +52,7 @@ from shapely.errors import GEOSException
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
+from ..geom.place_matrix import place, placement_matrix, unplace
 from ..model.frame import XY
 from . import frame_entry as _fe
 from .authored_seat import anchor_family_key, lifted_by_own_depth
@@ -517,16 +518,13 @@ def same_resource(def_path: str, resource: str,
 
 def placement_affine(xy: XY, heading_deg: float) -> list[float]:
     """``shapely.affinity.affine_transform`` matrix ``[a, b, d, e, xoff,
-    yoff]`` taking authored plan ``(x, z)`` to frame ``(east, north)``."""
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    return [c, -s, -s, -c, xy[0], xy[1]]
+    yoff]`` taking authored plan ``(x, z)`` to frame ``(east, north)``
+    (``geom/place_matrix``: X-Plane's metre scale is in it, once)."""
+    return placement_matrix(xy, heading_deg)
 
 
 def _to_frame(xy: XY, heading_deg: float, x: float, z: float) -> XY:
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    return (xy[0] + x * c - z * s, xy[1] - (x * s + z * c))
+    return place(xy, heading_deg, x, z)
 
 
 def read_ahead(cache, kind: str, path: str):
@@ -1733,15 +1731,13 @@ def _witness(v: np.ndarray, comp: Component, base: float, local: float, plane_be
 
 def _authored_bbox(xy: XY, heading_deg: float, within) -> tuple[float, float, float, float]:
     """The frame window's bounds taken back to the authored frame
-    ``(x0, x1, z0, z1)`` — the placement affine is an involution."""
-    h = math.radians(heading_deg)
-    s_, c_ = math.sin(h), math.cos(h)
+    ``(x0, x1, z0, z1)``."""
     x0, y0, x1, y1 = within.bounds
     xs, zs = [], []
     for ex, ny in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
-        dx, dy = ex - xy[0], ny - xy[1]
-        xs.append(c_ * dx - s_ * dy)
-        zs.append(-s_ * dx - c_ * dy)
+        x, z = unplace(xy, heading_deg, ex, ny)
+        xs.append(x)
+        zs.append(z)
     return min(xs), max(xs), min(zs), max(zs)
 
 

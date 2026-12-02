@@ -937,6 +937,7 @@ def _upper_split(groups, done, out, tree, air_polys, storey_lots, law,
     and a pad wholly past the wall is the level (``planar/upper_level``)."""
     if not storey_lots and past is None:
         return
+    from .upper_level import level_block
     storey_lots = [*storey_lots, *((g, y) for g, y, _u in (past.levels if past else ()))]
     lots = [g for g, _y in storey_lots]
     ltree = STRtree(lots)
@@ -944,7 +945,7 @@ def _upper_split(groups, done, out, tree, air_polys, storey_lots, law,
     def air_of(P):
         return unary_union([air_polys[int(j)] for j in
                             tree.query(P.buffer(50.0), predicate="intersects")])
-    whole = _pads_past(out, done, past, airport, law, grid, reg, air_of)
+    whole, main = _pads_past(out, done, past, airport, law, grid, reg, air_of)
     for ref, regs in sorted(groups.items()):
         if ref in whole:
             continue
@@ -971,7 +972,11 @@ def _upper_split(groups, done, out, tree, air_polys, storey_lots, law,
         done[ref] = ([_dc.replace(regs[0], polygon=q) for q in nonempty_polygon_parts(H)]
                      + rest + _level_faces(regs[0], up, U, S))
         if not U.is_empty:
-            reg.landings[up] = {"block": ref, "deck": None, "kind": UP_KIND, **rec}
+            # a pad split at the wall: its level is the unit's one level
+            block = (level_block(main, [us for g, _y, us in past.levels if g.intersects(P)])
+                     if wall else None) or ref
+            reg.landings[up] = {"block": block, "deck": None, "kind": UP_KIND, **rec,
+                                **({"split_at_wall": ref} if block != ref else {})}
 
 
 def _level_faces(tmpl, up: str, U, S) -> list:
@@ -981,20 +986,22 @@ def _level_faces(tmpl, up: str, U, S) -> list:
                for q in nonempty_polygon_parts(S)])
 
 
-def _pads_past(out, done, past, airport, law, grid: float, reg: Registries, air_of) -> set:
+def _pads_past(out, done, past, airport, law, grid: float, reg: Registries, air_of
+               ) -> tuple[set, list]:
     """The pads wholly past a retaining wall, minted as the unit's upper
-    level (``planar/upper_level.past_the_wall``); their refs."""
+    level (``planar/upper_level.past_the_wall``): their refs, and the
+    units' main blocks (``upper_level.unit_blocks``)."""
     if past is None or airport is None:
-        return set()
-    from .upper_level import past_the_wall
+        return set(), []
+    from .upper_level import past_the_wall, unit_blocks
     pads: dict[str, list] = {}
     for r in out:
         if r.role == "building" and r.polygon is not None and str(r.ref) not in reg.landings:
             pads.setdefault(str(r.ref), []).append(r)
-    got = past_the_wall({k: unary_union([r.polygon for r in v]) for k, v in pads.items()},
-                        done, past, airport, law, grid, reg, air_of)
+    whole = {k: unary_union([r.polygon for r in v]) for k, v in pads.items()}
+    got = past_the_wall(whole, done, past, airport, law, grid, reg, air_of)
     for ref, (U, S, rec) in got.items():
         up = plane_ref(ref, 1)
         done[ref] = _level_faces(pads[ref][0], up, U, S)
         reg.landings[up] = {**rec, "deck": None, "kind": UP_KIND}
-    return set(got)
+    return set(got), unit_blocks(whole, past, airport, law, reg)
