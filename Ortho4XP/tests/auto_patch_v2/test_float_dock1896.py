@@ -89,32 +89,16 @@ def _record(deck_pids=(), left=""):
 
 _PW = {q: ("fu:5:188", 5.68, "", "ground") for q in (1, 3)}
 _ZEROS = {OFS.group_key("fu:5:188", "unit:5"): (5.68, 0.0)}
-_BOXES = {"fu:5:188": [(55.3574, -131.7004, 55.3580, -131.6990)]}
+_ROOTS = {"objects/dock__b0.obj": "fu:5:188"}     # the rider's carrier's group
 
 
 def _zeros_of(rec):
     return [round(b.anchor.surface_z - b.anchor.y_zero, 2) for b in rec.bodies]
 
 
-def test_group_zero_keeps_a_box_joined_body_and_its_rider_on_the_water():
-    """PAKT's deck: no part chained into the shore unit, joined by plan-box
-    proximity alone (``body_root``'s last fallback)."""
-    m, rec = _record()
-    counts: dict = {}
-    afloat: set = set()
-    out = OFS.group_zero(rec, m, _PW, _ZEROS, counts, "unit:5", root_boxes=_BOXES,
-                         surface=_surface(), gap_m=0.5, afloat=afloat)
-    assert _zeros_of(out) == [-0.43, -0.43, 5.68]   # the shed on land still moves
-    assert counts["group_zero_kept_over_water"] == 2
-    assert afloat == {"objects/dock__b0.obj", "objects/dock__b1.obj"}
-    # without the water reading the group takes them all (the old reading)
-    old = OFS.group_zero(rec, m, _PW, _ZEROS, {}, "unit:5", root_boxes=_BOXES)
-    assert _zeros_of(old) == [5.68, 5.68, 5.68]
-
-
 def test_group_zero_keeps_a_body_the_unit_pass_let_go_over_water():
     m, rec = _record(deck_pids=(1,), left="fu:5:188")
-    out = OFS.group_zero(rec, m, _PW, _ZEROS, {}, "unit:5", root_boxes=_BOXES,
+    out = OFS.group_zero(rec, m, _PW, _ZEROS, {}, "unit:5", file_root=_ROOTS,
                          surface=_surface(), gap_m=0.5, afloat=set())
     assert _zeros_of(out) == [-0.43, -0.43, 5.68]
 
@@ -123,7 +107,7 @@ def test_a_body_chained_into_the_unit_is_never_asked():
     """A bridge's deck piece over a canal is chained into its bridge's unit:
     the water reading never moves it off the unit's zero."""
     m, rec = _record(deck_pids=(1,))
-    out = OFS.group_zero(rec, m, _PW, _ZEROS, {}, "unit:5", root_boxes=_BOXES,
+    out = OFS.group_zero(rec, m, _PW, _ZEROS, {}, "unit:5", file_root=_ROOTS,
                          surface=_surface(), gap_m=0.5, afloat=set())
     assert _zeros_of(out) == [5.68, 5.68, 5.68]
 

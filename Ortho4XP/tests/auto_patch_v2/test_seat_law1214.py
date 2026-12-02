@@ -293,21 +293,27 @@ def _geom_at_(lat, lon, y=0.0):
     return AR.BodyGeometry(((lat, lon, y, ((lat, lon, y),)),), lat, lon)
 
 
+def _ONE(b):
+    """Every body in one footprint-view group (stage 2: the view's)."""
+    return "fu:g0"
+
+
 def test_an_open_structures_bodies_take_one_zero():
     """10-22c/f: KMCI road-bridge-7 was six bodies 22.6 m apart.  The
-    bodies of an OPEN frame take one zero: the deck datum's, else the
-    lowest (no support floats)."""
+    bodies of one view group of an OPEN frame take one zero: the deck
+    datum's, else the lowest (no support floats)."""
     def body(i, zero, datum=False):
         a = AR.Anchor(AR.OTHER, 40.0, -3.0, 100.0 - zero, "own", 100.0,
                       offset=(1.0, 100.0 - zero, 2.0), datum=datum)
         return Body(i, AR.OTHER, (i,), a, f"objects/b__b{i}.obj")
     rec = _split(body(0, 300.97), body(1, 317.06), body(2, 323.57))
-    out = OFS.rigid_open(rec, _M, True)
+    out = OFS.rigid_open(rec, _M, True, _ONE)
     zs = {round(b.anchor.surface_z - b.anchor.y_zero, 2) for b in out.bodies}
     assert zs == {300.97}
     assert all(b.anchor.offset[1] == b.anchor.y_zero for b in out.bodies)
     assert all(o.anchor.offset[0] == 1.0 for o in out.bodies)
-    dat = OFS.rigid_open(_split(body(0, 300.0), body(1, 305.0, datum=True)), _M, True)
+    dat = OFS.rigid_open(_split(body(0, 300.0), body(1, 305.0, datum=True)), _M, True,
+                         _ONE)
     assert {round(b.anchor.surface_z - b.anchor.y_zero, 2) for b in dat.bodies} == {305.0}
     assert OFS.rigid_open(rec, _M, False) is rec      # a building's frame: as before
 
@@ -430,7 +436,7 @@ def test_r1_every_pass_that_moves_an_anchor_renames_the_file():
                       offset=(1.0, 100.0 - zero, 2.0))
         return Body(i, AR.OTHER, (i,), a,
                     OS.body_resource_name(_M.resource, i, (1.0, 100.0 - zero, 2.0)))
-    out = OFS.rigid_open(_split(body(0, 300.0), body(1, 310.0)), _M, True)
+    out = OFS.rigid_open(_split(body(0, 300.0), body(1, 310.0)), _M, True, _ONE)
     for b in out.bodies:
         assert b.new_resource == PFi.baked_name(_M, b)
     assert out.bodies[1].new_resource != body(1, 310.0).new_resource
@@ -504,39 +510,6 @@ def test_r5_the_bodies_of_one_connected_unit_take_one_zero():
     # no share keyed here and keeps its own seat (#1214 round 4)
     other = OFS.group_zero(_split(body(0, 300.0, (2,))), _M, pw, zeros, {}, "unit:21")
     assert round(other.bodies[0].anchor.surface_z - other.bodies[0].anchor.y_zero, 2) == 300.0
-
-
-def test_r5_an_unchained_body_within_a_metre_joins_the_unit():
-    """22o: a body none of whose parts is chained (a kerb, a border slab)
-    whose plan box comes within a metre of the connected unit's parts
-    moves with it; one 3 m off keeps its own seat."""
-    def body(i, zero, box):
-        a = AR.Anchor(AR.OTHER, 40.0, -3.0, 100.0 - zero, "low-side foot", 100.0,
-                      offset=(0.0, 100.0 - zero, 0.0))
-        return Body(i, AR.OTHER, (i,), a, f"objects/t__b{i}.obj", pids=(99,),
-                    plan_box=box)
-    pw = {1: ("fu:16:1/p1", 313.39)}
-    zeros = {"fu:16:1|unit:20": (313.39, 8.5)}
-    m_lat = 111_132.954
-    boxes = {"fu:16:1": [(40.0, -3.0, 40.0001, -2.9999)]}
-    near = body(0, 310.3, (40.0001 + 0.5 / m_lat, -3.0, 40.0002, -2.9999))
-    far = body(1, 310.3, (40.0001 + 3.0 / m_lat, -3.0, 40.0002, -2.9999))
-    out = OFS.group_zero(_split(near, far), _M, pw, zeros, {}, "unit:20", root_boxes=boxes)
-    z = [round(b.anchor.surface_z - b.anchor.y_zero, 2) for b in out.bodies]
-    assert z == [313.39, 310.3]
-
-
-def test_r5_touching_units_of_one_frame_move_as_one():
-    """22o: two connected units of ONE frame whose parts come within a
-    metre of each other (a viaduct between two halls, which the §16g chain
-    never links through) are one group, moving with the larger; a unit 5 m
-    off keeps its own zero."""
-    m_lat = 111_132.954
-    a = [(40.0, -3.0, 40.001, -2.999)] * 3
-    b = [(40.001 + 0.5 / m_lat, -3.0, 40.002, -2.999)]
-    c = [(40.002 + 5.5 / m_lat, -3.0, 40.003, -2.999)]
-    got = OFS.merge_frame_roots({"fu:1": a, "fu:2": b, "fu:3": c})
-    assert got == {"fu:1": "fu:1", "fu:2": "fu:1", "fu:3": "fu:3"}
 
 
 def test_r5_an_airside_group_sits_on_its_foundation_plane():

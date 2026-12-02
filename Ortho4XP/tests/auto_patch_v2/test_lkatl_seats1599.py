@@ -2,7 +2,8 @@
 
 * an OPEN frame's one zero is taken per CONNECTED SET of its bodies, and a
   set holding a body its building carries rests on that building
-  (``open_frame_seat.rigid_open`` / ``open_sets``; 22c with 22o);
+  (``open_frame_seat.rigid_open``; the sets are the footprint view's
+  groups, RULINGS 2026-12-02a stage 2; 22c with 22o);
 * a FOOTLESS member resting on a terrain-adapted one stays with it
   (``adapted_riders``);
 * a unit standing wholly a storey under its pad's plane takes its own
@@ -43,14 +44,18 @@ def _zeros(rec):
 def test_an_open_frame_of_separate_roofs_seats_each_roof_on_its_own():
     """KATL ``techo1.obj``: 51 roofs over 600 m in one placement were ONE
     rigid structure at the lowest zero (287.76), up to 12.8 m into their
-    halls.  Roofs 500 m apart are separate sets; two touching ones are one."""
+    halls.  Roofs in two view groups are separate sets; one group is one."""
     near = (40.0, -3.0, 40.0001, -2.9999)
     touch = (40.0001, -2.9999, 40.0002, -2.9998)
     far = (40.0045, -3.0, 40.0046, -2.9999)
+    group = {0: "fu:g0", 1: "fu:g0", 2: "fu:g1"}
     out = OFS.rigid_open(_split(_body(0, 300.0, near), _body(1, 302.0, touch),
-                                _body(2, 310.0, far)), _M, True)
+                                _body(2, 310.0, far)), _M, True,
+                         lambda b: group[b.body_id])
     assert _zeros(out) == [300.0, 300.0, 310.0]
-    assert len(OFS.open_sets(out.bodies)) == 2
+    # a body in no group is a set of its own
+    alone = OFS.rigid_open(_split(_body(0, 300.0, near), _body(1, 302.0, touch)), _M, True)
+    assert _zeros(alone) == [300.0, 302.0]
 
 
 def test_a_set_its_building_carries_rests_on_that_building():
@@ -59,14 +64,8 @@ def test_a_set_its_building_carries_rests_on_that_building():
     a = (40.0, -3.0, 40.0001, -2.9999)
     b = (40.0001, -2.9999, 40.0002, -2.9998)
     out = OFS.rigid_open(_split(_body(0, 289.96, a), _body(1, 291.03, b, "fu:5:69/host")),
-                         _M, True)
+                         _M, True, lambda b: "fu:g0")
     assert _zeros(out) == [291.03, 291.03]
-
-
-def test_bodies_with_no_box_stay_one_set():
-    a = AR.Anchor(AR.OTHER, 40.0, -3.0, 0.0, "own", 100.0, offset=(1.0, 0.0, 2.0))
-    bs = [Body(i, AR.OTHER, (i,), a, f"b{i}.obj") for i in range(3)]
-    assert len(OFS.open_sets(bs)) == 1
 
 
 _PIDS: dict = {}

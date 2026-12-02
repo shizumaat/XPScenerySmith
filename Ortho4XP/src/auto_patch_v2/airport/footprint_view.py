@@ -7,7 +7,7 @@ a flat plane and consider all objects that are connected by something other
 than a fence or hedge, those would be the groups".  Read ONCE, at load, over
 the load partition's units (``pack_partition.partition_pack``) and cached
 with it; the rebake plan carries ``part id -> group id`` to the object stage.
-Stage 1: NOTHING reads it yet.
+Stage 2: the object stage's unit relation (:func:`plan_groups`).
 
 V0 THE OUTLINES: every part's plan outline in ONE local metre frame about the
 parts' mean (``geom/deg_metres.m_per_deg_exact``) -- its ``Part.rings`` (drawn
@@ -18,16 +18,9 @@ V1 THE CLASSES, each by a law in force:
 
 * FREE LINE (fence, hedge, free-standing or compound wall; 12-01g, 14a (2),
   12-02a (3)): ``free_line.free_line_pids`` per unit, and a CLOSED WALL RING
-  -- a ringed standing node (no ground sheet) whose filled outline hides a
-  line: its surface cannot roof the ground its outline surely encloses
-  (``Part.area_m2`` under the outline's area once the outward growth
-  ``contact.OUTWARD_TOL_MAX_M`` is taken off: a frame round open ground,
-  ``contact``'s own words), its own triangles are line-shaped
-  (``line_object.is_line_shaped``, 10bb: a canopy on posts is not) and it
-  stands free along its rim (``free_line.Solids.free`` over its rim's
-  stations).  Read only where the caller can open the files
-  (:func:`shaped_by`).  A free line is no node and no link; its group id is
-  :data:`FREE`.
+  (``free_line.closed_wall_rings``) -- read only where the caller can open
+  the files (:func:`shaped_by`).  A free line is no node and no link; its
+  group id is :data:`FREE`.
 * GROUND SHEET (#2074, 12-02a (1)): a part neither solid nor free whose
   height is at most ``[placement] isolated_sheet_max_aspect`` of its plan
   diagonal -- links nothing.
@@ -57,10 +50,16 @@ import typing as _t
 import numpy as np
 
 __all__ = ["FREE", "SOLID", "THIN", "SHEET", "LINE", "FootprintView", "view",
-           "shaped_by", "log_line"]
+           "shaped_by", "log_line", "ROOT", "group_root", "plan_groups", "group_seats"]
 
 #: the group id of a free line: no group
 FREE = -1
+
+#: the prefix of a group's ROOT as the object stage spells it (stage 2): the
+#: seat passes key their one zero per (root, frame) share
+#: (``open_frame_seat.group_key``) and every reason that names a group reads
+#: ``fu:`` (``touch_graph``, ``deck_profile``), so a group is ``fu:g<gid>``
+ROOT = "fu:g"
 
 #: class codes, one per part (:attr:`FootprintView.kind`)
 SOLID, THIN, SHEET, LINE = 0, 1, 2, 3
@@ -164,14 +163,6 @@ def _outlines(parts: _t.Sequence[_t.Any], grow_m: float) -> tuple[np.ndarray, di
     return out, by
 
 
-def _rim_stations(g: _t.Any, step_m: float) -> np.ndarray:
-    """Stations every ``step_m`` along the outline's outer rims."""
-    import shapely
-    rims = [g.exterior] if g.geom_type == "Polygon" else [q.exterior for q in g.geoms]
-    return np.vstack([shapely.get_coordinates(shapely.segmentize(r, step_m))[:-1]
-                      for r in rims])
-
-
 def shaped_by(cache: _t.Any, law: _t.Any) -> _t.Callable[[_t.Any, _t.Any], bool]:
     """``(member, part) -> bool``: are the part's own triangles line-shaped
     (``line_object.is_line_shaped``), read through the ``obj8.ResourceCache``
@@ -186,38 +177,6 @@ def shaped_by(cache: _t.Any, law: _t.Any) -> _t.Callable[[_t.Any, _t.Any], bool]
         return (0 <= int(p.comp) < len(comps)
                 and _lo.is_line_shaped(geom, comps[int(p.comp)], line))
     return shaped
-
-
-def _wall_rings(parts, owners, polys, node: np.ndarray, solid: np.ndarray, flaw,
-                reach_m: float, shaped) -> np.ndarray:
-    """The CLOSED WALL RINGS (module doc, V1): ringed standing nodes under
-    the line height whose surface is less than the ground their outline
-    surely encloses, free of solids along at least half their rim.  A part
-    read by its box encloses nothing it can show (a turned sign's box is
-    mostly air)."""
-    import shapely
-    from .contact import OUTWARD_TOL_MAX_M
-    from .free_line import Solids
-    out = np.zeros(len(parts), dtype=bool)
-    cand = [i for i, p in enumerate(parts)
-            if node[i] and getattr(p, "rings", ()) and not p.line and flaw.stands(p)
-            and 0.0 < float(getattr(p, "height_m", 0.0) or 0.0) < flaw.line.line_object_max_h]
-    if not cand or shaped is None:
-        return out
-    # the ground the outline surely encloses: an outline is grown outward
-    # by at most OUTWARD_TOL_MAX_M
-    inner = shapely.area(shapely.buffer(polys[cand], -OUTWARD_TOL_MAX_M))
-    cand = [i for i, a in zip(cand, inner) if float(parts[i].area_m2) < float(a)
-            and shaped(owners[i], parts[i])]
-    sol = np.nonzero(solid)[0]
-    tree = shapely.STRtree(polys[sol]) if len(sol) else None
-    for i in cand:
-        near = [] if tree is None else [
-            int(sol[k]) for k in tree.query(polys[i], predicate="dwithin", distance=reach_m)
-            if sol[k] != i]
-        out[i] = not near or Solids(list(polys[near])).free(
-            _rim_stations(polys[i], reach_m), reach_m)
-    return out
 
 
 def _components(n: int, edges: np.ndarray) -> np.ndarray:
@@ -355,7 +314,7 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
     triangles' line verdict (:func:`shaped_by`; ``None`` reads no closed
     wall ring) (module doc)."""
     import shapely
-    from .free_line import free_law
+    from .free_line import closed_wall_rings, free_law
     t0 = time.perf_counter()
     rules = _rules(law)
     flaw = free_law()
@@ -377,8 +336,8 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
     h = np.fromiter((float(getattr(p, "height_m", 0.0) or 0.0) for p in parts),
                     dtype=float, count=n)
     sheet = ~solid & ~free & (h <= rules.sheet_max_aspect * diag)
-    ring = _wall_rings(parts, owners, polys, ~free & ~sheet, solid, flaw, rules.reach_m,
-                       shaped)
+    ring = closed_wall_rings(parts, owners, polys, ~free & ~sheet, solid, flaw,
+                             rules.reach_m, shaped)
     free |= ring
     solid &= ~ring
     leaf = ~solid & ~free
@@ -414,3 +373,42 @@ def log_line(icao: str, v: "FootprintView | None") -> str:
             f"{c['thin']} thin, {c['sheets']} ground sheet(s), {c['free_lines']} free "
             f"line(s) ({c['wall_rings']} closed wall ring(s)), {c['contents']} contents; "
             f"{c['ground']} ground part(s) left out; {v.seconds:.2f} s")
+
+
+def group_root(gid: int) -> str:
+    """The root the object stage spells group ``gid`` as (:data:`ROOT`)."""
+    return f"{ROOT}{int(gid)}"
+
+
+def plan_groups(plan: _t.Any, law: _t.Any = None) -> dict[int, int]:
+    """``part id -> group id`` of a rebake plan: the groups the load read
+    (``RebakePlan.footprint_groups``); a plan written before stage 1 is
+    read here once (the files opened for its closed wall rings, its
+    terrain models left in).  A free line maps to :data:`FREE`."""
+    got = getattr(plan, "footprint_groups", ()) or ()
+    if got:
+        return {int(p): int(g) for p, g in got}
+    from . import frame_entry as _fe
+    from .obj8 import ResourceCache
+    if law is None:
+        from ..law import Law
+        law = Law.load()
+    cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
+    return view(plan.units, law, shaped=shaped_by(cache, law)).group_of()
+
+
+def group_seats(groups: _t.Mapping[int, int], plan_wide: _t.Mapping[int, tuple]
+                ) -> dict[int, tuple]:
+    """THE UNIT RELATION of the object stage's seat passes (stage 2):
+    ``part id -> (group root, its plan-wide zero, ...)`` -- ``plan_wide``'s
+    seat (``footprint_seats.plan_wide_seats``) with its §16g unit replaced
+    by the part's group (:func:`group_root`); a part with no plan-wide seat
+    carries ``None`` for its zero (it names its group, votes no zero).  A
+    free line is in no group and not in the map."""
+    out: dict[int, tuple] = {}
+    for pid, gid in groups.items():
+        if gid == FREE:
+            continue
+        seat = plan_wide.get(pid)
+        out[pid] = (group_root(gid),) + (tuple(seat[1:]) if seat else (None,))
+    return out

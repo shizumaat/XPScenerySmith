@@ -98,14 +98,13 @@ def stacked_on(nodes: _t.Sequence[_t.Any], pairs: _t.Iterable[tuple[int, int]],
 
 def unit_of(nodes: _t.Sequence[_t.Any], d: int, supports: _t.AbstractSet[int],
             tol_m: float) -> list[int]:
-    """The deck ``d`` and the nodes its seat holds with it: one unit or 22o
-    group of its frame at its zero, never a support."""
+    """The deck ``d`` and the nodes its seat holds with it: its group's
+    (``Node.unit``, the footprint view's) in its frame at its zero, never a
+    support."""
     n = nodes[d]
-    keys = {n.unit, n.family, n.grouped} - {""}
     return [d] + [k for k, m in enumerate(nodes)
                   if k != d and k not in supports and not m.fixed and m.frame == n.frame
-                  and abs(m.zero - n.zero) <= tol_m
-                  and keys & ({m.unit, m.family, m.grouped} - {""})]
+                  and abs(m.zero - n.zero) <= tol_m and n.unit and m.unit == n.unit]
 
 
 def _coplanar(n: _t.Any, d: _t.Any, walled_m: float, tol_m: float) -> bool:

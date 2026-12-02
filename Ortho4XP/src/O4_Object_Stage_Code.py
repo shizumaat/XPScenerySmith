@@ -309,7 +309,6 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.pack_trees_map",
     "auto_patch_v2.airport.pack_work",
     "auto_patch_v2.airport.pad_block_seat",
-    "auto_patch_v2.airport.pad_level_group",
     "auto_patch_v2.airport.part_readings",
     "auto_patch_v2.airport.partition_cache",
     "auto_patch_v2.airport.partition_code",

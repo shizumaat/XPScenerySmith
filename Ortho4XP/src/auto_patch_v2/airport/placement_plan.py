@@ -92,6 +92,7 @@ from . import placement_deck as _deck                            # §49
 from . import free_column as _fcol                               # #1908
 from . import terrain_base as _tb                                # #1884 r2
 from . import isolated_seat as _iso_seat                         # §9a
+from . import footprint_view as _fview                           # RULINGS 2026-12-02a
 
 __all__ = ["Body", "Split", "Kept", "SplitSet", "read_plan", "plan_units_with", "build_splits", "coarsen",
            "is_elevated",
@@ -135,16 +136,14 @@ from .airside_deck_seat import (  # noqa: E402
 from .open_frame_seat import (  # noqa: E402
     OPEN_KINDS as _OPEN_KINDS, body_root as _body_root,
     carried_lift as _carried_lift, frame_lifts as _frame_lifts,
-    frame_root_boxes as _frame_root_boxes, frame_zero as _frame_zero,
+    frame_zero as _frame_zero,
     group_zero as _group_zero, open_zero as _open_zero, at_zero as _at_zero,
     plate_led as _plate_led,
-    merge_frame_roots as _merge_frame_roots, unchained_links as _unchained_links,
     rigid_open as _rigid_open, root_zeros as _root_zeros,
     unit_root as _ofs_unit_root)
 from .free_bridge_seat import (  # noqa: E402
     free_bridge_seat as _free_bridge_seat, free_bridge_zeros as _free_bridge_zeros,
     free_member as _free_member)
-from .pad_level_group import pad_level_links as _pad_level_links  # noqa: E402
 from .adapted_riders import member_zeros as _adapted_member_zeros  # noqa: E402
 from .placement_file import (  # noqa: E402,F401
     OWN_GROUND, authored_offset, _carried_file, _cut_and_file,
@@ -515,8 +514,11 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # §3.4: the election below is held WITH them present — every pass runs
     # on today's raws, the shares' raws wait beside, and ``vacate`` swaps
     # them in before the cut
+    # RULINGS 2026-12-02a stage 2: THE UNIT RELATION is the footprint view's
+    # groups (read at load, carried by the plan): every grouping below reads it
+    _groups = _fview.plan_groups(plan)
     _pulse.tick("placement: isolated shares")
-    _iso = _iso_seat.shares(plan, surface, pads, rims, decks,
+    _iso = _iso_seat.shares(plan, surface, pads, rims, decks, groups=_groups,
                             reach_m=rigid_reach_m, span_max_m=isolated_span_max_m,
                             split_tol_m=split_tol_m, step_m=motion_step_m,
                             foreign=isolated_foreign, counts=counts,
@@ -545,8 +547,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # and the units the unit-carried pieces ride -- what the counts read
     _tilted_roots: set[str] = set()
     _unit_riders: list[str] = []
-    _gz = _root_zeros(_pw or {}, plan, surface, counts, _gz_air,   # 22q: airside first
+    # stage 2: one zero per (group, frame) share by the rules in force
+    _gw = _fview.group_seats(_groups, _pw or {})
+    _gz = _root_zeros(_gw, plan, surface, counts, _gz_air,   # 22q: airside first
                       solo_out=_gz_solo)
+    # Q5 (RULINGS 2026-12-02a): no group zero leaves a standing part afloat
+    _float_bar = ((float(split_bar.bar_m), float(split_tol_m))
+                  if split_bar is not None else None)
+
+    def _root_of(b: _t.Any) -> "str | None":
+        return _body_root(b, _gw, _file_root)
     # #1949 (RULINGS 2026-11-11f): a rail group meeting a walled pit stays
     # grouped with it; the more airside-visible of the two sets the frame
     _pit_join = _pit_joiner(plan, _gz, _gz_air, counts)
@@ -561,6 +571,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # #1896: the files group_zero kept off their group over water — their
     # riders (``merged_into``) stay with them
     _afloat: set[str] = set()
+    # Q5 (RULINGS 2026-12-02a): the files group_zero kept off their group
+    # because its zero would float them -- their riders stay with them
+    _held: set[str] = set()
     # owner RULINGS 2026-10-03e (#290): the decks that are a UNIT'S —
     # derived once per plan; their whole viaduct rides the unit's level
     _pulse.tick("placement: viaducts")
@@ -1293,30 +1306,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                  else "terrain_adapted" if any(x.id in _az for x in u.members) else "")
         if _gate:
             _gated[str(u.id)] = _gate
-        # R5: in a LIFTED frame (one anchor, one authored OBJECT_AGL lift:
-        # one object the author stood on his own ground) an unchained body
-        # joins the connected unit whose parts it comes within a metre of,
-        # and touching units move as one (22o).  Plan BOXES are the
-        # witness, so an unlifted shared-datum frame — whose rotated
-        # neighbours' boxes overlap 20 m apart — is not read this way
-        # #1214 round 5 (owner, KMCI 1.0.420): an unchained body of ANY
-        # frame — a bridge or a wall piece against its garage — joins the
-        # unit whose parts it comes within a metre of; only the MERGING of
-        # two units stays a lifted frame's (plan boxes of an unlifted
-        # shared-datum frame overlap 20 m apart)
-        _rboxes = _frame_root_boxes(u, _pw or {}) if _pw else {}
-        _rmerge = (_merge_frame_roots(_rboxes)
-                   if len(_rboxes) > 1 and float(u.agl_m or 0.0) > 0.0 else {})
-        # #1214 round 6 (22o, 23e): units an UNCHAINED part chain joins move
-        # as one group, in any frame, at the airside share's zero
-        if len(_rboxes) > 1:
-            _rmerge = _unchained_links(u, _pw or {}, _rmerge, _gz_air, counts)
-            # 28p (2) (#1572): a unit drawn higher than its pad's largest
-            # unit sinks to that group's level; never floats off the pad
-            _rmerge = _pad_level_links(u, _pw or {}, _rmerge, _gz, _gz_air,
-                                       counts)
-        if _pit_join is not None and _pw:
-            _pit_join(u, _pw, _rmerge, _pit_shifts)
+        if _pit_join is not None and _gw:
+            _pit_join(u, _gw, {}, _pit_shifts)
         written_of: dict[int, bool] = {}
         # 14at: the FILE a carrier group was actually written as.  A
         # candidate's own ``resource`` is a body SLOT's id — it is
@@ -1400,15 +1391,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                m.heading_deg, (body,))
                 before = len(splits)
                 record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame)
+                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
+                                     counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _pw or {}, _gz, counts,
+                    record = _group_zero(record, m, _gw, _gz, counts,
                                          str(u.id), file_root=_file_root,
-                                         root_boxes=_rboxes, merged=_rmerge,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led)
+                                         led=_gz_led, float_bar=_float_bar,
+                                         held=_held)
                     record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 record, landed = _lifted(record, rows, reseated, surface,
@@ -1497,15 +1489,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     counts["footless_carrier_kept_whole"] = \
                         counts.get("footless_carrier_kept_whole", 0) + 1
                 record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame)
+                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
+                                     counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _pw or {}, _gz, counts,
+                    record = _group_zero(record, m, _gw, _gz, counts,
                                          str(u.id), file_root=_file_root,
-                                         root_boxes=_rboxes, merged=_rmerge,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led)
+                                         led=_gz_led, float_bar=_float_bar,
+                                         held=_held)
                     record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 record, landed = _lifted(record, rows, reseated, surface,
@@ -1544,15 +1537,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                         counts.get("one_body_carrier_written", 0) + 1
                 _pre = record
                 record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame)
+                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
+                                     counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _pw or {}, _gz, counts,
+                    record = _group_zero(record, m, _gw, _gz, counts,
                                          str(u.id), file_root=_file_root,
-                                         root_boxes=_rboxes, merged=_rmerge,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led)
+                                         led=_gz_led, float_bar=_float_bar,
+                                         held=_held)
                     record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 if record is not _pre:
@@ -1584,11 +1578,12 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     if _ride is not None:
                         unit_riders.append((_b, *_ride,
                                             slot_anchor.get(_ride[0])))
-                    _r = _body_root(_b, _pw or {}, _file_root)
+                    _r = _root_of(_b)
                     if _r:
                         _file_root[_b.new_resource] = _r
-                    if _applied(_b) is not None and _r:
-                        _tilted_roots.add(_r)
+                    _ur = _body_root(_b, _pw or {})
+                    if _applied(_b) is not None and _ur:
+                        _tilted_roots.add(_ur)
                 _unit_ids = {uc.unit for _g, uc in st.unit_carried}
                 _unit_riders.extend(_ofs_unit_root(_b.merged_into)
                                     for _b in splits[-1].bodies
@@ -1612,7 +1607,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         # #2110 R3 §1.1: ONE pass over the FINAL bodies
         from . import touch_seat as _ts
         splits, _touch = _ts.seat_touching(
-            splits, plan, _pw or {}, counts, law=touch_seat,
+            splits, plan, _gw, counts, law=touch_seat,
             fixed=_ts.Fixed(_gated, frozenset(_afloat), frozenset(_gz_led)),
             cut_log=_cut_log, write=write, unit_seats=_unit_seats,
             surface=surface, band_m=foot_band_m)

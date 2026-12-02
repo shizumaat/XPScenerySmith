@@ -13,7 +13,8 @@ they should have different pads".
 ``placement_plan.build_splits``, over the FINAL bodies — after every pass
 has seated them — and moves a group RIGIDLY: every non-fixed member takes
 ONE zero, its authored offsets kept; nothing is levelled or split.  The
-groups are ``touch_graph``'s.  Per group, over its BUILDINGS' zeros (the
+groups are the footprint view's (``touch_graph.groups_of``; owner RULINGS
+2026-12-02a, stage 2).  Per group, over its BUILDINGS' zeros (the
 votes), S = max - min:
 
 * S <= ``tol_m``: nothing;
@@ -160,8 +161,8 @@ def _root(nodes: list, blds: list[int], g: list[int]) -> str:
     as a GROUP; a file name there would read as a rider), else any
     member's, else the lowest building's file."""
     for i in list(blds) + sorted(g):
-        if nodes[i].unit or nodes[i].family:
-            return nodes[i].unit or nodes[i].family
+        if nodes[i].unit:
+            return nodes[i].unit
     return nodes[blds[0]].name
 
 
@@ -361,7 +362,7 @@ def seat_touching(splits: _t.Sequence[_t.Any], plan: _t.Any,
     _tg.footprint_areas(nodes)
     pairs, cross = _tg.touch_pairs(nodes, law.touch_m)
     by_name = {(n.frame, n.name): i for i, n in enumerate(nodes)}
-    groups = _tg.groups_of(nodes, pairs, by_name)
+    groups = _tg.groups_of(nodes, by_name)
     # RULINGS 2026-11-19j: the bodies seated in a group with ANOTHER
     # placement -- ``split_bar`` keeps their zero when it writes one whole
     shared = sorted({_body_key(splits, nodes[i].key) for g in groups

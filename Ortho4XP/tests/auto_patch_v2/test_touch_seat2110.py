@@ -4,6 +4,8 @@ touching buildings form ONE group moved by ONE rigid seat, at the LOWER.
 Synthetic frames: square buildings in metres about one anchor, each body
 its own placement record, every record logged as written
 (``placement_file._cut_and_file``'s ``cut_log``) so the pass may re-cut.
+The groups are the footprint view's (owner RULINGS 2026-12-02a, stage 2),
+read over the synthetic plan unless a test hands its own relation.
 """
 from __future__ import annotations
 
@@ -56,12 +58,17 @@ class _World:
 
     def run(self, law=LAW, fixed=None, plan_wide=None):
         plan = types.SimpleNamespace(units=[
-            types.SimpleNamespace(id=k, members=tuple(v)) for k, v in self.units.items()])
+            types.SimpleNamespace(id=k, members=tuple(v), anchor=(LA0, LO0), agl_m=0.0)
+            for k, v in self.units.items()])
+        if plan_wide is None:
+            from auto_patch_v2.airport import footprint_view as FV
+            from auto_patch_v2.law import Law
+            plan_wide = FV.group_seats(FV.view(plan.units, Law.load()).group_of(), {})
         members = {m.id: m for v in self.units.values() for m in v}
         log = {i: (members[r.placement_id], True, frozenset(), None)
                for i, r in enumerate(self.records)}
         counts: dict = {}
-        out, table = TS.seat_touching(self.records, plan, plan_wide or {}, counts,
+        out, table = TS.seat_touching(self.records, plan, plan_wide, counts,
                                       law=law, fixed=fixed, cut_log=log, write=False)
         return out, table, counts
 
@@ -102,11 +109,12 @@ def test_1_5_and_2_5_are_left_and_listed():
 
 
 def test_a_fence_between_joins_nothing():
-    """16u: "a fence does not join them" — a line part touches nothing."""
+    """16u: "a fence does not join them" — a line part touches nothing (the
+    two buildings stand 2 m apart: within a metre two solids are one group)."""
     w = _World()
     a = w.body("a", (0, 0, 20, 20), 431.0)
-    w.body("fence", (20.0, 0, 21.0, 20), 431.3, h=2.0, line=True)
-    b = w.body("b", (21.0, 0, 40, 20), 431.6)
+    w.body("fence", (20.0, 0, 22.0, 20), 431.3, h=2.0, line=True)
+    b = w.body("b", (22.0, 0, 40, 20), 431.6)
     out, table, _c = w.run()
     assert (_zero(out[a]), _zero(out[b])) == (431.0, 431.6)
     assert not table["groups"]
@@ -258,23 +266,6 @@ def test_a_rider_of_orphan_geometry_follows_its_carrier():
     out, _t, _c = w.run()
     assert _zero(out[r]) == 431.0
     assert out[r].bodies[0].merged_into == out[b].bodies[0].new_resource
-
-
-def test_a_body_seated_in_another_unit_keeps_with_it():
-    """§1.3 (d), 22o: a body whose seat names a unit (a §16c (7) bind) is
-    that unit's, whatever unit most of its parts read — never torn off."""
-    w = _World()
-    w.body("a", (0, 0, 20, 20), 431.0)
-    b = w.body("b", (20.05, 0, 40, 20), 431.6, reason="§16c (7) bound")
-    c = w.body("c", (60, 0, 80, 20), 431.6)
-    rec = w.records[b]
-    import dataclasses
-    a2 = dataclasses.replace(rec.bodies[0].anchor, family="fu:9:9@ground")
-    w.records[b] = dataclasses.replace(
-        rec, bodies=(dataclasses.replace(rec.bodies[0], anchor=a2),))
-    pw = {3: ("fu:9:9", 0.0)}
-    out, _t, _c = w.run(plan_wide=pw)
-    assert (_zero(out[b]), _zero(out[c])) == (431.0, 431.0)
 
 
 def test_no_member_rises_a_connector_under_the_seat_keeps_it():
