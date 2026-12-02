@@ -62,7 +62,9 @@ def test_the_run_out_fill_is_replayed_and_what_floats_is_placed(tmp_path):
     recs = SSR.shell_records(rows, str(tmp_path))
     assert recs[0]["fill_z0"] == TSS.Z0 - 4.5
     surf = SSR.surface_of(_Mesh(lambda x, y: TSS.Z0 - 10.0))      # 10 m under its rim
-    filled, reps = SSR.filled_surface(recs, surf, None, 5.0)
+    # (the rim, 30 m out, midway between two postings: on one, 5 m posted, it is
+    # inside the rock's plan and the ground beyond it starts a posting further out)
+    filled, reps = SSR.filled_surface(recs, surf, None, 4.0)
     assert reps["shell0"]["raised"] > 0 and reps["shell0"]["in_patch"] == 0
     (rep,) = SSR.measure(recs, filled)
     assert rep["fixed"] and rep["skirt"]["rim_gap_m"] <= 0.5

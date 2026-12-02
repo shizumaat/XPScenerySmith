@@ -46,7 +46,8 @@ class FaceHit:
     it has none); ``lean_m`` how far back of its foot the face stands at the
     ground's level; ``tangent`` the face's own plan direction; ``span`` the
     plan points of the face's triangles there; ``uncovered_m`` how far the
-    wall's top stops under the ground."""
+    wall's top stops under the ground; ``cap`` ``(x, y, z)`` the wall's outer
+    top edge."""
 
     t: float
     edge: int
@@ -57,6 +58,7 @@ class FaceHit:
     span: tuple[XY, ...]
     foot_z: float
     uncovered_m: float
+    cap: tuple[float, float, float] | None = None
 
 
 class _CutTriangles:
@@ -208,8 +210,9 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
               reach_m: float, inside: bool = True, drawn_floor: bool = True,
               inside_m: float | None = None, own: tuple[float, float] | None = None):
     """The wall of the section through ``p`` along the outward unit ``n``, or
-    ``None``: ``(s foot, s outside, lean, foot z, top z, triangles)`` (the top
-    its outside's, where it has one), ``s`` along ``n``
+    ``None``: ``(s foot, s outside, lean, foot z, top z, triangles, cap)`` (the top
+    its outside's, where it has one; the cap ``(s, z)`` the wall's outer top edge,
+    whatever the ground, ``None`` of a solid), ``s`` along ``n``
     from ``p``.  Read from ``depth_m`` inside ``p`` to
     ``reach_m`` outside it; a solid thicker than ``depth_m`` has no outside.
     ``inside`` False: what stands inside ``p`` is no wall of the cut (``p``
@@ -275,10 +278,37 @@ def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth
     ids = sec.ids[col]
     ids = ids[[int(np.argmin(segs[col, 0, 1])), *range(len(ids))]]
     if own is not None and foot_s > own[1] - own[0] and not sec.floor_runs_to(col, own[1]):
-        return foot_s, out_s, 0.0, foot_z, over, ids[:0]
+        return foot_s, out_s, 0.0, foot_z, over, ids[:0], None
     flat = tris.front[ids][:, :2]
     along = flat[:, 0] * flat[0, 1] - flat[:, 1] * flat[0, 0]
-    return foot_s, out_s, max(head - foot_s, 0.0), foot_z, over, ids[np.abs(along) <= TOUCH_M]
+    return (foot_s, out_s, max(head - foot_s, 0.0), foot_z, over,
+            ids[np.abs(along) <= TOUCH_M],
+            _cap(tris, p, n, (inner, depth_m + back + reach_m), sec.ids[col], mid, depth_m))
+
+
+def _cap(tris: _CutTriangles, p, n, reach, face, mid: float, depth_m: float
+         ) -> tuple[float, float] | None:
+    """The outer top edge ``(s, z)`` of the wall whose inside face's triangles are
+    ``face``: where all that joins them above ``mid`` ends, however high it stands
+    (the DEM at a wall reads the cut's own side); ``None`` of a solid thicker,
+    square to its face, than ``depth_m`` or with no outer skin."""
+    sec = tris.section(p, n, *reach, math.inf)
+    own = np.flatnonzero(np.isin(sec.ids, face))
+    at = sec.at(own, mid)
+    if not len(own) or not at:
+        return None
+    got = sec.grown(own, sec.segs[:, 1, 1] >= mid)
+    inside, tall = min(at), sec.segs[own]
+    far = max((s for c in sec.columns() if np.isin(c, got).any() and not np.isin(c, own).any()
+               for s in sec.at(c, mid)), default=None)
+    lean = math.atan2(abs(float(tall[:, 1, 0].max() - tall[:, 0, 0].min())),
+                      float(tall[:, 1, 1].max() - tall[:, 0, 1].min()))
+    if far is None or far <= inside + TOUCH_M \
+            or (far - inside) * math.cos(lean) > depth_m + TOUCH_M:
+        return None
+    end = sec.segs[got].reshape(-1, 2)
+    s = float(end[:, 0].max())
+    return s, float(end[np.abs(end[:, 0] - s) <= TOUCH_M, 1].max())
 
 
 def _skin(sec: _Section, columns, head: float, mid: float, depth_m: float, cap: float
@@ -345,7 +375,7 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
         if got is None:
             out.append(None)
             continue
-        foot_s, out_s, lean, foot_z, top, ids = got
+        foot_s, out_s, lean, foot_z, top, ids, cap = got
         if within:
             out_s = min(out_s, max(foot_s, 0.0))
         nrm = tris.front[ids[0]][:2]
@@ -355,5 +385,6 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
             tang = -tang
         out.append(FaceHit(t, edge, tuple(p + n * foot_s), tuple(p + n * out_s), lean,
                            tuple(tang), tuple(map(tuple, tris.tris[ids][:, :, :2].reshape(-1, 2))),
-                           foot_z, max(0.0, g - top)))
+                           foot_z, max(0.0, g - top),
+                           None if cap is None else (*(p + n * cap[0]), cap[1])))
     return out

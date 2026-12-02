@@ -141,3 +141,10 @@ def test_a_vertex_an_interp_alt_triangle_reached_is_left_alone():
         vertices, {0, 1, 2}, {(0, 1, 2)}, set(), set())
     assert got == []
     assert vertices[2] == 1.0
+
+
+def test_the_inserted_vertices_no_interp_alt_triangle_touches():
+    """#2356 (CYYZ): the mesher split a stand-alone rim 55 m long; the middle
+    vertex stood at the DEM, 3.2 m under the rim."""
+    assert PINS.stranded_inserted(2, 7, [(0, 1, 3)], {4}) == [
+        (2, 2, 2), (5, 5, 5), (6, 6, 6)]
