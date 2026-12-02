@@ -232,7 +232,15 @@ def test_the_rule_read_on_a_real_map_gives_the_recorded_counts():
     # change; attributed by reading this twin on the merged tree with
     # l2134's src diff reverted, which gives the old counts back —
     # (100, 35, 68, 194) before.
-    assert (rep["parts"], rep["knives"], rep["merged"], int(dropped)) == (105, 34, 66, 9)
+    # RE-RECORDED (lane lapron3, owner RULINGS 2026-12-02b: apron is decided
+    # by aircraft access): gapapron:0 / 1 / 3 / 8 beside the partly reached
+    # §27 faces touch no apron and are road pieces (``test_gap_apron``'s
+    # 12-02b re-record), so they are cut as groundside lots -- nine parts
+    # and 29 merged stations more; knives and the knife-dropped area
+    # unchanged.  Attributed by this twin with ``_by_access``'s radius set
+    # to 0 (the pre-12-02b whole flip), which gives the old counts back --
+    # (105, 34, 66, 9) before.
+    assert (rep["parts"], rep["knives"], rep["merged"], int(dropped)) == (114, 34, 95, 9)
     to_xy = airport.frame.transformers()[0]
     # (the second site read gap:7/ramp0 at the 8 % cap: under 10 % the lot
     # reaches it and no ramp part is cut there)
