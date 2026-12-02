@@ -800,6 +800,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.emit.terrain_edge",
     "auto_patch_v2.emit.wall_jogs",
     "auto_patch_v2.emit.wall_line",
+    "auto_patch_v2.emit.wall_rim_out",
     "auto_patch_v2.emit.wall_weld",
     "auto_patch_v2.geom",
     "auto_patch_v2.geom.agp_plate",
