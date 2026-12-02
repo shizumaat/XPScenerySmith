@@ -714,6 +714,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.constraints.helipad",
     "auto_patch_v2.constraints.helipad_apron",
     "auto_patch_v2.constraints.mouth_back",
+    "auto_patch_v2.emit.wall_floor_rim",
     "auto_patch_v2.emit.wall_jogs",
     "auto_patch_v2.emit.wall_line",
     "auto_patch_v2.emit.wall_weld",
