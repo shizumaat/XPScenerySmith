@@ -219,6 +219,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.footprint_connector",
         "auto_patch_v2.airport.footprint_seats",
         "auto_patch_v2.airport.footprint_unit",
+        "auto_patch_v2.airport.free_line",
         "auto_patch_v2.airport.level_base",
         "auto_patch_v2.airport.frame_entry",
         "auto_patch_v2.airport.free_bridge_seat",
@@ -230,6 +231,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.interior_deck",
         "auto_patch_v2.airport.isolated_seat",
         "auto_patch_v2.airport.jetways",
+        "auto_patch_v2.airport.line_bend",
         "auto_patch_v2.airport.line_object",
         "auto_patch_v2.airport.line_solidity",
         "auto_patch_v2.airport.msl_feet",
@@ -544,6 +546,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.footprint_connector",
         "auto_patch_v2.airport.footprint_seats",
         "auto_patch_v2.airport.footprint_unit",
+        "auto_patch_v2.airport.free_line",
         "auto_patch_v2.airport.hung_face",
         "auto_patch_v2.airport.level_base",
         "auto_patch_v2.airport.frame_entry",
@@ -557,6 +560,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.interior_deck",
         "auto_patch_v2.airport.isolated_seat",
         "auto_patch_v2.airport.jetways",
+        "auto_patch_v2.airport.line_bend",
         "auto_patch_v2.airport.line_object",
         "auto_patch_v2.airport.line_solidity",
         "auto_patch_v2.airport.mouth_group",
@@ -1075,12 +1079,14 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.frame_entry",
         "auto_patch_v2.airport.free_bridge_seat",
         "auto_patch_v2.airport.free_column",
+        "auto_patch_v2.airport.free_line",
         "auto_patch_v2.airport.ground_shell",
         "auto_patch_v2.airport.hanging_objects",
         "auto_patch_v2.airport.hung_wall_seat",
         "auto_patch_v2.airport.interior_deck",
         "auto_patch_v2.airport.isolated_seat",
         "auto_patch_v2.airport.level_base",
+        "auto_patch_v2.airport.line_bend",
         "auto_patch_v2.airport.line_object",
         "auto_patch_v2.airport.line_solidity",
         "auto_patch_v2.airport.msl_feet",
@@ -1311,12 +1317,14 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.frame_entry",
         "auto_patch_v2.airport.free_bridge_seat",
         "auto_patch_v2.airport.free_column",
+        "auto_patch_v2.airport.free_line",
         "auto_patch_v2.airport.ground_shell",
         "auto_patch_v2.airport.hanging_objects",
         "auto_patch_v2.airport.hung_wall_seat",
         "auto_patch_v2.airport.interior_deck",
         "auto_patch_v2.airport.isolated_seat",
         "auto_patch_v2.airport.level_base",
+        "auto_patch_v2.airport.line_bend",
         "auto_patch_v2.airport.line_object",
         "auto_patch_v2.airport.line_solidity",
         "auto_patch_v2.airport.lot_level",
@@ -1617,6 +1625,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.footprint_connector",
         "auto_patch_v2.airport.footprint_seats",
         "auto_patch_v2.airport.footprint_unit",
+        "auto_patch_v2.airport.free_line",
         "auto_patch_v2.airport.level_base",
         "auto_patch_v2.airport.frame_entry",
         "auto_patch_v2.airport.free_bridge_seat",
@@ -1628,6 +1637,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.interior_deck",
         "auto_patch_v2.airport.isolated_seat",
         "auto_patch_v2.airport.jetways",
+        "auto_patch_v2.airport.line_bend",
         "auto_patch_v2.airport.line_object",
         "auto_patch_v2.airport.line_solidity",
         "auto_patch_v2.airport.msl_feet",
@@ -2615,6 +2625,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.footprint_connector airport.footprint_seats airport.footprint_unit airport.one_building
     airport.level_base
     airport.frame_entry airport.jetways airport.line_object
+    airport.free_line airport.line_bend
     airport.airside_floor airport.msl_feet airport.obj8
     airport.terrain_feature airport.terrain_model airport.terrain_shell airport.terrain_rock
     airport.rock_witness
@@ -2771,6 +2782,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.footprint_seats airport.footprint_unit airport.one_building airport.frame_entry
     airport.level_base
     airport.line_object airport.airside_floor airport.msl_feet airport.obj8
+    airport.free_line airport.line_bend
     airport.terrain_feature airport.terrain_model airport.terrain_shell airport.terrain_rock
     airport.rock_witness
     airport.shell_seat airport.terrain_fill airport.terrain_cut geom.water_level
@@ -2892,6 +2904,7 @@ CODE_MODULES["solve"] = _mods("""
     airport.footprint_unit airport.level_base
     airport.one_building airport.frame_entry airport.grade_ledger airport.jetways
     airport.line_object airport.airside_floor airport.msl_feet airport.obj8
+    airport.free_line airport.line_bend
     airport.terrain_feature airport.terrain_model airport.terrain_shell airport.terrain_rock
     airport.rock_witness
     airport.shell_seat airport.terrain_fill
@@ -3114,6 +3127,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.footprint_unit airport.level_base
     airport.one_building airport.frame_entry airport.grade_ledger airport.jetways
     airport.line_object airport.airside_floor airport.msl_feet airport.obj8
+    airport.free_line airport.line_bend
     airport.terrain_feature airport.terrain_model airport.terrain_shell airport.terrain_rock
     airport.rock_witness
     airport.shell_seat airport.terrain_fill
@@ -3359,6 +3373,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.footprint_connector airport.footprint_seats airport.footprint_unit airport.one_building
     airport.level_base
     airport.frame_entry airport.jetways airport.line_object
+    airport.free_line airport.line_bend
     airport.airside_floor airport.msl_feet airport.obj8
     airport.terrain_feature airport.terrain_model airport.terrain_shell airport.terrain_rock
     airport.rock_witness
@@ -3548,6 +3563,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.footprint_connector airport.footprint_seats airport.footprint_unit airport.one_building
     airport.level_base
     airport.frame_entry airport.jetways airport.line_object
+    airport.free_line airport.line_bend
     airport.airside_floor airport.msl_feet airport.obj8
     airport.terrain_feature airport.terrain_model airport.terrain_shell airport.terrain_rock
     airport.rock_witness

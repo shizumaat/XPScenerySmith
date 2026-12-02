@@ -577,14 +577,15 @@ def _retok(line: str, first: int, delta: tuple[float, float, float],
 # ── the cut ──────────────────────────────────────────────────────────────
 
 def _warp_fields(bodies: _t.Sequence[BodyCut], blocks: list, tilt_of: dict,
-                 counts: dict) -> "dict[int, _warp.Field]":
-    """#2144: each warped body's field -- never for a body owning an ANIM
-    block (its geometry moves with its pivot) nor a tilted one (tilt and
+                 counts: dict, bands: _band.Bands
+                 ) -> "dict[int, _warp.Field | _warp.Lines]":
+    """#2144: each warped body's field (or its bent lines, 12-01g) -- never
+    for a body owning an ANIM block (its geometry moves with its pivot) nor a tilted one (tilt and
     warp never bake together); both refusals counted.  Bodies with one
     node list share one field."""
     owners = {blk.get("owner") for blk in blocks}
-    fields: dict[tuple, _warp.Field] = {}
-    out: dict[int, _warp.Field] = {}
+    fields: dict[tuple, _t.Any] = {}
+    out: dict[int, _t.Any] = {}
     for b in bodies:
         if not b.warp:
             continue
@@ -596,7 +597,8 @@ def _warp_fields(bodies: _t.Sequence[BodyCut], blocks: list, tilt_of: dict,
             continue
         key = tuple(b.warp)
         if key not in fields:
-            fields[key] = _warp.Field(b.warp)
+            fields[key] = (_warp.Lines(b.warp, bands) if b.warp[0][0] == "line"
+                           else _warp.Field(b.warp))
         out[b.body_id] = fields[key]
     counts["warped"] = len(out)
     return out
@@ -823,7 +825,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
             tilt_of[_bid] = None
             counts["tilt_refused_anim"] = counts.get("tilt_refused_anim", 0) + 1
     counts["tilted"] = sum(1 for v in tilt_of.values() if v is not None)
-    warp_of = _warp_fields(bodies, blocks, tilt_of, counts)
+    warp_of = _warp_fields(bodies, blocks, tilt_of, counts, bands)
     warped_vt: dict[int, list[str]] = {}
     warped_vline: dict[int, list[str]] = {}
 
@@ -837,6 +839,8 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         f = warp_of.get(body)
         if f is None:
             return table[v]
+        if isinstance(f, _warp.Lines):
+            return f.row(v, table[v]) if table is src.vt else table[v]
         done = cache.setdefault(id(f), [])
         if v >= len(done):
             done.extend(_warp.warp_rows(table[len(done):], 1, f, normal_at))
@@ -969,7 +973,10 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
                     for sb, tri in bands.clip(bid, (a, b_, c)):
                         per.setdefault(sb, []).append(tri)
                     continue
-                per.setdefault(bid, []).append((a, b_, c))
+                lines = warp_of.get(bid)
+                per.setdefault(bid, []).extend(
+                    lines.pieces((a, b_, c)) if isinstance(lines, _warp.Lines)
+                    else [(a, b_, c)])
             for body in sorted(per):
                 sync(body)
                 emit_tris(body, per[body], False)

@@ -108,8 +108,19 @@ class Bands:
             return hit
         c = plane[2]
         si, sj = self._s(i, plane), self._s(j, plane)
-        t = 0.0 if sj == si else (c - si) / (sj - si)
-        a, b = self._row(i), self._row(j)
+        return self._at(key, 0.0 if sj == si else (c - si) / (sj - si))
+
+    def corner_at(self, i: int, j: int, share: float) -> int:
+        """The row ``share`` of the way along the edge ``i``-``j``."""
+        if i > j:
+            i, j, share = j, i, 1.0 - share
+        share = round(share, 6)
+        hit = self._cut.get((i, j, share))
+        return self._at((i, j, share), share) if hit is None else hit
+
+    def _at(self, key: tuple, t: float) -> int:
+        """The row appended for ``key = (i, j, ...)``, ``t`` along ``i``-``j``."""
+        a, b = self._row(key[0]), self._row(key[1])
         r = [a[k] + t * (b[k] - a[k]) for k in range(8)]
         n = math.sqrt(r[3] ** 2 + r[4] ** 2 + r[5] ** 2)
         if n > 0.0:
@@ -119,6 +130,10 @@ class Bands:
         self._rows[len(self._vt) - 1] = r
         self._cut[key] = len(self._vt) - 1
         return len(self._vt) - 1
+
+    def point(self, v: int) -> np.ndarray:
+        """The authored ``(x, y, z)`` of row ``v``."""
+        return np.asarray(self._row(v)[:3])
 
     def _half(self, poly: list[int], plane: tuple) -> list[int]:
         """Sutherland-Hodgman: ``poly`` cut to ``plane``'s side."""
