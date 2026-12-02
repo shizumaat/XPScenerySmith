@@ -607,6 +607,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.pack_readonly",
     "auto_patch_v2.airport.pack_terrain",
     "auto_patch_v2.airport.pack_trees",
+    "auto_patch_v2.airport.pack_trees_area",
     "auto_patch_v2.airport.pack_trees_clear",
     "auto_patch_v2.airport.pack_trees_density",
     "auto_patch_v2.airport.pack_trees_library",

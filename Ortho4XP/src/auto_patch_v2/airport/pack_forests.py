@@ -34,6 +34,8 @@ resources."  This module owns the pure halves, any pack, any tile:
   read from its ``TREE`` rows too, trees only (:mod:`.pack_trees_library`);
   a file X-Plane itself ships has the map alone.  All in the tile's CLIMATE (issue #1965,
   :mod:`.pack_climate`): the ``climate`` argument of :func:`old_forests`.
+* POLYGONS TOO SMALL for the target's spacing keep the pack's file
+  (issue #2250, :mod:`.pack_trees_area`).
 * THE RENAME — :func:`_rename_definitions`: the dump text with the mapped
   ``POLYGON_DEF`` rows pointing at their targets.  Only those rows change;
   every polygon keeps its index, its points and every other byte.
@@ -55,6 +57,7 @@ import os
 import typing as _t
 
 from . import pack_trees as _pt
+from . import pack_trees_area as _area
 from . import pack_trees_clear as _clear
 from . import pack_trees_density as _density
 from .obj8 import resolve_resource
@@ -164,7 +167,8 @@ def old_forests(pack_root: str, source: str | _t.Sequence[str],
                 index: _t.Mapping[str, str] | None,
                 default_scenery: str,
                 also_exported: _t.Callable[[], _t.Container[str]] | None = None,
-                climate: Climate | _t.Callable[[], Climate | None] | None = None
+                climate: Climate | _t.Callable[[], Climate | None] | None = None,
+                files_of: _t.Callable[[str], _t.Sequence[str]] | None = None
                 ) -> tuple[OldForest, ...] | None:
     """THE CHECK.  Every flat forest ``source`` (a dump path, or its rows)
     declares, with its use count and its target; ``()`` when there is
@@ -174,12 +178,14 @@ def old_forests(pack_root: str, source: str | _t.Sequence[str],
     excluding export provides; asked only for a target the index lacks.
     ``climate`` (or a function answering it, asked only for the pack's
     own and a third-party library's trees) picks their X-Plane 12 species and forests; ``None`` is
-    the temperate default."""
+    the temperate default.  ``files_of`` answers the files a library may
+    draw for a target (its ``SPACING``); without it the index's file."""
     if index is None:
         return None
     clim = _lazy(climate)
     kinds: dict[str, str | None] = {}
     found: list[tuple[str, int, str, str, bool]] = []
+    resolved: dict[int, str] = {}
     pack = os.path.abspath(pack_root) + os.sep
     decl = declared_definitions(source)
     for i, path in enumerate(decl["polygon"]):
@@ -204,6 +210,7 @@ def old_forests(pack_root: str, source: str | _t.Sequence[str],
             want = FOREST_MAP.get(own, "")
         else:
             want = library_forest_target(phys, p, clim())
+        resolved[i] = phys
         found.append(("polygon", i, path,
                       _target(want, index, kinds, also_exported), local))
     found.extend(_tree_objects(pack_root, decl["object"], index, kinds,
@@ -211,8 +218,33 @@ def old_forests(pack_root: str, source: str | _t.Sequence[str],
     if not found:
         return ()
     uses = count_uses(source, {(k, i) for k, i, *_ in found})
+    small = _area.too_small_for(
+        source, _cells(found, resolved, files_of or (
+            lambda t: [index[t]] if t in index else [])),
+        {i: n for (k, i), n in uses.items() if k == "polygon"})
+    found = [(k, i, p, "" if k == "polygon" and i in small else t, loc)
+             for k, i, p, t, loc in found]
     return tuple(OldForest(i, p, uses[(k, i)], t, loc, k)
                  for k, i, p, t, loc in found)
+
+
+def _cells(found: _t.Iterable[tuple[str, int, str, str, bool]],
+           resolved: _t.Mapping[int, str],
+           files_of: _t.Callable[[str], _t.Sequence[str]]
+           ) -> dict[int, _area.Cells]:
+    """``{polygon definition: (its own SPACING cell, its target's)}`` of
+    each one mapped to a forest — not to a planter, whose plant count
+    ``pack_trees_density`` keeps — whose target's ``SPACING`` reads."""
+    out: dict[int, _area.Cells] = {}
+    for kind, i, _path, target, _local in found:
+        if kind != "polygon" or not target or target in PLANTERS:
+            continue
+        spacings = [s for s in map(_density.for_spacing, files_of(target)) if s]
+        if spacings:
+            own = _density.for_spacing(resolved[i])
+            out[i] = (own[0] * own[1] if own else None,
+                      min(x * z for x, z in spacings))
+    return out
 
 
 def _lazy(climate: Climate | _t.Callable[[], Climate | None] | None
