@@ -77,6 +77,10 @@ ACCESS_KEY = "apron_access_passage_m"
 #: apron and not groundside (``storey_edge.knife_storeys`` marks it)
 SERVICE_LANE_KEY = "airside_service_lane"
 
+#: 12-02c (owner: "Let's try code B"): the access passage is never narrower
+#: than this code letter's taxiway, whatever smaller code the airport has
+_ACCESS_FLOOR_CODE = "B"
+
 #: the faces an aircraft taxis on to reach an apron (``roles.TAXI_FAMILY``;
 #: the runways are handed in beside them)
 _TAXI_ROLES = frozenset(("primary_parallel", "secondary_parallel", "stub",
@@ -87,10 +91,14 @@ def smallest_half_width(law: Law, letters: _t.Iterable[str | None]) -> float | N
     """RULINGS 2026-12-02b (1): half the taxiway pavement width
     (``taxi_half_width_m``) of the SMALLEST code letter among ``letters``
     -- the airport's taxi faces -- or the law's default where none is
-    lettered.  "Too narrow for aircraft" is narrower than that taxiway."""
+    lettered.  "Too narrow for aircraft" is narrower than that taxiway.
+    RULINGS 2026-12-02c: never narrower than code B's (:data:`_ACCESS_FLOOR_CODE`)."""
     ws = [w for w in (taxi_half_width_m(law, x) for x in set(letters) if x)
           if w and w > 0.0]
-    return min(ws) if ws else taxi_half_width_m(law, None)
+    r = min(ws) if ws else taxi_half_width_m(law, None)
+    # 12-02c ("Let's try code B"): never narrower than code B's taxiway
+    floor = taxi_half_width_m(law, _ACCESS_FLOOR_CODE)
+    return r if r is None or not floor else max(r, floor)
 
 
 def _sweep(pieces, r: float):

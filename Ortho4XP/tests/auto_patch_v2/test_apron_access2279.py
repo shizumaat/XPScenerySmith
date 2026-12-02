@@ -57,7 +57,9 @@ def _roles(final):
 
 def test_the_smallest_code_is_the_aircraft():
     assert smallest_half_width(LAW, ["D", "C", None, "F"]) == 7.5
-    assert smallest_half_width(LAW, ["D", "A"]) == 3.75
+    # 12-02c: never narrower than code B (10.5 m)
+    assert smallest_half_width(LAW, ["D", "A"]) == 5.25
+    assert smallest_half_width(LAW, ["B", "A"]) == 5.25
     assert smallest_half_width(LAW, [None]) == smallest_half_width(LAW, [])
 
 
