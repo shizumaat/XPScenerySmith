@@ -874,19 +874,20 @@ def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
 def _wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple],
                 lined: _t.Collection | None = None, flush: _t.Mapping | None = None
                 ) -> list[dict]:
-    """Sidecar ``wall_lines``: every walled stretch of every cut, on the
-    lines it was welded to (``lined``: only those something of the cut was
-    moved onto; ``flush``: the parts of HIGH a rim went onto), as the census reads it
-    (``wall_face_step``,
-    ``hairline_pair``, the step families): the foot of the face, the wall's
-    side of it and where its rise ends, as ``[lat, lon]``."""
+    """Sidecar ``wall_lines``: every stretch of every cut whose faces were read
+    (SPEC-L0c W4), with ``welded``: something of the cut was moved onto its
+    lines (``lined``; ``None``: every stretch), so a stretch the weld refused or
+    undid is judged too; ``flush``: the parts of HIGH a rim went onto.  As the
+    census reads it (``wall_face_step``, ``hairline_pair``, the step families):
+    the foot of the face, the wall's side of it and where its rise ends, as
+    ``[lat, lon]``."""
     def ll(line):
         return [[round(float(c), 9) for c in to_ll(*q)] for q in line]
     return [{"ref": c.wall_ref, "floor": c.floor_ref, "behind": "right",
              "face": ll(f.face), "high": ll(f.high),
+             "welded": lined is None or (c.id, k) in lined,
              **({"flush": [ll(q) for q in flush[c.id, k]]} if (c.id, k) in (flush or {}) else {})}
-            for c in cuts for k, f in enumerate(c.faces)
-            if lined is None or (c.id, k) in lined]
+            for c in cuts for k, f in enumerate(c.faces)]
 
 
 @_dc.dataclass(frozen=True)
