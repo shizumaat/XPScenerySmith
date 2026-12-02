@@ -3,9 +3,8 @@ overlay GEOS refuses (``TopologyException: side location conflict`` on an
 invalid operand) is read again on the operands' valid areas, and a lens
 GEOS answers is returned exactly as it answers it."""
 import shapely
-from shapely.geometry import Polygon, box
-
 from auto_patch_v2.geom.lens import _lens, lens_to_roads
+from shapely.geometry import Polygon, box
 
 FILL = box(0, 0, 20, 20)
 STRIP = box(24, 0, 30, 40)
