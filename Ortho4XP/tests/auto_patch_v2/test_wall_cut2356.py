@@ -138,7 +138,7 @@ def test_the_weld_moves_the_rings_and_no_height():
     # T-rows (SPEC-L0c W4): every read stretch is published; one the weld refused
     # or undid is a row at every station, and exempts no pair or step
     assert lines and all(r["welded"] for r in lines)
-    off = WW._wall_lines([(cut, cut.faces)], to_ll, set())
+    off = WW._wall_lines([cut], to_ll, set())
     assert len(off) == len(lines) and not any(r["welded"] for r in off)
     rows = WF.check_wall_face_step(off, nodes, ways, rims, lambda la, lo: to_xy(lo, la))
     n = sum(len(list(WF._stations([to_xy(q[1], q[0]) for q in r["face"]]))) for r in off)
@@ -289,8 +289,7 @@ def test_a_bare_rim_stands_at_the_ground_outside_no_higher_than_the_wall():
         (f,) = cut.faces
         crest = tuple((x, y, WM.GROUND + top) for x, y in f.high)
         g = dataclasses.replace(f, flush=(), crest=crest)
-        # (the matrix's anchor is bare: X-Plane's lines are the engine's)
-        cut = dataclasses.replace(cut, faces=(g,), drawn_faces=(g,))
+        cut = dataclasses.replace(cut, faces=(g,))
         rim = {i for b in surf.breaklines for i in b.vertices}
         to_xy, to_ll = FRAME.transformers()
         around = MultiPoint([q[:2] for q in crest]).envelope.buffer(2.0, join_style="mitre")
@@ -524,3 +523,33 @@ def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
            f"{r['reach_m']:.3f} m, outside {r['outside_cm']:.1f} cm, {r['why']} {r['refused']}"
            for r in rows if not r["ok"]]
     assert not bad, "\n".join(bad)
+
+
+def test_the_outer_top_edge_is_where_xplane_draws_it():
+    """T-cap (SPEC-L0c W1 under L0): a 0.35 m wall authored 400 object metres
+    north of its anchor at latitude 22 has its outer top edge read where X-Plane
+    draws it (the reader places by the placement's own metre scale, once), not
+    400.35 frame metres north (1.9 m off)."""
+    from types import SimpleNamespace
+    from auto_patch_v2.airport import cut_faces as CF
+    from auto_patch_v2.geom.place_matrix import authored_ll
+    from shapely.geometry import box
+    lat0, lon0 = 22.0, 55.0
+    frame = Frame("XXXX", (lat0, lon0), 11)
+    to_xy = frame.transformers()[0]
+    # the wall's section (outward, up) swept 10 m along x; -z is north
+    sheet = np.array(_sheet([(0.0, 0.0), (0.0, 4.0), (0.35, 4.0), (0.35, -0.2)]))
+    v = np.stack([-sheet[..., 1], sheet[..., 2], -400.0 - sheet[..., 0]], -1).reshape(-1, 3)
+    geom = SimpleNamespace(vertices=v, solid=np.arange(len(v)).reshape(-1, 3))
+    o = SimpleNamespace(id="dsf:obj1", resolved="wall.obj", plan_bbox=box(-1e4, -1e4, 1e4, 1e4),
+                        xy=frame.placer()(lon0, lat0), heading_deg=0.0, base_z=0.0)
+    tris = CF.cut_triangles([o], SimpleNamespace(geometry=lambda r: geom), LAW,
+                            box(-1e4, -1e4, 1e4, 1e4))
+
+    def drawn(x, z):
+        return np.array(to_xy(*authored_ll(lat0, lon0, 0.0, x, z)[::-1]))
+    p = drawn(0.0, -400.0) - (0.0, 1.0)
+    got = _read_face(tris, p, np.array([0.0, 1.0]), 0.0, 4.0, 2.0, 2.5)
+    cap = p + np.array([0.0, 1.0]) * got[6][0]
+    assert abs(cap[1] - drawn(0.0, -400.35)[1]) < 0.02 and got[6][1] == pytest.approx(4.0)
+    assert abs(cap[1] - 400.35) > 1.0
