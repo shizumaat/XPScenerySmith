@@ -324,8 +324,8 @@ def test_a_wings_slab_keeps_its_pad(monkeypatch):
     @_dc.dataclass(frozen=True)
     class Cl:
         cells: tuple
-    cl = Cl((NS(ref="building7", role="building", ring=tuple(box(0, 0, 40, 60).exterior.coords)[:-1],
-                holes=()),))
+    ring = tuple(box(0, 0, 40, 60).exterior.coords)[:-1]
+    cl = Cl((NS(ref="building7", role="building", ring=ring, holes=()),))
     got, notes = W._without_wing_pads(cl, [NS(wings=(("w", "slab.obj"),))], {"w": object()},
                                       None, Law.for_airport("XXXX"))
     assert got is cl
