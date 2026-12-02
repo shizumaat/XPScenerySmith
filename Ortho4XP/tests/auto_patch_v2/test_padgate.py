@@ -56,6 +56,12 @@ def test_a_piece_just_outside_the_gate_is_admitted_within_near_m():
     # touching counts as just outside; a STRADDLER keeps the area rule
     assert ev._inside_gate(box(100, 0, 160, 50), GATE, 1.0)
     assert not ev._inside_gate(box(95, 0, 195, 50), GATE, 1.0)
+    # #2356 L0: a straddler reaching no further than near_m INTO the gate is
+    # just outside too (OTHH's garage: 0.18 m out in the old frame, a 62 m2
+    # sliver in where X-Plane draws it)
+    assert not ev._inside_gate(box(99.7, 0, 199.7, 50), GATE)
+    assert ev._inside_gate(box(99.7, 0, 199.7, 50), GATE, 1.0)
+    assert not ev._inside_gate(box(98.5, 0, 198.5, 50), GATE, 1.0)
     from auto_patch_v2.classify.rules import load_rules
     assert load_rules().buildings.pad_gate_near_m == 1.0
 
