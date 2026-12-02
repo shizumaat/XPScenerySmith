@@ -880,6 +880,9 @@ class CutFace:
     flush: tuple[tuple[float, float, tuple[XY, ...]], ...] | None = None
     #: how far X-Plane's metres put these lines from the engine's
     shift_m: float = 0.0
+    #: the wall's outer top edge, ``(x, y, z)`` in order; none where a station
+    #: has none (a solid) or a building's rim stays
+    crest: tuple[tuple[float, float, float], ...] = ()
 
 
 @_dc.dataclass(frozen=True)
