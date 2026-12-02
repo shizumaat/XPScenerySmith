@@ -4255,7 +4255,7 @@ for _stages, _names in (
         ("planar late_cut solve emit late_solve", "airport.cut_faces planar.cut_lines"),
         ("planar late_cut solve late_solve",
          "planar.bore_walls planar.cut_feet planar.walled_cuts"),
-        ("emit", "emit.wall_jogs emit.wall_line emit.wall_weld")):
+        ("emit", "emit.wall_jogs emit.wall_line emit.wall_rim_out emit.wall_weld")):
     for _stage in _stages.split():
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))
 

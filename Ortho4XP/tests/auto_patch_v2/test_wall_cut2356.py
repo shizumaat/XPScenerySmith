@@ -524,3 +524,34 @@ def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
            f"{r['reach_m']:.3f} m, outside {r['outside_cm']:.1f} cm, {r['why']} {r['refused']}"
            for r in rows if not r["ok"]]
     assert not bad, "\n".join(bad)
+
+
+def test_a_rim_yields_outward_off_a_floor_vertex_on_its_segment():
+    """OTHH dock basins (0.1 m walls): LOW lies on HIGH and the weld left floor
+    vertices ON a rim segment; the mesher split the rim there and drew the floor
+    at the rim's 3.96 m.  The rim yields a cell outward abreast of each (the
+    inside wins, RULINGS 2026-12-01b); the floor stays on its line."""
+    from shapely.geometry import box
+    m = WM._Map(FRAME.transformers()[1])
+    floor = Polygon([(0, 0), (10, 0), (10, 10), (5, 10), (0, 10)])
+    m.face("tunnel_trench", "basin_floor:0", floor, 100.0)
+    rim = (m.vertex((-2.0, 10.0), 104.0), m.vertex((12.0, 10.0), 104.0))
+    m.breaks.append(WM.SurfaceBreakline(0, "structure_rim", "basin_wall:0", rim))
+    m.face("grass", "g", box(-4, 10, 14, 14), 104.0)
+    surf = WM.GradedSurface("XXXX", "icao", FRAME.origin, FRAME.crs, FRAME.identity_dp,
+                            tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
+    weld = WW._Weld(surf, LAW, rep := WW._WeldReport())
+    weld.welded.append(["basin_floor:0", "basin_wall:0", [0], [0], []])
+    done = weld.result()
+    to_xy = FRAME.transformers()[0]
+    xy = {v.id: to_xy(v.ll[1], v.ll[0]) for v in done.vertices}
+    z = {v.id: v.z for v in done.vertices}
+    (b,) = done.breaklines
+    line = LineString([xy[i] for i in b.vertices])
+    on = [i for i in done.faces[0].ring if i not in b.vertices]
+    assert rep.off_floor == 3 and len(b.vertices) == 5
+    assert min(line.distance(Point(xy[i])) for i in on) > 0.5 * weld.s
+    assert all(z[i] == pytest.approx(104.0) for i in b.vertices)
+    assert all(xy[i] == pytest.approx(to_xy(*v.ll[::-1]), abs=1e-6)
+               for v in surf.vertices for i in [v.id] if i in on)
+    assert all(xy[i][1] > 10.0 for i in b.vertices[1:-1])
