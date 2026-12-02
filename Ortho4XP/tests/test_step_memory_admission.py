@@ -351,9 +351,7 @@ def test_memory_wait_event_reaches_the_row_and_resolves(machine):
     assert wait.needed_gb == pytest.approx(57.5)
     assert wait.free_gb == pytest.approx(50.0)
     assert wait.reason == "machine" and not wait.resolved
-    assert wait.message == ("Waiting for memory: needs about 57 GB, 50 GB "
-                            "free. Quitting X-Plane or another large "
-                            "application frees memory.")
+    assert wait.message == "Waiting for memory"      # owner 2026-12-02
     machine["gb"] = 80.0      # the other application quit
     with run._lock:
         assert run._start_new_tile_locked(third) is True
@@ -576,8 +574,7 @@ def test_real_overcommit_still_waits(machine, monkeypatch):
         assert wait.booked_gb == pytest.approx(98.0)
     run._announce_memory_waits()
     rows = [e.message for e in events if type(e).__name__ == "MemoryWait"]
-    assert "have booked 98 GB they do not use yet" in rows[-1]
-    assert "19.2 GB is kept free" in rows[-1] or "19 GB is kept free" in rows[-1]
+    assert rows[-1] == "Waiting for memory"          # owner 2026-12-02 (#2374)
 
 
 def test_tiny_step_never_queues_behind_a_reservation(machine):
@@ -612,10 +609,7 @@ def test_wait_names_what_holds_it(machine):
     run._announce_memory_waits()
     rows = {(e.lat, e.step_key): e.message for e in events
             if type(e).__name__ == "MemoryWait"}
-    assert rows[(10, "mesh")].startswith(
-        "Waiting for memory: needs about 57 GB")
-    assert "have booked 3.0 GB they do not use yet" in rows[(10, "mesh")]
-    assert rows[(11, "vector")].startswith(
-        "Waiting behind +10+010 mesh step, which needs its memory first")
-    assert "about 0.5 GB" in memory_waits.wait_message(
-        0.5, 34.3, memory_waits.REASON_RUN)
+    # owner 2026-12-02T05:40Z: the row says only this (#2374)
+    assert rows[(10, "mesh")] == rows[(11, "vector")] == "Waiting for memory"
+    assert memory_waits.wait_message(
+        0.5, 34.3, memory_waits.REASON_RUN) == "Waiting for memory"

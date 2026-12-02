@@ -55,33 +55,13 @@ class _Wait:
     kept_gb: float = 0.0
 
 
-def _gb(gigabytes: float) -> str:
-    """A size for the row: one decimal under 10 GB (never "about 0 GB")."""
-    gigabytes = max(0.0, gigabytes)
-    return ("%.1f" if gigabytes < 10.0 else "%.0f") % gigabytes
-
-
 def wait_message(needed_gb: float, free_gb: float, reason: str,
                  behind: str = "", booked_gb: float = 0.0,
                  kept_gb: float = 0.0) -> str:
-    """The sentence a tile's row shows while its step waits."""
-    if reason == REASON_RUN and behind:
-        return ("Waiting behind %s, which needs its memory first (this"
-                " step needs about %s GB, %s GB free)."
-                % (behind, _gb(needed_gb), _gb(free_gb)))
-    head = ("Waiting for memory: needs about %s GB, %s GB free."
-            % (_gb(needed_gb), _gb(free_gb)))
-    if reason == REASON_MACHINE and behind:
-        return head + " Memory is held by: %s." % behind
-    if reason == REASON_MACHINE:
-        return head + (" Quitting X-Plane or another large application"
-                       " frees memory.")
-    if booked_gb > 0.0:
-        return head + (" This build's running steps have booked %s GB"
-                       " they do not use yet, and %s GB is kept free; it"
-                       " starts as they finish or the memory frees."
-                       % (_gb(booked_gb), _gb(kept_gb)))
-    return head + " It starts when this build's running steps finish."
+    """The sentence a tile's row shows while its step waits: "Waiting for
+    memory" (owner 2026-12-02T05:40Z, until #2374 states every term); the
+    numbers stay in the build log."""
+    return "Waiting for memory"
 
 
 class MemoryWaits:
