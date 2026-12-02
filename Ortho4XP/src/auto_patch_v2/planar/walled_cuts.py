@@ -139,11 +139,11 @@ def _bare_m(law) -> float:
     return float(law.tables.emit.cockpit.motion_step_m)
 
 
-def _cut(law, cid: str, floor_ref: str, wall_ref: str, outline, faces, drawn
+def _cut(law, cid: str, floor_ref: str, wall_ref: str, outline, faces
          ) -> list[tuple[WalledCut | None, str]]:
     """The cut with its stretches of a wall's length (``[tunnel.object]
-    hull_min_length_m``: a pier, a post, a wall's end is none), in both
-    frames, and its note; none without one."""
+    hull_min_length_m``: a pier, a post, a wall's end is none), and
+    its note; none without one."""
     ob = law.tables.structures.tunnel.object
     long = [k for k, f in enumerate(faces)
             if LineString(f.face).length >= float(ob.hull_min_length_m)]
@@ -152,12 +152,12 @@ def _cut(law, cid: str, floor_ref: str, wall_ref: str, outline, faces, drawn
                                             for q in faces[k].high))
             > 2.0 * float(ob.wall_face_max_thickness_m)}
     on = [k for k in long if k not in wide]
-    own, seen = (tuple(g[k] for k in on) if g else () for g in (faces, drawn))
+    own = tuple(faces[k] for k in on)
     notes = [f"its two lines stand {w:.2f} m apart along {LineString(faces[k].face).length:.0f} m "
              f"of the outline: no wall of the cut, not welded" for k, w in wide.items()]
     if not own:
         return [(None, f"{cid}: {n}") for n in notes]
-    return [(WalledCut(cid, floor_ref, wall_ref, outline, own, seen), "; ".join(
+    return [(WalledCut(cid, floor_ref, wall_ref, outline, own), "; ".join(
         [note(own), *notes]))]
 
 

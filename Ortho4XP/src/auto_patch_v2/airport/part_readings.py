@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import typing as _t
 
-from ..geom.place_matrix import scale_of
+from ..geom.place_matrix import scale_of, turn_of
 
 __all__ = ["PartBook"]
 
@@ -41,7 +41,7 @@ def _part_key(ci: int, o: _t.Any, is_line: bool, is_scat: bool, params: tuple) -
     """Everything ``contact.part_attrs`` reads of component ``ci`` placed
     by ``o`` (module doc), as exact values."""
     return (int(ci), float(o.heading_deg), float(o.xy[0]), float(o.xy[1]), *scale_of(o.xy),
-            float(o.anchor_z), float(o.agl_m), float(o.zero_y), bool(is_line),
+            turn_of(o.xy), float(o.anchor_z), float(o.agl_m), float(o.zero_y), bool(is_line),
             bool(is_scat), tuple(float(p) for p in params))
 
 

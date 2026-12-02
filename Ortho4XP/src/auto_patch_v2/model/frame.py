@@ -13,6 +13,7 @@ No shapely / numpy: the frame is arithmetic over floats.
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 import typing as _t
 
 from ..geom.deg_metres import m_per_deg_exact
@@ -180,10 +181,12 @@ class Frame:
     def placer(self, enter: "_t.Callable[[float, float], XY] | None" = None
                ) -> _t.Callable[[float, float], PlacedXY]:
         """``enter`` (:meth:`entry`) for an object placement's ANCHOR: the
-        point carries the frame's metres per object metre
+        point carries the frame's metres per object metre and its own north
         (``geom/place_matrix``)."""
         enter, scale = enter or self.entry(), xplane_metre_scale(self.origin[0])
-        return lambda lon, lat: PlacedXY(enter(lon, lat), scale)
+        lon0 = self.origin[1]
+        return lambda lon, lat: PlacedXY(
+            enter(lon, lat), scale, math.radians(lon - lon0) * math.sin(math.radians(lat)))
 
     def key(self, lat: float, lon: float) -> Key:
         """Canonical identity of a lat/lon in this frame's law."""

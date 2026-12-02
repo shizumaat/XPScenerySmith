@@ -46,7 +46,7 @@ class FaceHit:
     it has none); ``lean_m`` how far back of its foot the face stands at the
     ground's level; ``tangent`` the face's own plan direction; ``span`` the
     plan points of the face's triangles there; ``uncovered_m`` how far the
-    wall's top stops under the ground; ``anchor`` where its object is placed."""
+    wall's top stops under the ground."""
 
     t: float
     edge: int
@@ -57,16 +57,13 @@ class FaceHit:
     span: tuple[XY, ...]
     foot_z: float
     uncovered_m: float
-    anchor: XY | None = None
 
 
 class _CutTriangles:
-    """Placed solid triangles ``(m, 3, 3)`` (east, north, z), indexed in
-    plan; ``anchors`` ``(m, 2)`` where each one's object is placed."""
+    """Placed solid triangles ``(m, 3, 3)`` (east, north, z), indexed in plan."""
 
-    def __init__(self, tris: np.ndarray, wall_normal_max: float,
-                 anchors: np.ndarray | None = None):
-        self.tris, self.anchors = tris, anchors
+    def __init__(self, tris: np.ndarray, wall_normal_max: float):
+        self.tris = tris
         n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
         size = np.linalg.norm(n, axis=1)
         size[size == 0.0] = 1.0
@@ -189,7 +186,7 @@ def cut_triangles(objects: _t.Iterable, cache, law, near,
     """Every placement's solids within the plan geometry ``near``, placed;
     ``zeros`` the rendered zero of a placement the cut's own record seats."""
     x0, y0, x1, y1 = near.bounds
-    out, at = [], []
+    out = []
     for o in objects:
         if not o.resolved or o.plan_bbox is None or not o.plan_bbox.intersects(near):
             continue
@@ -202,10 +199,9 @@ def cut_triangles(objects: _t.Iterable, cache, law, near,
                       float((zeros or {}).get(str(o.id), o.base_z)) + v[:, 1]], axis=1)[g.solid]
         lo, hi = p.min(axis=1), p.max(axis=1)
         out.append(p[(lo[:, 0] <= x1) & (hi[:, 0] >= x0) & (lo[:, 1] <= y1) & (hi[:, 1] >= y0)])
-        at.append(np.full((len(out[-1]), 2), o.xy, float))
     tris = np.concatenate(out) if out else np.zeros((0, 3, 3))
-    return _CutTriangles(tris, float(law.tables.structures.walled_plate.wall_normal_y_max),
-                         np.concatenate(at)) if len(tris) else None
+    return _CutTriangles(tris, float(law.tables.structures.walled_plate.wall_normal_y_max)
+                         ) if len(tris) else None
 
 
 def _read_face(tris: _CutTriangles, p, n, floor_z: float, ground_z: float, depth_m: float,
@@ -359,6 +355,5 @@ def read_outline(ring: _t.Sequence[XY], tris: _CutTriangles,
             tang = -tang
         out.append(FaceHit(t, edge, tuple(p + n * foot_s), tuple(p + n * out_s), lean,
                            tuple(tang), tuple(map(tuple, tris.tris[ids][:, :, :2].reshape(-1, 2))),
-                           foot_z, max(0.0, g - top),
-                           None if tris.anchors is None else tuple(tris.anchors[ids[0]])))
+                           foot_z, max(0.0, g - top)))
     return out

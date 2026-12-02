@@ -59,7 +59,7 @@ import typing as _t
 
 import numpy as np
 
-from ..geom.place_matrix import scale_of
+from ..geom.place_matrix import place, unplace
 
 __all__ = ["ROCK_MIN_RELIEF_M", "rock_verdict", "rock_shape", "row_datum",
            "rock_match", "own_frame", "fill_seat"]
@@ -214,14 +214,13 @@ def fill_seat(file: str, xy: tuple[float, float], heading: float, z0: float,
     depth by more than ``terrain_fill.SERVED_M``, else ``None``."""
     from . import shell_seat as _ss
     from .terrain_fill import SERVED_M
-    ax, ay = float(xy[0]), float(xy[1])
-    se, sn = scale_of(xy)
 
     def to_ll(e, n):            # the frame as (lon, lat): (east, north)
-        return np.asarray(e, float) * se + ax, np.asarray(n, float) * sn + ay
+        return place(xy, 0.0, np.asarray(e, float), -np.asarray(n, float))
 
     def to_xy(x, y):
-        return (np.asarray(x, float) - ax) / se, (np.asarray(y, float) - ay) / sn
+        e, z = unplace(xy, 0.0, np.asarray(x, float), np.asarray(y, float))
+        return e, -z
 
     pl = _ss.place(file, float(heading), to_xy, to_ll, z0=float(z0))
     if pl is None:

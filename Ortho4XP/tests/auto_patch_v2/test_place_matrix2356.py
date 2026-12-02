@@ -35,7 +35,7 @@ def test_a_frame_point_is_where_xplane_draws_it_and_comes_home(ll, hdg):
     lat, lon = to_ll(e, n)
     h = math.radians(hdg)
     east, north = x * math.cos(h) - z * math.sin(h), -(x * math.sin(h) + z * math.cos(h))
-    # the sphere, by hand; 0.15 m is the meridians converging over 0.7 km
+    # the sphere, by hand; 0.15 m is its curvature over 0.7 km
     assert (lon - ll[1]) * _deg(ll[0]) == pytest.approx(east, abs=0.15)
     assert (lat - ll[0]) * _deg(0.0) == pytest.approx(north, abs=0.15)
     assert P.unplace(at, hdg, e, n) == pytest.approx((x, z), abs=1e-9)
@@ -49,7 +49,8 @@ def test_every_spelling_is_one_map(ll):
     x, z = 250.0, -90.0
     got = (a * x + b * z + xo, d * x + e * z + yo)
     assert got == pytest.approx(obj8._to_frame(at, 37.0, x, z), abs=1e-9)
-    assert got == pytest.approx(P.place(at, 37.0, np.array([x]), np.array([z])), abs=1e-9)
+    many = P.place(at, 37.0, np.array([x]), np.array([z]))
+    assert got == pytest.approx([float(q[0]) for q in many], abs=1e-9)
 
 
 @pytest.mark.parametrize("ll", FRAMES)
@@ -83,12 +84,29 @@ def test_the_frame_and_the_degree_spellings_agree():
         P.place(P.OBJECT_METRES, 30.0, 122.0, -60.0), abs=0.002)
 
 
+@pytest.mark.parametrize("ll", FRAMES)
+@pytest.mark.parametrize("hdg", [0.0, 123.0])
+def test_an_anchor_off_the_origin_has_its_own_north(ll, hdg):
+    f = Frame("T", ll, 11)
+    to_xy, to_ll = f.transformers()
+    la, lo = to_ll(3400.0, -2100.0)
+    at = f.placer()(lo, la)
+    x, z = 900.0, -450.0
+    want = np.array(to_xy(*P.authored_ll(la, lo, hdg, x, z)[::-1]))
+    # (the degrees are the anchor's own over the whole object: its curvature)
+    curve = (x * x + z * z) * math.tan(math.radians(abs(ll[0]))) / P.XPLANE_EARTH_R
+    assert math.dist(P.place(at, hdg, x, z), want) < 0.02 + curve
+    flat = P.PlacedXY(at, at.scale)             # (the frame's north: what it was)
+    assert math.dist(P.place(flat, hdg, x, z), want) > 0.2
+    assert P.unplace(at, hdg, *P.place(at, hdg, x, z)) == pytest.approx((x, z), abs=1e-9)
+
+
 def test_an_anchor_keeps_its_scale_and_a_bare_one_can_be_refused(monkeypatch):
     import copy
     import pickle
-    at = P.PlacedXY((1.0, 2.0), (1.002, 0.998))
+    at = P.PlacedXY((1.0, 2.0), (1.002, 0.998), 0.0007)
     for q in (pickle.loads(pickle.dumps(at)), copy.deepcopy(at), P.as_placed(at)):
-        assert q == (1.0, 2.0) and q.scale == at.scale
+        assert q == (1.0, 2.0) and q.scale == at.scale and q.turn == at.turn
     monkeypatch.setattr(P, "_STRICT", True)
     with pytest.raises(TypeError):
         P.place((1.0, 2.0), 0.0, 0.0, 0.0)
@@ -98,7 +116,6 @@ def test_an_anchor_keeps_its_scale_and_a_bare_one_can_be_refused(monkeypatch):
 #: the modules that may name the scale: the law, and the local frames whose
 #: anchor or projector it builds
 _MAY_SCALE = {"geom/place_matrix.py", "model/frame.py", "airport/terrain_cut.py",
-              "airport/terrain_rock.py", "airport/unit_underside.py",
               "airport/part_readings.py"}
 #: headings turned outside the law: unit directions and vectors, no placement
 _MAY_TURN = {"geom/place_matrix.py", "airport/facade.py", "airport/deck_chain.py",
@@ -111,7 +128,7 @@ def test_no_reader_scales_or_turns_a_placement_by_itself():
     for p in SRC.rglob("*.py"):
         s = p.read_text(encoding="utf-8")
         rel = p.relative_to(SRC).as_posix()
-        if re.search(r"\b(xplane_metre_scale|scale_of)\b", s):
+        if re.search(r"\b(xplane_metre_scale|scale_of|turn_of)\b", s):
             scale.add(rel)
         if re.search(r"radians\([^\n]*heading|radians\([^\n]*hdg", s):
             turn.add(rel)

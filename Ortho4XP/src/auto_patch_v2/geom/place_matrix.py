@@ -8,7 +8,8 @@ two spellings the engine holds a placement in:
 
 * FRAME metres: :func:`place` / :func:`unplace` / :func:`placement_matrix`
   about a :class:`PlacedXY` -- an anchor that carries its frame's metres per
-  object metre, so every reader is scaled once and none can scale again;
+  object metre and its own north, so every reader is scaled and turned once
+  and none can do it again;
 * DEGREES: :func:`authored_ll` / :func:`ll_authored`, or an offset's metres
   over :func:`xplane_m_per_deg`.
 
@@ -25,7 +26,7 @@ import typing as _t
 from .deg_metres import m_per_deg_exact
 
 __all__ = ["XPLANE_EARTH_R", "xplane_m_per_deg", "xplane_metre_scale", "PlacedXY",
-           "OBJECT_METRES", "as_placed", "scale_of", "place", "unplace",
+           "OBJECT_METRES", "as_placed", "scale_of", "turn_of", "place", "unplace",
            "placement_matrix", "authored_ll", "ll_authored", "place_matrix"]
 
 #: X-Plane's earth radius, metres: the sphere an OBJ's metres are laid out on
@@ -50,15 +51,18 @@ def xplane_metre_scale(lat: float) -> tuple[float, float]:
 
 class PlacedXY(tuple):
     """A placement's anchor ``(east, north)`` carrying ``scale``, its frame's
-    metres per object metre ``(east, north)``.  Equal to, and hashed as, the
-    plain pair."""
+    metres per object metre ``(east, north)``, and ``turn``, radians the
+    frame's north stands clockwise of the anchor's own (the meridians
+    converge: 0.5 m at 1 km from an anchor 3 km off the frame's origin at
+    45 N).  Equal to, and hashed as, the plain pair."""
 
     scale: tuple[float, float]
+    turn: float
 
-    def __new__(cls, xy: _t.Iterable[float],
-                scale: tuple[float, float] = (1.0, 1.0)) -> "PlacedXY":
+    def __new__(cls, xy: _t.Iterable[float], scale: tuple[float, float] = (1.0, 1.0),
+                turn: float = 0.0) -> "PlacedXY":
         self = super().__new__(cls, xy)
-        self.scale = scale
+        self.scale, self.turn = scale, turn
         return self
 
 
@@ -80,14 +84,19 @@ def scale_of(xy: _t.Any) -> tuple[float, float]:
 
 
 def as_placed(xy: _t.Any) -> PlacedXY:
-    """``xy`` as two floats, its scale kept."""
-    return PlacedXY((float(xy[0]), float(xy[1])), scale_of(xy))
+    """``xy`` as two floats, its scale and north kept."""
+    return PlacedXY((float(xy[0]), float(xy[1])), scale_of(xy), turn_of(xy))
+
+
+def turn_of(xy: _t.Any) -> float:
+    """The frame's north clockwise of anchor ``xy``'s own, radians."""
+    return getattr(xy, "turn", 0.0)
 
 
 def place(xy: _t.Any, heading_deg: float, x: _t.Any, z: _t.Any) -> tuple:
     """Authored plan ``(x, z)`` (scalars or arrays) -> frame ``(east,
     north)``: OBJ8's x east, z south, turned clockwise by the heading."""
-    h = math.radians(heading_deg)
+    h = math.radians(heading_deg) - turn_of(xy)
     s, c = math.sin(h), math.cos(h)
     e, n = scale_of(xy)
     if e == 1.0 and n == 1.0:
@@ -97,7 +106,7 @@ def place(xy: _t.Any, heading_deg: float, x: _t.Any, z: _t.Any) -> tuple:
 
 def unplace(xy: _t.Any, heading_deg: float, east: _t.Any, north: _t.Any) -> tuple:
     """The inverse of :func:`place`: frame -> authored plan ``(x, z)``."""
-    h = math.radians(heading_deg)
+    h = math.radians(heading_deg) - turn_of(xy)
     s, c = math.sin(h), math.cos(h)
     e, n = scale_of(xy)
     dx, dy = (east - xy[0]) / e, (north - xy[1]) / n
@@ -106,7 +115,7 @@ def unplace(xy: _t.Any, heading_deg: float, east: _t.Any, north: _t.Any) -> tupl
 
 def placement_matrix(xy: _t.Any, heading_deg: float) -> list[float]:
     """:func:`place` as ``shapely.affinity``'s ``[a, b, d, e, xoff, yoff]``."""
-    h = math.radians(heading_deg)
+    h = math.radians(heading_deg) - turn_of(xy)
     s, c = math.sin(h), math.cos(h)
     e, n = scale_of(xy)
     return [c * e, -s * e, -s * n, -c * n, xy[0], xy[1]]
