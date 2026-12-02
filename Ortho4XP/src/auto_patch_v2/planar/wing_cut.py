@@ -55,12 +55,16 @@ from ..airport.wall_lines import Station, wall_line, wall_line_feet
 from ..classify.roles import Cell
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
 from ..geom.parts import polygon_parts_with_area
+from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import airside_stage_roles, is_structure_role, is_value_role, role_side
 from ..model.wing_cut import WING_CUT_REF, WallLine, WingCut
 from .cut_feet import at_mouth
 from .deck_bridge import co_placed, deck_polygon
 
-__all__ = ["wing_cuts", "wall_line_feet", "group_walled"]
+#: the head of a note on a pad over a mouth wing (SPEC-L0c W3)
+WING_PAD = "wing wall pad: "
+
+__all__ = ["wing_cuts", "wall_line_feet", "group_walled", "WING_PAD"]
 
 XY = tuple[float, float]
 
@@ -412,22 +416,35 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
 
 def _without_wing_pads(classification, groups, by_id, cache, law) -> tuple:
     """``(classification less the pads that are a wing's own walls, notes)``: a
-    pad most of which lies on a group's wing wall (grown by a lattice) is that
-    wall's footprint read as a building (it floats over the cut's own DEM,
-    ``geom/slope_pad``): the cut beside the wall would yield to it and rise to
-    the wall's top (CYYZ #2239)."""
+    pad most of which lies on a group's wing wall (grown by a lattice) and no
+    wider, square to the wall, than a wall (``wall_face_max_thickness_m``) and a
+    lattice is that wall's footprint read as a building (it floats over the
+    cut's own DEM, ``geom/slope_pad``): the cut beside the wall would yield to
+    it and rise to the wall's top (CYYZ #2239).  A wider pad on a wing is a
+    building's, and stays (SPEC-L0c W3).  Each one is named, with its area and
+    width, in a note starting :data:`WING_PAD`."""
     grow = float(law.tables.emit.identity.min_distinct_spacing_m)
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m) + grow
     reads = [_mg._solids(by_id[w], cache, law) for gr in groups for w, _res in gr.wings
              if w in by_id]
     walls = unary_union([r[0] for r in reads if r is not None]).buffer(grow)
-    gone = [c for c in classification.cells if c.role == "building"
-            and 2.0 * (p := Polygon(c.ring, c.holes).buffer(0.0)).intersection(walls).area
-            > p.area]
+    gone, notes = set(), []
+    for c in classification.cells:
+        if c.role != "building":
+            continue
+        p = Polygon(c.ring, c.holes).buffer(0.0)
+        if 2.0 * p.intersection(walls).area <= p.area:
+            continue
+        wide = rectangle_axes(p)[2]
+        if wide <= thick:
+            gone.add(id(c))
+        notes.append(f"{WING_PAD}{c.ref} " + ("removed, the wall's own" if wide <= thick
+                                               else "kept, a building's")
+                     + f" ({p.area:.1f} m2, {wide:.2f} m wide)")
     if not gone:
-        return classification, []
+        return classification, notes
     return (_dc.replace(classification, cells=tuple(c for c in classification.cells
-                                                    if c not in gone)),
-            [f"{c.ref}: a mouth wing's own wall, no pad" for c in gone])
+                                                    if id(c) not in gone)), notes)
 
 
 def _ramp_cut(rid: str, floor_y: float, delta: float, o, mplan, airport, cache, law, env,

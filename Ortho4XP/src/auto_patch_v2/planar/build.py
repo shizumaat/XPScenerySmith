@@ -65,7 +65,7 @@ from .deck_ring_cut import ring_cut
 from .deck_pack_cover import hidden_cells_off
 from .deck_takeover import (decide_crossings, full_hidden, roads_under, take_frames,
                              without_hidden)
-from .wing_cut import group_walled, wing_cuts
+from .wing_cut import WING_PAD, group_walled, wing_cuts
 from .level_depth import airport_level_b
 from .level_regions import level_seeds, seeds_key
 from .storey_pad import pit_skip, read_storey_shells, shells_key, storey_pads
@@ -523,6 +523,9 @@ def build(airport: Airport, classification: Classification, law: Law,
     classification, wcuts, wing_notes = wing_cuts(airport, objects, cache, decks, tunnels,
                                                   classification, law)
     sstats.hard_decks.extend(wing_notes)
+    for _n in wing_notes:
+        if _n.startswith(WING_PAD):
+            print(f"[{airport.icao}] {_n}")
     # THE ROAD OVERPASSES, read ONCE before the solve too (owner RULINGS
     # 2026-10-30f (1) / (5), ``planar/overpass_deck``): the object stage
     # seats each deck's zero on the road beneath
