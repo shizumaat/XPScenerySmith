@@ -11,7 +11,6 @@ diagonal off it: the whole drop stays inside the wall (RULINGS 2026-12-01b;
 where the wall is thinner than the DSF holds, the inside wins)."""
 from __future__ import annotations
 
-import math
 import typing as _t
 
 from shapely.geometry import LineString, Point, Polygon
@@ -38,50 +37,20 @@ class FloorOffRim:
 
     def _off_segments(self, i: int, segs: _t.Sequence[tuple[int, int]],
                       floors: _t.Sequence[_Key]) -> None:
-        """Vertex ``i`` a cell diagonal off every rim segment it stands on:
-        along one of its own floor edges that leaves the segment (the ring
-        keeps its shape), else square to the segment into its floor; none where
-        neither is its floor's."""
+        """Vertex ``i`` a cell diagonal off every rim segment it stands on,
+        into the floor that carries it (none where no side is its floor's)."""
         for a, b in segs:
             p, line = Point(self.xy(i)), LineString([self.xy(a), self.xy(b)])
             if line.length <= 0.0 or line.distance(p) >= self.s:
                 continue
-            to = self._along_own_edge(i, line, floors) or self._square_in(i, line, floors)
-            if to is not None:
-                self.moved[i] = to
-                self.rep.off_rim += 1
-
-    def _along_own_edge(self, i: int, line: LineString, floors: _t.Sequence[_Key]):
-        p = self.xy(i)
-        for k in floors:
-            ids = self.seqs[k]
-            if i not in ids or len(ids) < 3:
-                continue
-            at = ids.index(i)
-            for j in (ids[at - 1], ids[(at + 1) % len(ids)]):
-                q = self.xy(j)
-                size = math.dist(p, q)
-                if size <= 0.0 or line.distance(Point(q)) < 2.0 * self.s:
-                    continue
-                u = ((q[0] - p[0]) / size, (q[1] - p[1]) / size)
-                lo, hi = 0.0, 0.5 * size
-                if line.distance(Point(p[0] + u[0] * hi, p[1] + u[1] * hi)) < self.s:
-                    continue
-                for _ in range(30):     # the least slide that stands a cell off
-                    mid = 0.5 * (lo + hi)
-                    lo, hi = (mid, hi) if line.distance(
-                        Point(p[0] + u[0] * mid, p[1] + u[1] * mid)) < self.s else (lo, mid)
-                return (p[0] + u[0] * hi, p[1] + u[1] * hi)
-        return None
-
-    def _square_in(self, i: int, line: LineString, floors: _t.Sequence[_Key]):
-        q = line.interpolate(line.project(Point(self.xy(i))))
-        (ax, ay), (bx, by) = line.coords
-        n = (-(by - ay) / line.length, (bx - ax) / line.length)
-        own = [Polygon([self.xy(j) for j in self.seqs[k]]).buffer(0.0) for k in floors
-               if i in self.seqs[k] and len(self.seqs[k]) > 2]
-        for sign in (1.0, -1.0):
-            to = (q.x + sign * n[0] * self.s, q.y + sign * n[1] * self.s)
-            if any(g.contains(Point(to)) for g in own):
-                return to
-        return None
+            q = line.interpolate(line.project(p))
+            (ax, ay), (bx, by) = line.coords
+            n = (-(by - ay) / line.length, (bx - ax) / line.length)
+            own = [Polygon([self.xy(j) for j in self.seqs[k]]).buffer(0.0) for k in floors
+                   if i in self.seqs[k] and len(self.seqs[k]) > 2]
+            for sign in (1.0, -1.0):
+                to = (q.x + sign * n[0] * self.s, q.y + sign * n[1] * self.s)
+                if any(g.contains(Point(to)) for g in own):
+                    self.moved[i] = to
+                    self.rep.off_rim += 1
+                    break

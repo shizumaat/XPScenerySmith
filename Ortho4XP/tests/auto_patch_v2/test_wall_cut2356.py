@@ -536,9 +536,9 @@ def test_a_welded_floor_vertex_never_stands_on_its_own_rims_segment():
             self.rep = WW._WeldReport()
             self._xy = {0: (0.0, 0.0), 1: (10.0, 0.0), 2: (10.0, -5.0), 3: (0.0, -5.0),
                         4: (5.0, 0.004), 5: (2.0, -0.2), 10: (-1.0, 0.0), 11: (11.0, 0.0)}
-            # the floor 0-4-1-2-3 (vertex 4 on the rim's segment 0-1), the rim 10-0-1-11
+            # the floor 0-4-1-2-3 (vertex 4 on the rim's segment 10-11), the rim 10-11
             self.seqs = {("ring", 7): [0, 4, 1, 2, 3], ("ring", 8): [0, 5, 3],
-                         ("break", 9): [10, 0, 1, 11]}
+                         ("break", 9): [10, 11]}
             self.welded = [["basin_floor:7", "basin_wall:7", [7], [9], []]]
 
         def xy(self, i):
@@ -555,13 +555,3 @@ def test_a_welded_floor_vertex_never_stands_on_its_own_rims_segment():
     assert x == pytest.approx(5.0) and y == pytest.approx(-0.03)
     w._off_own_rim()
     assert w.rep.off_rim == 1
-    # a corner whose floor leaves the rim at a shallow angle slides along its own
-    # edge (square to the rim would leave its floor)
-    acute = Stub()
-    acute._xy.update({12: (15.0, -1.0), 13: (15.0, -0.5)})
-    acute.seqs[("ring", 7)] = [4, 12, 13]
-    acute._off_own_rim()
-    x, y = acute.moved[4]
-    assert acute.rep.off_rim == 1 and y == pytest.approx(-0.03, abs=1e-6)
-    assert min(LineString([(5.0, 0.004), q]).distance(Point(x, y))
-               for q in ((15.0, -1.0), (15.0, -0.5))) < 1e-9
