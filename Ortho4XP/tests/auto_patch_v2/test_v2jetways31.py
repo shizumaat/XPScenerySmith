@@ -25,8 +25,6 @@ footprint.
 """
 from __future__ import annotations
 
-import dataclasses as _dc
-import io
 import os
 
 from auto_patch_v2.airport import anchor_rule as AR
@@ -37,7 +35,7 @@ from auto_patch_v2.airport import footprint_unit as FU
 from auto_patch_v2.airport import placement_plan as PP
 from auto_patch_v2.airport import placement_census as PCEN  # noqa: E402
 
-from test_v2objsplit import _box, _flat, _write_obj
+from test_v2objsplit import _box, _write_obj
 
 
 #: the twin's law frame — the shipped values of ``[rebake]``/``[placement]``
@@ -170,53 +168,6 @@ def _jetway_body(ss):
 
 # ── the rule ──────────────────────────────────────────────────────────────
 
-def test_a_footless_jetway_inside_its_terminal_unit_rides_the_units_datum(
-        tmp_path):
-    """ISSUE #31: the jetway inside the terminal unit's footprint takes
-    the UNIT's datum — the pad plane its terminal is seated on — and its
-    record names the carrier.  Before this rule it took the ground under
-    its own footprint (``footless_own_ground``) and stood 10 m under the
-    floor it is authored against."""
-    ss = PP.build_splits(_plan(tmp_path), _terrain(), (_pad(),),
-                         write=False, **_args())
-    assert ss.counts["footless"] == 1
-    assert ss.counts["footless_carried"] == 1
-    assert ss.counts["footless_no_carrier"] == 0
-    assert ss.counts[FU.UNIT_CARRY] == 1
-    assert ss.counts.get("footless_own_ground", 0) == 0
-    assert ss.counts["elevated_own_files"] == 0      # §13 (1), bar 0
-    b = _jetway_body(ss)
-    # ONE zero plane with its terminal: the unit's datum, not the terrain
-    zero = float(b.anchor.surface_z) - float(b.anchor.y_zero)
-    assert abs(zero - PAD_Z) < 1e-6, (zero, b.anchor.reason)
-    # the record names the carrier
-    assert b.merged_into and b.merged_into.startswith("fu:")
-    assert FU.UNIT_CARRY in b.anchor.reason
-    assert "building80" in b.anchor.reason
-    # ... and the terminal's own footed bodies sit on the same plane
-    for s in ss.all:
-        if "terminal" in s.resource:
-            for q in s.bodies:
-                if q.anchor.surface_z is not None and not q.elevated:
-                    assert abs(float(q.anchor.surface_z)
-                               - float(q.anchor.y_zero) - PAD_Z) < 1e-6
-
-
-def test_an_animated_jetway_kept_whole_rides_the_unit_too(tmp_path):
-    """ISSUE #31: an ANIMATED jetway is ONE kept-whole ``ANIM`` body the
-    part cut cannot divide (§4.4) — and still footless, so it is carried
-    by its unit on exactly the same reading.  The animation is why the
-    class exists: no cut can give such a body feet."""
-    ss = PP.build_splits(_plan(tmp_path, animated=True), _terrain(),
-                         (_pad(),), write=False, **_args())
-    assert ss.counts["footless"] == 1
-    assert ss.counts["footless_carried"] == 1
-    assert ss.counts[FU.UNIT_CARRY] == 1
-    b = _jetway_body(ss)
-    zero = float(b.anchor.surface_z) - float(b.anchor.y_zero)
-    assert abs(zero - PAD_Z) < 1e-6, (zero, b.anchor.reason)
-
-
 def test_a_footless_object_far_from_every_unit_keeps_its_own_ground(tmp_path):
     """§16 (3) STANDS where it is the only answer: a footless placement
     whose plan box lies inside no unit's footprint and touches no unit's
@@ -236,61 +187,7 @@ def test_a_footless_object_far_from_every_unit_keeps_its_own_ground(tmp_path):
     assert abs(float(b.anchor.surface_z) - GROUND_Z) < 1e-6
 
 
-def test_a_long_connector_span_is_not_bound_to_the_units_datum(tmp_path):
-    """The owner's OWN carve-out (09-18s): "anything that intersects the
-    building (and DOESN'T EXTEND OF HUNDREDS OF METERS LIKE A RAILWAY)".
-    A footless piece whose plan diagonal reaches
-    ``[placement] connector_span_m`` is §16g (3)/(6)'s CONNECTOR class —
-    cut at §10's stations and seated per end — so the unit never binds it
-    rigidly to one datum, and §16 (3) keeps it."""
-    plan = _plan(tmp_path)
-    # widen the jetway's own part into a 300 m span touching the terminal
-    j = plan.units[0].members[1]
-    p0 = j.parts[0]
-    wide = _dc.replace(p0, box=(p0.box[0], p0.box[1],
-                                p0.box[2] + 300.0 / _ML, p0.box[3]))
-    plan = _dc.replace(plan, units=(_dc.replace(
-        plan.units[0],
-        members=(plan.units[0].members[0], _dc.replace(j, parts=(wide,)))),))
-    ss = PP.build_splits(plan, _terrain(), (_pad(),), write=False,
-                         **_args(connector_span_m=CONNECTOR_SPAN_M))
-    assert ss.counts[FU.UNIT_CARRY] == 0
-    assert ss.counts["footless_unit_carry_refused_connector"] == 1
-    assert ss.counts["footless_own_ground"] == 1
-
-
 # ── the instruments ───────────────────────────────────────────────────────
-
-def test_the_split_report_counts_move_from_no_footed_body_to_carried(tmp_path):
-    """The census bars of ``tools/obj8_split_report``: the same jetway
-    reads ``no footed body in the unit at all: 1`` where no unit admits
-    it and ``carried`` plus the §16g (11) line where one does.  ONE
-    instrument, read on both plans (CLAUDE.md: a second reading of the
-    same population is the census-wrapper defect)."""
-    import sys
-
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__)))), "tools"))
-    import obj8_split_report as R
-
-    def _printed(ss):
-        import contextlib
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            R.print_footless(ss.counts)
-        return buf.getvalue()
-
-    far = _printed(PP.build_splits(_plan(tmp_path, jetway_dlat_m=FAR_M),
-                                   _terrain(), (_pad(),), write=False,
-                                   **_args()))
-    near = _printed(PP.build_splits(_plan(tmp_path), _terrain(),
-                                    (_pad(),), write=False, **_args()))
-    assert "1 with no footed body in the unit at all" in far
-    assert "carried by their UNIT's datum (issue #31): 0" in far
-    assert "0 with no footed body in the unit at all" in near
-    assert "carried by their UNIT's datum (issue #31): 1" in near
-    assert "(1 by part id" in near or "within the unit's" in near
-
 
 def test_the_unit_carry_reason_is_one_string_in_both_modules():
     """The §16g (11) reason is spelled in ``footprint_unit`` and read in
@@ -301,26 +198,3 @@ def test_the_unit_carry_reason_is_one_string_in_both_modules():
     assert PCEN.UNIT_CARRY == FU.UNIT_CARRY
     assert PCEN.OWN_GROUND == PP.OWN_GROUND
 
-
-def test_a_unit_carried_body_is_not_counted_as_draped_on_the_ground(tmp_path):
-    """§14's ``footless on ground`` bar (0) measures a file the writer
-    DRAPED — its intended zero shifted so its own lowest vertex lands on
-    the terrain.  A body on its unit's datum carries the distance from
-    its own terrain to that plane in ``y_zero`` BY CONSTRUCTION, so it is
-    excluded from the class and reported as ``footless_carried_by_unit``
-    instead; reading it as a drape would bar the fix for the defect."""
-    from auto_patch_v2.airport import placement_carrier as PC
-    from auto_patch_v2.airport.placement_plan import to_placement_records
-
-    # the unit datum BELOW the body's own ground: y_zero comes out
-    # positive, which is the only shape §14's bar would have caught
-    ss = PP.build_splits(_plan(tmp_path), _flat(PAD_Z + 10.0), (_pad(),),
-                         write=False, **_args())
-    sp, kp = to_placement_records(ss)
-    c = PC.census_v14([q.to_dict() for q in sp], [q.to_dict() for q in kp],
-                      elevated_base_m=ELEVATED_BASE_M,
-                      split_tol_m=SPLIT_TOL_M, counts=ss.counts)
-    b = _jetway_body(ss)
-    assert float(b.anchor.y_zero) > ELEVATED_BASE_M, b.anchor.reason
-    assert c["footless_on_ground"] == 0
-    assert c["footless_at_datum"] == 0

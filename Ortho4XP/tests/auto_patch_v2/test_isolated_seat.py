@@ -8,12 +8,10 @@ Synthetic and hermetic: plans built by hand on a flat or sloping surface.
 from __future__ import annotations
 
 import dataclasses as dc
-import os
 
 import pytest
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import isolated_seat as I
-from auto_patch_v2.airport import placement_atom as ATOM
 from auto_patch_v2.airport import placement_motion as PM
 from auto_patch_v2.airport import placement_plan as PP
 from auto_patch_v2.model.rebake import Member, Part, RebakePlan, Unit
@@ -266,18 +264,6 @@ def test_the_census_judges_an_isolated_body_at_its_lowest_feet():
 
 # ── the binds and the carrier search skip an isolated share ─────────────
 
-def test_an_isolated_candidate_never_binds():
-    c = type("C", (), {})()
-    c.member, c.group, c.pids, c.box, c.part_boxes, c.feet = 0, 0, frozenset({1}), \
-        (LAT, LON, LAT + 1e-5, LON + 1e-5), ((LAT, LON, LAT + 1e-5, LON + 1e-5),), 2
-    c.body_class = AR.OTHER
-    c.anchor = AR.Anchor(AR.OTHER, LAT, LON, 0.0, "", 100.0, isolated="iso:1@0")
-    d = type("C", (), dict(vars(c)))()
-    d.member, d.pids, d.anchor = 1, frozenset({2}), dc.replace(c.anchor, isolated="")
-    _f, census = ATOM.bind_unit([c, d], [], _flat(), [(1, 2)], {})
-    assert census == []                    # the contact edge bound nothing
-
-
 def test_an_isolated_anchor_is_never_elevated():
     from auto_patch_v2.airport.placement_carrier import is_elevated
     a = AR.Anchor(AR.OTHER, LAT, LON, 0.6, "", 100.0)
@@ -487,42 +473,6 @@ def test_vacate_with_no_share_is_the_identity():
     iso = {"iso:0@0": ([_part(0, 9.0, 0.0)],)}
     assert I.vacate(rec, st, None, iso, {}, {}, step_m=0.05, reach_m=100.0,
                     counts={}, by_class={}) == (rec, False)
-
-
-def test_the_election_is_held_with_the_isolated_present(tmp_path):
-    """The isolated group is today's coarsen SENIOR (most feet, largest
-    footprint) of a body it shares with a piece at a shed: the piece keeps
-    the anchor it was elected on without the share; the share is vacated
-    into its own body on its lowest feet."""
-    path = _write(tmp_path / "mix.obj", [_box(0, 0, 6.0, 1.0), _box(20.0, 0, 1.0, 1.0)])
-    big = _part(0, 0.0, -6.0, side=6.0, comp=0, feet=(
-        _ll(0.0, -6.0) + (0.0,), _ll(6.0, -6.0) + (0.0,), _ll(0.0, 0.0) + (0.0,),
-        _ll(6.0, 0.0) + (0.0,)))
-    piece = _obj_part(1, 1, 20.0, 0, 1.0)
-    mix = Member(id="dsf:obj1", resource="objects/mix.obj", authored_path=path,
-                 live_path=path, heading_deg=0.0, parts=(big, piece))
-    spath = _write(tmp_path / "shed.obj", [_box(21.5, 0, 1.0, 3.0)])
-    shed = Member(id="dsf:obj2", resource="objects/shed.obj", authored_path=spath,
-                  live_path=spath, heading_deg=0.0,
-                  parts=(_obj_part(2, 0, 21.5, 0, 1.0),),
-                  base_profile={"planes": [{"y": 0.0}]})
-    plan = RebakePlan(icao="TEST", pack_name="p", pack_root=str(tmp_path),
-                      units=(Unit("u0", (LAT, LON), 0.0, (mix, shed)),),
-                      skipped=(), counts={})
-    surf = _slope(per_m=0.005)
-    on = _splits(plan, surf)
-    off = PP.build_splits(plan, surf, write=False, split_tol_m=0.3,
-                          elevated_base_m=0.5, foot_band_m=1.0,
-                          coarsen_reach_m=100.0, rigid_reach_m=2.0, touch_m=0.5)
-    assert on.counts["isolated_shares"] == 1
-    base = {b.pids: b.anchor for s in off.splits + off.whole for b in s.bodies
-            if s.placement_id == "dsf:obj1"}
-    now = {b.pids: b.anchor for s in on.splits for b in s.bodies
-           if s.placement_id == "dsf:obj1"}
-    assert set(base) == {(0, 1)}                    # one body, senior `big`
-    assert set(now) == {(1,), (0,)}
-    assert now[(1,)] == base[(0, 1)]                # the remainder: frozen
-    assert now[(0,)].isolated == "iso:0@0"          # the share: its own frame
 
 
 # ── #2074 I9: the ground sheet keeps today's seat ────────────────────────

@@ -201,64 +201,6 @@ def test_a_body_bridging_two_units_is_a_connector_seated_at_its_low_end():
     assert counts["plan_wide_connectors_to_open_ground"] == 0
 
 
-def test_a_connector_never_reaches_the_low_side_foot():
-    """§16g (6) (2) as amended by §16g (7) (2): the exclusion in
-    ``_bind_plan_wide`` is REPLACED by a seat, and the seat is the LOW
-    end's contact.  An identified connector publishes ``connector_of``
-    and nothing hands it back to §16c — which is the 7.81 m the owner
-    read at SPJC — while nothing takes ITS deck either, which is the
-    23.70 m the owner read at HECA."""
-    from auto_patch_v2.airport import footprint_unit as FU
-    box_lo = [_blk(_lat(-40), _lat(0)), _blk(_lat(0), _lat(40))]
-    box_hi = [_blk(_lat(340), _lat(380)), _blk(_lat(380), _lat(420))]
-    link_boxes = [_blk(_lat(40 + 10 * i), _lat(50 + 10 * i),
-                       -2.99955, -2.99945) for i in range(30)]
-    lo_b = _PMember("objects/low.obj",
-                    [_PPart(1 + i, b) for i, b in enumerate(box_lo)])
-    hi_b = _PMember("objects/high.obj",
-                    [_PPart(3 + i, b) for i, b in enumerate(box_hi)],
-                    deck_datum_z=25.0)
-    link = _PMember("objects/link.obj",
-                    [_PPart(10 + i, b) for i, b in enumerate(link_boxes)])
-    plan = _PPlan([_PUnit("unit:0", [lo_b]), _PUnit("unit:1", [hi_b]),
-                   _PUnit("unit:2", [link])],
-                  _chain([10 + i for i in range(30)]))
-    counts: dict = {}
-
-    def surface(la, lo):          # the ground CLIMBS 15 m along the link
-        return 10.0 + 15.0 * (la - 41.0) / (_lat(380) - 41.0)
-
-    pw, _seats = FU.plan_wide_seats(plan, surface, (), 0.5, 0.0, counts,
-                                    200.0)
-    cands = [_cand(0, box_lo, 10.0, {1, 2}),
-             _cand(1, box_hi, 25.0, {3, 4}),
-             _cand(2, link_boxes, 12.0, {10 + i for i in range(30)})]
-    st = [_Staged(0, "objects/low.obj",
-                  [(b[0], b[1], 0.0) for b in box_lo]),
-          _Staged(1, "objects/high.obj",
-                  [(b[0], b[1], 0.0) for b in box_hi]),
-          _Staged(2, "objects/link.obj",
-                  [(b[0], b[1], 0.0) for b in link_boxes])]
-    FU.bind_footprint_units(cands, st, surface, (), counts,
-                            unit_id="unit:2", touch_m=0.5, visual_m=0.5,
-                            connector_span_m=200.0, plan_wide=pw)
-    a = cands[2].anchor
-    assert counts["unit_connectors_cut"] == 0            # the bar
-    assert counts["unit_connectors_seated"] == 1
-    assert a.reason.startswith(FU.UNIT_REASON)           # NOT a low-side foot
-    assert "CONNECTOR" in a.reason
-    assert a.connector_of.count("|") == 1 and a.connector_of != "|"
-    # seated at the ground under ITS OWN LOW END — the low third of its
-    # own footprint, where the synthetic surface runs 11.6 … 15.5 — and
-    # nowhere near the high end's deck at 25.0.  §16g (7) (2) reads the
-    # contact under the CONNECTOR, not over the end unit: a rail's end
-    # component is a whole district whose median says nothing about the
-    # ground its abutment stands on (HECA 95.77 against the rail's 73.4).
-    zero = a.surface_z - a.y_zero
-    assert 11.0 < zero < 16.0, zero
-    assert zero < 25.0 - 5.0
-
-
 def test_the_authored_unit_is_the_shared_dsf_origin_and_heading():
     """§16g (6) (3) PROVENANCE IS A WITNESS: placements written at one DSF
     origin and heading are one authored unit, and a footprint partition

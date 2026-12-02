@@ -941,24 +941,32 @@ def carriers_for(pids: _t.AbstractSet[int],
             la, lo = c.centre
             return (((la - clat) * ml) ** 2 + ((lo - clon) * mo) ** 2, c.member)
 
-        for c in sorted(solid, key=_d2):
-            # §16d (2) (owner RULINGS 2026-09-13h): THE NEAREST-FOOTED
-            # FALLBACK IS CAPPED at ``coarsen_reach_m``.  Uncapped it
-            # bound 35 of LEMD's bodies to a footed body somewhere else
-            # on the airport — 19 of them over 100 m away, one 3,323 m —
-            # and a zero read a kilometre off is not this body's ground
-            # by any reading.  Beyond the cap the body takes its OWN
-            # ground (§16 (3)), which is what the caller does with an
-            # empty list.
-            d = _d2(c)[0] ** 0.5
-            if reach_m > 0.0 and d > reach_m:
-                if refusals is not None:
-                    refusals["nearest_beyond_reach"] = \
-                        refusals.get("nearest_beyond_reach", 0) + 1
-                break
+        # §16d (2) (owner RULINGS 2026-09-13h): THE NEAREST-FOOTED
+        # FALLBACK IS CAPPED at ``coarsen_reach_m``.  Uncapped it bound 35
+        # of LEMD's bodies to a footed body somewhere else on the airport
+        # -- 19 of them over 100 m away, one 3,323 m -- and a zero read a
+        # kilometre off is not this body's ground by any reading.  Beyond
+        # the cap the body takes its OWN ground (§16 (3)), which is what
+        # the caller does with an empty list.  The candidates within the
+        # cap are the index's around the body (a candidate's box holds its
+        # centre), ranked as before; the rest are never asked.
+        pool = solid
+        if reach_m > 0.0 and index is not None:
+            rl, ro = reach_m / ml, reach_m / mo
+            ids = {id(c) for c in solid}
+            pool = [c for c in index.near((clat - rl, clon - ro,
+                                           clat + rl, clon + ro))
+                    if id(c) in ids]
+        ranked = sorted(((_d2(c), c) for c in pool), key=lambda q: q[0])
+        if reach_m > 0.0:
+            ranked = [q for q in ranked if q[0][0] ** 0.5 <= reach_m]
+        for (d2, _m), c in ranked:
             if _ok(c) and _near_carried(c):
                 return _out([(c, f"nearest footed body of the unit "
-                              f"({d:.0f} m)")])
+                              f"({d2 ** 0.5:.0f} m)")])
+        if reach_m > 0.0 and len(ranked) < len(solid) and refusals is not None:
+            refusals["nearest_beyond_reach"] = \
+                refusals.get("nearest_beyond_reach", 0) + 1
         return _out([])
     for c in sorted(solid, key=lambda c: (-c.feet, c.member)):
         if _ok(c) and _near_carried(c):
