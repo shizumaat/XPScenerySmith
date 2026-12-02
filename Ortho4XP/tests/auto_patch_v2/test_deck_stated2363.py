@@ -13,9 +13,20 @@ from pathlib import Path
 import pytest
 from auto_patch_v2.constraints import deck_anchor as DA
 from auto_patch_v2.constraints import runway_chord as RC
+from auto_patch_v2.law import Law
 from auto_patch_v2.model.structures import DeckAnchor
-from tests.auto_patch_v2.test_deck_anchor import (OID, _deck_of, _tunnel, _with, law,  # noqa: F401
-                                                  site)
+from tests.auto_patch_v2.test_deck_anchor import OID, _deck_of, _Slope, _tunnel
+from tests.auto_patch_v2.test_v2chord import RUNWAY, _airport
+
+
+@pytest.fixture(scope="module")
+def law():
+    return Law.for_airport("ZZZZ")
+
+
+@pytest.fixture(scope="module")
+def site(law):
+    return _airport(law, [RUNWAY], [], _Slope(), thresholds=(700.0 - 3.6, 700.0 + 3.6))
 
 ZERO = 690.0          # the stated MSL of the frame's y 0 (the fixture's ground is ~700)
 
@@ -92,7 +103,6 @@ def test_the_census_reads_the_whole_edge_against_the_stations_zero():
     _tools()
     import types
 
-    from auto_patch_v2.law import Law
     from auto_patch_v2.verify import deck_flush as DF
     from check_grade_lib.families.deck_end_flush import check_deck_end_flush
     from check_grade_lib.rows import Way
@@ -123,7 +133,6 @@ def test_the_apron_runs_out_for_ground_over_the_deck_too():
     each at its own bank (``[design] bank_slope`` rising)."""
     import types
 
-    from auto_patch_v2.law import Law
     from auto_patch_v2.model.deck_bank import bank_past_m
     from auto_patch_v2.planar.deck_apron import _apron_depth
     lw = Law.for_airport("")
