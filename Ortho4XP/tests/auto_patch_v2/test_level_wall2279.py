@@ -174,3 +174,31 @@ def test_every_groundside_vertex_on_the_level_is_the_levels(monkeypatch):
     kerb, _wall = kf.kerb_vertices(pm, LAW)
     # 1: on the level, whatever its own ground; 2: the kerb within 3 m; 3: the lot's own
     assert set(kerb) == {1, 2}
+
+
+def test_a_pad_split_at_the_wall_hangs_its_level_on_the_units_main_block():
+    """RULINGS 2026-12-01i (3), #2356 L0 at PHLI: a held pad with a pad's
+    worth on the floor AND a piece past the wall is split at the wall, and
+    its piece is the unit's ONE level -- a landing of the unit's main block,
+    never of its own smaller block (whose datum tilted the piece 4 m)."""
+    from auto_patch_v2.planar import low_level as ll
+    from auto_patch_v2.planar.overlay import Region
+    from shapely.strtree import STRtree
+    floor, level = box(0.0, 0.0, 300.0, 25.0), box(0.0, 25.0, 300.0, 80.0)
+    past = ul._PastWall(floor, ((level, 4.1, (0,)),))
+    ap, _m, _st = _unit()
+    pads = {"a": box(90.0, 2.0, 200.0, 60.0), "d": box(210.0, 2.0, 260.0, 60.0)}
+
+    def reg_of(ref, g):
+        return Region("building", ref, g, None, None, "groundside", "cell")
+    out = [reg_of(k, g) for k, g in pads.items()]
+    groups = {k: [r] for k, r in zip(pads, out, strict=True)}
+    air = [box(-50.0, -90.0, 350.0, 0.0)]
+    reg = types.SimpleNamespace(held={"a": {}, "d": {}}, landings={})
+    ll._upper_split(groups, {}, out, STRtree(air), air, [], LAW, 0.5, reg, ap, past)
+    assert reg.landings["a/p1"]["block"] == "a"
+    rec = reg.landings["d/p1"]
+    assert rec["block"] == "a" and rec["split_at_wall"] == "d" and rec["y"] == 4.1
+    assert ul.unit_blocks(pads, past, ap, LAW, reg) == [(-pads["a"].area, "a", 0),
+                                                       (-pads["d"].area, "d", None)]
+    assert ul.level_block([], [(0,)]) is None

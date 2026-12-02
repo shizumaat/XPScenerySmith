@@ -31,8 +31,8 @@ from shapely.ops import unary_union
 from ..law.tables import role_side
 from .kerb_frontage import rings_union
 
-__all__ = ["off_floor", "on_upper_level", "past_the_wall",
-           "past_wall", "upper_levels"]
+__all__ = ["level_block", "off_floor", "on_upper_level", "past_the_wall",
+           "past_wall", "unit_blocks", "upper_levels"]
 
 
 class _UpperLevel(_t.NamedTuple):
@@ -124,23 +124,43 @@ def past_the_wall(pads: _t.Mapping[str, _t.Any], done: _t.Mapping, past: _PastWa
     not (PHLI ``building18``: a kerb slab's wing).  The level keeps a riser
     off the airside (``air_of(P)``) and the floor; two pads past the wall
     stand on one level and may touch."""
-    from .low_level import unit_share
     w = max(float(law.tables.emit.identity.min_distinct_spacing_m), 2.0 * float(grid))
     pmin = float(law.tables.structures.building_pad.min_area_m2)
-    to_xy = airport.frame.entry()
-    main = [(-P.area, k, unit_share(P, airport, to_xy)[0]) for k, P in sorted(pads.items())
-            if k in reg.held and P.intersection(past.floor).area >= pmin]
+    main = unit_blocks(pads, past, airport, law, reg)
     out: dict[str, tuple] = {}
     for ref, P in sorted(pads.items()):
         on = [(y, us) for g, y, us in past.levels if g.intersection(P).area >= 0.5 * P.area]
         if ref in done or not on or P.intersection(past.floor).area >= pmin:
             continue                      # split already (a lower level), or a floor pad
-        # the main block of the unit whose level the pad stands on
-        blocks = [m for m in main if any(m[2] in us for _y, us in on)]
+        block = level_block(main, [us for _y, us in on])
         U = P.difference(unary_union([air_of(P), past.floor]).buffer(w, join_style=2))
-        if not blocks or U.is_empty:
+        if block is None or U.is_empty:
             continue
         out[ref] = (U, P.difference(U),
-                    {"block": min(blocks)[1], "y": round(min(y for y, _us in on), 3),
+                    {"block": block, "y": round(min(y for y, _us in on), 3),
                      "area_m2": round(U.area, 1), "past_wall": ref})
     return out
+
+
+def unit_blocks(pads: _t.Mapping[str, _t.Any], past: _PastWall, airport, law, reg) -> list:
+    """``[(-area, pad ref, unit index)]``: the held pads standing on a
+    unit's airside floor (at least a pad's worth of it), the candidates for
+    the block a level past the wall hangs on."""
+    from .low_level import unit_share
+    pmin = float(law.tables.structures.building_pad.min_area_m2)
+    to_xy = airport.frame.entry()
+    return [(-P.area, k, unit_share(P, airport, to_xy)[0]) for k, P in sorted(pads.items())
+            if k in reg.held and P.intersection(past.floor).area >= pmin]
+
+
+def level_block(main: _t.Sequence[tuple], units: _t.Sequence[_t.Collection]) -> "str | None":
+    """THE LEVEL PAST THE WALL HANGS ON ITS UNIT'S MAIN BLOCK (owner RULINGS
+    2026-12-01i (3): "the terminal should definitely stay a single object
+    group"): the largest of ``main`` (:func:`unit_blocks`) whose unit stands
+    on one of the levels ``units`` name, whichever pad holds the piece --
+    the pad wholly past the wall and the pad split at it alike.  MEASURED
+    PHLI under X-Plane's metre scale (#2356): ``building16`` came out
+    straddling the wall (648 m2 on the floor), its upper piece hung on its
+    own 648 m2 block and tilted 4.0 m against the apron's rows."""
+    blocks = [m for m in main if any(m[2] in us for us in units)]
+    return min(blocks)[1] if blocks else None
