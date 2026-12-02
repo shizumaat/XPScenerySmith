@@ -306,6 +306,27 @@ def test_a_wings_own_wall_read_as_a_building_is_no_pad(monkeypatch):
              pad("ap", box(0, 0, 100, 1), "apron")))
     groups = [NS(wings=(("w", "wall.obj"),))]
     got, notes = W._without_wing_pads(cl, groups, {"w": object()}, None, Law.for_airport("XXXX"))
-    assert [c.ref for c in got.cells] == ["building6", "ap"] and "building5" in notes[0]
+    assert [c.ref for c in got.cells] == ["building6", "ap"]
+    assert notes == [f"{W.WING_PAD}building5 removed, the wall's own (202.0 m2, 2.00 m wide)"]
     assert W._without_wing_pads(got, groups, {"w": object()}, None,
                                 Law.for_airport("XXXX"))[0] is got
+
+
+def test_a_wings_slab_keeps_its_pad(monkeypatch):
+    """T-wing (SPEC-L0c W3): a wing object whose solids are a 40 x 60 m slab is
+    a building; its pad stays, and the log names it."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.planar import wing_cut as W
+    from shapely.geometry import box
+    monkeypatch.setattr(W._mg, "_solids", lambda o, cache, law: (box(0, 0, 40, 60), 5.0, 0))
+
+    @_dc.dataclass(frozen=True)
+    class Cl:
+        cells: tuple
+    cl = Cl((NS(ref="building7", role="building", ring=tuple(box(0, 0, 40, 60).exterior.coords)[:-1],
+                holes=()),))
+    got, notes = W._without_wing_pads(cl, [NS(wings=(("w", "slab.obj"),))], {"w": object()},
+                                      None, Law.for_airport("XXXX"))
+    assert got is cl
+    assert notes == [f"{W.WING_PAD}building7 kept, a building's (2400.0 m2, 40.00 m wide)"]
