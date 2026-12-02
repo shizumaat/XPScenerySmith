@@ -18,6 +18,7 @@ import pytest
 from auto_patch_v2.airport import backup_state as B
 from auto_patch_v2.airport import dsf_write as W
 from auto_patch_v2.airport import pack_forests as PF
+from auto_patch_v2.airport import pack_trees_area as PTA
 from auto_patch_v2.airport import unpatched_pack as UP
 from auto_patch_v2.airport.pack_forests_map import FOREST_MAP
 from auto_patch_v2.model import placement as PM
@@ -320,3 +321,62 @@ def test_an_unpatched_restore_keeps_the_upgrade(tmp_path, monkeypatch, _memo):
     assert _live(dsf) == PF._rename_definitions(DUMP, RENAMES)[0]
     assert "OTST" not in (_entry(dsf).get("airports") or {})
     assert os.path.isfile(str(dsf) + PM.BACKUP_SUFFIX)
+
+
+# ── POLYGONS TOO SMALL FOR THE TARGET'S SPACING (#2250) ──────────────────
+
+def _squares(side_m, n, param=100):
+    """A dump of ``n`` area polygons, squares of ``side_m``, of one wood."""
+    d = side_m / 111_320.0                   # on the equator
+    ring = [(0.0, 0.0), (d, 0.0), (d, d), (0.0, d)]
+    out = ["POLYGON_DEF forests/wood.for\n"]
+    for _ in range(n):
+        out += [f"BEGIN_POLYGON 0 {param} 2\n", "BEGIN_WINDING\n",
+                *(f"POLYGON_POINT {x:.9f} {y:.9f}\n" for x, y in ring),
+                "END_WINDING\n", "END_POLYGON\n"]
+    return out
+
+
+def _wood(tmp_path, rows, own="2 2", target="12 12"):
+    pack, _dsf, index, ds = _install(tmp_path)
+    tree = "TREE 0 0 360 413 204 100 15 23 2 0 medium\n"
+    _write(pack / "forests" / "wood.for", f"{FLAT}\nSPACING {own}\n{tree}")
+    key = "lib/g8/broad_tmp_wet.for"
+    index[key] = str(_write(Path(ds) / "x" / "t.for",
+                            f"{SOLID}\nSPACING {target}\n"))
+    [f] = PF.old_forests(str(pack), rows, index, ds,
+                         files_of=lambda t: [index[t]])
+    return f.target
+
+
+def test_squares_that_hold_no_tree_of_the_target_keep_the_packs_file(tmp_path):
+    """LGKR: 10 m squares at density 100/255, 2 m spacing -> 10 trees each;
+    12 m spacing -> 0.27: the author's file stays."""
+    assert _wood(tmp_path, _squares(10.0, 5)) == ""
+
+
+def test_a_wood_with_room_for_the_target_is_upgraded(tmp_path):
+    assert _wood(tmp_path, _squares(100.0, 5)) == "lib/g8/broad_tmp_wet.for"
+
+
+def test_a_minority_of_small_squares_does_not_hold_the_wood_back(tmp_path):
+    rows = _squares(100.0, 3) + _squares(10.0, 2)[1:]
+    assert _wood(tmp_path, rows) == "lib/g8/broad_tmp_wet.for"
+
+
+def test_squares_the_authors_own_file_plants_nothing_in_are_no_witness(tmp_path):
+    rows = _squares(100.0, 1) + _squares(10.0, 4)[1:]
+    assert _wood(tmp_path, rows, own="8 8") == "lib/g8/broad_tmp_wet.for"
+
+
+def test_line_forests_are_no_witness(tmp_path):
+    assert (_wood(tmp_path, _squares(10.0, 5, param=256))
+            == "lib/g8/broad_tmp_wet.for")
+
+
+def test_the_area_is_the_outer_winding_less_its_holes():
+    rows = _squares(20.0, 1, param=255)
+    hole = _squares(10.0, 1)[2:7]
+    rows[-1:-1] = hole
+    [(i, area)] = PTA._area_polygons(rows, {0})
+    assert i == 0 and area == pytest.approx(300.0, rel=1e-3)

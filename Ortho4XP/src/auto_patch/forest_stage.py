@@ -113,7 +113,9 @@ def check(pack_root: str, lat: int, lon: int, *,
     old = _pf.old_forests(
         pack_root, pd.dump_path, index,
         os.path.join(pd.xroot, "Resources", "default scenery"),
-        lambda: _agp.other_export_names(pd.xroot), climate)
+        lambda: _agp.other_export_names(pd.xroot), climate,
+        lambda target: [row[1] for row in
+                        _agp.export_files(pd.xroot).get(target.lower(), ())])
     if old is None:
         return None
     upgraded, version = {}, 0
