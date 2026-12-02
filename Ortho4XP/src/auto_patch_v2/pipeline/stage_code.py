@@ -1429,6 +1429,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.zero_level_seat",
         "auto_patch_v2.constraints",
         "auto_patch_v2.constraints.apron",
+        "auto_patch_v2.constraints.apron_axis",
         "auto_patch_v2.constraints.apron_trend",
         "auto_patch_v2.constraints.cluster_pad",
         "auto_patch_v2.constraints.deck_anchor",
@@ -1782,6 +1783,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.constraints.airside_floor",
         "auto_patch_v2.constraints.airside_top",
         "auto_patch_v2.constraints.apron",
+        "auto_patch_v2.constraints.apron_axis",
         "auto_patch_v2.constraints.apron_shelf",
         "auto_patch_v2.constraints.assembly",
         "auto_patch_v2.constraints.bridge_span_release",
@@ -2084,8 +2086,8 @@ _GENERATOR_CORE = """
 _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
     "apron": _mods(_GENERATOR_CORE + """
         geom.exact
-        constraints.apron constraints.geometry constraints.precedence model.airport
-        constraints.cluster_pad constraints.face_index constraints.group_level
+        constraints.apron constraints.apron_axis constraints.geometry constraints.precedence
+        model.airport constraints.cluster_pad constraints.face_index constraints.group_level
         constraints.pad_relief constraints.pad_warning constraints.pads constraints.platform
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
@@ -2142,7 +2144,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.pad_relief constraints.pad_warning constraints.pads
         constraints.platform constraints.precedence constraints.route_work constraints.routes
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
-        constraints.runway_chord constraints.runway_profile constraints.runway_yield
+        constraints.runway_chord constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.runway_junctions
         constraints.threshold_seam
         constraints.shoulder_crossing constraints.stretches constraints.taxi
@@ -2396,7 +2398,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.pad_relief constraints.pad_warning constraints.pads
         constraints.platform constraints.precedence constraints.route_work constraints.routes
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
-        constraints.runway_chord constraints.runway_profile constraints.runway_yield
+        constraints.runway_chord constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.runway_junctions
         constraints.threshold_seam
         constraints.shoulder_crossing constraints.stretches geom.trend
@@ -2419,7 +2421,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.pad_relief constraints.pad_warning constraints.pads
         constraints.platform constraints.precedence constraints.route_work constraints.routes
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
-        constraints.runway_chord constraints.runway_profile constraints.runway_yield
+        constraints.runway_chord constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.runway_junctions
         constraints.threshold_seam
         constraints.shoulder_crossing constraints.stretches geom.trend
@@ -2443,7 +2445,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.platform constraints.precedence constraints.route_work constraints.routes
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
         constraints.runway_chord constraints.runway_mean_slope
-        constraints.runway_profile constraints.threshold_seam constraints.runway_yield
+        constraints.runway_profile constraints.threshold_seam constraints.runway_yield constraints.apron_axis
         constraints.runway_junctions
         constraints.shoulder_crossing constraints.stretches geom.trend
         geom.base_slab geom.cluster_outline geom.containment geom.pad_evidence
@@ -2689,7 +2691,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
     constraints.runway_mean_slope constraints.runway_profile constraints.runway_step
     constraints.threshold_seam
-    constraints.runway_yield constraints.runway_junctions
+    constraints.runway_yield constraints.apron_axis constraints.runway_junctions
     constraints.seams constraints.shoulder_crossing constraints.stretches
     constraints.strips constraints.edge_floor constraints.structures
         constraints.airside_floor constraints.survey_floor
@@ -2965,7 +2967,7 @@ CODE_MODULES["solve"] = _mods("""
     constraints.pads constraints.platform constraints.precedence constraints.road_ramp
     constraints.roads constraints.route_work constraints.routes constraints.runway_chord
     airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
-    constraints.runway_profile constraints.runway_yield constraints.runway_junctions
+    constraints.runway_profile constraints.runway_yield constraints.apron_axis constraints.runway_junctions
     constraints.shoulder_crossing
     constraints.threshold_seam
     constraints.stretches constraints.strips constraints.taxi constraints.taxi_trend
@@ -3203,7 +3205,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     constraints.runway_chord constraints.runway_mean_slope constraints.runway_profile
     constraints.threshold_seam
     constraints.runway_step
-    constraints.runway_yield constraints.runway_junctions constraints.seams
+    constraints.runway_yield constraints.apron_axis constraints.runway_junctions constraints.seams
     constraints.shoulder_crossing
     constraints.slab_weld constraints.stretches constraints.strips
     constraints.edge_floor constraints.structures
@@ -3431,7 +3433,7 @@ CODE_MODULES["emit"] = _mods("""
     constraints.roads constraints.route_work constraints.routes constraints.runway_chord
     airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
     constraints.runway_mean_slope constraints.runway_profile constraints.threshold_seam
-    constraints.runway_yield constraints.runway_junctions
+    constraints.runway_yield constraints.apron_axis constraints.runway_junctions
     constraints.seams constraints.shoulder_crossing constraints.stretches
     constraints.strips constraints.surface_trend constraints.taxi constraints.taxi_trend
     constraints.taxi_trend_cap constraints.transverse geom.trend
@@ -3612,7 +3614,7 @@ CODE_MODULES["verify"] = _mods("""
     constraints.roads constraints.route_work constraints.routes constraints.runway_chord
     airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
     constraints.runway_mean_slope constraints.runway_profile constraints.threshold_seam
-    constraints.runway_yield constraints.runway_junctions
+    constraints.runway_yield constraints.apron_axis constraints.runway_junctions
     constraints.seams constraints.shoulder_crossing constraints.stretches
     constraints.strips constraints.taxi constraints.taxi_trend
     constraints.taxi_trend_cap constraints.transverse geom.trend
@@ -4135,7 +4137,7 @@ for _stages, _names in (
         constraints.deck_anchor constraints.deck_lines
         constraints.edge_floor constraints.helipad_apron
         constraints.runway_chord constraints.runway_junctions
-        constraints.runway_profile constraints.runway_yield
+        constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.shoulder_crossing constraints.threshold_seam
         geom.deck_plan geom.plate_bands geom.runway_contact geom.trend
         geom.wall_lines geom.walled_trench law.inset_class model.helipad
@@ -4153,7 +4155,7 @@ for _stages, _names in (
         constraints.pad_warning constraints.pads constraints.platform
         constraints.precedence constraints.route_work constraints.routes
         constraints.runway_chord constraints.runway_junctions
-        constraints.runway_profile constraints.runway_yield
+        constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.shoulder_crossing constraints.stretches
         constraints.taxi constraints.taxi_route_yield
         constraints.threshold_seam geom.base_slab geom.cluster_outline
@@ -4170,7 +4172,7 @@ for _stages, _names in (
         constraints.deck_anchor constraints.deck_lines
         constraints.edge_floor constraints.helipad_apron
         constraints.runway_chord constraints.runway_junctions
-        constraints.runway_profile constraints.runway_yield
+        constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.shoulder_crossing constraints.threshold_seam
         geom.deck_plan geom.plate_bands geom.runway_contact geom.trend
         geom.wall_lines geom.walled_trench law.inset_class model.helipad
@@ -4182,7 +4184,7 @@ for _stages, _names in (
      """, """
         constraints.deck_anchor constraints.helipad_apron
         constraints.runway_chord constraints.runway_junctions
-        constraints.runway_profile constraints.runway_yield
+        constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.shoulder_crossing constraints.threshold_seam
         geom.runway_contact geom.trend model.helipad model.stage_one
      """),
@@ -4192,7 +4194,7 @@ for _stages, _names in (
         constraints.deck_anchor constraints.deck_lines
         constraints.edge_floor constraints.helipad_apron
         constraints.runway_chord constraints.runway_junctions
-        constraints.runway_profile constraints.runway_yield
+        constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.shoulder_crossing constraints.threshold_seam
         geom.deck_plan geom.plate_bands geom.runway_contact geom.trend
         geom.wall_lines geom.walled_trench model.helipad model.stage_one
@@ -4204,7 +4206,7 @@ for _stages, _names in (
         constraints.deck_anchor constraints.deck_lines
         constraints.edge_floor constraints.helipad_apron
         constraints.runway_chord constraints.runway_junctions
-        constraints.runway_yield geom.deck_plan geom.plate_bands
+        constraints.runway_yield constraints.apron_axis geom.deck_plan geom.plate_bands
         geom.wall_lines geom.walled_trench model.helipad model.stage_one
      """),
     ("""
@@ -4213,7 +4215,7 @@ for _stages, _names in (
      """, """
         constraints.deck_anchor constraints.helipad_apron
         constraints.runway_chord constraints.runway_junctions
-        constraints.runway_profile constraints.runway_yield
+        constraints.runway_profile constraints.runway_yield constraints.apron_axis
         constraints.shoulder_crossing constraints.threshold_seam
         geom.runway_contact geom.trend law.inset_class model.helipad
         model.stage_one
@@ -4224,7 +4226,7 @@ for _stages, _names in (
         constraints.deck_anchor constraints.deck_lines
         constraints.edge_floor constraints.helipad_apron
         constraints.runway_chord constraints.runway_junctions
-        constraints.runway_yield geom.deck_plan geom.wall_lines
+        constraints.runway_yield constraints.apron_axis geom.deck_plan geom.wall_lines
         geom.walled_trench model.helipad model.stage_one
      """),
 ):
