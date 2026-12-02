@@ -938,22 +938,28 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stands = stand_ground(airport, [f[2] for f in final] + [p for _r, p in ev.pads],
                           start_tree, rules.cells.min_area_m2)
     stats["gap_stand_parts"] = len(stands)
+    access_cuts: dict = {}    # 12-02b: the lots §27 sliced at the aircraft's reach
     stats["airside_edge_lots"], stats["airside_edge_rounds"] = \
         airside_edge_flip(final, cells, law, rules, [c.line for c in ev.truck_chains],
                           storey=band, storey_cuts=storey_cuts,
                           to_xy=None if airport.frame is None else airport.frame.entry(),
-                          fences=fence_band(fences, rules), stands=stands)
+                          fences=fence_band(fences, rules), stands=stands,
+                          access_cuts=access_cuts)
     stats["storey_lots"] = knife_storeys(final, storey_cuts, law,
                                          rules.cells.min_area_m2, band)
     # RULINGS 2026-11-13aa (1): a pad under an upper storey keeps its road
     upper = arm_storeys(final, cells, ev.pads, airport, law, rules.cells.min_area_m2)
-    stats["fence_split_faces"] = rejoin_unsplit(final, fence_cut, storey_cuts)
+    stats["fence_split_faces"] = rejoin_unsplit(final, fence_cut, {**storey_cuts, **access_cuts})
     laps.section("reachability")
     # ── 19ag: pavement aircraft cannot reach is groundside (#808) ───
     from .reachability import unreachable_aprons
     stats.update(unreachable_aprons(final, [p for _rw, p in ev.runway_polys], law,
                                     rules, [s.xy for s in airport.startups],
-                                    helipads=helipad_rings(airport)))
+                                    helipads=helipad_rings(airport), slice_beyond=True,
+                                    fixed=[(Polygon(c.ring, c.holes), c.role) for c in cells
+                                           if c.side == "airside" and c.role != "building"],
+                                    letters=[c.code_letter for c in cells
+                                             if c.role in TAXI_FAMILY]))
     # ── the taxiway letter where the 1202 route states none: the chains
     # were lettered by their pavement width (``build_evidence``); a face no
     # lettered chain reaches takes its lettered neighbours' (master

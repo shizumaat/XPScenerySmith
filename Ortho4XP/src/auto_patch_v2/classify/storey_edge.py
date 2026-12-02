@@ -42,6 +42,10 @@ from shapely.ops import unary_union
 from ..law import Law
 from ..law.tables import role_side, snap_margin_m
 from .evidence import polygon_parts
+from .reachability import SERVICE_LANE_KEY
+
+#: 12-02b (3): the kind (and the patch's ``class``) of an airside service lane
+SERVICE_LANE_KIND = "airside_service_road"
 
 __all__ = ["ARM_PAD_KEY", "STOREY_AIR_Z_KEY", "STOREY_BASE_KEY", "STOREY_LANDSIDE_KEY",
            "STOREY_LEVEL_KEY", "STOREY_M_KEY", "STOREY_PLAN_KEY", "STOREY_UNIT_KEY",
@@ -244,9 +248,15 @@ def knife_storeys(final: list[list], cuts: _t.Mapping[int, _t.Any], law: Law,
             kerb = (STOREY_LANDSIDE_KEY, STOREY_Y_KEY, STOREY_PLAN_KEY, STOREY_UNIT_KEY,
                     STOREY_AIR_Z_KEY, STOREY_LEVEL_KEY, STOREY_BASE_KEY)
             ev = {k: v for k, v in f[4].items() if k not in kerb}
-            ev = dict(ev, kind="apron", airside_edge_flip=1.0, airside_edge_was=f[0])
-            pieces += [["apron", p, ev, "apron"] for p in polygon_parts(f[2].intersection(plan))
-                       if p.area >= min_area_m2]
+            # RULINGS 2026-12-02b (3): the lane along the retaining wall under
+            # the storey is an airside SERVICE LANE at apron level -- the
+            # apron's law, level and pad weld, labelled no apron (PHLI
+            # ``pav63#2``: "the service road that lets baggage carts drive
+            # along the retaining wall under the terminal")
+            ev = dict(ev, kind=SERVICE_LANE_KIND, airside_edge_flip=1.0, airside_edge_was=f[0],
+                      **{SERVICE_LANE_KEY: 1.0})
+            pieces += [["apron", p, ev, SERVICE_LANE_KIND]
+                       for p in polygon_parts(f[2].intersection(plan)) if p.area >= min_area_m2]
         extra.extend([r, f"{f[1]}#{k}", p, f[3], e, kd]
                      for k, (r, p, e, kd) in enumerate(pieces, 1))
     final.extend(extra)
