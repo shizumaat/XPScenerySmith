@@ -4265,3 +4265,9 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     ) if "auto_patch_v2." + _reader in _mods_of]
     if _more:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))
+
+#: #2363 R4: the deck anchors' sidecar reads each end edge (deck_edge_weld)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.constraints.deck_anchor" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
+            "constraints.deck_edge_weld geom.deck_end_edge")}))
