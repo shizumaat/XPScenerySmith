@@ -10,7 +10,10 @@ The sidecar ``wall_lines`` names every walled cut edge, one record per wall:
   than 2 s to LOW), ``[[lat, lon], ...]``;
 * ``flush``  the parts of ``high`` the rim was put on (no key: all of it): HIGH
   is read there alone, the rest stands where the class's own bank ends;
-* ``ref``    the structure; ``floor`` its floor faces' ref.
+* ``ref``    the structure; ``floor`` its floor faces' ref;
+* ``welded`` (SPEC-L0c W4) false: the weld refused or undid the stretch; it is
+  a row at every station, and no wall of it exempts a step or a pair (no
+  key: welded).
 
 The patch's own rings answer to them, every ``STATION_M``: the floor ring
 (``tunnel_trench`` / ``tunnel_ramp``) stands 0 to 2 s behind ``face``, the
@@ -63,6 +66,10 @@ def check_wall_face_step(wall_lines, nodes, ways, rims, ll_to_m) -> List[Violati
     floors, high_rings = rings([w for w in ways if w.role in FLOOR_ROLES]), rings(rims)
     out: List[Violation] = []
     for rec in wall_lines:
+        if not welded(rec):
+            out.extend(_unwelded(p, floors, high_rings, rec)
+                       for p, _t in _stations([ll_to_m(*q) for q in rec["face"]]))
+            continue
         lat = float(rec["face"][0][0])
         cell = 111320.0 / (2 ** 6 * 65535) * math.hypot(1.0, math.cos(math.radians(lat)))
         side = 1.0 if rec.get("behind") == "left" else -1.0
@@ -86,6 +93,12 @@ def check_wall_face_step(wall_lines, nodes, ways, rims, ll_to_m) -> List[Violati
     return out
 
 
+def welded(rec) -> bool:
+    """Was the published stretch ``rec`` welded (a sidecar before W4 published
+    welded stretches only)?"""
+    return bool(rec.get("welded", True))
+
+
 #: a cut's rings stand this near the lines published for it (a tunnel's refs are
 #: every tunnel's)
 DROP_NEAR_M = 4.0
@@ -93,14 +106,15 @@ DROP_NEAR_M = 4.0
 
 def drop_rings(wall_lines, nodes, ways, rims):
     """``(floor points, rim points)`` of every walled cut of ``wall_lines``,
-    beside its published lines: the two ends of one drop stand a wall apart BY
+    beside its published welded lines: the two ends of one drop stand a wall apart BY
     LAW and follow the wall's own corners, so ``hairline_pair`` reads no pair
     between them and no short segment of theirs (spec section 4 row 14)."""
     from shapely.geometry import LineString, Point
     from shapely.ops import unary_union
     out = []
-    for floor, wall in sorted({(r.get("floor"), r.get("ref")) for r in wall_lines or ()}):
-        recs = [r for r in wall_lines if (r.get("floor"), r.get("ref")) == (floor, wall)]
+    lines = [r for r in wall_lines or () if welded(r)]
+    for floor, wall in sorted({(r.get("floor"), r.get("ref")) for r in lines}):
+        recs = [r for r in lines if (r.get("floor"), r.get("ref")) == (floor, wall)]
         k = math.cos(math.radians(float(recs[0]["face"][0][0])))
 
         def xy(q, k=k):
@@ -138,7 +152,7 @@ def across_wall(wall_lines, ll_to_m):
     from shapely.strtree import STRtree
     recs = [(LineString([ll_to_m(*q) for q in r["face"]]),
              LineString([ll_to_m(*q) for q in r["high"]]))
-            for r in wall_lines or () if len(r.get("face") or ()) > 1
+            for r in wall_lines or () if welded(r) and len(r.get("face") or ()) > 1
             and len(r.get("high") or ()) > 1]
     if not recs:
         return lambda p, q: False
@@ -182,6 +196,17 @@ def _nearest(p, rings, tree):
     line, way = rings[int(tree.nearest(Point(p)))]
     q = line.interpolate(line.project(Point(p)))
     return (q.x - p[0], q.y - p[1]), way
+
+
+def _unwelded(p, floors, high_rings, rec) -> Violation:
+    """A station of a stretch the weld refused or undid: its row, on the ring
+    nearest it (how far that stands from the face's foot)."""
+    hit = _nearest(p, *floors) or _nearest(p, *high_rings)
+    if hit is None:
+        return _row(p, p, 0.0, Way("", FLOOR_ROLES[0], rec.get("floor") or "", "", [], [], {}),
+                    rec, "unwelded")
+    (dx, dy), w = hit
+    return _row(p, (p[0] + dx, p[1] + dy), math.hypot(dx, dy), w, rec, "unwelded")
 
 
 def _row(p, q, miss, way: Way, rec, which) -> Violation:
