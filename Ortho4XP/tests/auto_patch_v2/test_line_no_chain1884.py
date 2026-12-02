@@ -80,13 +80,21 @@ def test_a_fence_panel_of_a_mixed_file_never_moves_a_terminal_to_anothers_floor(
     ``Part.line`` does not call a line, touches two airside-seated units:
     each keeps its own floor."""
     got, counts = _links(_rect(2, 10.5, 22.5, 2.4, depth=0.1))
-    assert got == {} and counts == {"unchained_parted_at_lines": 2}
+    assert got == {} and counts == {}
 
 
-def test_a_panel_still_joins_where_one_unit_or_neither_is_airside():
+def test_a_fence_joins_no_buildings_whichever_is_airside():
+    """RULINGS 2026-12-01g: hedges and fences never link buildings."""
     link = _rect(2, 10.5, 22.5, 2.4, depth=0.1)
-    for air in ({}, {"fu:1:3|f": (5.5, 151)}):
-        assert len(_links(link, air)[0]) == 1
+    for air in ({}, {"fu:1:3|f": (5.5, 151)}, _TWO_FLOORS):
+        assert _links(link, air)[0] == {}
+
+
+def test_a_wall_with_its_building_along_it_still_joins():
+    wall = _rect(2, 10.5, 22.5, 2.4, depth=0.1)
+    roof = _rect(4, 10.0, 23.0, 0.3)
+    roof.base_y = 3.0
+    assert len(_links(wall, {}, roof)[0]) == 1
 
 
 def test_airside_units_a_deck_a_railing_or_a_tall_wall_joins_stay_one_group():
@@ -98,6 +106,6 @@ def test_airside_units_a_deck_a_railing_or_a_tall_wall_joins_stay_one_group():
 
 def test_a_fence_beside_a_deck_parts_nothing():
     """Joined by the deck as well as by the fence: one group."""
-    got, counts = _links(_rect(2, 10.5, 22.5, 2.4, depth=0.1), _TWO_FLOORS,
+    got, _ = _links(_rect(2, 10.5, 22.5, 2.4, depth=0.1), _TWO_FLOORS,
                          _rect(4, 10.5, 22.5, 0.4, y0=2.0, depth=4.0))
-    assert got == {"fu:1:1": "fu:1:3"} and "unchained_parted_at_lines" not in counts
+    assert got == {"fu:1:1": "fu:1:3"}

@@ -1622,6 +1622,15 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         splits, _touch["deck_warp"] = _dpf.warp_decks(
             splits, plan, counts, law=deck_warp, surface=surface,
             cut_log=_cut_log, write=write, connectors=_touch.get("connectors", ()))
+    if line_ribbon is not None and splits:
+        # RULINGS 2026-12-01g: ONE pass over the final bodies, before the bar
+        from . import line_bend as _lbend
+        splits, _touch["line_bend"] = _lbend.bend_lines(
+            splits, plan, counts, surface=surface, cut_log=_cut_log, write=write,
+            law=_lbend.BendLaw(
+                _lbend.FreeLaw(_lo.LineLaw(line_ratio, line_max_h, line_ribbon),
+                               elevated_base_m, chain_min_height_m),
+                split_tol_m, authored_keep_tol_m, foot_band_m))
     if split_bar is not None and splits:
         # RULINGS 2026-11-19j: ONE pass over the final bodies, last
         from . import split_bar as _sb
