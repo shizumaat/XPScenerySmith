@@ -338,6 +338,8 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
     if not groups:
         return classification, (), []
     tn_law = law.tables.structures.tunnel
+    by_id = {str(o.id): o for o in objects}
+    classification, wnotes = _without_wing_pads(classification, groups, by_id, cache, law)
     cells = list(classification.cells)
     polys = [Polygon(c.ring, c.holes) for c in cells]
     stage1 = airside_stage_roles(law)
@@ -361,10 +363,9 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
         solid=unary_union([p for p, c in zip(polys, cells, strict=True)
                            if c.role == "building" or (c.role in law.tables.precedence.roles
                                                         and is_structure_role(law, c.role))]))
-    by_id = {str(o.id): o for o in objects}
     deck_of = {str(db.object_id): db for db in decks}
     cuts: list[WingCut] = []
-    notes: list[str] = list(gnotes)
+    notes: list[str] = [*gnotes, *wnotes]
     for gr in groups:
         frame = _mouth_frame(gr.mouth, deck_of, tunnels)
         mo = by_id.get(gr.mouth.object_id)
@@ -407,6 +408,26 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
     classification, minted = _cells(classification, cuts, law, env.spacing)
     notes.extend(minted)
     return classification, tuple(cuts), notes
+
+
+def _without_wing_pads(classification, groups, by_id, cache, law) -> tuple:
+    """``(classification less the pads that are a wing's own walls, notes)``: a
+    pad most of which lies on a group's wing wall (grown by a lattice) is that
+    wall's footprint read as a building (it floats over the cut's own DEM,
+    ``geom/slope_pad``): the cut beside the wall would yield to it and rise to
+    the wall's top (CYYZ #2239)."""
+    grow = float(law.tables.emit.identity.min_distinct_spacing_m)
+    reads = [_mg._solids(by_id[w], cache, law) for gr in groups for w, _res in gr.wings
+             if w in by_id]
+    walls = unary_union([r[0] for r in reads if r is not None]).buffer(grow)
+    gone = [c for c in classification.cells if c.role == "building"
+            and 2.0 * (p := Polygon(c.ring, c.holes).buffer(0.0)).intersection(walls).area
+            > p.area]
+    if not gone:
+        return classification, []
+    return (_dc.replace(classification, cells=tuple(c for c in classification.cells
+                                                    if c not in gone)),
+            [f"{c.ref}: a mouth wing's own wall, no pad" for c in gone])
 
 
 def _ramp_cut(rid: str, floor_y: float, delta: float, o, mplan, airport, cache, law, env,

@@ -285,3 +285,27 @@ def test_group_walls_set_the_ramp_grade_on_their_side():
     reach, g = group_reach(_dc.replace(T._deck(), group_feet=tuple(_feet(0.035))),
                             (0.0, 15.0), LAW)
     assert reach == pytest.approx(60.0, abs=0.5) and g == pytest.approx(0.035, abs=1e-6)
+
+
+def test_a_wings_own_wall_read_as_a_building_is_no_pad(monkeypatch):
+    """CYYZ #2239: the wall's footprint floated 0.5 m over the cut's own DEM, its
+    slope pad stood at the wall's top and the cut beside it rose to it."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.planar import wing_cut as W
+    from shapely.geometry import box
+    monkeypatch.setattr(W._mg, "_solids", lambda o, cache, law: (box(0, 0, 100, 1.2), 5.0, 0))
+
+    @_dc.dataclass(frozen=True)
+    class Cl:
+        cells: tuple
+
+    def pad(ref, g, role="building"):
+        return NS(ref=ref, role=role, ring=tuple(g.exterior.coords)[:-1], holes=())
+    cl = Cl((pad("building5", box(-0.5, -0.5, 100.5, 1.5)), pad("building6", box(0, 0.5, 100, 20)),
+             pad("ap", box(0, 0, 100, 1), "apron")))
+    groups = [NS(wings=(("w", "wall.obj"),))]
+    got, notes = W._without_wing_pads(cl, groups, {"w": object()}, None, Law.for_airport("XXXX"))
+    assert [c.ref for c in got.cells] == ["building6", "ap"] and "building5" in notes[0]
+    assert W._without_wing_pads(got, groups, {"w": object()}, None,
+                                Law.for_airport("XXXX"))[0] is got

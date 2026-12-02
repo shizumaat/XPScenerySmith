@@ -185,9 +185,11 @@ def _solids(c: Cell):
 
 
 def _turn(pts, deg, at):
+    """``pts`` turned ``deg`` and placed at ``at``; to the micrometre, so a
+    rotated corner on a lattice tie rounds one way on every libm."""
     r = math.radians(deg)
     m = np.array([[math.cos(r), math.sin(r)], [-math.sin(r), math.cos(r)]])
-    return np.asarray(pts, float)[..., :2] @ m + at
+    return np.round(np.asarray(pts, float)[..., :2] @ m + at, 6)
 
 
 class _Map:

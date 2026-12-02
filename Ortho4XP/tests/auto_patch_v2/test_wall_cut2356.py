@@ -244,6 +244,82 @@ def test_a_rim_goes_to_high_only_where_the_wall_reaches_the_ground(monkeypatch):
     assert part.rep.flush and not part.rep.refused
 
 
+def test_a_bare_rim_stands_at_the_ground_outside_no_higher_than_the_wall():
+    """CYYZ #2237: the rim no surface carries read the DEM of the cut's own side,
+    4.5 m under the strip 4 m out: a ditch behind the wall."""
+    from shapely.geometry import MultiPoint
+    for top, want in ((5.0, -0.2), (-0.6, -0.6)):
+        c = WM.Cell(thick=0.35, rotate=17.0, lean="vertical", outside="ground", top="level",
+                    kind="floor")
+        surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
+        (f,) = cut.faces
+        crest = tuple((x, y, WM.GROUND + top) for x, y in f.high)
+        g = dataclasses.replace(f, flush=(), crest=crest)
+        # (the matrix's anchor is bare: X-Plane's lines are the engine's)
+        cut = dataclasses.replace(cut, faces=(g,), drawn_faces=(g,))
+        rim = {i for b in surf.breaklines for i in b.vertices}
+        to_xy, to_ll = FRAME.transformers()
+        around = MultiPoint([q[:2] for q in crest]).envelope.buffer(2.0, join_style="mitre")
+        far = around.buffer(3.0, join_style="mitre")
+        n = max(v.id for v in surf.vertices) + 1
+        ring, hole = (list(g.exterior.coords)[:-1] for g in (far, around))
+        more = tuple(WW.SurfaceVertex(n + k, to_ll(*q), WM.GROUND - 0.2)
+                     for k, q in enumerate(ring + hole))
+        strip = dataclasses.replace(surf.faces[0], id=90, role="graded_strip", ref="strip",
+                                    ring=tuple(range(n, n + len(ring))),
+                                    holes=(tuple(range(n + len(ring), n + len(more))),))
+        low = dataclasses.replace(surf, faces=(*surf.faces, strip), vertices=tuple(
+            dataclasses.replace(v, z=WM.GROUND - 4.0) if v.id in rim else v
+            for v in surf.vertices) + more)
+        rep = WW._WeldReport()
+        done = WW._weld_to_walls(low, [cut], LAW, rep)
+        z = {v.id: v.z for v in done.vertices}
+        on = {i for b in done.breaklines for i in b.vertices}
+        assert all(z[i] == pytest.approx(WM.GROUND + want, abs=1e-6) for i in on)
+        assert rep.raised == len(on)
+        line = LineString(f.high)
+        ll = {v.id: v.ll for v in done.vertices}
+        assert max(line.distance(Point(to_xy(ll[i][1], ll[i][0]))) for i in rim) < 0.02
+        # nothing outside near enough: the height stays
+        away = dataclasses.replace(low, faces=surf.faces)
+        done = WW._weld_to_walls(away, [cut], LAW, rep := WW._WeldReport())
+        assert not rep.raised
+        # ...and where a surface carries one of the rim's vertices it all stays
+        held = dataclasses.replace(strip, ring=(next(iter(rim)), *strip.ring[1:]))
+        done = WW._weld_to_walls(dataclasses.replace(low, faces=(*surf.faces, held)), [cut], LAW,
+                                 rep := WW._WeldReport())
+        assert not rep.raised
+
+
+
+
+def test_a_leaning_walls_outer_top_edge_is_read():
+    """A 2 m wall that leans 5 degrees is 2.04 m across at its cap."""
+    lean = 8.0 * math.tan(math.radians(5.0))
+    for across, cap in ((1.985, (lean + 0.985, 7.8)), (2.3, None)):
+        wall = _sheet([(0.0, 0.0), (lean, 8.0), (lean + across, 7.8), (across, -0.2)])
+        got = _read_face(_CutTriangles(np.array(wall, float), 0.3), np.array([1.0, 0.0]), OUT,
+                         0.0, 4.0, 2.0, 2.5)
+        assert got[6] == (cap and pytest.approx(cap, abs=0.02))
+
+
+def test_no_two_vertices_of_a_ring_stand_at_one_place():
+    """CYYZ #2238: a corner inserted where a map vertex already stood, 2 m lower."""
+    surf, cut, _s = _cell(outside="ground")
+    weld = WW._Weld(surf, LAW, WW._WeldReport())
+    (b,) = surf.breaklines
+    i, j = b.vertices[:2]
+    weld.extra[i, j] = [weld.next_id, weld.next_id + 1]
+    for n, q in ((weld.next_id, i), (weld.next_id + 1, j)):
+        weld._xy[n], weld.z[n] = weld.xy(q), weld.z[q] - 2.0
+        weld.ll[n] = weld.to_ll(*weld.xy(q))
+    key = ("break", b.id)
+    weld.seqs[key] = [i, *weld.extra[i, j], *b.vertices[1:]]
+    done = weld.result()
+    assert done.breaklines[0].vertices == b.vertices
+    assert done.vertices == surf.vertices
+
+
 def test_a_face_no_drawn_floor_runs_to_is_no_wall_of_the_cut():
     wall = _sheet([(-0.2, 0.0), (-0.2, 4.0), (0.0, 4.0)])
     at = (np.zeros(2), OUT, 0.0, 4.0, 2.0, 0.7071)
@@ -410,4 +486,7 @@ def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
         rows = WM.run(some, 3) + WM.run(some[::3], 3, WM.FAR_M)
     except (OSError, SystemExit, RuntimeError) as exc:      # no Triangle4XP / DSFTool here
         pytest.skip(str(exc)[:80])
-    assert [r["cell"] for r in rows if not r["ok"]] == []
+    bad = [f"{r['cell']}: {r['failed']} of {r['cuts']} cuts, hidden {r['hidden_cm']:.1f} cm, reach "
+           f"{r['reach_m']:.3f} m, outside {r['outside_cm']:.1f} cm, {r['why']} {r['refused']}"
+           for r in rows if not r["ok"]]
+    assert not bad, "\n".join(bad)
