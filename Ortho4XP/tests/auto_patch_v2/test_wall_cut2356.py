@@ -531,6 +531,7 @@ def test_the_outer_top_edge_is_where_xplane_draws_it():
     draws it (the reader places by the placement's own metre scale, once), not
     400.35 frame metres north (1.9 m off)."""
     from types import SimpleNamespace
+
     from auto_patch_v2.airport import cut_faces as CF
     from auto_patch_v2.geom.place_matrix import authored_ll
     from shapely.geometry import box
