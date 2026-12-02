@@ -43,7 +43,7 @@ from ..law.tables import pavement_roles, role_side
 from ..model.airport import Airport
 from ..model.constraints import Row, Source
 from ..model.map_memo import per_map
-from ..model.planar import BEYOND, PlanarMap, is_bank_ref, pad_base_ref
+from ..model.planar import PlanarMap, is_bank_ref, pad_base_ref
 from .groundside import groundside_face_roles
 from .pads import (_pad_polys, _two_sided, design_law, frontage_radius_m,
                    pad_frontage, pad_fronts_airside, rigid_roles)
@@ -362,10 +362,13 @@ def groundside_frontage(planar: PlanarMap, law: Law
     here is the face standing OFF an airside-fronting pad inside the
     radius.
 
-    NOR IS A BUILDING'S LAND SIDE (owner RULINGS 2026-11-10a (5), #1935):
-    a lot the pads left beyond any aircraft (``<ref>#beyond<k>``,
-    ``planar/reach_after_pads``) stands back from the pad and keeps its own
-    ground; the pair is held like a hillside terrace.
+    A BUILDING'S LAND SIDE (owner RULINGS 2026-11-10a (5), #1935): a lot
+    the pads left beyond any aircraft (``<ref>#beyond<k>``,
+    ``planar/reach_after_pads``) stands back from the pad; where its ground
+    steps down by more than the hillside bound below the pair is held, and
+    within it the lot meets the pad as any frontage does (#2279: held
+    whatever the step, PHLI's ``pav58#apron1#beyond1`` floated 2.4 m over
+    ``building20``'s pad on its own level ground).
 
     A HILLSIDE TERRACE IS NOT A FRONTAGE (§28 (6), owner RULINGS
     2026-09-13o/13p, the quantity re-based on the pad's AIRSIDE FRONTAGE
@@ -424,9 +427,15 @@ def groundside_frontage(planar: PlanarMap, law: Law
                                    rel=front_rel)
             # THE LAND SIDE STEPS DOWN FROM THE PAD (owner RULINGS
             # 2026-11-10a (5)): a lot the pads left beyond any aircraft
-            # (``planar/reach_after_pads``) is held as a terrace, the pad's
-            # edge the kerb or wall, whatever the DEM step
-            if BEYOND in str(gref) or (step is not None and abs(step) > bound):
+            # (``planar/reach_after_pads``) is held as a terrace -- where
+            # its ground DOES step down from the pad by more than the
+            # frontage reaches (the bound below).  Within it the land side
+            # MEETS the pad like any frontage (§28 (1)): a frontage row is
+            # one-way, so meeting can never move the pad or the apron, and
+            # held there the face read the bending body's long-wave trend
+            # instead -- PHLI pav58#apron1#beyond1 stood 2.4-2.6 m ABOVE
+            # building20's pad on ground 0.37 m under it (#2279, 12-02c)
+            if step is not None and abs(step) > bound:
                 held += 1
                 held_pairs.add((gid, pid))
                 continue
