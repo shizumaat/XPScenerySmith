@@ -60,6 +60,8 @@ __all__ = ["WALLED_KEY", "wall_welded"]
 #: (``airport/cut_rise`` reads it; that layer may not be imported here)
 WALLED_KEY = "walled_cuts"
 
+#: the role whose edge on a cut's rim goes to the wall's outside line (W6)
+STRIP_ROLE = "graded_strip"
 #: two vertices this close are one place
 TOUCH_M = 0.01
 #: an edge runs along the outline rather than at it within this cosine
@@ -134,6 +136,10 @@ class _Weld(RingJogs):
         paved = set(pavement_roles(law))
         paved = {f.id for f in surface.faces if f.role in paved}
         self.fixed = {k for k in self.seqs if k[0] != "break" and k[1] in paved}
+        #: ...but for a graded strip's edge on a cut's own rim: it may go to the
+        #: wall's outside line, in plan only (SPEC-L0c W6, owner 2026-12-02)
+        strip = {f.id for f in surface.faces if f.role == STRIP_ROLE}
+        self.strip = {k for k in self.fixed if k[1] in strip}
         #: ...and the vertices it left there, with the line each is abreast of
         self.held: dict[int, tuple[str, Line, float]] = {}
         #: the place on its line of a rim vertex that went only part of the way
@@ -292,7 +298,8 @@ class _Weld(RingJogs):
         self.wide = {("rim", j) for j, r in enumerate(rises) if r.k in crested} if walled else set()
         place = self._placed({}, lines, along, outs["rim"], name)
         if walled:
-            for i in [i for i in place if self.carriers[i] & self.fixed or i in self.stay]:
+            own = {*floors, *rims}
+            for i in [i for i in place if self._pinned(i, place[i][0], own)]:
                 self.held[i] = place.pop(i)
             self._yield(place, {id(lines["rim", j]): lines["floor", r.k]
                                 for j, r in enumerate(rises)})
@@ -304,7 +311,7 @@ class _Weld(RingJogs):
                 place = {i: at for i, at in place.items() if at[0] != "floor"}
                 self._placed(place, {q: m for q, m in lines.items() if q[0] == "floor"}, along,
                              outs["rim"])
-                for i in [i for i in place if self.carriers[i] & self.fixed or i in self.stay]:
+                for i in [i for i in place if self._pinned(i, place[i][0], own)]:
                     self.held[i] = place.pop(i)
         if walled:
             self._joints(floors, rims, lines, place)
@@ -370,6 +377,14 @@ class _Weld(RingJogs):
                             [[list(self.to_ll(*q)) for q in (
                                 *f.low, *reversed(self._rise_end(f, k, rims, along, rises)))]
                              for k, f in enumerate(faces)] if runs else []])
+
+    def _pinned(self, i: int, kind: str, own: _t.Collection[_Key]) -> bool:
+        """Does vertex ``i`` stay where the map put it: one that stays, or one a
+        pavement, a road or a pad carries, but a vertex of the cut's own rings
+        and a graded strip's edge going to the wall's outside line (W6)?"""
+        paved = self.carriers[i] & self.fixed
+        return i in self.stay or bool(paved) and not (
+            kind == "rim" and paved <= self.strip and self.carriers[i] <= {*own, *self.strip})
 
     def _bare(self, rims: _t.Sequence[_Key], out: Outline, k: int, face) -> bool:
         """Is the stretch ``k`` one wall with an outer top edge, and every rim
@@ -713,7 +728,7 @@ class _Weld(RingJogs):
             new.append(i)
         carriers = [k for k in self.carriers[a] & self.carriers[b]
                     if any({x, y} == {a, b} for x, y in self.closed_edges(k))]
-        if self.walled and self.fixed & set(carriers):
+        if self.walled and (self.fixed - self.strip) & set(carriers):
             return                      # (a pavement's or a pad's own edge)
         was = {k: self.seqs[k] for k in carriers}
         for k in carriers:

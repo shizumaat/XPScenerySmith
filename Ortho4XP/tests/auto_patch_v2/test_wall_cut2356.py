@@ -235,6 +235,29 @@ def test_a_rim_a_pavement_carries_stays_and_its_floor_goes():
     assert lines and all(r["flush"] == [] for r in lines)
 
 
+
+def test_a_graded_strips_edge_on_the_rim_goes_to_the_walls_outside_in_plan_only():
+    """W6 (owner 2026-12-02, SPEC-L0c Q2; CYYZ #2237's end cuts): the strip's
+    edge the rim shares goes to the wall's outside line as a bare ground rim
+    would; no height changes.  An apron's stays (test above)."""
+    c = WM.Cell(thick=0.35, rotate=17.0, lean="vertical", outside="airside", top="level",
+                kind="floor")
+    surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
+    surf = dataclasses.replace(surf, faces=tuple(
+        dataclasses.replace(f, role=WW.STRIP_ROLE) if f.role == "apron" else f
+        for f in surf.faces))
+    rep = WW._WeldReport()
+    done = WW._weld_to_walls(surf, [cut], LAW, rep)
+    was = {v.id: v for v in surf.vertices}
+    rim = {i for b in surf.breaklines for i in b.vertices}
+    moved = {v.id for v in done.vertices if v.id in was and v.ll != was[v.id].ll}
+    assert rim <= moved and not rep.refused
+    assert all(v.z == was[v.id].z for v in done.vertices if v.id in was)
+    to_xy = FRAME.transformers()[0]
+    high = [LineString(f.high) for f in cut.faces]
+    assert max(min(h.distance(Point(to_xy(v.ll[1], v.ll[0]))) for h in high)
+               for v in done.vertices if v.id in rim) < 0.02
+
 def test_a_rim_goes_to_high_only_where_the_wall_reaches_the_ground(monkeypatch):
     whole = _pit("ground")
     assert all(len(f.flush) == 1 and f.flush[0][2] == f.high for f in whole.cut.faces)
