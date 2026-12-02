@@ -80,41 +80,25 @@ def rigid_open(record: _t.Any, m: _t.Any, open_frame: bool,
     THE Q5 GUARD (RULINGS 2026-12-02a Q5): a body the one zero would RAISE
     so that a standing part of it floats over the bar (``float_bar`` on
     ``surface``, :func:`group_zero`'s) keeps its seat, counted
-    ``rigid_open_kept_afloat``; and a group's one zero -- moved or as it
-    stands -- is never over its bodies' :func:`_floor` (W3: a rigid row
-    over a ground step goes down, under the ground is accepted, 22o),
-    counted ``rigid_open_floored``."""
+    ``rigid_open_kept_afloat``."""
     bodies = record.bodies
-    if not open_frame:
+    if not open_frame or len(bodies) < 2:
         return record
     if any(getattr(b.seat, "applied", False) for b in bodies if b.seat is not None):
         return record
-    armed = float_bar is not None and surface is not None
     sets: dict[_t.Any, list[_t.Any]] = {}
     for b in bodies:
         r = root_of(b)
         sets.setdefault(r if r else id(b), []).append(b)
     out = record
-    for key, group in sets.items():
+    for group in sets.values():
         zs = [float(b.anchor.surface_z) - float(b.anchor.y_zero) for b in group
               if b.anchor.surface_z is not None]
-        if not zs:
+        if len(zs) < 2 or max(zs) - min(zs) <= 0.05:
             continue
-        target = (_set_zero(group) if len(zs) >= 2 and max(zs) - min(zs) > 0.05
-                  else None)
-        if armed and isinstance(key, str):
-            # Q5: the set's one zero floats no standing part of it (W3 under
-            # the ground is accepted, 22o)
-            fl = [f for f in (_floor(b, m, surface, *float_bar) for b in group
-                              if b.anchor.surface_z is not None) if f is not None]
-            top = max(zs) if target is None else target
-            if fl and min(fl) < top - 1e-6:
-                target = min(fl)
-                _count(counts if counts is not None else {}, "rigid_open_floored", 1)
-        if target is None:
-            continue
+        target = _set_zero(group)
         ids = {id(b) for b in group}
-        if armed:
+        if float_bar is not None and surface is not None and target is not None:
             held = {id(b) for b in group if b.anchor.surface_z is not None
                     and _floats(b, m, target, surface, *float_bar)}
             ids -= held
@@ -400,12 +384,6 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     plan's, filled across placements), and a body it carries
     (``merged_into``) keeps its seat with it.
 
-    THE Q5 FLOOR: after the pass, a grouped body standing over its
-    :func:`_floor` -- on its group's zero or on the seat the guard kept --
-    goes down to it with the bodies it carries (:func:`_to_floor`, counted
-    ``group_zero_floored``): no object floats more than the bar because of
-    its group (owner bar RULINGS 2026-12-01e).
-
     #1896: A BODY THE ZERO WOULD HANG OVER WATER KEEPS ITS SEAT
     (``anchor_rule.hangs_over_water`` at the target, read on ``surface``
     with ``gap_m`` = ``[cockpit] visual_m``), and so does a body carried by
@@ -520,53 +498,18 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     _count(counts, "group_zero_rider_kept", sum(
         1 for b in record.bodies if apart(b) and not alone(b) and follows(b)))
     moved = [b for b in record.bodies if off(b)]
-    out = record
-    if moved:
-        counts["group_zero_bodies"] = counts.get("group_zero_bodies", 0) + len(moved)
-        # residual (not decided): a tilted frame in a multi-member share
-        # takes the group's LEVEL zero (22o)
-        _count(counts, "group_zero_tilted_moved", sum(1 for b in moved if _tilted(b)))
-        for r in sorted({roots[id(b)] for b in moved}):
-            t = target(r)
-            out = _at_zero(out, m, t,
-                           lambda b, _r=r: roots.get(id(b)) == _r and off(b),
-                           f"{GROUP_REASON} {r} at {t:.2f} (RULINGS 2026-10-22o/q)")
-    if float_bar is not None and surface is not None:
-        out = _to_floor(out, m, surface, float_bar, roots, counts)
-    return out
-
-
-def _to_floor(record: _t.Any, m: _t.Any, surface: _t.Any,
-              float_bar: tuple[float, float], roots: _t.Mapping[int, "str | None"],
-              counts: dict) -> _t.Any:
-    """Q5 (RULINGS 2026-12-02a, :func:`group_zero`): a body of a group that
-    stands, after the group's pass, over its :func:`_floor` -- a standing
-    part afloat over the bar, on its group's zero or on the seat the guard
-    kept -- goes DOWN to that floor (under the ground is accepted, 22o),
-    and the bodies it carries in this record go with it."""
-    drop: dict[int, float] = {}
-    files: dict[str, tuple[float, float]] = {}
-    for b in record.bodies:
-        if roots.get(id(b)) is None or b.anchor.surface_z is None or _tilted(b):
-            continue
-        f = _floor(b, m, surface, *float_bar)
-        z = float(b.anchor.surface_z) - float(b.anchor.y_zero)
-        if f is not None and z > f + 1e-6:
-            drop[id(b)] = f
-            files[str(b.new_resource)] = (z, f)
-    for b in record.bodies:
-        c = files.get(str(getattr(b, "merged_into", "") or ""))
-        if c is not None and id(b) not in drop and b.anchor.surface_z is not None \
-                and abs(float(b.anchor.surface_z) - float(b.anchor.y_zero) - c[0]) <= 1e-6:
-            drop[id(b)] = c[1]
-    if not drop:
+    if not moved:
         return record
-    _count(counts, "group_zero_floored", len(drop))
+    counts["group_zero_bodies"] = counts.get("group_zero_bodies", 0) + len(moved)
+    # residual (not decided): a tilted frame in a multi-member share takes
+    # the group's LEVEL zero (22o)
+    _count(counts, "group_zero_tilted_moved", sum(1 for b in moved if _tilted(b)))
     out = record
-    for f in sorted(set(drop.values())):
-        out = _at_zero(out, m, f, lambda b, _f=f: drop.get(id(b)) == _f,
-                       f"Q5 floor at {f:.2f}: no standing part over the bar "
-                       f"(RULINGS 2026-12-02a)")
+    for r in sorted({roots[id(b)] for b in moved}):
+        t = target(r)
+        out = _at_zero(out, m, t,
+                       lambda b, _r=r: roots.get(id(b)) == _r and off(b),
+                       f"{GROUP_REASON} {r} at {t:.2f} (RULINGS 2026-10-22o/q)")
     return out
 
 
@@ -591,19 +534,21 @@ def _hangs(b: _t.Any, zero: float, surface: _t.Any, gap_m: float,
         tuple(getattr(b, "feet", ()) or ()), surface, zero, gap_m, pts)
 
 
-def _floor(b: _t.Any, m: _t.Any, surface: _t.Any, bar_m: float,
-           band_m: float) -> "float | None":
-    """THE Q5 FLOOR of body ``b`` (of member ``m``): the highest zero at
-    which no STANDING part of it (its authored base within ``bar_m`` of its
-    frame's ground) has one of its lowest contact feet (within ``band_m`` of
-    the part's lowest) more than ``bar_m`` over the ground under it, read on
-    ``surface``.  The body's parts are its components' (the census's
-    reading); its lift rides on the zero.  A foot reading no ground is no
-    witness; ``None`` when none is."""
-    lift = float(getattr(b, "lift_m", 0.0) or 0.0)
+def _floats(b: _t.Any, m: _t.Any, zero: float, surface: _t.Any, bar_m: float,
+            band_m: float) -> bool:
+    """The Q5 guard (:func:`group_zero`, :func:`rigid_open`): would ``zero``
+    RAISE body ``b`` (of member ``m``) and leave a STANDING part of it (its
+    authored base within ``bar_m`` of its frame's ground) with one of its
+    lowest contact feet (within ``band_m`` of the part's lowest) more than
+    ``bar_m`` over the ground under it?  The body's parts are its
+    components' (the census's reading), its lift rides on the zero.  A foot
+    reading no ground is no witness."""
+    now = float(b.anchor.surface_z) - float(b.anchor.y_zero)
+    if zero <= now:
+        return False
+    zero += float(getattr(b, "lift_m", 0.0) or 0.0)
     comps = set(getattr(b, "components", ()) or ())
     pids = set(getattr(b, "pids", ()) or ())
-    best = None
     for p in getattr(m, "parts", ()) or ():
         feet = tuple(getattr(p, "feet", ()) or ())
         mine = getattr(p, "comp", None) in comps if comps else p.pid in pids
@@ -614,21 +559,9 @@ def _floor(b: _t.Any, m: _t.Any, surface: _t.Any, bar_m: float,
             if float(y) > low:
                 continue
             g = surface(float(la), float(lo))
-            if g is not None:
-                z = float(g) - float(y) - lift + bar_m
-                best = z if best is None else min(best, z)
-    return best
-
-
-def _floats(b: _t.Any, m: _t.Any, zero: float, surface: _t.Any, bar_m: float,
-            band_m: float) -> bool:
-    """The Q5 guard (:func:`group_zero`, :func:`rigid_open`): would ``zero``
-    RAISE body ``b`` over its :func:`_floor`?"""
-    now = float(b.anchor.surface_z) - float(b.anchor.y_zero)
-    if zero <= now:
-        return False
-    f = _floor(b, m, surface, bar_m, band_m)
-    return f is not None and zero > f
+            if g is not None and zero + float(y) - float(g) > bar_m:
+                return True
+    return False
 
 
 def _count(counts: dict, key: str, n: int) -> None:

@@ -28,8 +28,7 @@ roots before the unit loop).
   wall, barrier) never touches; ``line_segment`` and ``basin`` bodies are
   not nodes.  A pair of two frames is listed, never judged.
 * THE GROUPS (owner RULINGS 2026-12-02a, stage 2) are the footprint
-  view's, across their frames (OTHH's fuel farm is one group over two
-  plan frames): the bodies whose parts are mostly in one group
+  view's, one per frame: the bodies whose parts are mostly in one group
   (``plan_wide`` is ``footprint_view.group_seats``; ``Node.unit`` its
   root), each of at least two bodies and one BUILDING; a connector with an
   EVIDENCE carrier (``merged_into``, its reason not a
@@ -228,8 +227,7 @@ def groups_of(nodes: _t.Sequence[Node],
     first: dict[str, int] = {}
     for i, n in enumerate(nodes):
         if n.unit and not n.fixed:
-            # one view group is one touch group, across its frames
-            k = n.unit
+            k = f"{n.unit}|{n.frame}"
             if k in first:
                 join(i, first[k])
             else:
@@ -240,7 +238,7 @@ def groups_of(nodes: _t.Sequence[Node],
         j = by_name.get((n.frame, n.carrier))
         if j is None:
             # a piece riding a UNIT (``merged_into`` names it, #31)
-            j = first.get(unit_root(n.carrier))
+            j = first.get(f"{unit_root(n.carrier)}|{n.frame}")
         if j is not None:
             join(i, j)
     comp: dict[int, list[int]] = {}
