@@ -342,12 +342,12 @@ def test_a_wings_walls_are_read_where_its_group_seats_it(monkeypatch):
     from types import SimpleNamespace as NS
 
     import numpy as np
+    import test_deck_trench2072 as T
     from auto_patch_v2.airport.cut_faces import cut_triangles
+    from auto_patch_v2.model.structures import DeckBridge
     from auto_patch_v2.planar import walled_cuts as WC
     from auto_patch_v2.planar import wing_cut as W
-    from auto_patch_v2.model.structures import DeckBridge
     from shapely.geometry import box
-    import test_deck_trench2072 as T
     deck = _dc.replace(T._deck(), object_id="d", members=("d", "m"))
     group = NS(mouth=NS(object_id="d", floor_y=-7.5), wings=(("w", "wing.obj"), ("r", "ramp.obj")),
                offset=lambda wid: 1.25 if wid == "r" else 0.0, ramps=frozenset({"r"}))

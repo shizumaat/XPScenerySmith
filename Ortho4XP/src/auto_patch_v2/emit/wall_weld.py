@@ -46,8 +46,8 @@ from .graded import RIM_KIND
 from .ring_fold import refuse_moves_that_fold, ring_is_simple
 from .surface import GradedSurface, SurfaceVertex
 from .wall_jogs import RingJogs
-from .wall_rim_out import RimOffFloor
 from .wall_line import Line, Outline, rises_of, short_of
+from .wall_rim_out import RimOffFloor
 
 __all__ = ["WALLED_KEY", "wall_welded"]
 
