@@ -19,6 +19,14 @@ two halves:
 ``protect`` names refs that must stay apron (an owner-ruled apron): any of
 their base area that leaves ``apron`` is printed as a PROTECTED FLIP.
 Writes nothing but the dump and the ``--json`` the caller asks for.
+
+:func:`sides` (lane lapron, RULINGS 2026-12-02b; the second use of lane
+lphlicls's scratch population census, promoted) reads TWO dumps -- base
+and arm, each written by ``--roles-out`` -- and tables the area that
+changed SIDE (airside <-> groundside, ``law.tables.role_side``) by
+``from -> to`` role, the same-side role changes, and the largest movers
+with the arm cell's verdict keys.  CLI: ``role_flips.py BASE ARM [--json
+OUT]``.
 """
 from __future__ import annotations
 
@@ -26,7 +34,7 @@ import pickle
 import typing as _t
 from pathlib import Path
 
-__all__ = ["dump", "report", "minting_rule"]
+__all__ = ["dump", "report", "minting_rule", "sides"]
 
 #: the evidence keys a cell's minting rule is read from, first match wins
 _RULES = (
@@ -186,3 +194,86 @@ def report(base_path: Path, cells, to_ll, *, role: str = "apron", top: int = 10,
     for f in res["protected_flips"]:
         print(f"    PROTECTED FLIP {f['ref']} {f['m2']:,} m2 -> {f['to']}")
     return res
+
+
+def _side_of(role: str) -> str:
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import role_side
+    global _LAW
+    if _LAW is None:
+        _LAW = Law.for_airport("ZZZZ")
+    return role_side(_LAW, role)
+
+
+_LAW = None
+#: the arm-cell evidence keys a SIDE census quotes as the "why"
+_WHY_KEYS = ("apron_access_passage_m", "apron_access_sliced", "apron_access_slice_of",
+             "airside_service_lane", "airside_edge_m", "lot_evidence",
+             "unclassified_default", "unreachable_by_aircraft_half_width_m")
+
+
+def sides(base_path: Path, arm_path: Path, top: int = 8) -> dict:
+    """The SIDE census of two ``--roles-out`` dumps (module docstring)."""
+    with base_path.open("rb") as fh:
+        base = pickle.load(fh)
+    with arm_path.open("rb") as fh:
+        arm = pickle.load(fh)
+    bpolys, _bt = _polys(base)
+    apolys, atree = _polys(arm)
+    moves: dict[tuple[str, str], float] = {}
+    rows = []
+    for r, poly in zip(base, bpolys, strict=True):
+        if r["role"] in _LAYERED:
+            continue
+        for j in atree.query(poly, predicate="intersects"):
+            a = arm[int(j)]
+            if a["role"] in _LAYERED or a["role"] == r["role"]:
+                continue
+            m2 = poly.intersection(apolys[int(j)]).area
+            if m2 < _MIN_M2:
+                continue
+            key = (r["role"], a["role"])
+            moves[key] = moves.get(key, 0.0) + m2
+            why = {k: a["evidence"][k] for k in _WHY_KEYS if k in a["evidence"]}
+            rows.append({"ref": r["ref"], "arm_ref": a["ref"], "from": r["role"],
+                         "to": a["role"], "m2": round(m2), "lat": round(a["lat"], 6),
+                         "lon": round(a["lon"], 6), "why": why})
+    out = {"air_to_gnd_m2": 0.0, "gnd_to_air_m2": 0.0, "same_side_m2": 0.0, "moves": []}
+    for (fr, to), m2 in sorted(moves.items(), key=lambda kv: -kv[1]):
+        sf, st = _side_of(fr), _side_of(to)
+        kind = ("air_to_gnd" if (sf, st) == ("airside", "groundside") else
+                "gnd_to_air" if (sf, st) == ("groundside", "airside") else "same_side")
+        out[kind + "_m2"] += m2
+        out["moves"].append({"from": fr, "to": to, "kind": kind, "m2": round(m2)})
+    rows.sort(key=lambda r: -r["m2"])
+    out["largest"] = rows[:top]
+    return out
+
+
+def main(argv=None) -> int:
+    import argparse
+    import json
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    import O4_Console_Encoding as _o4console
+    _o4console.configure_console_streams()
+    ap = argparse.ArgumentParser(description="the SIDE census of two --roles-out dumps")
+    ap.add_argument("base", type=Path)
+    ap.add_argument("arm", type=Path)
+    ap.add_argument("--json", type=Path)
+    a = ap.parse_args(argv)
+    res = sides(a.base, a.arm)
+    print(f"air->gnd {res['air_to_gnd_m2']:,.0f} m2  gnd->air {res['gnd_to_air_m2']:,.0f} m2  "
+          f"same-side {res['same_side_m2']:,.0f} m2")
+    for m in res["moves"]:
+        print(f"  {m['kind']:<10} {m['from']:>20} -> {m['to']:<20} {m['m2']:>10,} m2")
+    for r in res["largest"]:
+        print(f"    {r['lat']:.5f},{r['lon']:.5f} {r['ref']} -> {r['arm_ref']} "
+              f"{r['from']}->{r['to']} {r['m2']:,} m2 {r['why']}")
+    if a.json:
+        a.json.write_text(json.dumps(res, indent=1, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -30,6 +30,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..classify.open_default import DEFAULT_ROAD_KEY, DEFAULT_ROAD_PLATE
+from ..classify.reachability import SERVICE_LANE_KEY
 from ..classify.roles import Classification, is_late_cell, is_pad_road_cell
 from ..geom.containment import sets_inside_one_ring
 from ..geom.proportions import inscribed_width_m
@@ -114,6 +115,9 @@ class Region:
     #: a ROAD BY DEFAULT (``classify/lot_evidence``), carried to the map
     #: face (``Face.default_road``)
     default_road: bool = False
+    #: an airside SERVICE LANE at apron level (RULINGS 2026-12-02b (3),
+    #: ``classify/storey_edge``), carried to the map face (``Face.service_lane``)
+    service_lane: bool = False
 
 
 def cell_region(c) -> Region:
@@ -133,7 +137,8 @@ def cell_region(c) -> Region:
                   Polygon(c.ring, c.holes), c.code_number,
                   c.code_letter, c.side, "cell",
                   road_by_proportions=bool(evid.get("road_by_proportions")),
-                  default_road=by_default)
+                  default_road=by_default,
+                  service_lane=bool(evid.get(SERVICE_LANE_KEY)) and c.role == "apron")
 
 
 @_dc.dataclass(frozen=True)
