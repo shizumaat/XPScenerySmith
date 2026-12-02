@@ -632,6 +632,11 @@ class DeckBridge:
     #: line_tops``): a slab that falls along its end line is welded station
     #: by station; ``()`` reads ``top_a`` / ``top_b`` at every station
     station_tops: tuple = ()
+    #: #2239 W5: the wings of the deck's mouth group (``planar/wing_cut.
+    #: group_walled``), ``(placement id, its zero over the deck's)`` each: the
+    #: object stage seats a wing at the mouth's zero plus the mouth's floor y
+    #: (``airport/mouth_group``), so a reader of its walls reads it there
+    wings: tuple = ()
 
     @property
     def depth_a(self) -> float:

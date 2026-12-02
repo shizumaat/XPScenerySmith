@@ -152,8 +152,9 @@ def group_walled(decks, airport, objects, cache, law) -> tuple[tuple, list[str]]
     """``(decks, notes)``: each hard deck carries the road through it
     (``DeckBridge.road``, :func:`_mouth_roads`) and, where its mouth group has
     walls, their stations ``(x, y, foot)`` (``DeckBridge.group_feet``, R3 D6)
-    -- the walls its ramps are planned on (``deck_bridge.deck_pin``).  Formed
-    before the structure pass: the decks exist then."""
+    -- the walls its ramps are planned on (``deck_bridge.deck_pin``) -- and
+    its wings with their zero over its own (``DeckBridge.wings``, #2239 W5).
+    Formed before the structure pass: the decks exist then."""
     if not decks:
         return tuple(decks), []
     roads = _mouth_roads(airport, law, decks)
@@ -172,8 +173,10 @@ def group_walled(decks, airport, objects, cache, law) -> tuple[tuple, list[str]]
             for _ln, st in wall_line_feet(by_id[wid], cache, law, read[0]):
                 feet.setdefault(gr.mouth.object_id, []).extend(
                     (round(s[0], 3), round(s[1], 3), round(s[6], 3)) for s in st)
-    out = tuple(_dc.replace(db, group_feet=tuple(feet[str(db.object_id)]))
-                if str(db.object_id) in feet else db for db in decks)
+    lifts = {gr.mouth.object_id: tuple((wid, gr.mouth.floor_y + gr.offset(wid))
+                                       for wid, _res in gr.wings) for gr in groups}
+    out = tuple(_dc.replace(db, group_feet=tuple(feet.get(str(db.object_id), db.group_feet)),
+                            wings=lifts.get(str(db.object_id), db.wings)) for db in decks)
     return out, [f"{k}: its group's walls plan its ramps, {len(v)} station(s) (#2099 R3 D6)"
                  for k, v in sorted(feet.items())] + list(notes)
 

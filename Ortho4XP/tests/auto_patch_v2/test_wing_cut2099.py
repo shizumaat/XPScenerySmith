@@ -330,3 +330,39 @@ def test_a_wings_slab_keeps_its_pad(monkeypatch):
                                       None, Law.for_airport("XXXX"))
     assert got is cl
     assert notes == [f"{W.WING_PAD}building7 kept, a building's (2400.0 m2, 40.00 m wide)"]
+
+
+def test_a_wings_walls_are_read_where_its_group_seats_it(monkeypatch):
+    """W5 (CYYZ #2239, the NNE approach wall): the object stage seats a mouth
+    group's wing at the mouth's zero plus the mouth's floor y; the wall reader
+    read the wing at its authored row instead, 6.8 m over the cut's floor, and
+    found no face there.  The deck carries its wings' lift (``group_walled``),
+    the readers' zeros carry the wing (``walled_cuts._zeros``), and its solids
+    are placed at that zero."""
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+    from auto_patch_v2.airport.cut_faces import cut_triangles
+    from auto_patch_v2.planar import walled_cuts as WC
+    from auto_patch_v2.planar import wing_cut as W
+    from auto_patch_v2.model.structures import DeckBridge
+    from shapely.geometry import box
+    import test_deck_trench2072 as T
+    deck = _dc.replace(T._deck(), object_id="d", members=("d", "m"))
+    group = NS(mouth=NS(object_id="d", floor_y=-7.5), wings=(("w", "wing.obj"), ("r", "ramp.obj")),
+               offset=lambda wid: 1.25 if wid == "r" else 0.0, ramps=frozenset({"r"}))
+    monkeypatch.setattr(W, "_mouth_wings", lambda *a: ([group], []))
+    monkeypatch.setattr(W, "_mouth_roads", lambda *a: {})
+    monkeypatch.setattr(W._mg, "_solids", lambda o, cache, law: None)
+    (got,), _notes = W.group_walled([deck], None, [], None, LAW)
+    assert isinstance(got, DeckBridge) and got.wings == (("w", -7.5), ("r", -6.25))
+    zero = float(deck.deck_z) - 0.5 * (deck.top_a + deck.top_b)
+    zeros = WC._zeros([_dc.replace(got, wings=(*got.wings, ("m", 3.0)))])
+    assert zeros == {"d": zero, "m": zero, "w": zero - 7.5, "r": zero - 6.25}
+    # the wing's solids where its group seats it, not at its row (base_z)
+    geom = NS(vertices=np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 7.2, 0.0]]),
+              solid=np.array([[0, 1, 2]]))
+    o = NS(id="w", resolved="wing.obj", plan_bbox=box(-1, -1, 2, 2), xy=(0.0, 0.0),
+           heading_deg=0.0, base_z=zero + 0.4)
+    tris = cut_triangles([o], NS(geometry=lambda r: geom), LAW, box(-5, -5, 5, 5), zeros)
+    assert tris.tris[:, :, 2].min() == pytest.approx(zero - 7.5)
