@@ -555,3 +555,24 @@ def test_a_rim_yields_outward_off_a_floor_vertex_on_its_segment():
     assert all(xy[i] == pytest.approx(to_xy(*v.ll[::-1]), abs=1e-6)
                for v in surf.vertices for i in [v.id] if i in on)
     assert all(xy[i][1] > 10.0 for i in b.vertices[1:-1])
+
+
+def test_two_rim_neighbours_never_take_one_place_on_two_lines():
+    """CYYZ #2239 (W5): two neighbours of a rim, 0.8 m apart and 0.4 m apart in
+    height, went to the ends of two lines that meet 4 cm apart -- a stacked
+    node.  The nearer goes; the farther (``a``) stays where it was."""
+    from auto_patch_v2.emit.wall_line import Line
+    m = WM._Map(FRAME.transformers()[1])
+    a, b, c = m.vertex((0.0, 0.3), 104.0), m.vertex((0.6, 0.3), 104.4), m.vertex((6.0, 0.3), 104.0)
+    m.breaks.append(WM.SurfaceBreakline(0, "structure_rim", "w", (a, b, c)))
+    surf = WM.GradedSurface("XXXX", "icao", FRAME.origin, FRAME.crs, FRAME.identity_dp,
+                            tuple(m.verts), (), tuple(m.breaks), {})
+    weld = WW._Weld(surf, LAW, WW._WeldReport())
+    one, two = Line([(-5.0, 0.0), (0.38, 0.0)], False), Line([(0.42, 0.0), (6.0, 0.0)], False)
+    place = {a: ("rim", one, 5.38), b: ("rim", two, 0.0), c: ("rim", two, 5.58)}
+    weld._one_each(place)
+    assert set(place) == {b, c}
+    # ...and two a lattice apart both go
+    place = {a: ("rim", one, 4.9), b: ("rim", two, 0.5)}
+    weld._one_each(place)
+    assert set(place) == {a, b}
