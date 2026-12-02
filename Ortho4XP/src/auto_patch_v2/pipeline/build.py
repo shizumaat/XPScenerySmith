@@ -341,6 +341,10 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         _say(f"  [connectors] {len(_verdicts)} connector(s): "
              f"{sum(1 for v in _verdicts if v.solid)} SOLID, "
              f"{sum(1 for v in _verdicts if not v.solid)} CUT", out)
+        # RULINGS 2026-12-02a stage 1: the footprint view read with the
+        # partition (cached with it; read by nothing yet)
+        from ..airport.footprint_view import log_line as _groups_line
+        _say("  " + _groups_line(icao, getattr(_part, "footprint", None)), out)
         # RULINGS 2026-11-25m: THE UNDERSIDE MAPS, one per footprint unit,
         # cached beside the partition (held BEFORE its write so a MISS
         # writes them with it; ``airport/unit_underside``)
