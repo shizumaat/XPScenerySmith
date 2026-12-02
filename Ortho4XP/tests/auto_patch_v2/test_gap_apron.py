@@ -366,7 +366,15 @@ def test_the_class_table_read_on_a_real_map():
     # piece beside them at 30.1273, 31.4108 shrinks 1,253 -> 975 m2 and
     # sorts after gap:19 (gap:16 -> gap:20; gap:17-19 move down by one)
     # (#798: + gap:36; #1876: -> 35; #1900: +1; 10m)
-    assert road == [0, 2, 4, 7, 11, 12, 19, 30, 32, 33, 37]   # #2134 re-record
+    # RE-RECORDED (lane lapron, owner RULINGS 2026-12-02b: apron only where
+    # an aircraft of the airport's smallest code -- C, 15 m here -- reaches
+    # it): the §27 faces beside four gap aprons are reached only in part
+    # (``route10`` 30.1264, 31.3955; ``dsf:objpav354`` 30.1018, 31.3920;
+    # ``dsf:objpav113`` 30.1098, 31.4055) and their lot sides stay
+    # groundside, so gapapron:0 / 1 / 3 / 8 (gap:14 / 15 / 21 / 42; 3,792 /
+    # 3,568 / 991 / 247 m2) touch no apron and are road pieces; gap refs from
+    # 23 move up by one
+    assert road == [0, 2, 4, 7, 11, 12, 14, 15, 19, 21, 31, 33, 34, 38]   # 12-02b re-record
     assert all(c.evidence["road_evidence"] == 1.0 for c in pieces
                if c.evidence.get("touches_apron") == 1.0)
     by = {False: [], True: []}
@@ -377,7 +385,8 @@ def test_the_class_table_read_on_a_real_map():
     # the road evidence of gap:19 / gap:22 / gap:20 / gap:21 — refs only)
     # (#798: the gap refs after gap:36 move up by one — 38 -> 39, 39 -> 40)
     # no road evidence (#1900: 39 -> 40; 10m: 17 -> 16)
-    assert sorted(by[False]) == [41, 71]   # #2134: gap:16 touches no apron now; #2113 +71
+    # #2134: gap:16 touches no apron now; #2113 +71; 12-02b 41 -> 42
+    assert sorted(by[False]) == [42, 71]
     # (lane xplat399: the §43 opening read on ``cells.opening_grid_m`` cuts
     # different necks/arms at HECA, so the gap pieces between them move —
     # gap:35 -> gap:34 in the share, gap:33 grows; refs only here)
@@ -386,10 +395,10 @@ def test_the_class_table_read_on_a_real_map():
     # numbers, 24 -> 23; refs only)
     # (#808: gap:19 is gone; the refs after it move down by one)
     # §37 (2)'s share (#1900: >= 19 +1; 10m: 18 -> 17)
-    assert sorted(by[True]) == [14, 15, 17, 21, 23, 34, 35, 42]   # #2134 re-record
+    assert sorted(by[True]) == [17, 24, 35, 36]   # 12-02b re-record (lane lapron)
     # #2134: 12 -> 9; #2113: 10
-    assert [c.ref for c in aprons] == [f"gapapron:{j}" for j in range(10)]
-    assert (cl.stats["gap_pieces_apron"], cl.stats["gap_pieces_road"]) == (10, 11)
+    assert [c.ref for c in aprons] == [f"gapapron:{j}" for j in range(6)]   # 12-02b: 10 -> 6
+    assert (cl.stats["gap_pieces_apron"], cl.stats["gap_pieces_road"]) == (6, 14)
     # the owner's sites stand in ROAD pieces (#430 / #292: gap:7; #358: gap:0)
     to_xy = airport.frame.transformers()[0]
     for (lat, lon), ref in {(30.1154841, 31.4105884): "gap:7", (30.1159784, 31.4106264): "gap:7",
@@ -428,11 +437,13 @@ def test_the_class_table_read_on_a_real_map():
                            + [flush[int(j)] for j in ftree.query(reach, predicate="intersects")])
         assert _unwelded_m2(part, near, weld, keep) < 1.0, c.ref
         grew += part.area > c.evidence["area_m2"] - 1e-6 and part.is_valid
-    assert grew == 10  # every apron piece; #1876: 13 -> 12; #2134: 12 -> 9; #2113: 10
+    # every apron piece; #1876: 13 -> 12; #2134: 12 -> 9; #2113: 10; 12-02b: 6
+    assert grew == 6
     # the spec's sliver site (the census's apron|apron step, gap:30 | pav39
     # when recorded; gap:32 since the regL3 re-record) is inside the part now
     site = Point(*to_xy(31.4046286, 30.1278259))
-    assert Polygon(aprons[5].ring, aprons[5].holes).contains(site)  # #808: 8 -> 7; #2134: 7 -> 5
+    # #808: 8 -> 7; #2134: 7 -> 5; 12-02b: 5 -> 2
+    assert Polygon(aprons[2].ring, aprons[2].holes).contains(site)
 
 
 # ── S5: the sidecar's ``gap_pieces`` carries both kinds (§59 (4) row 17) ──

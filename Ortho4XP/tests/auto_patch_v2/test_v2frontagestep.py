@@ -250,3 +250,23 @@ def test_the_fallback_is_an_area_weighted_dem_over_the_pads_outline(law):
             pytest.approx(float(pm.vertices[front[0]].dem_z) - got[-1])
     assert got[0] == pytest.approx(got[1]), \
         "an area weighting does not count vertices"
+
+
+def test_a_land_side_beyond_any_aircraft_steps_down_never_up(law):
+    """#2279 (RULINGS 2026-11-10a (5), 12-02c): a lot the pads left beyond
+    any aircraft (``<ref>#beyond<k>``) is held, like a terrace, even under
+    the bound -- but held FREE it read its body's long-wave trend and stood
+    2.4 m over PHLI's ``building20``.  It now carries one ONE-SIDED row per
+    frontage vertex: never above the pad's edge, free to step down."""
+    import dataclasses as _dc
+
+    from auto_patch_v2.model.constraints import Linear
+    cells = [_dc.replace(c, ref="lotA#beyond1") if c.ref == "lotA" else c
+             for c in _cells()]
+    airport = _airport(law, _StepDem(0.0))
+    pm, _st = build(airport, Classification(tuple(cells), (), {}, ()), law)
+    assert groundside_frontage(pm, law) == {}
+    rows = groundside_frontage_level(pm, law, airport)
+    assert rows and all(isinstance(r, Linear) and r.lo is None and r.hi == 0.0
+                        and r.terms[0][1] == 1.0 for r in rows)
+    assert STATS["groundside_frontage_level"]["pairs_held_as_terrace"] == 1

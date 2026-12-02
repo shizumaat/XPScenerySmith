@@ -696,7 +696,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                           region.ref, ring, holes,
                           region.code_number, region.code_letter, region.side,
                           bool(getattr(region, "road_by_proportions", False)),
-                          by_default)
+                          by_default, bool(getattr(region, "service_lane", False)))
         stats.faces_by_role[region.role] = stats.faces_by_role.get(region.role, 0) + 1
         stats.area_by_role_m2[region.role] = \
             stats.area_by_role_m2.get(region.role, 0.0) + poly.area

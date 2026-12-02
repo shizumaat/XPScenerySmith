@@ -375,6 +375,10 @@ class Face:
     #: (``model/lot_ground``); where pavement STANDS (a landing's cut, a
     #: mouth's host edge) it is still read as the plate it is
     default_road: bool = False
+    #: an airside SERVICE LANE at apron level (owner RULINGS 2026-12-02b (3):
+    #: the baggage-cart lane along a terminal's retaining wall): an ``apron``
+    #: face in every law, labelled ``class=airside_service_road`` in the patch
+    service_lane: bool = False
 
 
 def face_edge_ids(face) -> set[int]:
