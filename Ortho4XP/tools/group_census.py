@@ -38,22 +38,25 @@ from __future__ import annotations
 
 # The console is UTF-8 before anything prints (#171, #125): ONE derivation
 # site, ``src/O4_Console_Encoding.py``.  Twin: ``tests/test_console_encoding.py``.
-import os as _o4os, sys as _o4sys                                    # noqa: E402
+import os as _o4os  # noqa: E402
+import sys as _o4sys  # noqa: E402
+
 _o4sys.path.insert(0, _o4os.path.join(_o4os.path.dirname(_o4os.path.dirname(
     _o4os.path.abspath(__file__))), "src"))
-import O4_Console_Encoding as _o4console                             # noqa: E402
+import O4_Console_Encoding as _o4console  # noqa: E402
+
 _o4console.configure_console_streams()
 
-import argparse
-import collections
-import json
-import math
-import os
-import sys
-import time
-import typing as _t
+import argparse  # noqa: E402
+import collections  # noqa: E402
+import json  # noqa: E402
+import math  # noqa: E402
+import os  # noqa: E402
+import sys  # noqa: E402
+import time  # noqa: E402
+import typing as _t  # noqa: E402
 
-import numpy as np
+import numpy as np  # noqa: E402
 
 #: the body classes that keep a seat of their own (deck, basin, plate, line)
 SPECIAL = ("line_segment", "deck", "basin", "plate_only")
@@ -91,7 +94,7 @@ def ground_at(surface, feet: _t.Sequence[tuple]) -> np.ndarray:
     many = getattr(surface, "many", None)
     lat = [f[0] for f in feet]
     lon = [f[1] for f in feet]
-    g = many(lat, lon) if many else [surface(a, b) for a, b in zip(lat, lon)]
+    g = many(lat, lon) if many else [surface(a, b) for a, b in zip(lat, lon, strict=False)]
     return np.array([math.nan if q is None else float(q) for q in g], dtype=float)
 
 
@@ -124,9 +127,9 @@ class _Geo:
         self._memo: dict = {}
 
     def vertex(self, m, u, p, la: float, lo: float) -> "int | None":
-        from scipy.spatial import cKDTree
         from auto_patch_v2.airport import obj8_memo
         from auto_patch_v2.airport.placement_cut import authored_latlon, pristine_path
+        from scipy.spatial import cKDTree
         if m.id not in self._memo:
             g = obj8_memo.parse(pristine_path(m))
             vc = np.full(len(g.vertices), -1)
@@ -141,7 +144,8 @@ class _Geo:
         tree, vc, k = self._memo[m.id]
         d, ix = tree.query([(la - u.anchor[0]) * 111132.0, (lo - u.anchor[1]) * 111320.0 * k],
                            k=16, distance_upper_bound=0.5)
-        return next((int(j) for q, j in zip(d, ix) if q < 0.5 and vc[j] == p.comp), None)
+        return next((int(j) for q, j in zip(d, ix, strict=False)
+                     if q < 0.5 and vc[j] == p.comp), None)
 
 
 def today(splits, feet, own, ground, bar: float) -> dict:
@@ -150,7 +154,7 @@ def today(splits, feet, own, ground, bar: float) -> dict:
     bodies = _body_index(splits)
     geo = _Geo()
     out: dict = {}
-    for i, ((la, lo, y), (m, u, p)) in enumerate(zip(feet, own)):
+    for i, ((la, lo, y), (m, u, p)) in enumerate(zip(feet, own, strict=False)):
         bl = bodies.get((m.id, p.comp))
         if bl is None:
             continue
@@ -204,7 +208,7 @@ def one_zero(gid: dict, feet, own, ground, td: dict, bar: float, tol: float
             share[(k, frame[pid])].append(pid)
     cand: dict = collections.defaultdict(list)
     files: dict = collections.defaultdict(set)
-    for i, ((_la, _lo, y), (m, u, p)) in enumerate(zip(feet, own)):
+    for i, ((_la, _lo, y), (m, u, p)) in enumerate(zip(feet, own, strict=False)):
         t = td.get(p.pid)
         k = gid.get(p.pid, -1)
         if t is None or t[6] or k < 0 or math.isnan(ground[i]):
@@ -228,7 +232,7 @@ def one_zero(gid: dict, feet, own, ground, td: dict, bar: float, tol: float
                          off=sum(abs(z - zm) > bar for z in zs), zm=zm, src=zero[key][1],
                          z=zero[key][0])
     out: dict = {}
-    for i, ((_la, _lo, y), (_m, u, p)) in enumerate(zip(feet, own)):
+    for i, ((_la, _lo, y), (_m, u, p)) in enumerate(zip(feet, own, strict=False)):
         t = td.get(p.pid)
         if t is None:
             continue
@@ -327,7 +331,7 @@ def _top(v, plan, n: int) -> list[str]:
     from auto_patch_v2.airport import footprint_view as FV
     where = {p.pid: (m, u, p) for u in plan.units for m in u.members for p in m.parts}
     by: dict = collections.defaultdict(list)
-    for q, g in zip(v.pids.tolist(), v.gids.tolist()):
+    for q, g in zip(v.pids.tolist(), v.gids.tolist(), strict=False):
         if g != FV.FREE:
             by[g].append(where[q])
     rows = []
@@ -359,7 +363,8 @@ def cmd_view(args: argparse.Namespace) -> int:
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump({"icao": plan.icao, "counts": v.counts(), "seconds": v.seconds,
-                       "groups": [[int(q), int(g)] for q, g in zip(v.pids, v.gids)]}, fh)
+                       "groups": [[int(q), int(g)]
+                                  for q, g in zip(v.pids, v.gids, strict=False)]}, fh)
     return 0
 
 

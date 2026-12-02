@@ -171,6 +171,7 @@ def closed_wall_rings(parts: _t.Sequence[_t.Any], owners: _t.Sequence[_t.Any],
     show (a turned sign's box is mostly air); with no ``shaped`` nothing is
     a ring.  One mask over ``parts``."""
     import shapely
+
     from .contact import OUTWARD_TOL_MAX_M
     out = np.zeros(len(parts), dtype=bool)
     cand = [i for i, p in enumerate(parts)
@@ -181,7 +182,7 @@ def closed_wall_rings(parts: _t.Sequence[_t.Any], owners: _t.Sequence[_t.Any],
     # the ground the outline surely encloses: an outline is grown outward
     # by at most OUTWARD_TOL_MAX_M
     inner = shapely.area(shapely.buffer(polys[cand], -OUTWARD_TOL_MAX_M))
-    cand = [i for i, a in zip(cand, inner) if float(parts[i].area_m2) < float(a)
+    cand = [i for i, a in zip(cand, inner, strict=False) if float(parts[i].area_m2) < float(a)
             and shaped(owners[i], parts[i])]
     sol = np.nonzero(solid)[0]
     tree = shapely.STRtree(polys[sol]) if len(sol) else None

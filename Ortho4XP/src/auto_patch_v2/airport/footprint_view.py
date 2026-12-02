@@ -49,7 +49,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["FREE", "SOLID", "THIN", "SHEET", "LINE", "FootprintView", "view",
+__all__ = ["FREE", "SOLID", "THIN", "SHEET", "LINE", "view",
            "shaped_by", "log_line", "ROOT", "group_root", "plan_groups", "group_seats"]
 
 #: the group id of a free line: no group
@@ -83,9 +83,9 @@ class FootprintView:
     def group_of(self, pids: "_t.Collection[int] | None" = None) -> dict[int, int]:
         """``pid -> group id`` over the view, or over ``pids`` only."""
         if pids is None:
-            return dict(zip(self.pids.tolist(), self.gids.tolist()))
+            return dict(zip(self.pids.tolist(), self.gids.tolist(), strict=False))
         keep = np.isin(self.pids, np.fromiter(pids, dtype=np.int64))
-        return dict(zip(self.pids[keep].tolist(), self.gids[keep].tolist()))
+        return dict(zip(self.pids[keep].tolist(), self.gids[keep].tolist(), strict=False))
 
     def counts(self) -> dict[str, int]:
         """The classes and the groups, counted."""
@@ -123,6 +123,7 @@ def _outlines(parts: _t.Sequence[_t.Any], grow_m: float) -> tuple[np.ndarray, di
     """V0: every part's plan outline in one local metre frame (module doc),
     and each ringed part's ring polygons (``part index -> [polygon]``)."""
     import shapely
+
     from ..geom.deg_metres import m_per_deg_exact
     la0 = float(np.mean([p.lat for p in parts]))
     lo0 = float(np.mean([p.lon for p in parts]))
@@ -146,7 +147,7 @@ def _outlines(parts: _t.Sequence[_t.Any], grow_m: float) -> tuple[np.ndarray, di
         if bad.any():
             polys[bad] = shapely.buffer(polys[bad], 0.0)
     by: dict[int, list] = {}
-    for g, i in zip(polys, owner):
+    for g, i in zip(polys, owner, strict=False):
         if not g.is_empty:
             by.setdefault(i, []).append(g)
     for i, gs in by.items():
@@ -242,7 +243,7 @@ def _contents(polys, root: np.ndarray, lone: np.ndarray, host: np.ndarray,
     ci, hi = shapely.STRtree(polys[hs]).query(polys[cand], predicate="dwithin",
                                               distance=reach_m)
     near: dict[int, dict[int, list]] = {}
-    for c, h in zip(cand[ci].tolist(), hs[hi].tolist()):
+    for c, h in zip(cand[ci].tolist(), hs[hi].tolist(), strict=False):
         near.setdefault(c, {}).setdefault(int(root[h]), []).append(polys[h])
     out: dict[int, int] = {}
     for c, groups in near.items():
@@ -314,6 +315,7 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
     triangles' line verdict (:func:`shaped_by`; ``None`` reads no closed
     wall ring) (module doc)."""
     import shapely
+
     from .free_line import closed_wall_rings, free_law
     t0 = time.perf_counter()
     rules = _rules(law)
