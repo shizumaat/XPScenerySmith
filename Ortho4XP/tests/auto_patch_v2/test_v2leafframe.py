@@ -20,6 +20,9 @@ from auto_patch_v2.airport import obj8 as _obj8
 from auto_patch_v2.airport import pack_partition as _pp
 
 
+from test_v2connector import ContactView  # noqa: E402
+
+
 def _box_geom(h: float) -> _obj8.ObjGeometry:
     """A 10 x 10 box ``h`` metres tall, authored with its base at y=0."""
     v = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 10.0],
@@ -124,7 +127,7 @@ class _PUnit:
         self.id, self.members = uid, tuple(members)
 
 
-class _PPlan:
+class _PPlan(ContactView):
     def __init__(self, units):
         self.units, self.contacts = tuple(units), ()
 
@@ -391,7 +394,7 @@ class _LUnit:
         self.id, self.members, self.anchor = uid, tuple(members), anchor
 
 
-class _LPlan:
+class _LPlan(ContactView):
     def __init__(self, units, contacts=()):
         self.units, self.contacts = tuple(units), tuple(contacts)
 
@@ -456,23 +459,6 @@ def _t3_plan():
                     feet=((_lat_m(50), -2.9995, 0.0),))
     shell = _LMember("objects/shell.obj", [panel, plinth])
     return wall, panel, plinth, _LPlan([_LUnit("unit:0", [wall, shell])])
-
-
-def test_the_chain_is_untouched_a_leaf_is_still_never_a_link():
-    """The other half of the amendment, and the bar 17s set: the leaf
-    count and the chain are read BEFORE the seat and cannot move.
-    Disarming ``chain_min_height_m`` was REFUTED by replay (HECA units
-    180 -> 323, chain bodies 7,264 -> 24,165) and this twin is what keeps
-    fix A from becoming that."""
-    from auto_patch_v2.airport import footprint_unit as FU
-    _w, _p, _pl, plan = _t3_plan()
-    counts: dict = {}
-    FU.plan_wide_seats(plan, lambda la, lo: 10.0, (), 0.5, 0.0, counts,
-                       0.0, 2.5)
-    # the plinth (0.49 m) is a LEAF and never links; only the wall and the
-    # panel chain, so the plan-wide partition is the pre-17t one
-    assert counts["unit_leaf_bodies"] == 1
-    assert counts["plan_wide_units"] == 1
 
 
 def test_a_unit_seated_body_is_not_refused_as_a_carrier():

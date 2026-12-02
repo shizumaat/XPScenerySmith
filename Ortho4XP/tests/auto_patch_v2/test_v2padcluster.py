@@ -79,32 +79,23 @@ def test_16g_9_touching_bodies_at_one_floor_are_ONE_cluster():
     their floor are ONE building, however many members they span."""
     a = _PMember("objects/a.obj", [_part(1, _lat(0), _lat(40))])
     b = _PMember("objects/b.obj", [_part(2, _lat(40), _lat(80))])
-    got = plan_clusters(_plan([a, b]), TOUCH, floor_split_m=0.5)
+    got = plan_clusters(_plan([a, b], [(1, 2)]), TOUCH, floor_split_m=0.5)
     assert len(got) == 1 and got[0].bodies == 2, [q.id for q in got]
     assert got[0].footed == 2
 
 
 # ── (10) (1) A CLUSTER IS ONE BUILDING ──────────────────────────────────
 
-def test_16g_10_1_a_touching_body_at_a_different_floor_is_its_own_cluster():
-    """§16g (10) (1): "A touching body at a different authored floor is a
-    different building — its own cluster, its own pad, and the difference
-    is a declared terrace step between the two pads."
-
-    The same two touching bodies as above, one authored 3 m up: TWO
-    clusters.  At ``floor_split_m = 0`` the split is disarmed and they
-    are one again, which is the law key's own clause."""
+def test_stage4_one_view_group_is_one_cluster_whatever_its_floors():
+    """Stage 4 (owner RULINGS 2026-12-02a): ONE cluster per footprint-view
+    group -- §16g (10) (1)'s floor split is withdrawn; two bodies the view
+    joins are one building even 3 m apart in floor, and pad levels come
+    from the group's underside.  Two the view does not join stay two."""
     a = _PMember("objects/a.obj", [_part(1, _lat(0), _lat(40), base_y=0.0)])
     b = _PMember("objects/b.obj", [_part(2, _lat(40), _lat(80), base_y=3.0)])
-    two = plan_clusters(_plan([a, b]), TOUCH, floor_split_m=0.5)
-    assert len(two) == 2, [(q.id, q.floors) for q in two]
-    assert sorted(min(q.floors) for q in two) == [0.0, 3.0]
-    one = plan_clusters(_plan([a, b]), TOUCH, floor_split_m=0.0)
-    assert len(one) == 1
-
-    # ... and a floor difference INSIDE the tolerance does not split
-    b2 = _PMember("objects/b.obj", [_part(2, _lat(40), _lat(80), base_y=0.4)])
-    assert len(plan_clusters(_plan([a, b2]), TOUCH, floor_split_m=0.5)) == 1
+    one = plan_clusters(_plan([a, b], [(1, 2)]), TOUCH, floor_split_m=0.5)
+    assert len(one) == 1 and sorted(one[0].floors) == [0.0, 3.0]
+    assert len(plan_clusters(_plan([a, b]), TOUCH, floor_split_m=0.5)) == 2
 
 
 def test_16g_10_1_an_ELEVATED_body_never_splits_a_tall_building():
@@ -121,7 +112,7 @@ def test_16g_10_1_an_ELEVATED_body_never_splits_a_tall_building():
                     [_part(1, _lat(0), _lat(40), base_y=0.0, footed=True)])
     roof = _PMember("objects/roof.obj",
                     [_part(2, _lat(0), _lat(40), base_y=12.0, footed=False)])
-    got = plan_clusters(_plan([wall, roof]), TOUCH, floor_split_m=0.5)
+    got = plan_clusters(_plan([wall, roof], [(1, 2)]), TOUCH, floor_split_m=0.5)
     assert len(got) == 1, [(q.id, q.floors, q.footed) for q in got]
     assert got[0].bodies == 2 and got[0].footed == 1
     # the ELEVATED body's own floor is still recorded (it is its lowest
@@ -280,63 +271,9 @@ def test_16g_10_3_the_mismatch_family_is_registered_and_priced():
     assert all(r.way_a.tags["role"] == "object_pad" for r in rows)
 
 
-# ── (4) WHAT CHAINS ─────────────────────────────────────────────────────
-
-def test_16g_10_4_a_thin_body_is_a_LEAF_and_links_nothing():
-    """§16g (10) (4) (owner RULINGS 2026-09-14ah): only a WALLED body
-    links a cluster.
-
-    MEASURED at HECA before the rule: two single-component `T3_4.obj`
-    plates authored 15.73 m up with **0.00 m of solid extent** carried
-    1,822 and 1,772 of the T3 district's 9,333 touch edges, and
-    `concrete_3.obj` (one component, 17,383 m2, extent 0.00) carried 219
-    — the district was ONE cluster of 9,334 bodies because its buildings
-    are joined by the FLOOR between them.
-
-    The fixture is that shape: two walled blocks 20 m apart, bridged by a
-    slab that touches both."""
-    a = _PMember("objects/a.obj", [_part(1, _lat(0), _lat(40), height=8.0)])
-    slab = _PMember("objects/slab.obj",
-                    [_part(2, _lat(40), _lat(60), height=0.2)])
-    b = _PMember("objects/b.obj", [_part(3, _lat(60), _lat(100), height=9.0)])
-    plan = _plan([a, slab, b])
-    # disarmed: the slab bridges and all three are ONE cluster
-    one = plan_clusters(plan, TOUCH, chain_min_height_m=0.0)
-    assert len(one) == 1 and one[0].bodies == 3, [(q.id, q.bodies) for q in one]
-    # armed: the slab is a LEAF and the two buildings are two clusters
-    got = plan_clusters(plan, TOUCH, chain_min_height_m=2.5)
-    assert len(got) == 3, [(q.id, q.bodies, q.walled) for q in got]
-    assert sorted(q.bodies for q in got) == [1, 1, 1]
-    assert sorted(q.walled for q in got) == [0, 1, 1]
-
-
-def test_16g_10_4_a_deck_member_is_a_LEAF_however_tall_it_is():
-    """The other half of (4): a body the object stage already classes as
-    a DECK (``Member.deck_kind``) is a leaf whatever its solid height —
-    the ruling names "deck" beside the height test, and a bridge deck
-    standing 9 m proud is not a wall between two buildings."""
-    a = _PMember("objects/a.obj", [_part(1, _lat(0), _lat(40), height=8.0)])
-    deck = _PMember("objects/deck.obj",
-                    [_part(2, _lat(40), _lat(60), height=9.0)])
-    deck.deck_kind = "signature"
-    b = _PMember("objects/b.obj", [_part(3, _lat(60), _lat(100), height=9.0)])
-    got = plan_clusters(_plan([a, deck, b]), TOUCH, chain_min_height_m=2.5)
-    assert len(got) == 3, [(q.id, q.bodies, q.walled) for q in got]
-
-
-def test_16g_10_4_a_plan_with_no_height_does_not_apply_the_rule_and_says_so():
-    """A plan written before ``Part.height_m`` carries no solid height,
-    and reading that as "every body is thin" would leave the airport with
-    NO cluster at all and say nothing.  The rule is not applied and the
-    pass REPORTS it — the same discipline `_clusters` keeps for a plan
-    with no footprint rings."""
-    a = _PMember("objects/a.obj", [_part(1, _lat(0), _lat(40), height=0.0)])
-    b = _PMember("objects/b.obj", [_part(2, _lat(40), _lat(80), height=0.0)])
-    c = {}
-    got = plan_clusters(_plan([a, b]), TOUCH, chain_min_height_m=2.5, counts=c)
-    assert len(got) == 1 and got[0].bodies == 2      # the rule stood down
-    assert c["cluster_no_height"] == 1 and c["cluster_leaf_bodies"] == 0
-
+# ── (4) WHAT CHAINS: the footprint view's L1/L2 links (stage 4); the leaf
+#    rule (a thin piece or a ground sheet links nothing) lives in
+#    ``footprint_view`` and its twins (``test_footprint_view``) ──────────────
 
 # ── (5) A DERIVED PAD NEVER TAKES AIRSIDE GROUND ────────────────────────
 

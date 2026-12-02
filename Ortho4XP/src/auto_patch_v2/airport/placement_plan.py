@@ -108,7 +108,7 @@ __all__ = ["Body", "Split", "Kept", "SplitSet", "read_plan", "plan_units_with", 
 from . import placement_seat_tilt as _pst  # noqa: E402
 from . import placement_leaves as _leaves  # noqa: E402
 from .placement_cut import (GEOM_CELL_M, GEOM_PTS_MAX,  # noqa: E402
-                            GROUND_CELL_M, _atom_targets, _bodies_of,
+                            GROUND_CELL_M, _atom_targets,
                             _carrier_pieces, _footless_targets,
                             _cut_parts_by_terrain, _LineCutter, _part_zero,
                             _plan_span_m, _Raw, _raw_bodies, _rim_of,
@@ -147,8 +147,7 @@ from .adapted_riders import member_zeros as _adapted_member_zeros  # noqa: E402
 from .placement_file import (  # noqa: E402,F401
     OWN_GROUND, authored_offset, _carried_file, _cut_and_file,
     _deck_rider, _geom_hull, _geom_pts, _group_bodies,
-    _note_tilted_kept_whole, _own_ground_file, _split_by_unit,
-    _unit_carried_file)
+    _note_tilted_kept_whole, _own_ground_file, _split_by_unit)
 
 
 
@@ -459,7 +458,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                               "footless_own_ground": 0}
     counts.update(_blk_counts)
     refused: dict[str, int] = {}
-    fams: list = []                     # §16g units, census
     by_class: dict[str, int] = {}
 
     # §16e (3): ONE CUTTER PER MEMBER, and the DECK FOOTPRINTS derived
@@ -538,8 +536,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _gz_led: set[str] = set()      # #2060 r2: shares whose tilted frame kept its zero
     # #2060 r2 (R4): the units of the written files baking an applied seat,
     # and the units the unit-carried pieces ride -- what the counts read
-    _tilted_roots: set[str] = set()
-    _unit_riders: list[str] = []
     # stage 2: one zero per (group, frame) share by the rules in force
     _gw = _fview.group_seats(_groups, _pw or {})
     _gz = _root_zeros(_gw, plan, surface, counts, _gz_air,   # 22q: airside first
@@ -1062,7 +1058,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                             # underpass floor 15 m below its piers, 12d)
                             carried_ground=lambda _b=bx, _g=gboxes, _gr=grp: (
                                 _pc.contact_ground(surface, st.raw, _gr, _g, _b,
-                                                   cands)),
+                                                   _near_all(_b))),
                             base_y=min((q[2] for i in grp for q in st.raw[i][6]),
                                        default=None),
                             # §16d (2): the NEAREST-footed fallback is capped
@@ -1282,8 +1278,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         for mi in order:
             st = by_mi[mi]
             m = st.m
-            if (st.footless and not st.carried and not st.own_ground
-                    and not st.unit_carried):
+            if st.footless and not st.carried and not st.own_ground:
                 # §16 (3): no carrier the law accepts anywhere in this
                 # unit — the placement is written at the GROUND UNDER ITS
                 # OWN FOOTPRINT with its authored y kept, never left on
@@ -1352,21 +1347,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                      terrain=_terrain_u),
                     u, m, decks, on_fraction=deck_on_fraction, edge_m=deck_edge_m,
                     surface=surface, under_m=deck_under_m, counts=counts))
-            # issue #31: the unit-carried pieces, BEFORE the §15 carries
-            # — their zero is the unit's datum and depends on no other
-            # member's file, so they need no place in ``cut_order``
-            # issue #10: the pieces of one member riding ONE unit share its
-            # one zero, so they are ONE file — the anchor moves but every
-            # vertex lands where it did (zero = the unit datum, authored y
-            # kept), and the file count does not grow with the targets
-            _by_unit: dict[str, tuple[list, _t.Any]] = {}
-            for grp, uc in st.unit_carried:
-                _by_unit.setdefault(uc.unit, ([], uc))[0].extend(grp)
-            for grp, uc in _by_unit.values():
-                _grp_of[len(bodies)] = grp
-                bodies.append(_unit_carried_file(
-                    st.raw, grp, m, u, surface, uc, len(bodies), counts,
-                    by_class, st.part_boxes, st.bridge, st.geom_boxes))
             for grp, c, why in st.carried:
                 cw = written_of.get(c.member, True)
                 _grp_of[len(bodies)] = grp
@@ -1394,7 +1374,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 # footless placement can be partly carried and partly on
                 # its own ground — it counts as carried only where a
                 # carrier was actually found
-                if st.carried or st.unit_carried:
+                if st.carried:
                     counts["footless_carried"] += 1
                 else:
                     counts["footless_no_carrier"] += 1
@@ -1494,20 +1474,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     _r = _root_of(_b)
                     if _r:
                         _file_root[_b.new_resource] = _r
-                    _ur = _body_root(_b, _pw or {})
-                    if _applied(_b) is not None and _ur:
-                        _tilted_roots.add(_ur)
-                _unit_ids = {uc.unit for _g, uc in st.unit_carried}
-                _unit_riders.extend(_ofs_unit_root(_b.merged_into)
-                                    for _b in splits[-1].bodies
-                                    if _b.merged_into in _unit_ids)
         # T3: the rider census, read once the whole unit is cut
         _pst.rider_census(unit_riders, slot_written, counts)
-    # #2060 round 2, count only: a piece carried by a UNIT whose written
-    # bodies tilt stays level on the unit's datum
-    _n = sum(1 for r in _unit_riders if r in _tilted_roots)
-    if _n:
-        counts["seat_tilt_level_unit_rider"] = _n
     for k, v in sorted(by_class.items()):
         counts[f"class_{k}"] = v
     # §16 (3): why a candidate was refused the carry — reported, never
@@ -1546,7 +1514,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             splits, plan, counts, law=split_bar, surface=surface, cut_log=_cut_log,
             write=write, shared=_touch.get("shared_bodies", ()), band_m=foot_band_m)
     return SplitSet(tuple(splits), tuple(kept), counts, tuple(whole),
-                    tuple(fams), tuple(_seats), tuple(tilted_whole),
+                    tuple(_seats), tuple(tilted_whole),
                     plan_wide=_pw or {}, pit_shifts=_pit_shifts,
                     touch_table=_touch)
 
@@ -1578,8 +1546,7 @@ def _own_ground_bodies(staged: _t.Sequence[_t.Any], u: _t.Any) -> list[tuple]:
     out = []
     for st in staged:
         grps = list(st.own_ground)
-        if (st.footless and not st.carried and not st.own_ground
-                and not st.unit_carried):
+        if st.footless and not st.carried and not st.own_ground:
             grps = [range(len(st.raw))]
         out.extend(([p for i in g for p in st.raw[i][0]], st.m, u.anchor,
                     getattr(u, "agl_m", 0.0)) for g in grps)

@@ -64,8 +64,6 @@ from .cluster_profile import (ProfileLaw, cluster_base_profile,  # noqa: F401
 from .placement_contact import (_clusters,  # noqa: F401
                                 boxes_touch, m_per_deg_exact, rings_touch)
 from ..geom.pad_evidence import member_row, pad_evidence, resource_rows
-from .sheet_chain import merge_by_sheets, sheet_links
-from ..geom.union_find import find_root
 
 __all__ = ["Family", "FAMILY_MIN_MEMBERS", "FAMILY_SHARE_MIN",
            "pad_plurality", "census_families", "census_families_lines",
@@ -134,37 +132,46 @@ class Family:
 
 def bodies_of_plan(plan: _t.Any
                    ) -> "tuple[dict[tuple[int, int, int], tuple[int, ...]], dict[int, tuple[int, int, int]]]":
-    """``(body -> its part ids, part id -> its body)`` over a whole plan,
-    from ``placement_plan._bodies_of`` — §9's own body law, the
-    intra-placement ε-contact component, with a LINE part binding
-    nothing.  ONE derivation: the split writer, ``planar/group.py`` (which
-    re-exports this) and §16g's footprint unit cut the same bodies or they
-    are not talking about the same object.
+    """``(body -> its part ids, part id -> its body)`` over a whole plan:
+    a body is the PLACEMENT x GROUP (owner RULINGS 2026-12-02a V6) -- a
+    member's parts by footprint-view group (``footprint_view.plan_groups``),
+    a free line, an unviewed part and a LINE part (10bb) each alone, in the
+    plan's own part order.  ONE derivation: the split writer,
+    ``planar/group.py`` (which re-exports this) and §16g's footprint unit cut
+    the same bodies or they are not talking about the same object.
 
     It lives in ``airport`` because §16g needs it at LOAD time and
     ``airport`` may not import ``planar``."""
-    from .placement_plan import _bodies_of
-
-    member_of_pid: dict[int, tuple[int, int]] = {}
-    for ui, u in enumerate(plan.units):
-        for mi, m in enumerate(u.members):
-            for p in m.parts:
-                member_of_pid[p.pid] = (ui, mi)
-    intra: dict[tuple[int, int], list[tuple[int, int]]] = {}
-    for a, b in plan.contacts:
-        ka, kb = member_of_pid.get(a), member_of_pid.get(b)
-        if ka is not None and ka == kb:
-            intra.setdefault(ka, []).append((a, b))
+    from .footprint_view import FREE, plan_groups
+    gid_of = _groups_memo(plan, plan_groups)
     bodies: dict[tuple[int, int, int], tuple[int, ...]] = {}
     of_pid: dict[int, tuple[int, int, int]] = {}
     for ui, u in enumerate(plan.units):
         for mi, m in enumerate(u.members):
-            for gi, g in enumerate(_bodies_of(m, intra.get((ui, mi), []))):
-                key = (ui, mi, gi)
-                bodies[key] = tuple(g)
+            by: dict[_t.Any, list[int]] = {}
+            for p in m.parts:
+                g = FREE if p.line else gid_of.get(p.pid, FREE)
+                by.setdefault(("p", p.pid) if g == FREE else ("g", g), []).append(p.pid)
+            for gi, g in enumerate(by.values()):
+                bodies[(ui, mi, gi)] = tuple(g)
                 for q in g:
-                    of_pid[q] = key
+                    of_pid[q] = (ui, mi, gi)
     return bodies, of_pid
+
+
+#: one ``part id -> group id`` map per plan object (the view is read once)
+_GROUPS_MEMO: list[tuple[int, _t.Any, dict]] = []
+
+
+def _groups_memo(plan: _t.Any, read: _t.Callable[[_t.Any], dict]) -> dict:
+    """``read(plan)``, memoised on the plan object (two entries)."""
+    for k, pl, got in _GROUPS_MEMO:
+        if k == id(plan) and pl is plan:
+            return got
+    got = read(plan)
+    _GROUPS_MEMO.append((id(plan), plan, got))
+    del _GROUPS_MEMO[:-2]
+    return got
 
 
 def union_area_m2(boxes: _t.Iterable[tuple[float, float, float, float]]
@@ -526,37 +533,6 @@ class _Shim:
         self.resource = resource
 
 
-def _floor_split(cl: _t.Sequence[int], adj: _t.Mapping[int, set],
-                 shims: _t.Sequence[_t.Any], floor_split_m: float
-                 ) -> list[list[int]]:
-    """§16g (10) (1) A CLUSTER IS ONE BUILDING (owner RULINGS 2026-09-14x):
-    split a touching chain where two bodies' authored GROUND FLOORS differ
-    by more than ``floor_split_m``.
-
-    The SAME adjacency :func:`_clusters` chained on — this is the touch
-    relation with one more condition on its edge, never a second
-    derivation — and the condition is asked only where BOTH bodies have a
-    ground-contact component (14z: an ELEVATED body has no ground floor
-    of its own; splitting on its lowest component splits a tall building
-    per storey, HECA 2,677 -> 20,203 clusters).  0 disarms the split."""
-    if floor_split_m <= 0.0 or len(cl) < 2:
-        return [list(cl)]
-    par = {i: i for i in cl}
-
-
-    for a in cl:
-        for b in adj.get(a, ()):
-            if b not in par or find_root(par, a) == find_root(par, b):
-                continue
-            both = shims[a].footed and shims[b].footed
-            if not both or abs(shims[a].floor - shims[b].floor) <= floor_split_m:
-                par[find_root(par, a)] = find_root(par, b)
-    comp: dict[int, list[int]] = {}
-    for i in cl:
-        comp.setdefault(find_root(par, i), []).append(i)
-    return [sorted(v) for _k, v in sorted(comp.items())]
-
-
 def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
                   floor_split_m: float = 0.0,
                   chain_min_height_m: float = 0.0,
@@ -568,263 +544,176 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
                   profile_law: "ProfileLaw | None" = None,
                   evidence_law: "tuple[float, float, float] | None" = None,
                   pool: _t.Any = None) -> list[PlanCluster]:
-    """§16g (9) ONE POPULATION / (10) (1) THE PAD IS THE CLUSTER's own
-    derivation, read off a ``RebakePlan`` — the planar-time half of the
-    law (design spec §30 (4)).
+    """§16g (9) ONE POPULATION, read off a ``RebakePlan`` (or the load
+    partition) -- the planar-time half of the law (design spec §30 (4)).
 
-    THE FAMILY GATES ARE GONE (owner RULINGS 2026-09-14x/14z, §16g (9)).
-    Until 14x this applied §16f (1)/(3)/(7)'s three tests —
-    ``FAMILY_MIN_MEMBERS``, ``FAMILY_SHARE_MIN`` and ``min_m2`` — and
-    returned the two clusters at HECA that passed all three, while the
-    object stage's §16g (7) chained the SAME bodies with no gate at all.
-    Two populations for "what is one building" is the census-wrapper
-    defect in geometry.  There is now ONE: every connected footprint
-    chain of a unit is a cluster, singletons included (HECA 2 -> 2,677).
-    ``min_m2`` no longer filters the population — it is kept as the
-    threshold a cluster gets a §30 (4) cluster PAD PLANE at, and is
-    carried per cluster in :attr:`PlanCluster.area_m2` for that reader.
+    ONE CLUSTER PER GROUP (owner RULINGS 2026-12-02a, spec
+    ``grouping-20261202`` stage 4): a cluster is one FOOTPRINT-VIEW GROUP
+    (``footprint_view.plan_groups``) -- every body of it, across placement
+    units, and nothing else.  The touch chain, the floor split and the
+    spanning-sheet links that used to derive "what is one building" here are
+    deleted: the view is that derivation (a ground sheet links nothing, a
+    free line is in no group, contents join their host).  ``floor_split_m``
+    and ``sheet_chain_min_fraction`` are read by nothing and kept only so
+    the callers' signature stands.
 
-    THE CHAIN IS THE FOOTPRINT POLYGON (§16g (7) (1)): the shims carry
-    ``Part.rings``, so ``_clusters`` chains on the outlines and falls
-    back to the part boxes only where the plan predates that field.  The
-    box reading is what put a pad 66 m outside a terminal into its
-    cluster (13ci) and it is not the relation the object stage binds by.
-
-    THE CHAIN SPLITS AT A FLOOR (§16g (10) (1)): see :func:`_floor_split`.
-
-    ONLY A WALLED BODY CHAINS (§16g (10) (4), owner RULINGS 2026-09-14ah).
-    A THIN body — one whose tallest component's ``Part.height_m`` is under
-    ``chain_min_height_m``, or whose member the object stage already
-    classes as a DECK (``Member.deck_kind``) — is a LEAF: it is its own
-    single-body cluster, seated on its own ground, and it never links two
-    walled bodies.  MEASURED at HECA before the rule: two single-component
-    ``T3_4.obj`` plates authored 15.73 m up with 0.00 m of solid extent
-    carried **1,822 and 1,772** of the T3 district's 9,333 touch edges,
-    and `concrete_3.obj` (one component, 17,383 m2, extent 0.00) carried
-    219 — the district was ONE cluster of 9,334 bodies because its
-    buildings are joined by the floor between them.  0 disarms the rule.
-
-    The BODY is the unit of contact, as it is at the object stage
-    (``_clusters``'s own docstring: a member-level read dragged a body
-    500 m out on the apron onto the plane).  ``planar/group.bodies_of_plan``
-    is the ONE body derivation and is imported, never re-implemented.
+    A body is the PLACEMENT x GROUP (:func:`bodies_of_plan`); a body of
+    line or scatter parts only forms no cluster (it never extends a pad,
+    18q Q1).  WALLED and FOOTED are still counted per body (the pad
+    admission and the leaf census read them); ``min_m2`` is the threshold a
+    cluster gets a §30 (4) pad PLANE at, carried in :attr:`PlanCluster.
+    area_m2`.
 
     THE CUT CONNECTORS (unit-platform spec §2, owner RULINGS 2026-09-28a
-    (2), §16g (9) one population): ``cut`` is the part-id set of every
-    §16g (6) connector the plan's ONE verdict
-    (``footprint_connector.solid_connectors``) calls NOT solid.  Such a
-    body is CUT out of the chain — linking nothing — exactly where
-    ``footprint_unit`` cuts it.  RULINGS 2026-09-29q/29v (1): a cut
-    connector in ``linear`` (NOT walled — a linear elevated structure)
-    forms NO cluster at all, emits no pad and carries no ground; a WALLED
-    cut connector stays its own single-body cluster.  A SOLID connector
-    stays in the chain and so MERGES the clusters it joins.  Measured
-    before the cut at HECA: the elevated rail chained T2 to T3 and one
-    plate over 30 m of relief took T2 to 96.35 over its 68-74 apron.
+    (2), V3 kept): a body carrying a part of ``cut`` leaves its group; a
+    LINEAR one (29q/29v (1), in ``linear``) forms no cluster at all, a
+    walled one is a single-body cluster of its own.
 
-    ``pool`` (``airport/pool.WorkPool``, issue #362) answers the groups'
-    profile compositions (``cluster_profile.compose_jobs``); the clusters,
-    their order and every value are the ones no pool gives."""
+    THE BASE PROFILE is composed over the group's members in its SENIOR
+    unit (the unit of the group's first part): a unit carries one ``agl_m``,
+    so members of another frame cannot be composed with it (``cluster_
+    profile.profile_job``); ``cluster_cross_unit`` counts those groups.
+
+    ``pool`` (``airport/pool.WorkPool``, issue #362) answers the profile
+    compositions (``cluster_profile.compose_jobs``)."""
     if contact_eps_m <= 0.0 or not getattr(plan, "units", ()):
         return []
+    from .footprint_view import FREE, cut_groups, plan_groups
     bodies, _of_pid = bodies_of_plan(plan)
-    out: list[PlanCluster] = []
-    jobs: list[tuple[int, tuple]] = []
-    # §16g (10) (4): A PLAN WRITTEN BEFORE ``Part.height_m`` CARRIES NO
-    # SOLID HEIGHT, and reading that as "every body is thin" would leave
-    # the airport with NO cluster at all and say nothing.  The pass
-    # watches for any height and, finding none, does not apply the rule
-    # and REPORTS it (``cluster_no_height``) — the same discipline
-    # ``_clusters`` keeps for a plan carrying no footprint rings.
+    gid_of = _groups_memo(plan, plan_groups)
+    if cut:
+        gid_of = cut_groups(plan, gid_of, cut, contact_eps_m)
     any_height = any(float(getattr(q, "height_m", 0.0)) > 0.0
                      for u in plan.units for m in u.members for q in m.parts)
-    # issue #73: (post_max_area_m2, post_max_extent_m,
-    # flat_line_max_width_m) — the [placement] law keys; None = defaults
     olaw = tuple(outline_law) if outline_law is not None else (
         POST_MAX_AREA_M2, POST_MAX_EXTENT_M, FLAT_LINE_MAX_WIDTH_M)
-    for ui, u in enumerate(plan.units):
-        parts_of: dict[int, _t.Any] = {p.pid: p for m in u.members
-                                       for p in m.parts}
-        _b0 = next((p.box for p in parts_of.values()), None)
-        ml_u, mo_u = m_per_deg_exact(0.5 * (float(_b0[0]) + float(_b0[2]))) \
-            if _b0 is not None else (0.0, 0.0)
-        shims: list[_Shim] = []
-        for (bu, mi, _gi), pids in sorted(bodies.items()):
-            if bu != ui:
-                continue
-            # §B.2 (4) (issue #29): a SCATTER piece never joins or founds
-            # a cluster, so it never extends a pad (18q Q1)
-            live = [parts_of[q] for q in pids
-                    if q in parts_of and not parts_of[q].line
-                    and not getattr(parts_of[q], "scatter", False)]
-            bx = [q.box for q in live]
-            if not bx:
-                continue
-            # §16g (10) (1) / 14z: the body's GROUND FLOOR — the lowest
-            # component that has ground FEET; a body with none is
-            # ELEVATED and carries its lowest component, flagged
-            footed = [float(q.base_y) for q in live if q.feet]
-            # §16g (10) (4): WALLED?  The tallest component's own solid
-            # height, or the object stage's own deck verdict.
-            tall = max((float(getattr(q, "height_m", 0.0)) for q in live),
-                       default=0.0)
-            walled = (chain_min_height_m <= 0.0 or not any_height
-                      or (tall >= chain_min_height_m
-                          and not member_is_deck(u.members[mi])))
-            draw = [draws_outline(q, chain_min_height_m, ml_u, mo_u, *olaw)
-                    for q in live]
-            shims.append(_Shim(
-                mi, bx, u.members[mi].resource,
-                [float(q.base_y) for q in live],
-                rings=[r for q in live for r in q.rings if len(r) >= 3],
-                floor=min(footed) if footed
-                else min(float(q.base_y) for q in live),
-                footed=bool(footed), walled=walled, pids=frozenset(pids),
-                # issue #73: posts and flat lines chain, never draw
-                outline=[r for q, d in zip(live, draw) if d
-                         for r in q.rings if len(r) >= 3],
-                bridges=[r for q, d in zip(live, draw) if not d
-                         for r in q.rings if len(r) >= 3],
-                # §16g (10) (12), issue #101: the pad-admission rows —
-                # every live component, posts and flat lines included
-                rows=[member_row(q, u.members[mi].resource, ml_u, mo_u)
-                      for q in live] if evidence_law is not None else None,
-                tops=[float(q.base_y) + float(getattr(q, "height_m", 0.0) or 0.0)
-                      for q in live] if evidence_law is not None else None,
-                span=(min(float(q.base_y) for q in live),
-                      max(float(q.base_y)
-                          + float(getattr(q, "height_m", 0.0) or 0.0)
-                          for q in live))))
-        if not shims:
+    shims: list[_Shim] = []
+    unit_of: list[int] = []
+    key_of: list[_t.Any] = []
+    for (bu, mi, _gi), pids in sorted(bodies.items()):
+        shim = _body_shim(plan.units[bu], mi, pids, chain_min_height_m, any_height,
+                          olaw, evidence_law)
+        if shim is None:
             continue
-        # ``min_members=1``: §16g (9)'s population has no member gate —
-        # a single member's own touching bodies ARE one building
-        # §16g (10) (4): the chain is built over the WALLED bodies alone;
-        # every LEAF is its own single-body cluster.
-        gone = ({i for i, q in enumerate(shims) if q.pids & cut}
-                if cut else set())
-        walled = [i for i, q in enumerate(shims)
-                  if q.walled and i not in gone]
-        leaves = [i for i, q in enumerate(shims)
-                  if not q.walled and i not in gone]
-        if counts is not None and gone:
-            counts["cluster_connectors_cut_out"] = \
-                counts.get("cluster_connectors_cut_out", 0) + len(gone)
-        if walled:
-            sub = [shims[i] for i in walled]
-            chains, sadj = _clusters(sub, contact_eps_m, min_members=1)
-            chains = [[walled[k] for k in cl] for cl in chains]
-            adj = {walled[a]: {walled[b] for b in bs}
-                   for a, bs in sadj.items()}
-        else:
-            chains, adj = [], {}
-        seen = {i for cl in chains for i in cl}
-        chains = list(chains) + [[i] for i in walled if i not in seen]
-        # §16g (10) (4) AMENDED (RULINGS 2026-09-27a (1)): a SPANNING
-        # SHEET links the walled bodies it overlaps and joins their chain
-        links = []
-        if sheet_chain_min_fraction > 0.0 and leaves and len(walled) >= 2:
-            ml, mo = m_per_deg_exact(shims[walled[0]].box[0])
-            links = sheet_links(
-                shims, walled, leaves, sheet_chain_min_fraction,
-                is_deck=lambda i: member_is_deck(u.members[shims[i].member]),
-                is_footed=lambda i: shims[i].footed, ml=ml, mo=mo, pool=pool,
-                top_y=lambda i, _s=shims: (_s[i].span[1] if _s[i].span
-                                          else None))
-            if links:
-                chains = merge_by_sheets(chains, links, adj)
-        sheets = {s for s, _b in links}
-        chains = chains + [[i] for i in leaves if i not in sheets]
-        # RULINGS 2026-09-29q (#98): A CUT CONNECTOR IS A LINEAR ELEVATED
-        # STRUCTURE — it forms NO cluster, so no pad is derived for it and
-        # the ground beneath follows the ground law.  Until 29q it was its
-        # own single-body cluster, and HECA's rail minted two flat pads at
-        # the station level (`building13` 87.02-87.49, −12.3 m of cut;
-        # `building69` 86.65-87.19, +13.45 m of berm).
-        # 29v (1): only a NOT-WALLED cut connector is a linear structure;
-        # a walled one (a building body cut by its end step) keeps its own
-        # single-body cluster.  ``linear`` None: every cut body is linear.
-        kept = ([i for i in sorted(gone) if not (shims[i].pids & linear)]
-                if linear is not None else [])
-        chains = chains + [[i] for i in kept]
-        if counts is not None and gone:
-            counts["cluster_connectors_no_cluster"] = \
-                counts.get("cluster_connectors_no_cluster", 0) \
-                + len(gone) - len(kept)
-        if counts is not None and links:
-            counts["cluster_sheet_links"] = \
-                counts.get("cluster_sheet_links", 0) + len(links)
-        if counts is not None:
-            counts["cluster_leaf_bodies"] = \
-                counts.get("cluster_leaf_bodies", 0) + len(leaves) - len(sheets)
-        for cl in chains:
-            # lane ``padgates101b`` (issue #101): v1's evidence row is per
-            # member RESOURCE over the whole WELDED STRUCTURE — its
-            # ``_res_min_y`` .. ``_res_max_y`` — and v2's welded structure
-            # is this CHAIN, before (10) (1) splits it at a floor.  A
-            # material-split pack authors one wall as stacked components
-            # of one resource (HECA ``Hangar_Tower/T3_32.obj``: 210
-            # components, the tallest 5.15 m, the resource far taller), so
-            # a per-component height read real terminal pieces as slabs.
-            spans: dict[int, tuple[float, float]] = {}
-            if evidence_law is not None:
-                for i in cl:
-                    sp = shims[i].span
-                    if sp is None:
-                        continue
-                    lo, hi = spans.get(shims[i].member, sp)
-                    spans[shims[i].member] = (min(lo, sp[0]), max(hi, sp[1]))
-            for grp in _floor_split(cl, adj, shims, floor_split_m):
-                boxes = [b for i in grp for b in shims[i].part_boxes]
-                if not boxes:
-                    continue
-                hull = _pb.hull_of(boxes)
-                if hull is None:
-                    continue
-                out.append(PlanCluster(
-                    id=f"{u.id}#{grp[0]}", unit=u.id,
-                    members=tuple(sorted({shims[i].resource for i in grp})),
-                    boxes=tuple(boxes), area_m2=union_area_m2(boxes),
-                    hull=hull,
-                    floors=tuple(shims[i].floor for i in grp),
-                    rings=tuple(tuple(r) for i in grp
-                                for r in shims[i].outline),
-                    bridges=tuple(tuple(r) for i in grp
-                                  for r in shims[i].bridges),
-                    bodies=len(grp),
-                    pids=frozenset().union(*(shims[i].pids for i in grp)),
-                    footed=sum(1 for i in grp if shims[i].footed),
-                    walled=sum(1 for i in grp if shims[i].walled),
-                    # §16g (10) (12), issue #101: v1's two pad-admission
-                    # gates, MEASURED here and judged at
-                    # ``geom.cluster_outlines``.  The hull is over every
-                    # component ring of the group (v1's hull over every
-                    # base vertex of the structure), never the pad
-                    # outline's union: a plate+mast weld's union is solid
-                    # and only the hull exposes the weld.
-                    evidence=(pad_evidence(
-                        [w for i in grp for w in resource_rows(
-                            shims[i].rows, spans.get(shims[i].member))],
-                        [v for i in grp for r in shims[i].rings for v in r],
-                        ml_u, mo_u, *evidence_law,
-                        tops=[t for i in grp for t in shims[i].tops])
-                        if evidence_law is not None else None)))
-                # base-profile spec §1 (3)/(4) (C1): the group's own
-                # composed profile, derived HERE — the one site the
-                # planar stage and the object stage both read.  The JOB
-                # is made now and composed below, all groups together
-                job = _profile_job_of(u, grp, shims, profile_law)
-                if job is not None:
-                    jobs.append((len(out) - 1, job))
+        g = gid_of.get(min(shim.pids), FREE)
+        shims.append(shim)
+        unit_of.append(bu)
+        key_of.append(("p", min(shim.pids)) if g == FREE else ("g", g))
+    gone = {i for i, q in enumerate(shims) if q.pids & cut} if cut else set()
+    kept = ({i for i in gone if not (shims[i].pids & linear)}
+            if linear is not None else set())
+    groups: dict[_t.Any, list[int]] = {}
+    for i, k in enumerate(key_of):
+        if i in gone:
+            if i in kept:
+                groups[("cut", i)] = [i]
+            continue
+        groups.setdefault(k, []).append(i)
+    if counts is not None:
+        if gone:
+            counts["cluster_connectors_cut_out"] = len(gone)
+            counts["cluster_connectors_no_cluster"] = len(gone) - len(kept)
+        counts["cluster_leaf_bodies"] = sum(1 for g in groups.values()
+                                            if not any(shims[i].walled for i in g))
+        counts["cluster_cross_unit"] = sum(1 for g in groups.values()
+                                           if len({unit_of[i] for i in g}) > 1)
+        counts["cluster_no_height"] = 0 if any_height else 1
+    out: list[PlanCluster] = []
+    jobs: list[tuple[int, tuple]] = []
+    for k, grp in sorted(groups.items(), key=lambda kv: min(shims[kv[1][0]].pids)):
+        ui = unit_of[grp[0]]
+        u = plan.units[ui]
+        c = _cluster_of(u, k, grp, shims, evidence_law, unit_of)
+        if c is None:
+            continue
+        out.append(c)
+        job = _profile_job_of(u, [i for i in grp if unit_of[i] == ui], shims, profile_law)
+        if job is not None:
+            jobs.append((len(out) - 1, job))
     # THE COMPOSITIONS, every group's at once (issue #362): a pure
     # function of each job, so ``pool``'s workers answer them and the
     # answers land on their clusters in the order the loop minted them
     for (k, _job), (rec, how) in zip(
             jobs, compose_jobs([j for _k, j in jobs], pool)):
         out[k] = _dc.replace(out[k], base_profile=rec, composition=how)
-    if counts is not None:
-        counts["cluster_no_height"] = 0 if any_height else 1
     return out
+
+
+def _body_shim(u: _t.Any, mi: int, pids: _t.Sequence[int], chain_min_height_m: float,
+               any_height: bool, olaw: tuple, evidence_law: _t.Any) -> "_Shim | None":
+    """One plan body dressed as a :class:`_Shim`: its live parts (no line,
+    no scatter piece: §B.2 (4), 18q Q1), its ground floor (§16g (10) (1) /
+    14z), WALLED (§16g (10) (4)), its outline and the pad-admission rows
+    (issue #101).  ``None`` for a body with no live part."""
+    m = u.members[mi]
+    want = set(pids)
+    live = [q for q in m.parts if q.pid in want and not q.line
+            and not getattr(q, "scatter", False)]
+    if not live:
+        return None
+    b0 = live[0].box
+    ml, mo = m_per_deg_exact(0.5 * (float(b0[0]) + float(b0[2])))
+    footed = [float(q.base_y) for q in live if q.feet]
+    tall = max((float(getattr(q, "height_m", 0.0)) for q in live), default=0.0)
+    walled = (chain_min_height_m <= 0.0 or not any_height
+              or (tall >= chain_min_height_m and not member_is_deck(m)))
+    draw = [draws_outline(q, chain_min_height_m, ml, mo, *olaw) for q in live]
+    ev = evidence_law is not None
+    return _Shim(
+        mi, [q.box for q in live], m.resource, [float(q.base_y) for q in live],
+        rings=[r for q in live for r in q.rings if len(r) >= 3],
+        floor=min(footed) if footed else min(float(q.base_y) for q in live),
+        footed=bool(footed), walled=walled, pids=frozenset(pids),
+        outline=[r for q, d in zip(live, draw) if d for r in q.rings if len(r) >= 3],
+        bridges=[r for q, d in zip(live, draw) if not d for r in q.rings if len(r) >= 3],
+        rows=[member_row(q, m.resource, ml, mo) for q in live] if ev else None,
+        tops=[float(q.base_y) + float(getattr(q, "height_m", 0.0) or 0.0)
+              for q in live] if ev else None,
+        span=(min(float(q.base_y) for q in live),
+              max(float(q.base_y) + float(getattr(q, "height_m", 0.0) or 0.0)
+                  for q in live)))
+
+
+def _cluster_of(u: _t.Any, key: _t.Any, grp: _t.Sequence[int],
+                shims: _t.Sequence[_Shim], evidence_law: _t.Any,
+                unit_of: _t.Sequence[int]) -> "PlanCluster | None":
+    """One group's :class:`PlanCluster` (``plan_clusters``' doc).  v1's
+    evidence row is per member RESOURCE over the whole group (lane
+    ``padgates101b``, issue #101): a material-split pack authors one wall
+    as stacked components of one resource."""
+    boxes = [b for i in grp for b in shims[i].part_boxes]
+    hull = _pb.hull_of(boxes) if boxes else None
+    if hull is None:
+        return None
+    b0 = boxes[0]
+    ml, mo = m_per_deg_exact(0.5 * (float(b0[0]) + float(b0[2])))
+    spans: dict[tuple[int, int], tuple[float, float]] = {}
+    if evidence_law is not None:
+        for i in grp:
+            sp = shims[i].span
+            if sp is not None:
+                k = (unit_of[i], shims[i].member)
+                lo, hi = spans.get(k, sp)
+                spans[k] = (min(lo, sp[0]), max(hi, sp[1]))
+    tag = key[1] if key[0] == "g" else min(shims[grp[0]].pids)
+    return PlanCluster(
+        id=f"{u.id}#{tag}", unit=u.id,
+        members=tuple(sorted({shims[i].resource for i in grp})),
+        boxes=tuple(boxes), area_m2=union_area_m2(boxes), hull=hull,
+        floors=tuple(shims[i].floor for i in grp),
+        rings=tuple(tuple(r) for i in grp for r in shims[i].outline),
+        bridges=tuple(tuple(r) for i in grp for r in shims[i].bridges),
+        bodies=len(grp),
+        pids=frozenset().union(*(shims[i].pids for i in grp)),
+        footed=sum(1 for i in grp if shims[i].footed),
+        walled=sum(1 for i in grp if shims[i].walled),
+        evidence=(pad_evidence(
+            [w for i in grp for w in resource_rows(
+                shims[i].rows, spans.get((unit_of[i], shims[i].member)))],
+            [v for i in grp for r in shims[i].rings for v in r],
+            ml, mo, *evidence_law,
+            tops=[t for i in grp for t in shims[i].tops])
+            if evidence_law is not None else None))
 
 
 def _profile_job_of(u: _t.Any, grp: _t.Sequence[int],

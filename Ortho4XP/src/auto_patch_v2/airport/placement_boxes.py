@@ -579,9 +579,12 @@ def group_at_zero(groups: _t.Sequence[_t.Sequence[int]],
     if zero is None or tol_m <= 0.0:
         return -1
     best, best_d = -1, tol_m
-    for gi, g in enumerate(groups):
-        if allowed is not None and gi not in allowed:
-            continue
+    # only the allowed groups are read, in the member's own order (the
+    # tie-break below keeps the LAST nearest, so the order is the law's)
+    order = (range(len(groups)) if allowed is None
+             else sorted(gi for gi in allowed if 0 <= gi < len(groups)))
+    for gi in order:
+        g = groups[gi]
         # THE GROUP'S OWN READING, MEMOISED on its length: this is asked
         # once per carried piece over every group of the member, and
         # §16d (1) multiplies both (LEMD 29.6 M inner steps, 9 s of the

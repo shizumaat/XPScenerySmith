@@ -30,7 +30,10 @@ def test_the_contents_census_reads_the_stages_own_unit_map(tmp_path):
         os.path.abspath(__file__)))), "tools"))
     import contents_census as CC
 
-    ss = PP.build_splits(J._plan(tmp_path), J._terrain(), (J._pad(),),
+    # stage 4: the terminal and its jetway are ONE footprint-view group (the
+    # fixture's parts carry no height or ring for the view to read)
+    plan = dc.replace(J._plan(tmp_path), footprint_groups=((0, 0), (1, 0), (2, 0)))
+    ss = PP.build_splits(plan, J._terrain(), (J._pad(),),
                          write=False, **J._args())
     assert ss.plan_wide
     c = CC.census_unit_levels(ss)

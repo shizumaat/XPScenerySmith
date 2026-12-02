@@ -174,10 +174,9 @@ def test_two_anchors_400_m_apart_touch_where_xplane_draws_them(scaled):
     parts = contact.placed_parts(members)
     a = max(float(p.pts[:, 2].max()) for p in parts if p.member == 0)
     b = min(float(p.pts[:, 2].min()) for p in parts if p.member == 1)
-    part = contact.partition(members, 0.05, 1.0, 10 ** 6, 0.0, 10 ** 5)
-    if scaled:        # one law: the plates meet within a millimetre and are one structure
+    if scaled:        # one law: the plates meet within a millimetre (the
+        # footprint view's T7 joins them: ``test_footprint_view``)
         assert abs(b - a) < 1e-3
-        assert part.structures == 1 and part.contacts
     else:             # the old frame: the plates overlap 400 m x (1 - 0.995)
         assert a - b > 1.5
 

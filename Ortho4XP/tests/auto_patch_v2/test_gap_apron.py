@@ -312,7 +312,10 @@ def test_the_class_table_read_on_a_real_map():
     # kerb ring `T23/door` comp 9 is not a plate — 10 -> 18
     # RE-RECORDED (batch 18, #2068 RULINGS 2026-11-13aa (2), lplate2068):
     # footless pack plates are base slabs too — 21 -> 26
-    assert n_slab == 26  # #712: the thin paved plates are slabs too (18 before)
+    # RE-RECORDED (lane lgroup2, stage 4, RULINGS 2026-12-02a): clusters are
+    # the footprint view's groups (one per group), so two more footless
+    # pack plates stand in no building's cluster -- 26 -> 28
+    assert n_slab == 28  # #712: the thin paved plates are slabs too (18 before)
     # RE-RECORDED (lane regL3, RULINGS 2026-10-15l (1), audit row 3): the
     # taxiway strip is measured from the CENTRELINE, so the band envelope a
     # gap piece may not claim (``ribbon_extent``) narrows (code E 19.0 ->

@@ -79,6 +79,18 @@ class FootprintView:
     #: parts of the GROUND class left out of the view
     ground: int = 0
     seconds: float = 0.0
+    #: THE LINKS (stage 4): ``(k, 2)`` part-id pairs, the L1/L2 links that
+    #: joined two components -- a spanning subset of each group, the
+    #: partition's contact relation (``pack_partition``); ``None`` on a view
+    #: read before stage 4
+    links: "np.ndarray | None" = None
+
+    def contacts(self) -> tuple[tuple[int, int], ...]:
+        """The links as sorted ``(low pid, high pid)`` pairs."""
+        if self.links is None or not len(self.links):
+            return ()
+        lk = np.sort(np.asarray(self.links, dtype=np.int64), axis=1)
+        return tuple(sorted({(int(a), int(b)) for a, b in lk.tolist()}))
 
     def group_of(self, pids: "_t.Collection[int] | None" = None) -> dict[int, int]:
         """``pid -> group id`` over the view, or over ``pids`` only."""
@@ -327,7 +339,8 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
     if not n:
         z = np.zeros(0, dtype=bool)
         return FootprintView(pids, pids.copy(), np.zeros(0, dtype=np.int8), z, z,
-                             n_ground, time.perf_counter() - t0)
+                             n_ground, time.perf_counter() - t0,
+                             np.zeros((0, 2), dtype=np.int64))
     polys, rings = _outlines(parts, rules.grow_m)
     free_ids = _free_lines(units, gset, rings, {int(q): i for i, q in enumerate(pids)},
                            rules.reach_m)
@@ -362,7 +375,7 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
     kind[sheet] = SHEET
     kind[free] = LINE
     return FootprintView(pids, gids, kind, ring, contents, n_ground,
-                         time.perf_counter() - t0)
+                         time.perf_counter() - t0, pids[np.vstack(edges)])
 
 
 def log_line(icao: str, v: "FootprintView | None") -> str:
@@ -384,12 +397,16 @@ def group_root(gid: int) -> str:
 
 def plan_groups(plan: _t.Any, law: _t.Any = None) -> dict[int, int]:
     """``part id -> group id`` of a rebake plan: the groups the load read
-    (``RebakePlan.footprint_groups``); a plan written before stage 1 is
+    (``RebakePlan.footprint_groups``, or a ``PackPartition``'s own
+    ``footprint``); a plan written before stage 1 is
     read here once (the files opened for its closed wall rings, its
     terrain models left in).  A free line maps to :data:`FREE`."""
     got = getattr(plan, "footprint_groups", ()) or ()
     if got:
         return {int(p): int(g) for p, g in got}
+    v = getattr(plan, "footprint", None)       # the load partition's own view
+    if v is not None:
+        return v.group_of()
     from . import frame_entry as _fe
     from .obj8 import ResourceCache
     if law is None:
@@ -397,6 +414,43 @@ def plan_groups(plan: _t.Any, law: _t.Any = None) -> dict[int, int]:
         law = Law.load()
     cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
     return view(plan.units, law, shaped=shaped_by(cache, law)).group_of()
+
+
+def cut_groups(plan: _t.Any, groups: _t.Mapping[int, int],
+               cut: _t.Collection[int], touch_m: float) -> dict[int, int]:
+    """V3 (owner RULINGS 2026-12-02a): a ``footprint_connector`` CUT verdict
+    parts its group AT the connector.  Each group holding a cut part is
+    re-read without it: its other parts' components over the plan's contacts
+    (the view's links) and every pair of their plan boxes within ``touch_m``
+    -- the links are a spanning subset, so a pair joined only through the
+    connector is read again by its boxes.  The cut parts leave the map (the
+    connector seats at its own low end); a group with no cut part is
+    unchanged."""
+    cut = set(cut)
+    hit = {g for p, g in groups.items() if p in cut and g != FREE}
+    out = {p: g for p, g in groups.items() if p not in cut and g not in hit}
+    if not hit:
+        return out
+    import shapely
+    box = {p.pid: p.box for u in plan.units for m in u.members for p in m.parts}
+    rest = [p for p, g in groups.items() if g in hit and p not in cut and p in box]
+    at = {p: i for i, p in enumerate(rest)}
+    lk = [(at[a], at[b]) for a, b in getattr(plan, "contacts", ()) if a in at and b in at]
+    b = np.asarray([box[p] for p in rest], dtype=float).reshape(-1, 4)
+    dla = touch_m / 111_132.0
+    dlo = dla / np.maximum(np.cos(np.radians(b[:, 0])), 1e-6)
+    grown = shapely.box(b[:, 1] - dlo, b[:, 0] - dla, b[:, 3] + dlo, b[:, 2] + dla)
+    i, j = shapely.STRtree(grown).query(grown, predicate="intersects")
+    same = np.fromiter((groups[rest[x]] == groups[rest[y]] for x, y in zip(i, j)),
+                       dtype=bool, count=len(i))
+    k = (i < j) & same
+    edges = np.vstack([np.asarray(lk, dtype=np.int64).reshape(-1, 2),
+                       np.column_stack((i[k], j[k])).astype(np.int64)])
+    root = _components(len(rest), edges)
+    base = max(groups.values(), default=0) + 1
+    for p, r in zip(rest, root.tolist()):
+        out[p] = base + int(r)
+    return out
 
 
 def group_seats(groups: _t.Mapping[int, int], plan_wide: _t.Mapping[int, tuple]

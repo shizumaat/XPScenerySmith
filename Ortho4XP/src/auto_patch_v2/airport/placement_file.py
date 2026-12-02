@@ -4,8 +4,7 @@
 vertex) and the helpers that decide WHICH FILE a formed body goes in —
 the group's bodies (:func:`_group_bodies`), the carried file
 (:func:`_carried_file`), §16 (3)'s own-ground residual
-(:data:`OWN_GROUND`, :func:`_own_ground_file`), §16g (11)'s unit carry
-(:func:`_unit_carried_file`), the cut-and-file path
+(:data:`OWN_GROUND`, :func:`_own_ground_file`), the cut-and-file path
 (:func:`_cut_and_file`) and the per-unit split (:func:`_split_by_unit`).
 
 Split out of ``airport/placement_plan`` (issue #303: that file passed the
@@ -359,98 +358,6 @@ def _own_ground_file(raw: _t.Sequence[_Raw], grp: _t.Sequence[int], m: Member,
     return Body(body_id, cls, tuple(sorted(p.comp for p in parts)), a,
                 _split.body_resource_name(m.resource, body_id, off),
                 tuple(sorted(p.pid for p in parts)), feet=(),
-                cut_components=cut_comps, tris=tris, elevated=True,
-                elevated_members=len(grp), plan_box=box,
-                geom_box=(_geom_hull(grp, part_boxes, geom_boxes)
-                          if part_boxes else box) or box,
-                foot_boxes=(_pc.foot_boxes([b for i in grp for b in part_boxes[i]])
-                            if part_boxes else ()),
-                fill=(_pc.fill_of(_pc.hull_of(b for i in grp
-                                              for b in part_boxes[i]),
-                                  [b for i in grp for b in part_boxes[i]])
-                      if part_boxes else 1.0),
-                bridge_of=_bf.body_bridge(bridge, grp),
-                geom_pts=_geom_pts(raw, grp))
-
-
-def _unit_carried_file(raw: _t.Sequence[_Raw], grp: _t.Sequence[int],
-                       m: Member, u: Unit, surface: _ar.Surface,
-                       uc: _t.Any, body_id: int, counts: dict[str, int],
-                       by_class: dict[str, int],
-                       part_boxes: _t.Sequence[_t.Sequence[tuple]] = (),
-                       bridge: _t.Sequence[str] = (),
-                       geom_boxes: _t.Sequence = ()) -> Body:
-    """issue #31 (§16 (3) NARROWED): the bodies of ``grp`` as ONE file on
-    their FOOTPRINT UNIT's datum — the terminal's seat, not the ground
-    under the jetway.
-
-    THE DEFECT (owner RULINGS 2026-09-30y, the SPJC central-terminal
-    read: "the terminal floats at one end and is sunk at the other,
-    separating from its jetways"): a jetway's ``.obj`` carries no foot
-    below the contact band, and an animated jetway is one kept-whole
-    ``ANIM`` body the part cut cannot divide — either way a FOOTLESS
-    body.  A terminal seated on its pad then refuses to carry it (§16a
-    (2): the walls' own zero is the pad's and the ground under their feet
-    is the DEM metres below), every fallback is refused by the
-    carried-side test for the same reason, and §16 (3) wrote the jetway
-    at the ground under its OWN footprint.  The terminal moved with its
-    pad and the jetway stayed on the terrain.
-
-    THE FILE IS THE UNIT'S SEAT.  ``y_zero`` is set so the body's zero
-    plane is exactly the unit's datum ``uc.zero_z`` (the plane
-    :func:`footprint_unit.bind_footprint_units` gave every footed member
-    of the unit, ``p0`` of the composed unit after #174/#182), and the
-    AUTHORED y is kept — a tunnel authored 4 m up renders 4 m over the
-    terminal's floor, which is where the pack authored it.  The anchor's
-    ``surface_z`` is still the ground under the body's own footprint, so
-    the census can read how far the unit holds it off its own terrain;
-    nothing is derived from it.
-
-    ``merged_into`` names THE UNIT, because that is the carrier the law
-    chose.  It is not a body resource, so the §15 (3) float instrument —
-    which resolves ``merged_into`` to a body and measures the two zeros —
-    finds no body beneath and leaves these files out of that class.  That
-    is the honest reading (a datum has no zero of its own to disagree
-    with, and the float against the unit plane is 0 by construction) and
-    the count ``footless_carried_by_unit`` is what reports them instead.
-    REPORTED, not decided: whether the instrument should grow a class of
-    its own for a unit-carried body is the spec author's."""
-    parts = [p for i in grp for p in raw[i][0]]
-    cls = raw[max(grp, key=lambda i: len(raw[i][0]))][1]
-    box = (_pc.hull_of(b for i in grp for b in part_boxes[i]) if part_boxes
-           else _pc.box_of((), parts))
-    clat, clon = 0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3])
-    zg = _pc.ground_under(surface, _pc.foot_boxes(
-        [b for i in grp for b in part_boxes[i]]) if part_boxes else (), box)
-    # issue #10: the row is draped at the surface AT THE ANCHOR, so the
-    # zero is read there — ``zero = surface(anchor) - y_zero`` — never at
-    # the median ground under the footprint, which put the written zero
-    # ``surface(anchor) - median`` off the unit's datum.  The median stays
-    # the fallback for an anchor off the sheet.
-    za = surface(clat, clon)
-    z = za if za is not None else zg
-    # the zero plane IS the unit's datum: ``zero = surface_z - y_zero``
-    y_zero = (float(z) - float(uc.zero_z)) if z is not None else 0.0
-    off = authored_offset(clat, clon, y_zero, u.anchor[0], u.anchor[1],
-                          m.heading_deg)
-    a = _ar.Anchor(cls, clat, clon, y_zero,
-                   f"{uc.why} on "
-                   + (f"pad {uc.where}" if uc.source in ("pad", "cluster_pad")
-                      else (f"deck {uc.where}" if uc.source == "deck"
-                            else "its median ground"))
-                   + f" at {float(uc.zero_z):.2f}"
-                   + ("" if zg is None
-                      else f" (own ground {float(zg) - float(uc.zero_z):+.2f} m)"),
-                   z, off)
-    by_class[cls] = by_class.get(cls, 0) + 1
-    counts[_fu.UNIT_CARRY] = counts.get(_fu.UNIT_CARRY, 0) + 1
-    tris = tuple(t for i in grp for t in raw[i][5])
-    cut_comps = tuple(sorted({p.comp for i in grp if not raw[i][5]
-                              for p in raw[i][0]}))
-    return Body(body_id, cls, tuple(sorted(p.comp for p in parts)), a,
-                _split.body_resource_name(m.resource, body_id, off),
-                tuple(sorted(p.pid for p in parts)), feet=(),
-                merged_into=uc.unit, merged_into_written=True,
                 cut_components=cut_comps, tris=tris, elevated=True,
                 elevated_members=len(grp), plan_box=box,
                 geom_box=(_geom_hull(grp, part_boxes, geom_boxes)

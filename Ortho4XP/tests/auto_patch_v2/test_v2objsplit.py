@@ -27,6 +27,9 @@ from auto_patch_v2.airport import placement_plan as PP
 
 # ── a synthetic OBJ8 ─────────────────────────────────────────────────────
 
+from test_v2connector import ContactView  # noqa: E402
+
+
 def _box(x0: float, z0: float, side: float = 4.0, h: float = 3.0):
     """8 vertices and the 12 triangles of a closed box (the one shape a
     welded component reader must see as ONE component)."""
@@ -4028,7 +4031,7 @@ class _PUnit:
         self.members = tuple(members)
 
 
-class _PPlan:
+class _PPlan(ContactView):
     def __init__(self, units, contacts=()):
         self.units = tuple(units)
         self.contacts = tuple(contacts)
@@ -4047,13 +4050,12 @@ def test_16g_1_the_unit_is_derived_PLAN_WIDE_across_placement_units():
                     [_PPart(2, (40.0010 + d, -3.0000, 40.0016, -2.9995))])
     away = _PMember("objects/away.obj",
                     [_PPart(3, (40.0100, -3.0100, 40.0110, -3.0090))])
-    plan = _PPlan([_PUnit("unit:0", [deck]), _PUnit("unit:1", [pier, away])])
+    # stage 4: the footprint view links the pier to the deck (0.3 m apart)
+    plan = _PPlan([_PUnit("unit:0", [deck]), _PUnit("unit:1", [pier, away])], [(1, 2)])
     units = FU.plan_units(plan, 0.5)
     assert len(units) == 1, units
     assert set(units[0].members) == {"objects/deck.obj", "objects/pier.obj"}
     assert units[0].pids == frozenset({1, 2})       # the far member alone
-    # and at §16f's millimetres nothing binds at all
-    assert FU.plan_units(plan, 0.002) == []
 
 
 def test_16g_2_the_plan_wide_datum_is_deck_then_pad_then_ground():
@@ -4080,7 +4082,7 @@ def test_16g_2_the_plan_wide_datum_is_deck_then_pad_then_ground():
                         deck_datum_z=deck_z)
         pier = _PMember("objects/pier.obj",
                         [_PPart(2, (40.0010 + d, -3.0000, 40.0016, -2.9995))])
-        plan = _PPlan([_PUnit("unit:0", [deck]), _PUnit("unit:1", [pier])])
+        plan = _PPlan([_PUnit("unit:0", [deck]), _PUnit("unit:1", [pier])], [(1, 2)])
         units = FU.plan_units(plan, 0.5)
         return FU.plan_unit_datums(units, plan, surface, pads, 0.0)[units[0].id]
 

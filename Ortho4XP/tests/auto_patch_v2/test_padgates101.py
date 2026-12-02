@@ -34,6 +34,9 @@ from auto_patch_v2.law.tables import PadAdmission, load_default, pad_admission
 LAT0, LON0 = 41.0, -3.0
 ML, MO = m_per_deg_exact(LAT0)
 
+from test_v2connector import ContactView  # noqa: E402
+
+
 #: the shipped law, so the twins are judged at the values that ship
 LAW = load_default()
 ADMISSION = pad_admission(LAW)
@@ -112,7 +115,7 @@ class _Unit:
 
 
 @_dc.dataclass
-class _Plan:
+class _Plan(ContactView):
     units: tuple
     contacts: tuple = ()
     connectors: "tuple | None" = None
@@ -461,7 +464,7 @@ def test_a_wall_stacked_from_one_resource_reads_the_resources_height():
     of ONE resource stacked 0..4 and 4..8 are an 8 m wall."""
     stacked = _Plan((_Unit([_Member("Airport/Hangar_Tower/T3_32.obj", [
         _Part(1, 0, 0, 60, 40, 4.0, base_y=0.0),
-        _Part(2, 0, 0, 60, 40, 4.0, base_y=4.0)])]),))
+        _Part(2, 0, 0, 60, 40, 4.0, base_y=4.0)])]),), ((1, 2),))
     cl = _clusters(stacked)
     assert max(c.evidence.tallest_extent_m for c in cl) == pytest.approx(8.0)
     pads, counts = _outlines(cl, osm=None)

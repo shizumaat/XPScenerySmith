@@ -21,6 +21,7 @@ from auto_patch_v2.airport import footprint_unit as FU
 from auto_patch_v2.airport.placement_family import plan_clusters
 from auto_patch_v2.geom import cluster_outlines
 
+from test_v2connector import touching  # noqa: E402
 from test_unitplatform_connector import (_Member, _Part, _Plan, _Unit,
                                          _ground, _lat)
 
@@ -42,8 +43,8 @@ def _rail_plan() -> _Plan:
     parts += [_ringed(_Part(11 + i, 100 + 60 * i, 102 + 60 * i, 5.0,
                             -2.99960, -2.99940)) for i in range(6)]
     link = _Member("objects/link.obj", parts)
-    contacts = tuple((10, 11 + i) for i in range(6))
-    return _Plan((_Unit([a, b, link]),), contacts)
+    contacts = {(10, 11 + i) for i in range(6)} | set(touching([a, b, link]))
+    return _Plan((_Unit([a, b, link]),), tuple(sorted(contacts)))
 
 
 def _stamped():

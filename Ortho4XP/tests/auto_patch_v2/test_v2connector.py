@@ -50,7 +50,53 @@ class _PUnit:
         self.members = tuple(members)
 
 
-class _PPlan:
+def contact_groups(units, contacts):
+    """Stage 4 (RULINGS 2026-12-02a): the footprint view's ``pid -> group``
+    map a hand-built plan stands for -- a plan's contacts ARE the view's
+    links, so its groups are their components; a line part is FREE."""
+    pids = [p.pid for u in units for m in u.members for p in m.parts]
+    root = {p: p for p in pids}
+
+    def find(x):
+        while root[x] != x:
+            x = root[x]
+        return x
+    for a, b in contacts:
+        if a in root and b in root:
+            ra, rb = find(a), find(b)
+            root[max(ra, rb)] = min(ra, rb)
+    line = {p.pid for u in units for m in u.members for p in m.parts
+            if getattr(p, "line", False)}
+    return tuple(sorted((p, -1 if p in line else find(p)) for p in pids))
+
+
+def touching(members, touch_m=0.5):
+    """The footprint view's L2 for a hand-built twin: every pair of parts
+    whose plan boxes come within ``touch_m`` (metres, at 41 N)."""
+    import math
+    ml, mo = 111_132.0, 111_132.0 * math.cos(math.radians(41.0))
+    ps = [p for m in members for p in m.parts]
+    out = []
+    for i, a in enumerate(ps):
+        for b in ps[i + 1:]:
+            gy = max(a.box[0] - b.box[2], b.box[0] - a.box[2]) * ml
+            gx = max(a.box[1] - b.box[3], b.box[1] - a.box[3]) * mo
+            if max(gy, gx) <= touch_m:
+                out.append((a.pid, b.pid))
+    return out
+
+
+class ContactView:
+    """A hand-built plan's footprint view: the components of its contacts
+    (:func:`contact_groups`), read where the engine reads
+    ``RebakePlan.footprint_groups``."""
+
+    @property
+    def footprint_groups(self):
+        return contact_groups(self.units, self.contacts)
+
+
+class _PPlan(ContactView):
     def __init__(self, units, contacts=()):
         self.units = tuple(units)
         self.contacts = tuple(contacts)
@@ -133,8 +179,7 @@ def test_a_long_body_chained_to_one_unit_stays_a_member():
                    [_PPart(10 + i, _blk(_lat(30 + 10 * i), _lat(40 + 10 * i),
                                         -2.99955, -2.99945))
                     for i in range(55)])
-    plan = _PPlan([_PUnit("unit:0", [t0, t1, via])],
-                  _chain([10 + i for i in range(55)]))
+    plan = _PPlan([_PUnit("unit:0", [t0, t1, via])], touching([t0, t1, via]))
     units, conns = FU.plan_units_and_connectors(plan, 0.5, 200.0)
     assert conns == [], conns
     assert len(units) == 1
@@ -168,8 +213,7 @@ def test_a_body_bridging_two_units_is_a_connector_seated_at_its_low_end():
                                          -2.99955, -2.99945))
                      for i in range(30)])
     plan = _PPlan([_PUnit("unit:0", [lo_b]), _PUnit("unit:1", [hi_b]),
-                   _PUnit("unit:2", [link])],
-                  _chain([10 + i for i in range(30)]))
+                   _PUnit("unit:2", [link])], touching([lo_b, hi_b, link]))
     units, conns = FU.plan_units_and_connectors(plan, 0.5, 200.0)
     # THE PARTITION IS UNCHANGED — the link chains the two, so with it in
     # there is one unit, and the connector stays chained in it for the
@@ -180,7 +224,9 @@ def test_a_body_bridging_two_units_is_a_connector_seated_at_its_low_end():
     assert conns[0].unit == units[0].id
     ends = (conns[0].end_a, conns[0].end_b)
     assert len(set(ends)) == 2 and "" not in ends
-    assert len(conns[0].keys_a) == len(conns[0].keys_b) == 2
+    # stage 3: a body is a placement's parts in one view group -- each
+    # end's two touching parts are ONE body
+    assert len(conns[0].keys_a) == len(conns[0].keys_b) == 1
     # the low body is at the low end of the axis, the deck at the high one
     assert conns[0].boxes_a[0][0] < conns[0].boxes_b[0][0]
     # the seat: the DECK end wins the priority, whatever the ground says
@@ -218,7 +264,7 @@ def test_the_authored_unit_is_the_shared_dsf_origin_and_heading():
                      heading=12.0)
     plan = _PPlan([_PUnit("unit:0", [a0, a1, far],
                           anchor=(-12.029084649, -77.11676585)),
-                   _PUnit("unit:1", [other], anchor=(-12.0, -77.0))])
+                   _PUnit("unit:1", [other], anchor=(-12.0, -77.0))], [(1, 2)])
     au = FU.authored_units(plan)
     assert au[(0, 0)] == au[(0, 1)] == au[(0, 2)]        # one DSF origin
     assert au[(1, 0)] != au[(0, 0)]                      # a different row
@@ -257,9 +303,8 @@ def test_one_unit_and_open_ground_beyond_the_span_is_a_connector():
                         [_PPart(2, _blk(_lat(20), _lat(50)))])
         mate2 = _PMember("objects/mate2.obj",
                          [_PPart(501, _blk(_lat(far_m - 20), _lat(far_m)))])
-        plan = _PPlan([_PUnit("unit:0",
-                              [anchor, mate, rail, rest, mate2])],
-                      _chain([10 + i for i in range(40)]))
+        ms = [anchor, mate, rail, rest, mate2]
+        plan = _PPlan([_PUnit("unit:0", ms)], touching(ms))
         return FU.plan_units_and_connectors(plan, 0.5, 200.0)[1]
 
     # the far unit sits 900 m past the rail's south end: open ground

@@ -20,7 +20,6 @@ import shapely
 from shapely.geometry import Polygon
 
 from auto_patch_v2.airport import anchor_rule as _ar
-from auto_patch_v2.airport import contact as _contact
 from auto_patch_v2.airport import partition_cache as _pc
 from auto_patch_v2.constraints.geometry import (chord_midpoints_hit,
                                                 chords_covered, face_cover)
@@ -117,18 +116,6 @@ def test_pad_majority_boxes_hoist_is_the_same_answer():
 
 
 # ── the contact screens, axis by axis ────────────────────────────────────
-
-def test_inside_axis_by_axis_is_the_reduced_mask():
-    rng = np.random.default_rng(14)
-    for _ in range(25):
-        pts = rng.uniform(-5.0, 5.0, size=(rng.integers(1, 60), 3))
-        lo = rng.uniform(-3.0, 0.0, size=3)
-        hi = lo + rng.uniform(0.1, 4.0, size=3)
-        eps = float(rng.uniform(0.0, 0.5))
-        want = pts[((pts >= lo - eps) & (pts <= hi + eps)).all(axis=1)]
-        got = _contact._inside(pts, lo, hi, eps)
-        assert got.shape == want.shape and np.array_equal(got, want)
-
 
 def test_narrow_rows_screen_is_the_reduced_mask():
     """The point x triangle screen inside ``_narrow_rows``, per axis,

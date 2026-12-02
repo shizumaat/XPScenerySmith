@@ -15,6 +15,9 @@ from auto_patch_v2.model.planar import block_of, block_ref, unit_ref_of
 from auto_patch_v2.planar.pad_blocks import (arc_distance, band, bisect_blocks,
                                              hold_mask, reach)
 
+from test_v2connector import ContactView  # noqa: E402
+
+
 A = 0.015            # the apron hard cap
 MARGIN = 0.3
 BAY = 40.0
@@ -171,7 +174,7 @@ def test_object_stage_cuts_the_contact_graph_at_the_block_boundary():
     from auto_patch_v2.airport import pad_block_seat as pbs
 
     @dataclasses.dataclass(frozen=True)
-    class _Plan:
+    class _Plan(ContactView):
         units: tuple
         contacts: tuple
         abutments: tuple = ()
@@ -345,7 +348,7 @@ def test_a_ringless_body_joins_the_block_its_welded_parts_stand_on():
     from auto_patch_v2.airport.footprint_unit import PlanUnit
 
     @dataclasses.dataclass(frozen=True)
-    class _Plan:
+    class _Plan(ContactView):
         units: tuple
         contacts: tuple
         abutments: tuple = ()

@@ -11,6 +11,7 @@ and the whole OTHH tile aborted.  This twin is that fake partition.
 """
 from __future__ import annotations
 
+import dataclasses as _dc
 from pathlib import Path
 
 import numpy as np
@@ -104,12 +105,6 @@ def _member_geom(oid: str, name: str, xy, heading: float, boxes):
     return (o, geom, list(enumerate(_obj8.solid_components(geom))))
 
 
-_EXT_ARGS = dict(eps=0.05, weld_mm=0.001, budget=4_000_000, chunk_rows=200_000,
-                 foot_band_m=1.0, foot_samples_max=4, elevated_base_m=2.0,
-                 station_span_m=25.0, stations_max=8,
-                 abutment_gap_m=3.0, abutment_extent_min_m=1.0, abutment_spacing_m=0.3)
-
-
 def _world():
     # a "terminal": 40 components in a row, 4 m apart (most of them far
     # from the plate), and a second base member beside its first cells
@@ -131,15 +126,6 @@ def _world():
     return base, new
 
 
-def _extend(base, new):
-    part = _contact.partition(base, _EXT_ARGS["eps"], _EXT_ARGS["weld_mm"],
-                              _EXT_ARGS["budget"], 0.5, _EXT_ARGS["chunk_rows"],
-                              anchor_of_member=[0, 0], abutment_gap_m=3.0,
-                              abutment_extent_min_m=1.0, abutment_spacing_m=0.3)
-    return _contact.extend(_contact.base_index(part), base, new,
-                           anchor_of_member=[0, 0, 0, 1, 0], **_EXT_ARGS)
-
-
 def _same_part(a: _contact.PlacedPart, b: _contact.PlacedPart) -> bool:
     return (a.pid == b.pid and a.member == b.member and a.comp == b.comp
             and a.line == b.line and a.scatter == b.scatter
@@ -152,79 +138,18 @@ def _same_part(a: _contact.PlacedPart, b: _contact.PlacedPart) -> bool:
             and (a.solid_h == b.solid_h or (a.solid_h != a.solid_h and b.solid_h != b.solid_h)))
 
 
-def test_contact_only_places_the_same_part_for_the_contact_passes():
-    base, _new = _world()
-    o, geom, comps = base[0]
-    full = _contact.placed_parts([base[0]], 1.0, 1)
-    some = _contact.placed_parts([(o, geom, [c for c in comps if c[0] in (3, 17, 39)])],
-                                 1.0, 1, contact_only=True)
-    by_comp = {p.comp: p for p in full}
-    assert [p.comp for p in some] == [3, 17, 39]
-    for p in some:
-        q = by_comp[p.comp]
-        assert p.base_y == q.base_y and p.area_m2 == q.area_m2 and p.centroid == q.centroid
-        for k in ("pts", "tris", "box_min", "box_max", "tri_lo", "tri_hi"):
-            assert np.array_equal(getattr(p, k), getattr(q, k)), k
-        # what the contact passes never read is not computed
-        assert p.feet.shape == (0, 3) and p.rings == () and p.solid_h != p.solid_h
-        assert q.rings and q.feet.shape[0] >= 1
-
-
-def test_the_extension_equals_the_whole_member_replacing(monkeypatch):
-    """OLD vs NEW on one world: with every neighbour re-placed WHOLE, feet
-    and outlines and all (the pre-#362 call), the extension is the same
-    parts, contacts, abutments and counts."""
+def test_the_extension_is_the_placing_of_the_added_members_after_the_base():
+    """Stage 4: the extension reads no base part.  Its parts are the added
+    members placed alone, numbered after the base reading (pids and member
+    indices), the elevated screen applied as the partition applies it."""
     base, new = _world()
-    got = _extend(base, new)
-    assert got.contacts and got.abutments and got.pairs_tested >= 3   # the twin bites
-    assert 0 < got.neighbours < 42            # ... and most components are far
-    real = _contact.placed_parts
-    whole = {id(m[0]): m for m in base}
-    calls = []
-
-    def old(members, *a, contact_only=False, **k):
-        calls.append(contact_only)
-        if contact_only:
-            members = [whole[id(members[0][0])]]
-        return real(members, *a, **k)
-    monkeypatch.setattr(_contact, "placed_parts", old)
-    want = _extend(base, new)
-    assert True in calls
-    assert (got.contacts, got.abutments, got.structures, got.pairs_tested,
-            got.pairs_unproved, got.neighbours) == \
-           (want.contacts, want.abutments, want.structures, want.pairs_tested,
-            want.pairs_unproved, want.neighbours)
-    assert len(got.parts) == len(want.parts)
-    assert all(_same_part(a, b) for a, b in zip(got.parts, want.parts))
-
-
-def test_the_indexed_neighbourhood_is_the_full_scan():
-    """``_near_base`` asks a tree for candidates and then makes the SAME
-    box test the pre-#362 loop made against every base part."""
-    rng = np.random.default_rng(362)
-    lo = rng.uniform(-200.0, 200.0, (3000, 3))
-    hi = lo + rng.uniform(0.0, 6.0, (3000, 3))
-    scatter = rng.random(3000) < 0.1
-    flo = rng.uniform(-200.0, 200.0, (150, 3))
-    fhi = flo + rng.uniform(0.0, 9.0, (150, 3))
-    # boxes exactly AT the reach, where a looser or tighter test would differ
-    eps = 0.05
-    flo[:20] = hi[:20] + eps
-    fhi[:20] = flo[:20] + 1.0
-    fhi[20:40] = lo[20:40] - eps
-    flo[20:40] = fhi[20:40] - 1.0
-    for sc in (None, scatter):
-        base = _contact.BaseIndex(lo, hi, np.zeros(3000, dtype=np.int64),
-                                  np.zeros(3000, dtype=np.int64),
-                                  np.zeros(3000, dtype=bool),
-                                  np.arange(3000, dtype=np.int64), sc)
-        want: set[int] = set()
-        for i in range(flo.shape[0]):
-            m = ((lo - eps <= fhi[i]) & (flo[i] - eps <= hi)).all(axis=1)
-            if sc is not None:
-                m &= ~sc
-            want.update(np.flatnonzero(m).tolist())
-        assert want and _contact._near_base(base, flo, fhi, eps) == want
+    n = len(_contact.placed_parts(base, 1.0, 4))
+    got = _contact.extend(n, len(base), new, 1.0, 4, 2.0, (), 25.0, 8)
+    alone = _contact.partition(new, 0.5, 1.0, 4, 2.0, (), 25.0, 8).parts
+    assert len(got) == len(alone) > 0
+    for a, b in zip(got, alone):
+        assert a.pid == n + b.pid and a.member == len(base) + b.member
+        assert _same_part(_dc.replace(a, pid=b.pid, member=b.member), b)
 
 
 # ── issue #362: THE EXTENSION IS CACHED beside the partition ─────────────
@@ -256,13 +181,9 @@ def _ext_world(tmp_path, monkeypatch):
                 ((25.1, 51.0, 0.0), placement("dsf:obj2", 90.0)),
                 ((25.2, 51.0, 0.0), NS(**{**vars(placement("dsf:obj3", 50.0)),
                                           "path": "other.obj"})))
-    ix = _contact.BaseIndex(np.zeros((2, 3)), np.ones((2, 3)), np.zeros(2, dtype=np.int64),
-                            np.arange(2, dtype=np.int64), np.zeros(2, dtype=bool),
-                            np.arange(2, dtype=np.int64), np.zeros(2, dtype=bool))
-    geom = PP._LoadGeom(ix, PP.MemberGeometries(
+    geom = PP._LoadGeom(2, PP.MemberGeometries(
         [PP.MemberRecipe(placement("dsf:obj0", 0.0), (0, 1))]),
-        (((24.0, 51.0, 0.0), "base.obj", "dsf:obj0"),), (0,), {(24.0, 51.0, 0.0): 0},
-        frozenset())
+        (((24.0, 51.0, 0.0), "base.obj", "dsf:obj0"),), frozenset())
     base_m = Member("dsf:obj0", "base.obj", "base.obj", "base.obj", 0.0)
     part = PP.PackPartition("OTHH", "pack", str(root), (Unit("unit:0", (24.0, 51.0), 0.0, (base_m,)),),
                             (("plate.obj", "placed at 2 anchors"),),
@@ -279,9 +200,7 @@ def _ext_world(tmp_path, monkeypatch):
                 "members": tuple(Member(o.id, o.path, o.path, o.path, 0.0, parts=(row,))
                                  for _k, o in add),
                 "readded": tuple(sorted({o.path for _k, o in add})),
-                "counts": dict(part_.counts), "skipped": {},
-                "contacts": ((1, 2),), "abutments": ((0, 2),), "structures": 1,
-                "pairs_tested": 5, "pairs_unproved": 1, "neighbours": 2}
+                "counts": dict(part_.counts), "skipped": {}}
     monkeypatch.setattr(PP, "_extension", compute)
     monkeypatch.setattr(PC, "_TAKEN", {})
     monkeypatch.setattr(PC, "_FILED", {})
@@ -317,8 +236,9 @@ def test_the_extension_is_revived_and_every_changed_input_misses(tmp_path, monke
     again = w.PP.extend_partition(w.part, w.air, None, w.law, {"plate.obj"}, keep=True)
     assert len(w.calls) == 1                      # HIT: nothing recomputed
     assert again == first and repr(again) == repr(first)
-    assert first.counts["pairs_tested"] == 12 and first.counts["plate_readded"] == 1
-    assert first.contacts == ((0, 1), (1, 2)) and first.deferred == () and first.geom is None
+    assert first.counts["plate_readded"] == 1
+    # stage 4: an added plate links nothing -- the load's contacts stand
+    assert first.contacts == ((0, 1),) and first.deferred == () and first.geom is None
     # a fresh process that READS the partition (a HIT) finds the companion too
     monkeypatch.setattr(w.PC, "_TAKEN", {})
     monkeypatch.setattr(w.PC, "_FILED", {})
@@ -343,10 +263,8 @@ def test_the_extension_is_revived_and_every_changed_input_misses(tmp_path, monke
     w.PP.extend_partition(dc.replace(w.part, deferred=tuple(d)), w.air, None, w.law,
                           {"plate.obj"}, keep=True)
     assert len(w.calls) == 5
-    # (3) the LOAD READING in hand is not the one cached: one base box
-    ix = w.part.geom.index
-    hi = ix.box_hi.copy(); hi[1, 2] += 0.25
-    moved = dc.replace(w.part, geom=dc.replace(w.part.geom, index=dc.replace(ix, box_hi=hi)))
+    # (3) the LOAD READING in hand is not the one cached: one more base part
+    moved = dc.replace(w.part, geom=dc.replace(w.part.geom, n_parts=3))
     w.PP.extend_partition(moved, w.air, None, w.law, {"plate.obj"}, keep=True)
     assert len(w.calls) == 6
     # (4) the PARTITION'S FINGERPRINT moved (a pack file grew): no file

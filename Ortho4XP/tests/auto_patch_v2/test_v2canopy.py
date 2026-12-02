@@ -57,10 +57,36 @@ def _member(mid: str, parts, *, deck=False, skirted=False):
                   skirted=skirted, elevated_deck=deck)
 
 
-def _plan(members, abutments=(), contacts=()):
+def view_of(members, joined):
+    """Stage 4: a hand-built footprint view -- every part its own group,
+    ``joined`` pid pairs one group (the view's L1/L2 links), a line part
+    FREE.  Shared by the canopy twins (``test_v2canopy2``/``5``)."""
+    import numpy as np
+    from auto_patch_v2.airport.footprint_view import FREE, FootprintView
+    gid = {p.pid: p.pid for m in members for p in m.parts}
+    for a, b in joined:
+        ga, gb = gid[a], gid[b]
+        gid = {k: (ga if g == gb else g) for k, g in gid.items()}
+    line = {p.pid for m in members for p in m.parts if p.line}
+    pids = sorted(gid)
+    n = len(pids)
+    return FootprintView(np.asarray(pids, dtype=np.int64),
+                         np.asarray([FREE if k in line else gid[k] for k in pids],
+                                    dtype=np.int64),
+                         np.zeros(n, dtype=np.int8), np.zeros(n, dtype=bool),
+                         np.zeros(n, dtype=bool),
+                         links=np.asarray(list(joined), dtype=np.int64).reshape(-1, 2))
+
+
+def _view_groups(members, joined):
+    v = view_of(members, joined)
+    return tuple(zip(v.pids.tolist(), v.gids.tolist()))
+
+
+def _plan(members, joined=(), contacts=()):
     unit = Unit("unit:0", (LAT, LON), 0.0, tuple(members))
     return RebakePlan("ZZZZ", "pack", "/p", (unit,), (), {}, tuple(contacts),
-                      None, tuple(abutments))
+                      None, (), footprint_groups=_view_groups(members, joined))
 
 
 # ── the fixture: a building and a canopy on four columns ────────────────
@@ -124,24 +150,27 @@ def test_canopy_clear_of_the_building_is_its_own_group():
     assert all(not g.cross_placement and not g.releasable for g in gs.groups)
 
 
-# ── 3. THE GATE: buildings never group with buildings ───────────────────
+# ── 3. stage 4: the VIEW is what is one object, buildings included ───────
 
-def test_building_never_groups_with_building():
+def test_two_buildings_the_view_joins_are_one_group():
+    """RULINGS 2026-12-02a (Q2): two solids within 1 m are one group --
+    11a/10i's "buildings never group with buildings" is withdrawn."""
     gs = _derive([_building(), _canopy(deck=False)], [(1, 2)])
-    assert gs.counts["cross_groups"] == 0
-    assert gs.counts["refused_building"] == 1
-    assert len(gs.groups) == 2
+    assert gs.counts["cross_groups"] == 1
+    g = next(x for x in gs.groups if x.cross_placement)
+    assert g.senior == (0, 0, 0)            # the larger plan area
 
 
-def test_a_deck_never_carries_a_larger_deck():
-    """Only a STRICTLY smaller junior joins: a tie is two peers."""
+def test_two_equal_decks_are_one_group_with_one_senior():
+    """A tie in plan area names ONE senior (the larger body key)."""
     a = _member("DECKA", [_part(1, 0, 0.0, 0.0,
                                 [(-5, -5, 0.0), (5, 5, 0.0)], area=100.0)], deck=True)
     b = _member("DECKB", [_part(2, 0, 8.0, 0.0,
                                 [(3, -5, 0.0), (13, 5, 0.0)], area=100.0)], deck=True)
     gs = _derive([a, b], [(1, 2)])
-    assert gs.counts["cross_groups"] == 0
-    assert gs.counts["refused_peer"] >= 1
+    assert gs.counts["cross_groups"] == 1
+    (g,) = [x for x in gs.groups if x.cross_placement]
+    assert g.senior == (0, 1, 0) and set(g.bodies) == {(0, 0, 0), (0, 1, 0)}
 
 
 # ── 4. THE LONG SPAN (§11 (4)) ──────────────────────────────────────────
@@ -232,12 +261,12 @@ def test_a_flat_footed_group_asks_for_a_flat_pad():
 # ── the body law is IMPORTED, never re-implemented (§11 (3)) ────────────
 
 def test_bodies_are_the_split_writers_own_bodies():
-    """An intra-placement ε-contact edge binds two parts into ONE body —
-    ``placement_plan._bodies_of``'s law, read here, not restated."""
+    """Stage 3/4: a body is one placement's parts in ONE view group --
+    ``placement_family.bodies_of_plan``'s law, read here, not restated."""
     m = _member("TWO", [_part(1, 0, 0.0, 0.0, [(0, 0, 0.0)]),
                         _part(2, 1, 3.0, 0.0, [(3, 0, 0.0)])])
-    welded = _plan([m], (), contacts=[(1, 2)])
-    loose = _plan([m], (), contacts=[])
+    welded = _plan([m], [(1, 2)])
+    loose = _plan([m], [])
     assert len(G.bodies_of_plan(welded)[0]) == 1
     assert len(G.bodies_of_plan(loose)[0]) == 2
     # and the group set follows the bodies
@@ -251,5 +280,5 @@ def test_a_line_object_binds_nothing_and_founds_no_group():
     fence = _member("FENCE", [_part(1, 0, 0.0, 0.0, [(0, 0, 0.0)], line=True),
                               _part(2, 0, 50.0, 0.0, [(50, 0, 0.0)], line=True)])
     gs = G.derive(_plan([fence, _building(pid0=3)], [(1, 3)]), 150.0)
-    assert gs.counts["refused_ineligible"] == 1
+    assert gs.counts["cross_groups"] == 0
     assert all(g.gid.startswith("TERM") for g in gs.groups)

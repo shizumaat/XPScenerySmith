@@ -9,7 +9,8 @@ touching the box.  Read one by one, each wing stood on the ground at its own
 anchor -- on top of the cut instead of down in it (MEASURED CYYZ, the GlobalArt
 pack: three mouths, seven wings, 2.4-94 m from their box's anchor).
 
-THE GROUP is the load partition's ε-contact graph (``PackPartition.contacts``,
+THE GROUP is the load partition's contact links (``PackPartition.contacts``: the
+footprint view's, stage 4,
 the grouping every other seat reads) across anchor families
 (:func:`mouth_groups`); :func:`_wing_refusal` is the witness that a touching
 piece is a wing, not a fence, a lamp or a building.  THE SEAT is the mouth's:

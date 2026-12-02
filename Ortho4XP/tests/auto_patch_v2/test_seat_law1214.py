@@ -176,27 +176,6 @@ def test_a_signature_deck_in_a_buildings_frame_is_the_buildings_own():
     assert PF.member_is_bridge_deck(bridge, sig)
 
 
-def test_a_deck_is_never_the_contents_of_a_below_grade_singleton():
-    """KDAL's drainage cap over its channel: the channel (authored -3.6 m)
-    is a retaining structure, not a building; its cap stays out of it."""
-    from auto_patch_v2.airport import contents as C
-    from shapely.geometry import box as _b  # noqa: F401
-    ring = ((0.0, 0.0), (0.0, 1e-3), (1e-3, 1e-3), (1e-3, 0.0))
-    shim = lambda by: types.SimpleNamespace(rings=(ring,), part_boxes=(), base_y=by)  # noqa: E731
-    shims = [shim(-3.6), shim(0.0)]
-    kw = dict(is_deck=lambda i: False, base_y=lambda i: shims[i].base_y,
-              ml=111_000.0, mo=85_000.0)
-    out, _s = C.attach_contents(shims, [], [0], [1], 0.5, 0.5, {}, **kw)
-    assert out == {1: -1}                      # no verdict handed in: as before
-    out, _s = C.attach_contents(shims, [], [0], [1], 0.5, 0.5, {},
-                                deck_verdict=lambda i: i == 1, **kw)
-    assert out == {}
-    shims[0] = shim(0.0)                        # a building at grade hosts it
-    out, _s = C.attach_contents(shims, [], [0], [1], 0.5, 0.5, {},
-                                deck_verdict=lambda i: i == 1, **kw)
-    assert out == {1: -1}
-
-
 # ── round 2 (owner KMCI 1.0.415 read, 2026-10-22T22:22Z) ─────────────────
 
 def _model_split(index, zero, lift, box, row_g=100.0):

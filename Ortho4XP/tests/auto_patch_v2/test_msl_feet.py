@@ -161,8 +161,7 @@ def _partition(objs, cache, elevated_base_m=0.5):
     from auto_patch_v2.airport import contact as C
     members = [(o, cache.geometry(o.resolved), list(enumerate(cache.components(o.resolved))))
                for o in objs]
-    return C.partition(members, 0.01, 1.0, 10**9, 0.5, 50_000,
-                       elevated_base_m=elevated_base_m)
+    return C.partition(members, 0.5, elevated_base_m=elevated_base_m)
 
 
 def test_two_bodies_of_one_lifted_msl_row_each_stand_on_their_own_feet(tmp_path):
@@ -177,7 +176,7 @@ def test_two_bodies_of_one_lifted_msl_row_each_stand_on_their_own_feet(tmp_path)
     (o,) = objs
     assert o.zero_y == 6.0 and not o.origin_built and o.agl_m == 0.0
     part = _partition(objs, cache)
-    assert part.structures == 2 and len(part.parts) == 2
+    assert len(part.parts) == 2
     for p in part.parts:
         assert p.base_y == 0.0 and p.feet.shape[0] > 0
         assert abs(float(p.feet[:, 2].max())) < 1e-9          # authored y of the feet

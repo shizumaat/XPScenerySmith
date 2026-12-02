@@ -30,8 +30,12 @@ def _bldg():
                                             lo0=_lo(0), lo1=_lo(40))])
 
 
-def _clusters(extra):
-    return plan_clusters(_plan([_bldg(), *extra]), TOUCH, chain_min_height_m=2.5)
+def _clusters(extra, links=None):
+    """Stage 4: the footprint view's links name the group -- by default
+    every extra part touches the building (pid 1)."""
+    if links is None:
+        links = [(1, p.pid) for m in extra for p in m.parts]
+    return plan_clusters(_plan([_bldg(), *extra], links), TOUCH, chain_min_height_m=2.5)
 
 
 def test_73_a_POST_chains_but_draws_no_outline():
@@ -56,15 +60,15 @@ def test_73_a_FLAT_LINE_in_a_walled_body_draws_nothing_a_slab_does():
     rod = _part(2, _lat(40.2), _lat(40.4), height=8.5, lo0=_lo(20), lo1=_lo(20.2))
     m = _PMember("objects/plastic.obj", [rod])
     m2 = _PMember("objects/plastic2.obj", [strip])
-    got = _clusters([m, m2])
-    assert len(got) == 2                     # the strip is a leaf body
+    got = _clusters([m, m2], links=[(1, 2)])
+    assert len(got) == 2                     # the view links no flat strip
     main = max(got, key=lambda q: q.bodies)
     assert main.bodies == 2 and len(main.rings) == 1
     leaf = min(got, key=lambda q: q.bodies)
     assert leaf.walled == 0 and len(leaf.rings) == 0
     slab = _PMember("objects/slab.obj", [_part(4, _lat(40.2), _lat(60.2), height=0.3,
                                                lo0=_lo(0), lo1=_lo(20))])
-    got = _clusters([slab])
+    got = _clusters([slab], links=[])
     assert sum(len(q.rings) for q in got) == 2
 
 
@@ -113,7 +117,7 @@ def test_73_thresholds_are_law_keys_and_zero_disarms():
     assert _outline_law(law) == (4.0, 3.0, 1.0)
     post = _PMember("objects/post.obj", [_part(2, _lat(40.2), _lat(41.2), height=4.8,
                                                lo0=_lo(10), lo1=_lo(11))])
-    off = plan_clusters(_plan([_bldg(), post]), TOUCH, chain_min_height_m=2.5,
+    off = plan_clusters(_plan([_bldg(), post], [(1, 2)]), TOUCH, chain_min_height_m=2.5,
                         outline_law=(0.0, 0.0, 0.0))
     assert len(off) == 1 and len(off[0].rings) == 2      # the post draws again
 
@@ -133,7 +137,9 @@ def _two_halves(post_lo0, post_lo1):
                                           lo0=_lo(21.2), lo1=_lo(41.2))])
     post = _PMember("objects/post.obj", [_part(3, _lat(9), _lat(9.8), height=5.0,
                                                lo0=_lo(post_lo0), lo1=_lo(post_lo1))])
-    return plan_clusters(_plan([a, b, post]), TOUCH, chain_min_height_m=2.5)
+    touch = [(k, 3) for k, lo0 in ((1, 0.0), (2, 21.2))
+             if post_lo0 <= lo0 + 20.0 + TOUCH and lo0 - TOUCH <= post_lo1]
+    return plan_clusters(_plan([a, b, post], touch), TOUCH, chain_min_height_m=2.5)
 
 
 def test_73_2a_a_post_touching_both_pieces_closes_the_outline():

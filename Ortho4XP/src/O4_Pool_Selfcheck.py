@@ -255,8 +255,6 @@ def write_pack(root: str) -> None:
 def _pack(workers: int, root: str, say) -> tuple:
     """``(digest, the pool's report)`` of the pack
     partition of :func:`write_pack`'s pack."""
-    import dataclasses as _dc
-    import numpy as np
     from auto_patch_v2.airport import frame_entry as _fe
     from auto_patch_v2.airport import obj8 as O
     from auto_patch_v2.airport import pack_partition as PP
@@ -289,8 +287,7 @@ def _pack(workers: int, root: str, say) -> tuple:
     digest = _sha(pickle.dumps(
         (repr(part.units).replace(repr(root)[1:-1], "<pack>").replace(root, "<pack>"), sorted(part.counts.items()),
          part.contacts, part.abutments, sorted(part.member_object.items()),
-         g.member_ref, g.anchor_of_member, sorted(g.anchor_ix.items()),
-         [np.asarray(getattr(g.index, f.name)).tobytes() for f in _dc.fields(g.index)]),
+         g.member_ref, g.n_parts),
         protocol=4))
     return digest, report
 
