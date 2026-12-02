@@ -640,7 +640,7 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # deck-end-anchors spec §1 / §6 (RULINGS 2026-11-03c): every
             # pack hard deck's end-line anchors — LAW INPUT for the
             # ``deck_end_flush`` census family; ``[]`` with no hard deck
-            "deck_anchors": _deck_anchor_records(planar),
+            "deck_anchors": _deck_anchor_records(planar, law),
             # 30ah (1) TAXIWAYS YIELD WITH THEIR RUNWAY (owner RULINGS
             # 2026-09-30ah (1), issue #135): per TIED taxi-family face the
             # cap it was priced at, its table cap and the runway that
@@ -876,10 +876,10 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
     return _doc
 
 
-def _deck_anchor_records(planar: PlanarMap) -> list[dict]:
+def _deck_anchor_records(planar: PlanarMap, law: Law) -> list[dict]:
     """The sidecar ``deck_anchors`` (``constraints/deck_anchor.sidecar_records``)."""
     from ..constraints.deck_anchor import sidecar_records
-    return sidecar_records(planar)
+    return sidecar_records(planar, law)
 
 
 def _plateau_rings(planar: PlanarMap, law: Law) -> dict[str, list]:

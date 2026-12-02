@@ -9,7 +9,9 @@ the built surface at its end-line stations less their authored tops
 names every end line's stations (``[lat, lon]``, the emitted node identity)
 and their top; this family reads the BUILT surface there and reports
 
-* every station off the object's one zero + its end line's top; and
+* every station off the object's one zero + its end line's top;
+* every rolled-on vertex of an end EDGE that is no station (the record's
+  ``edge``, #2363 R4) off the same, never entering the zero; and
 * every held (pinned, non-yielding) anchor whose built level is off the
   anchor ``z_m`` it was pinned at.
 
@@ -76,6 +78,17 @@ def check_deck_end_flush(deck_anchors, nodes, ways) -> List[Violation]:
             zero = sum(z - top for _la, _lo, z, top, _w in read) / len(read)
             out.extend(_row(la, lo, z, zero + top, w) for la, lo, z, top, w in read
                        if abs(z - zero - top) > DECK_FLUSH_M)
+            # #2363 R4: every rolled-on vertex of an end EDGE, read against
+            # the zero its stations make and never entering it
+            for rec in recs:
+                for la, lo, top in rec.get("edge") or ():
+                    key = (round(float(la), 7), round(float(lo), 7))
+                    if key in seen or key not in at:
+                        continue
+                    seen.add(key)
+                    z, w = at[key]
+                    if abs(z - zero - float(top)) > DECK_FLUSH_M:
+                        out.append(_row(float(la), float(lo), z, zero + float(top), w))
         for rec in recs:
             if not rec.get("pinned") or rec.get("yielding") or not rec.get("at"):
                 continue

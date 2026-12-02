@@ -91,16 +91,37 @@ class _Dem:
         return (self.pixel, "inset")
 
 
-@pytest.mark.parametrize("depth,pixel,floor", [
-    (8.0, 5.0, -2.0),                 # the surveyed road, under the inner walls' feet
-    (8.0, 30.0, 0.0),                 # a coarse model: the feet
-    (4.0, 5.0, 0.0),                  # it clears less than clearance_m
-    (13.0, 5.0, 0.0)])                # under the footing itself
-def test_the_floor_is_the_surveyed_road(depth, pixel, floor):
+@pytest.mark.parametrize("depth,pixel,zero", [
+    (8.0, 5.0, -1.0),                 # the surveyed road, under the inner walls' feet
+    (8.0, 30.0, None),                # a coarse model: the zero is the solve's
+    (4.0, 5.0, None),                 # it clears less than clearance_m
+    (13.0, 5.0, None)])               # under the footing itself
+def test_a_footed_frame_is_rigid_and_stands_on_its_surveyed_road(depth, pixel, zero):
+    """spec ramp2 R1 / R2: the floor is ALWAYS the level the inner walls
+    stand on; where the road is surveyed the frame's zero is stated on it
+    and its deck is that zero plus its top."""
     ap = _airport()
     ap.dem, ap.flat_site = _Dem(depth, pixel), None
-    _db, got, _n = _footed(OUTER + INNER, None, ap)
-    assert got.bottom_y == pytest.approx(floor, abs=0.01)
+    _db, got, notes = _footed(OUTER + INNER, None, ap)
+    assert got.bottom_y == 0.0
+    if zero is None:
+        assert got.zero_z is None and got.deck_z == TOP
+        assert "surveyed road" not in notes[0]
+    else:
+        assert got.zero_z == pytest.approx(zero, abs=0.01)
+        assert got.deck_z == pytest.approx(zero + 6.0, abs=0.01)
+        assert "stands on the surveyed road -1.00: deck 5.00, 2.00 m under" in notes[0]
+
+
+def test_one_stated_piece_states_the_object():
+    """R2: ``_walled_zero`` leaves a stated zero alone, and one stated piece
+    states every piece of its object at that zero plus its own top."""
+    from auto_patch_v2.planar.deck_bridge import _walled_zero
+    a = _dc.replace(_deck(), zero_z=0.5, deck_z=6.5)
+    b = _dc.replace(_deck(), top_a=5.0, top_b=5.0)
+    notes = []
+    got = _walled_zero([b, a], None, 5.0, 1.0, notes)
+    assert [(d.zero_z, d.deck_z) for d in got] == [(0.5, 5.5), (0.5, 6.5)] and not notes
 
 
 @pytest.mark.parametrize("case", ["one_bottom", "no_inner", "two_levels", "low", "ladder"])

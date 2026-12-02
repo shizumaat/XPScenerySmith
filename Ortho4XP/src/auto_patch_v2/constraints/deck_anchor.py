@@ -82,8 +82,9 @@ from .deck_lines import cut_faces
 from .geometry import project_to_chain
 from .precedence import view
 
-__all__ = ["GEN", "RULING", "YIELD_HEAD", "SOLVED_NOTE", "derive", "deck_anchor_pins",
-           "deck_holes", "blind", "settle", "sidecar_records"]
+__all__ = ["GEN", "RULING", "YIELD_HEAD", "SOLVED_NOTE", "STATED_NOTE", "derive",
+           "deck_anchor_pins", "deck_holes", "blind", "settle", "sidecar_records",
+           "station_level"]
 
 GEN = "deck_anchor"
 #: the ruling of a held anchor (a ``Pin`` is an equality: no head list)
@@ -93,6 +94,8 @@ YIELD_HEAD = "structures.deck anchor yields to a senior pin"
 YIELD_RULING = f"{YIELD_HEAD} (RULINGS 2026-11-03c Q2 a)"
 #: the note of a taxi deck's anchor the airside solve levels (module doc)
 SOLVED_NOTE = "level from the airside solve (deck redesign §5 (b), owner Q2 2026-11-03)"
+#: the note of a deck whose zero its frame states (#2363 R2 / R3)
+STATED_NOTE = "a footed frame on its surveyed road: the zero is stated (#2363)"
 
 _RUNWAY = ("runway", "runway_crossing")
 _TAXI_CENTERLINE = "taxi_centerline"
@@ -316,14 +319,22 @@ def derive(pm: PlanarMap, law: Law, airport: Airport, chords: "dict | None" = No
         # RULINGS 2026-11-18i (b): a graded span's end lines each read their
         # own profile (``edge_deck._graded_rows``)
         graded = any(getattr(e[3], "span_cut", ()) for e in ends) and not gov
+        # #2363 R3: a STATED zero (``DeckBridge.zero_z``) is held, every
+        # station pinned at its own top -- a threshold or a graded span first
+        deck = {tuple(e[0]): e[3] for e in ends}
+        stated = None if gov or graded else next(
+            (e[3] for e in ends if getattr(e[3], "zero_z", None) is not None), None)
         for k, (seats, depth, rwid, v, p, _mid, line) in enumerate(rows):
             z = p if graded else (gov[0] if gov else zero) + depth
+            if stated is not None:
+                z = float(stated.zero_z) + float(deck[line].bottom_y) + depth
             a = DeckAnchor(oid, ("AB"[k] if k < 2 else str(k)) + tag, v, tuple(seats),
                            round(z, 6), round(depth, 6), round(depth - d0, 6),
-                           family, rwid, round(p, 6), note=gov[1] if gov else "",
+                           family, rwid, round(p, 6), note=gov[1] if gov else (
+                               STATED_NOTE if stated is not None else ""),
                            cut=cut.get(line, "none"), line=line, plate=plate,
-                           graded=graded)
-            if vt and any(q in vt for q in seats):
+                           graded=graded, absolute=stated is not None)
+            if (vt and any(q in vt for q in seats)) or stated is not None:
                 a = _dc.replace(a, station_tops=tuple(round(vt.get(q, depth), 6)
                                                       for q in seats))
             a = _judge(a, rows, vw, law, rws.get(rwid), senior, yielding)
@@ -540,23 +551,60 @@ def _station_top(a: DeckAnchor, s: int) -> float:
     return float(a.top_y)
 
 
+def station_level(a: DeckAnchor, v: int) -> float:
+    """An ABSOLUTE anchor's level at its station ``v`` (#2156, #2363 R3):
+    its own top moved by the line's level off the line's top -- exactly
+    the top on a deck over water, whose ``z_m`` is its ``top_y``."""
+    return _station_top(a, v) + (float(a.z_m) - float(a.top_y))
+
+
 def _level_at(a: DeckAnchor, v: int) -> float:
     """The anchor's level at vertex ``v``: ``z_m`` (the end line's level at
     its top ``top_y``) moved by ``v``'s own top off it (#2241)."""
     return float(a.z_m) + _station_top(a, v) - float(a.top_y)
 
 
-def sidecar_records(planar: PlanarMap) -> list[dict]:
+def _edge_records(planar: PlanarMap, law: "Law | None") -> dict[tuple, list]:
+    """#2363 R4 THE CENSUS SEES THE WHOLE EDGE: ``(object, end line) ->
+    [[lat, lon, top], ...]``, every ROLLED-ON vertex on that end line's
+    edge, corner to corner (``deck_edge_weld.edge_vertices``, no apron),
+    that is no station -- its top in the line's ``top_y`` frame.  A runway
+    vertex is the runway's; a graded span or a generated deck has no one
+    zero to be read against.  ``{}`` without a law."""
+    if law is None or not getattr(planar, "decks", None):
+        return {}
+    from ..law.tables import rolled_on_roles
+    from ..model.structures import is_generated
+    from .deck_edge_weld import edge_vertices
+    from .deck_lines import end_lines
+    air = rolled_on_roles(law) - set(_RUNWAY)
+    tol = 0.5 * float(law.tables.structures.cutout.ring_floor_m)
+    out: dict[tuple, list] = {}
+    for oid, es in end_lines(planar, law).items():
+        if any(getattr(e.deck, "span_cut", ()) or is_generated(e.deck) for e in es):
+            continue
+        seats = {v for e in es for v, _w in e.terms}
+        for v, (k, top) in sorted(edge_vertices(planar, es, tol, frozenset(_RUNWAY),
+                                                seats).items()):
+            if air & set(planar.roles_at(v)):
+                key = planar.vertices[v].key
+                out.setdefault((oid, tuple(es[k].line)), []).append(
+                    [float(key[0]), float(key[1]), round(float(top), 3)])
+    return out
+
+
+def sidecar_records(planar: PlanarMap, law: "Law | None" = None) -> list[dict]:
     """The sidecar ``deck_anchors`` (EVIDENCE, and the ``deck_end_flush``
     census's input): per end line its object, end, pinned vertex, level,
-    profile, top, family, yield, cut, its deck's witness, and its seat
-    stations as ``[lat, lon]``
-    (the vertex keys, the emitted node identity)."""
+    profile, top, family, yield, cut, its deck's witness, its seat
+    stations as ``[lat, lon]`` (the vertex keys, the emitted node identity)
+    and, with ``law``, its EDGE (:func:`_edge_records`, #2363 R4)."""
     def ll(v: int) -> list[float]:
         return [float(planar.vertices[v].key[0]), float(planar.vertices[v].key[1])]
     witness = {}
     for db in getattr(planar, "decks", ()) or ():
         witness.setdefault(db.object_id, db.witness)
+    edges = _edge_records(planar, law)
     return [{"object": a.object_id, "end": a.end, "v": a.v, "at": ll(a.v),
              "z_m": round(a.z_m, 3), "profile_z_m": round(a.profile_z_m, 3),
              "top_y": round(a.top_y, 3), "rise_m": round(a.rise_m, 3), "family": a.family,
@@ -565,5 +613,7 @@ def sidecar_records(planar: PlanarMap) -> list[dict]:
              **({"graded": True} if a.graded else {}),
              **({"station_tops": [round(float(t), 3) for t in a.station_tops]}
                 if a.station_tops else {}),
-             "stations": [ll(v) for v in a.stations]}
+             "stations": [ll(v) for v in a.stations],
+             **({"edge": edges[(a.object_id, tuple(a.line))]}
+                if (a.object_id, tuple(a.line)) in edges else {})}
             for a in getattr(planar, "deck_anchors", ()) or ()]

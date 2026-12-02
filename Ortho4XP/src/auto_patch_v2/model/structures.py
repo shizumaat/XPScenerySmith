@@ -632,6 +632,11 @@ class DeckBridge:
     #: line_tops``): a slab that falls along its end line is welded station
     #: by station; ``()`` reads ``top_a`` / ``top_b`` at every station
     station_tops: tuple = ()
+    #: #2363 R2: the frame's zero STATED before the solve -- the MSL of its
+    #: y 0 where a FOOTED frame stands on a surveyed road
+    #: (``planar/deck_footing.footed``); its anchors are then absolute
+    #: (``constraints/deck_anchor.derive``).  ``None``: the zero is solved
+    zero_z: "float | None" = None
 
     @property
     def depth_a(self) -> float:

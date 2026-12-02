@@ -5,8 +5,9 @@
 The publication's ``deck_anchors`` names every pack hard deck's end-line
 stations and tops; a station whose emitted elevation stands off the deck's
 one zero (the mean over every station of ``z − top``) plus its end line's
-top by more than ``[bridge] deck_flush_m``, or a held anchor off the level
-it was pinned at, is a row — joined at the canonical identity as the pin
+top by more than ``[bridge] deck_flush_m``, a rolled-on vertex of its end
+EDGE that is no station off the same (#2363 R4, ``edge``), or a held anchor
+off the level it was pinned at, is a row — joined at the canonical identity as the pin
 families are (``verify/pins._by_ll``).  The census reads the same record
 (``check_grade_lib/families/deck_end_flush``)."""
 from __future__ import annotations
@@ -43,6 +44,12 @@ def _station_tops(r) -> list:
     pts = list(r.get("stations") or ())
     own = st if len(st) == len(pts) else [top] * len(pts)
     return [(_key(lat, lon), float(t)) for (lat, lon), t in zip(pts, own, strict=True)]
+
+
+def _edge_tops(ends) -> list:
+    """``(key, top)`` of every end-edge vertex the records publish
+    (``deck_anchor.sidecar_records`` ``edge``, #2363 R4)."""
+    return [(_key(lat, lon), float(t)) for r in ends for lat, lon, t in r.get("edge") or ()]
 
 
 def _held_want(r) -> float:
@@ -96,6 +103,15 @@ def deck_end_flush(p: Patch) -> list[Row]:
             for k, z, sh, top in read:
                 if abs(z - zero - top) > flush:
                     add(k, z, zero + top, sh)
+            # #2363 R4: every rolled-on vertex of an end EDGE, read against
+            # the zero its stations make and never entering it
+            seen = {k for k, *_r in read}
+            for k, top in _edge_tops(ends):
+                if k in by_ll and k not in seen:
+                    seen.add(k)
+                    z, sh = by_ll[k]
+                    if abs(z - zero - top) > flush:
+                        add(k, z, zero + top, sh)
         for r in ends:
             if r.get("pinned") and not r.get("yielding") and r.get("at"):
                 k = _key(*r["at"])

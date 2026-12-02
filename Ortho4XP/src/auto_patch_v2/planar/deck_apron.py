@@ -13,7 +13,9 @@ cut_decks``) the UNOWNED part of the strip outside each end edge
 (``geom/deck_plan.DeckPlan.apron``), ``bank_past_m`` wide and then as far
 again as the bank needs to reach the ground -- the larger of ``[design]
 bank_min_width_m`` and the deck's estimated height over the DEM along the
-edge at ``[zones] old_dem_fill_slope`` -- is the deck's apron:
+edge at ``[zones] old_dem_fill_slope``, or the ground's height over the
+deck at ``[design] bank_slope`` where it stands above it (#2363 R5) -- is
+the deck's apron:
 ``deck_apron:<object>#k`` (``graded_strip``, ground), in two pieces noded
 on the edge and on its run-on line ``bank_past_m`` out.  Its rows are
 ``constraints/edge_deck``'s (the run-on band flush with the edge,
@@ -41,6 +43,10 @@ def _apron_depth(db, law, dem_z=None) -> float:
         if zs:
             gap = float(db.deck_z) - min(zs)
             run = max(run, gap / float(law.tables.zones.adjacent_ground.old_dem_fill_slope))
+            # #2363 R5: ground standing OVER the deck climbs to it on the
+            # bank a pilot reads as ground (``[design] bank_slope``)
+            rise = max(zs) - float(db.deck_z)
+            run = max(run, rise / float(law.tables.emit.design.bank_slope))
     return past + run
 
 

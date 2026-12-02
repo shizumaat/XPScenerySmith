@@ -14,15 +14,20 @@ Two readings of a pack HARD DECK the airport's pavement drives across
   (``placement.split_tol_m``), that level is ``[channel]
   object_min_depth_m`` or more over the bottom and clears ``[tunnel]
   clearance_m`` under the deck's top, the bottom is no road and the trench's
-  walls are the pair -- never two carriageway dividers.  THE FLOOR is the
-  surveyed road (:func:`_surveyed_road`): the median of every mapped road's
-  reading at the deck's two side edges (``survey_deck_cut``; never under the
-  deck, Q344 a), on a lidar or fine terrain model, where every road clears
-  the clearance there and the footing walls reach under it; else the level
-  the inner walls stand on.  MEASURED RJTT ``taxibge.obj``: lowest solid
-  y -5.95, ten lines of walls between its outer pair all standing at y 0;
-  lidar road 0.2-1.0 at the edges and taxiway 8.6-9.1 beside the deck, the
-  floor planned at -3.3 (the bottom).
+  walls are the pair -- never two carriageway dividers.  A FOOTED FRAME IS
+  RIGID (spec ramp2 R1): THE FLOOR is always the level its inner walls stand
+  on.  ITS ZERO IS STATED where the road under it is surveyed (R2,
+  :func:`_surveyed_road`: the median of every mapped road's reading at the
+  deck's two side edges, ``survey_deck_cut``, never under the deck, Q344 a;
+  on a lidar or fine terrain model, where every road clears the clearance
+  there and, read from the pre-solve estimate, lies between the footing's
+  bottom and the level the walls stand on): the frame's y 0 stands at
+  ``road - stand``
+  (``DeckBridge.zero_z``), its deck at that plus its top -- the author's
+  walls on the real road, the deck where they put it.  Elsewhere the zero
+  is the solve's.  MEASURED RJTT ``taxibge.obj``: lowest solid y -5.95, ten
+  lines of walls between its outer pair all standing at y 0, deck +6.05;
+  lidar road 0.54 at the edges, taxiway 8.6-9.1 beside the deck: deck 6.59.
 * ITS OWN BODY (:func:`own_pads_off`).  The pad a bridge's own body makes
   (its footprint read as a building's) stands under its deck: it never
   blocks the road passing under that bridge.  A pad is the bridge's own
@@ -114,10 +119,11 @@ def _surveyed_road(db: DeckBridge, airport, law: Law) -> "float | None":
 
 def footed(db: DeckBridge, cache, frame, airport, law: Law, r, n,
            notes: list[str]) -> DeckBridge:
-    """``db`` with the road as its floor and the footing's walls as its walls
-    where its frame's bottom is a FOOTING (module
-    doc), else ``db``.  A floor the frame does not state (``floor_min_m``) is
-    the ladder's and not asked."""
+    """``db`` with the level its inner walls stand on as its floor, the
+    footing's walls as its walls and its zero stated on a surveyed road
+    where its frame's bottom is a FOOTING (module doc), else ``db``.  A
+    floor the frame does not state (``floor_min_m``) is the ladder's and not
+    asked."""
     omd = float(law.tables.structures.channel.object_min_depth_m)
     top = 0.5 * (db.top_a + db.top_b)
     reach = top - float(law.tables.structures.tunnel.clearance_m) - db.bottom_y
@@ -135,18 +141,25 @@ def footed(db: DeckBridge, cache, frame, airport, law: Law, r, n,
     tol = float(law.tables.structures.placement.split_tol_m)
     if not feet or max(feet) - min(feet) > tol or not omd <= min(feet) - db.bottom_y <= reach:
         return db
-    stand = floor = min(feet)
+    stand = min(feet)
     road = _surveyed_road(db, airport, law)
-    if road is not None and db.bottom_y < (y := top - (float(db.deck_z) - road)) <= stand:
-        floor = y
-    what = f"that level, {top - floor:.2f} m under the deck" if floor == stand else \
-        f"the surveyed road {road:.2f}, {top - floor:.2f} m under the deck, " \
-        f"{stand - floor:.2f} m under that level"
+    # read in the estimate's frame, the road lies between the footing's
+    # bottom and the level the walls stand on: the footing reaches it
+    zero = road - stand if road is not None and \
+        db.bottom_y < top - (float(db.deck_z) - road) <= stand else None
+    said = "" if zero is None else \
+        f"; it stands on the surveyed road {road:.2f}: deck {zero + top:.2f}, " \
+        f"{abs(float(db.deck_z) - zero - top):.2f} m " \
+        f"{'under' if zero + top < float(db.deck_z) else 'over'} the taxiway's survey " \
+        f"{float(db.deck_z):.2f}"
     notes.append(f"{db.object_id} {db.resource.rsplit('/', 1)[-1]}: its outer walls reach "
                  f"{stand - db.bottom_y:.2f} m under the level its {len(feet)} inner wall lines "
-                 f"stand on -- a footing; the floor is {what} (#2363)")
+                 f"stand on -- a footing; the floor is that level, {top - stand:.2f} m under "
+                 f"the deck{said} (#2363)")
     keep = tuple(f for f in faces if min(abs(f[0] - pair[0]), abs(f[0] - pair[1])) <= _THIN_M)
-    return _dc.replace(db, bottom_y=floor, walls=(rw, nw, keep, ()))
+    if zero is not None:
+        db = _dc.replace(db, zero_z=zero, deck_z=zero + top)
+    return _dc.replace(db, bottom_y=stand, walls=(rw, nw, keep, ()))
 
 
 def _road_under(ring: Polygon, roads: _t.Sequence[LineString]) -> bool:

@@ -411,9 +411,12 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
         if v not in contacts and any(pm.faces[f].role in rwy
                                      for f in pm.vertices[v].incident_faces):
             contacts[v] = float(z)
-    # a deck over water's landfall is a fixed level as a runway's is (#2156)
-    landfall = {v: float(t) for a in getattr(pm, "deck_anchors", ()) or () if a.absolute
-                for v, t in zip(a.stations, a.station_tops, strict=True)}
+    # a deck over water's landfall is a fixed level as a runway's is (#2156);
+    # so is a stated pack deck's end line (#2363 R3): each station at the
+    # anchor's level moved by its own top off the line's
+    from .deck_anchor import station_level
+    landfall = {v: station_level(a, v) for a in getattr(pm, "deck_anchors", ()) or ()
+                if a.absolute for v in a.stations}
     contacts.update(landfall)
     weld_grade = min((float(cap.longitudinal) for cap in (
         role_cap(law, r) for r in sorted(law.tables.precedence.taxi_family.members))

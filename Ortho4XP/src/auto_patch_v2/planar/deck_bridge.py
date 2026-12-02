@@ -447,7 +447,13 @@ def _walled_zero(objs: list[DeckBridge], airport, step: float, gap: float,
     the rim and the pit floor together (KORD's I-190 frame: 196.28 against
     the taxiway's 199.0-199.2), and the survey's at-grade test
     (``deck_bores``, #2128 R5) then reads a 5 m trench as 2.1-2.6 m.  A
-    wall-less piece keeps its stations."""
+    wall-less piece keeps its stations.  A STATED zero (#2363 R2,
+    ``DeckBridge.zero_z``) is no estimate: one stated piece states the
+    object, each piece's deck at that zero plus its own top."""
+    stated = next((db.zero_z for db in objs if db.zero_z is not None), None)
+    if stated is not None:
+        return [_dc.replace(db, zero_z=stated, deck_z=stated + 0.5 * (db.top_a + db.top_b))
+                for db in objs]
     moved = [p for db in objs for st in (rim_end_stations(db, step, gap) or ())
              for p in st]
     z = _deck_z(airport, moved, None) if moved else None
