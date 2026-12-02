@@ -133,3 +133,64 @@ def test_no_reader_scales_or_turns_a_placement_by_itself():
             turn.add(rel)
     assert scale == _MAY_SCALE
     assert turn == _MAY_TURN
+
+
+# -- T1 (SPEC-L0c section 8): two anchors 400 m apart, plates touching in
+# X-Plane's metres, read touching in the contacts and the unit frame -------
+
+def _slab(z0: float, z1: float):
+    """A 40 m wide, 2 m tall slab authored from ``z0`` to ``z1`` (z south)."""
+    from auto_patch_v2.airport import obj8 as _o
+    lo, hi = min(z0, z1), max(z0, z1)
+    v = np.array([[0, 0, lo], [40, 0, lo], [40, 0, hi], [0, 0, hi],
+                  [0, 2, lo], [40, 2, lo], [40, 2, hi], [0, 2, hi]], dtype=float)
+    t = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4],
+                  [2, 3, 7], [2, 7, 6], [1, 2, 6], [1, 6, 5], [3, 0, 4], [3, 4, 7]])
+    return _o.ObjGeometry("slab.obj", v, t, np.ones(len(t), dtype=int),
+                          np.zeros((0, 3), dtype=int))
+
+
+def _two_plates(scaled: bool):
+    """Plate A runs 200 m north of its anchor, plate B 200 m south of its own;
+    the anchors stand 400 object metres apart north-south at latitude 22."""
+    from auto_patch_v2.airport import obj8 as _o
+    lat0, lon0 = 22.0, 55.0
+    f = Frame("T", (lat0, lon0), 11)
+    half = 200.0 / P.xplane_m_per_deg(lat0)[0]
+    put = f.placer() if scaled else (lambda lo, la: P.PlacedXY(f.entry()(lo, la)))
+    out = []
+    for k, (lat, z0, z1) in enumerate(((lat0 - half, 0.0, -200.0), (lat0 + half, 0.0, 200.0))):
+        g = _slab(z0, z1)
+        o = _o.PlacedObject(f"dsf:obj{k}", "slab.obj", "slab.obj", put(lon0, lat), 0.0, 0.0,
+                            "OBJECT", 10.0, None, None, None, None, None, None)
+        out.append((o, g, list(enumerate(_o.solid_components(g)))))
+    return out, (lat0 - half, lon0), (lat0 + half, lon0)
+
+
+@pytest.mark.parametrize("scaled", [True, False])
+def test_two_anchors_400_m_apart_touch_where_xplane_draws_them(scaled):
+    from auto_patch_v2.airport import contact
+    members, _a, _b = _two_plates(scaled)
+    parts = contact.placed_parts(members)
+    a = max(float(p.pts[:, 2].max()) for p in parts if p.member == 0)
+    b = min(float(p.pts[:, 2].min()) for p in parts if p.member == 1)
+    part = contact.partition(members, 0.05, 1.0, 10 ** 6, 0.0, 10 ** 5)
+    if scaled:        # one law: the plates meet within a millimetre and are one structure
+        assert abs(b - a) < 1e-3
+        assert part.structures == 1 and part.contacts
+    else:             # the old frame: the plates overlap 400 m x (1 - 0.995)
+        assert a - b > 1.5
+
+
+def test_two_anchors_touch_in_the_unit_frame():
+    from auto_patch_v2.airport.cluster_profile import profile_job
+    from types import SimpleNamespace as NS
+    _m, a, b = _two_plates(True)
+    plane = {"planes": [{"y": 0.0}]}
+    unit = NS(anchor=a, members=[NS(base_profile=plane, origin=a, heading_deg=0.0, parts=()),
+                                 NS(base_profile=plane, origin=b, heading_deg=0.0, parts=())])
+    rows, _lower, placed, _law = profile_job(unit, [0, 1], None)
+    assert placed
+    (_p0, off0, _h0), (_p1, off1, _h1) = rows
+    # A's plate ends 200 object metres north of A, B's starts 200 south of B
+    assert off0[2] + 200.0 == pytest.approx(off1[2] - 200.0, abs=1e-3)
