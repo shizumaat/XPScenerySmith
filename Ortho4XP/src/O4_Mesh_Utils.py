@@ -2449,6 +2449,21 @@ def post_process_nodes_altitudes(tile):
                 f"   Patch pins: {len(stranded)} patch-pinned vertex(es) "
                 "touched no INTERP_ALT triangle and took their patch value "
                 "instead of the DEM (#2034).")
+        # ... and so does one the mesher inserted on such a ring (a cut's rim
+        # 55 m long between two nodes, #2356), as on every other ring
+        split = patch_segment_split_values(
+            tile, vertices, MESH_PINS.stranded_inserted(
+                TRI_IO.read_node_count(FNAMES.input_node_file(tile)),
+                len(vertices) // 6, interp_alt_tris, water_valued),
+            pins[0]) if pins[0] else None
+        for index, value in (split or {}).items():
+            vertices[6 * index + 2] = vertices[6 * index + 5] = value
+            vertices[6 * index + 3] = vertices[6 * index + 4] = 0
+        if split:
+            UI.vprint(
+                1,
+                f"   Patch rings: {len(split)} mesher-inserted vertex(es) on a ring "
+                "no INTERP_ALT triangle touches take the ring's value (#2356).")
     import itertools
     # THE ROAD'S SIDE BANKS (owner RULINGS 2026-11-18d, ``O4_Road_Bank``):
     # the free ground beside a levelled ribbon is cut / filled to it -- a

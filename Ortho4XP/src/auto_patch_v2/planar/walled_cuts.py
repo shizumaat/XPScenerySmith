@@ -44,9 +44,12 @@ class Near:
 
 def _zeros(decks: _t.Iterable) -> dict[str, float]:
     """The rendered zero, as the map estimates it, of every placement of the
-    pack decks' frames."""
-    return {str(i): float(db.deck_z) - 0.5 * (float(db.top_a) + float(db.top_b))
-            for db in decks for i in (db.object_id, *db.members)}
+    pack decks' frames, and of their mouth groups' wings (the deck's zero
+    plus the wing's lift, ``DeckBridge.wings``: where the object stage seats
+    them, never their authored rows; #2239 W5)."""
+    zero = [(db, float(db.deck_z) - 0.5 * (float(db.top_a) + float(db.top_b))) for db in decks]
+    wings = {str(w): z + float(lift) for db, z in zero for w, lift in db.wings}
+    return {**wings, **{str(i): z for db, z in zero for i in (db.object_id, *db.members)}}
 
 
 def _decks_over(decks: _t.Sequence, tn) -> list:
