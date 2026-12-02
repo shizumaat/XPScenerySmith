@@ -239,6 +239,19 @@ class Patch:
             return None
         return by.get(sh.key)
 
+    def taxi_axis(self, sh: Shape) -> tuple[float, ...] | None:
+        """Owner RULINGS 2026-12-01h (1): the runway axes a tied APRON
+        shape is priced on (sidecar ``taxi_yield_caps[].axis``, ``(ux, uy,
+        cross, ceiling)``, ``constraints/apron_axis``), or ``None``."""
+        by = self.__dict__.get("_taxi_axis_by_shape")
+        if by is None:
+            by = {int(r["shape"]): tuple(float(q) for q in r["axis"])
+                  for r in (self.publication.get("taxi_yield_caps") or ())
+                  if isinstance(r, dict) and r.get("shape") is not None
+                  and r.get("axis")}
+            object.__setattr__(self, "_taxi_axis_by_shape", by)
+        return by.get(sh.key) if sh.role == "apron" else None
+
     def runway_curve_k(self, ref: str) -> float | None:
         """RULINGS 2026-10-26n THE PUBLISHED-SIDE ACCESSOR of a steep
         runway's yielded vertical-curve K (``runway_caps[].curve_k_m``), or

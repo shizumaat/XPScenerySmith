@@ -59,6 +59,7 @@ from ..law.inset_class import lidar_credible
 from ..law.tables import pavement_fallback_cap, role_cap, role_family, yielded_curve_rate
 from ..model.airport import Airport
 from ..model.planar import PlanarMap
+from .apron_axis import runway_axes
 from .precedence import taxi_cap_for, view
 from .runway_profile import (
     CASE_DATUM,
@@ -435,12 +436,20 @@ class TaxiYield:
     cap: float
     table: float
     runway_cap: float
+    #: owner RULINGS 2026-12-01h (1): an APRON tied to a yielded code-1
+    #: runway on credible lidar is priced on that runway's axes --
+    #: ``(ux, uy, cross, ceiling)`` (``constraints/apron_axis``); ``None``
+    #: on every other face
+    axis: tuple[float, float, float, float] | None = None
 
     def as_dict(self) -> dict[str, _t.Any]:
         """The PUBLISHED record (sidecar ``taxi_yield_caps``)."""
-        return {"shape": int(self.face), "cap": round(self.cap, 8),
-                "table": self.table, "ref": self.ref,
-                "runway_cap": round(self.runway_cap, 8)}
+        out = {"shape": int(self.face), "cap": round(self.cap, 8),
+               "table": self.table, "ref": self.ref,
+               "runway_cap": round(self.runway_cap, 8)}
+        if self.axis is not None:
+            out["axis"] = [round(float(q), 8) for q in self.axis]
+        return out
 
 
 def derive_taxi(pm: PlanarMap, law: Law, airport: Airport | None,
@@ -472,7 +481,9 @@ def derive_taxi(pm: PlanarMap, law: Law, airport: Airport | None,
     (:func:`_tied_aprons`).  A pad's plateau and an apron no yielded
     runway's family reaches keep the table cap.  At a STEEP runway — one
     carrying junction flats (owner RULINGS 2026-10-26n, Q162, replacing
-    10-10j there) — no apron yields: it is terraced.
+    10-10j there) — no apron yields: it is terraced.  Beside a yielded
+    CODE-1 runway on credible lidar the apron's record also carries that
+    runway's axes (owner RULINGS 2026-12-01h (1), ``constraints/apron_axis``).
 
     Empty — and NOTHING is built — when no runway yielded, so an airport
     with no yielded runway is untouched byte for byte."""
@@ -510,12 +521,16 @@ def derive_taxi(pm: PlanarMap, law: Law, airport: Airport | None,
     out: dict[int, TaxiYield] = {}
     aprons: dict[int, list[tuple[float, str]]] = {}   # apron face -> its station ties
 
-    def record(fid: int, table: float, ties: _t.Iterable[tuple[float, str]]) -> None:
+    axes = runway_axes(yielded, law, airport)      # 2026-12-01h (1)
+
+    def record(fid: int, table: float, ties: _t.Iterable[tuple[float, str]],
+               apron: bool = False) -> None:
         # the steepest tied yielded runway; on a tie the first ref
         best = min(ties, key=lambda t: (-t[0], t[1]), default=None)
         got = None if best is None else taxi_cap_for(table, best[0])
         if got is not None and got > table:
-            out[fid] = TaxiYield(fid, best[1], got, table, best[0])
+            out[fid] = TaxiYield(fid, best[1], got, table, best[0],
+                                 axes.get(best[1]) if apron else None)
 
     for fid, f in pm.faces.items():
         apron = f.role == APRON_ROLE
@@ -539,7 +554,7 @@ def derive_taxi(pm: PlanarMap, law: Law, airport: Airport | None,
     steep = {r for r, rc in yielded.items() if rc.junctions}
     for fid, ties in _tied_aprons(pm, law, yielded, ceiling, aprons, out).items():
         record(fid, role_cap(law, APRON_ROLE).longitudinal,
-               [t for t in ties if t[1] not in steep])
+               [t for t in ties if t[1] not in steep], apron=True)
     return out
 
 

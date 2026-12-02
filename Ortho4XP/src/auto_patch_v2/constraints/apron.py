@@ -91,6 +91,7 @@ from ..model.airport import Airport
 from ..model.constraints import Diff, Row, Source
 from ..model.frame import rotated_rectangle
 from ..model.planar import PlanarMap, is_osm_ribbon_ref
+from .apron_axis import axis_cap
 from .pad_relief import pad_slope_pair_caps
 from .geometry import (chord_midpoints_hit, chords_covered, face_cover,
                        chains_within, principal_axis)
@@ -134,13 +135,19 @@ class _Tier:
 
     def __init__(self, fid: int, ref: str, hard: float | None, preferred: float | None,
                  generator: str = GEN, ruling: str = PREFERENCE_RULING,
-                 lift: _t.Mapping[tuple[int, int], float] | None = None) -> None:
+                 lift: _t.Mapping[tuple[int, int], float] | None = None,
+                 axis: tuple[float, float, float, float] | None = None,
+                 xy: _t.Mapping[int, tuple[float, float]] | None = None) -> None:
         self.fid, self.hard, self.preferred = fid, hard, preferred
         #: 11-05a (owner 2026-11-05 13:02Z): a pair on a yielded taxi
         #: route's path through the apron takes the route's cap
         #: (``taxi_route_yield.route_pair_caps``); every other pair keeps
         #: the face's
         self.lift = lift or {}
+        #: 2026-12-01h (1): a face beside a yielded code-1 runway on
+        #: credible lidar prices its hard pairs on that runway's axes
+        #: (``apron_axis.axis_cap``; ``xy`` the vertices' plan positions)
+        self.axis, self.xy = axis, xy
         self.k = 0
         self.generator = generator
         self.ruling = ruling        # the preference row's citation
@@ -190,6 +197,9 @@ class _Tier:
         out: list[Row] = []
         if self.hard is not None:
             hard = max(self.hard, self.lift.get((a, b) if a < b else (b, a), 0.0))
+            if self.axis is not None and self.xy is not None:
+                (xa, ya), (xb, yb) = self.xy[a], self.xy[b]
+                hard = max(hard, axis_cap(self.hard, self.axis, xb - xa, yb - ya))
             out.append(Diff(a, b, hard, d, src))
         if self.preferred is not None:
             g = f"{PREFERENCE_GROUP}:{self.fid}:{k}"
@@ -255,9 +265,11 @@ def apron_within_shape(planar: PlanarMap, law: Law, airport: Airport
         own = vw.caps[f.id][0] if vw.caps[f.id] is not None else cap.longitudinal
         # RULINGS 2026-11-29a: a HELICOPTER APRON's preference is its cap
         # (no 1 % row): within 2 % the ground governs
-        heli = is_helicopter_record((getattr(planar, "taxi_caps", None) or {}).get(f.id))
+        rec = (getattr(planar, "taxi_caps", None) or {}).get(f.id)
+        heli = is_helicopter_record(rec)
         tier = (_Tier(f.id, f.ref, own, None if heli else pref_l,
-                      ruling=YIELDED_PREFERENCE_RULING, lift=lift)
+                      ruling=YIELDED_PREFERENCE_RULING, lift=lift,
+                      axis=getattr(rec, "axis", None), xy=vw.xy)
                 if own > cap.longitudinal
                 else _Tier(f.id, f.ref, cap.longitudinal, pref_l, lift=lift))
         src_ring = Source(GEN, "common.roles.apron ring edge (2026-08-21b)",
@@ -499,7 +511,10 @@ def apron_edge_portions(planar: PlanarMap, law: Law, airport: Airport
                         continue
                     # 2026-10-10j: the pair runs along an apron that
                     # YIELDED — hard at that apron's cap (where the face
-                    # is looser still), its preference the yielded head
+                    # is looser still), its preference the yielded head.
+                    # NOT on the runway's axes (2026-12-01h (1)): the pair
+                    # is the taxi face's own rim, and the taxi family keeps
+                    # its caps (MEASURED TFFJ: +25 census stub chords)
                     rows.extend(tier.rows_at(
                         a, b, d, src, along if face_cap > along else None,
                         YIELDED_PREFERENCE_RULING))

@@ -1318,7 +1318,12 @@ TAXI_YIELD_CAP_TAG = "o4_grade_law_cap_taxi_yield"
 
 #: 30ah (1): how many within-shape pairs the taxi yield repriced, on how
 #: many ways — counted, never hidden.
-_TAXI_YIELD_STATS: Dict[str, int] = {"pairs": 0, "ways": 0}
+_TAXI_YIELD_STATS: Dict[str, int] = {"pairs": 0, "ways": 0, "axis_pairs": 0}
+
+#: owner RULINGS 2026-12-01h (1): the way tag naming the runway axes a tied
+#: APRON is priced on (``auto_patch_v2.pipeline.publication.
+#: TAXI_YIELD_AXIS_TAG``, ``"ux uy cross ceiling"``)
+TAXI_YIELD_AXIS_TAG = "o4_grade_law_cap_taxi_yield_axis"
 
 
 def _lifted_cap_tag(way: "Way") -> Optional[float]:
@@ -1370,6 +1375,27 @@ def _taxi_yield_pair_cap(c: "ShapePairConstraint", body: Optional[float]
         return None
     from auto_patch_v2.constraints.precedence import taxi_cap_for
     got = taxi_cap_for(c.cap, tag)
+    return got if got > c.cap + 1e-12 else None
+
+
+def _taxi_axis_pair_cap(c: "ShapePairConstraint") -> Optional[float]:
+    """Owner RULINGS 2026-12-01h (1): the cap a within-shape pair of a tied
+    APRON way, priced at its yielded cap, takes on its runway's axes —
+    THE engine reader, ``auto_patch_v2.constraints.apron_axis.axis_cap``
+    (one law, both readers).  ``None`` where nothing changes (no axis tag,
+    a road cross-section, a pair priced at another cap)."""
+    raw = c.way.tags.get(TAXI_YIELD_AXIS_TAG)
+    tag = _taxi_yield_tag(c.way)
+    if not raw or tag is None or c.transverse_road or abs(c.cap - tag) > 1e-9:
+        return None
+    try:
+        axis = tuple(float(q) for q in raw.split())
+    except ValueError:
+        return None
+    if len(axis) != 4:
+        return None
+    from auto_patch_v2.constraints.apron_axis import axis_cap
+    got = axis_cap(c.cap, axis, c.xb - c.xa, c.yb - c.ya)
     return got if got > c.cap + 1e-12 else None
 
 
@@ -10106,6 +10132,13 @@ def _check_within_shape(ways: List[Way],
             _TAXI_YIELD_STATS["pairs"] += 1
             allowance += (_ty - c.cap) * c.dist
             c.cap = _ty
+        # 2026-12-01h (1): a tied apron pair at its yielded cap is priced on
+        # its runway's axes — the engine's one reader
+        _ax = _taxi_axis_pair_cap(c)
+        if _ax is not None:
+            _TAXI_YIELD_STATS["axis_pairs"] += 1
+            allowance += (_ax - c.cap) * c.dist
+            c.cap = _ax
         _box = False
         if taxi_box is not None and taxi_box.applies(c):
             # THE SHORT-CHORD BOX (RULINGS 2026-09-06q (1)): the chord's
@@ -12871,7 +12904,7 @@ def run_checks(
     _TAXI_BOX_STATS.clear()
     _LIFTED_CAP_STATS.update(pairs=0, ways=0)          # §34 (9)
     _RUNWAY_CAP_STATS.update(pairs=0, ways=0, looser=0, stricter=0)   # §50 Y20
-    _TAXI_YIELD_STATS.update(pairs=0, ways=0)                         # 30ah (1)
+    _TAXI_YIELD_STATS.update(pairs=0, ways=0, axis_pairs=0)                         # 30ah (1)
     _APRON_PREF_STATS.clear()
     # REGION RULESET (phase B).  ``ruleset`` is the SIDECAR's key — the
     # authority the build actually ran under.  The census NEVER re-derives

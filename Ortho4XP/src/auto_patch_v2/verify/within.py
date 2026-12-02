@@ -45,6 +45,7 @@ import math
 import typing as _t
 
 from ..model.planar import is_bank_ref
+from ..constraints.apron_axis import axis_cap
 from ..constraints.geometry import long_axis, pair_is_transverse, station_indices
 from ..constraints.roads import (NO_FRAME, NOT_A_PAIR, one_ribbon_m,
                                  road_pair_reading)
@@ -435,6 +436,10 @@ def within_shape(p: Patch, *, out: _t.Callable[[str], None] = print,
         # a chord leaving its face is no pair: an apron's (05ae-1), a lot's (#2099 G4 C)
         outside = chords_outside_face(p, sh, min_d) \
             if sh.role == "apron" or sh.role in LOT_ROLES else set()
+        # 2026-12-01h (1): a tied apron beside a yielded code-1 runway on
+        # credible lidar is priced on that runway's axes (the generator's
+        # own reader, ``constraints/apron_axis.axis_cap``)
+        rwy_axis = p.taxi_axis(sh)
         for i in range(n):
             a = sh.ids[i]
             for j in range(i + 1, n):
@@ -470,6 +475,8 @@ def within_shape(p: Patch, *, out: _t.Callable[[str], None] = print,
                         # strict inside the body gate (owner 2026-08-24);
                         # ``fan`` is the back-edge zones' cap (none modelled)
                         pair_cap = cap
+                if rwy_axis is not None:
+                    pair_cap = max(pair_cap, axis_cap(cap, rwy_axis, xb - xa, yb - ya))
                 # §37 (7) A ROAD PAIR IS PRICED ALONG THE ROUTE (owner
                 # RULINGS 2026-09-13av): the generator's own reading,
                 # imported — never a second spelling of the rule here.

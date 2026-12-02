@@ -151,7 +151,7 @@ from ..model.threshold_datum import threshold_datums
 
 __all__ = ["end_profile_yields", "gap_pieces", "pad_touch", "late_stage", "car_lot_terraces",
            "publication", "face_tags", "lifted_caps", "LIFTED_CAP_TAG",
-           "RAMP_ROLES", "TAXI_YIELD_CAP_TAG", "TAXI_YIELD_REF_TAG"]
+           "RAMP_ROLES", "TAXI_YIELD_CAP_TAG", "TAXI_YIELD_REF_TAG", "TAXI_YIELD_AXIS_TAG"]
 
 #: 30ah (1) TAXIWAYS YIELD WITH THEIR RUNWAY (owner RULINGS 2026-09-30ah
 #: (1), issue #135): the way tag carrying a taxi-family face's YIELDED
@@ -160,6 +160,11 @@ __all__ = ["end_profile_yields", "gap_pieces", "pad_touch", "late_stage", "car_l
 #: — and the runway that yielded it.  Stamped only on a tied face.
 TAXI_YIELD_CAP_TAG = "o4_grade_law_cap_taxi_yield"
 TAXI_YIELD_REF_TAG = "o4_grade_law_cap_taxi_yield_ref"
+#: owner RULINGS 2026-12-01h (1): an apron tied to a yielded code-1 runway
+#: on credible lidar is priced on that runway's axes -- ``"ux uy cross
+#: ceiling"`` (``constraints/apron_axis``; the census reads it through
+#: ``apron_axis.axis_cap``, v2 verify the sidecar ``taxi_yield_caps[].axis``)
+TAXI_YIELD_AXIS_TAG = "o4_grade_law_cap_taxi_yield_axis"
 
 #: §34 (9) THE PINCHED RAMP (owner RULINGS 2026-09-14ak; the census read
 #: RULED in 2026-09-14am): the way tag whose PRESENCE lifts the shape's
@@ -349,6 +354,8 @@ def face_tags(planar: PlanarMap, law: Law, airport: Airport | None = None
             tags = out.setdefault(fid, {})
             tags[TAXI_YIELD_CAP_TAG] = repr(round(float(ty.cap), 8))
             tags[TAXI_YIELD_REF_TAG] = str(ty.ref)
+            if getattr(ty, "axis", None) is not None:
+                tags[TAXI_YIELD_AXIS_TAG] = " ".join(repr(round(float(q), 8)) for q in ty.axis)
     kinds = getattr(planar, "edge_kind_of_ref", None) or {}
     for fid, f in planar.faces.items():
         kind = kinds.get(f.ref)
