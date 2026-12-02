@@ -291,6 +291,36 @@ def test_a_bare_rim_stands_at_the_ground_outside_no_higher_than_the_wall():
 
 
 
+def test_the_outer_top_edge_is_where_xplane_draws_it(monkeypatch):
+    """T-cap (SPEC-L0c W1): a 0.35 m wall whose object is anchored 100 m south
+    of it at latitude 22 is drawn 0.5 m north of where the engine's frame has
+    it; the second reading's outer top edge (``CutFace.crest``, the rim of a
+    bare stretch goes there) is the drawn one, as its foot and outside are."""
+    frame = Frame("XXXX", (22.0, -159.35), 11)
+    c = WM.Cell(thick=0.35, rotate=0.0, lean="vertical", outside="ground", top="level",
+                kind="floor")
+    read, seen = WM.cut_lines.read_outline, []
+
+    def keep(*a, **k):
+        hits = read(*a, **k)
+        seen.append((a, hits))
+        return hits
+    monkeypatch.setattr(WM.cut_lines, "read_outline", keep)
+    WM._surface(c, LAW, frame, (0.13, 0.11), far=(0.0, -100.0))
+    (args, hits), = seen
+    ring, depth, s = args[0], args[5], cell_diagonal_m(frame.origin[0])
+    # one side's stations, each with its outer top edge 0.35 m out at the top
+    side = [h and h.foot[0] > 1.0 and dataclasses.replace(
+        h, cap=(*np.add(h.foot, (0.35, 0.0)), WM.GROUND)) or None for h in hits]
+    (eng,) = WM.cut_lines._face_chains(ring, side, s, depth, 0.0, 0.0)
+    (drawn,) = WM.cut_lines._drawn_chains(ring, side, [eng], s, depth, frame, 0.0, 0.0)
+    assert eng.crest and len(drawn.crest) == len(eng.crest) and 0.4 < drawn.shift_m < 0.7
+    at = WM.cut_lines._drawn_at(frame)
+    want = [at(h.anchor, h.cap[:2]) for h in side if h]
+    assert max(math.dist(q[:2], w) for q, w in zip(drawn.crest, want, strict=True)) < 1e-6
+    assert min(math.dist(q[:2], e[:2]) for q, e in zip(drawn.crest, eng.crest,
+                                                       strict=True)) > 0.4
+
 def test_a_leaning_walls_outer_top_edge_is_read():
     """A 2 m wall that leans 5 degrees is 2.04 m across at its cap."""
     lean = 8.0 * math.tan(math.radians(5.0))

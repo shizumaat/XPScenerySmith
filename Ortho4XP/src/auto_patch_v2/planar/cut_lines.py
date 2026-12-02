@@ -480,7 +480,8 @@ def _drawn_chains(outline: _t.Sequence, hits: _t.Sequence[FaceHit | None],
         t = drawn(h.anchor, tuple(np.add(h.foot, h.tangent))) - foot
         return _dc.replace(h, foot=tuple(foot), outside=tuple(drawn(h.anchor, h.outside)),
                            tangent=tuple(t / math.hypot(*t)),
-                           span=tuple(tuple(drawn(h.anchor, q)) for q in h.span))
+                           span=tuple(tuple(drawn(h.anchor, q)) for q in h.span),
+                           cap=h.cap and (*drawn(h.anchor, h.cap[:2]), h.cap[2]))
     # a corner of the outline goes with the station nearest it
     ring, t, size = [], 0.0, LineString([*outline, outline[0]]).length
     for k, q in enumerate(outline):
