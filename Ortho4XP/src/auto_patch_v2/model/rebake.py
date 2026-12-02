@@ -455,6 +455,11 @@ class RebakePlan:
     #: -- read by the tile build's raster grade (``auto_patch/
     #: terrain_cut_stage``).  Empty in an older plan: nothing is graded.
     perimeters: tuple[_t.Mapping[str, _t.Any], ...] = ()
+    #: THE FOOTPRINT GROUPS (owner RULINGS 2026-12-02a; ``airport/
+    #: footprint_view``): ``(pid, group id)`` for every part the load's view
+    #: read, a free line's group id -1.  Stage 1: carried, read by nothing.
+    #: Empty in an older plan.
+    footprint_groups: tuple[tuple[int, int], ...] = ()
 
     def bounds(self) -> tuple[float, float, float, float]:
         """``(min_lon, min_lat, max_lon, max_lat)`` over every witness."""
@@ -492,6 +497,8 @@ class RebakePlan:
                if self.origin_tile is not None else {}),
             **({"perimeters": [dict(r) for r in self.perimeters]}
                if self.perimeters else {}),
+            **({"footprint_groups": [[p, g] for p, g in self.footprint_groups]}
+               if self.footprint_groups else {}),
             "units": [{
                 "id": u.id, "anchor": [u.anchor[0], u.anchor[1]], "agl_m": u.agl_m,
                 "members": [{
@@ -675,7 +682,9 @@ class RebakePlan:
                    origin_tile=(None if d.get("origin_tile") is None
                                 else (int(d["origin_tile"][0]),
                                       int(d["origin_tile"][1]))),
-                   perimeters=tuple(dict(r) for r in d.get("perimeters", ()) or ()))
+                   perimeters=tuple(dict(r) for r in d.get("perimeters", ()) or ()),
+                   footprint_groups=tuple((int(p), int(g)) for p, g in
+                                          d.get("footprint_groups", ()) or ()))
 
     @classmethod
     def from_json(cls, text: str) -> "RebakePlan":

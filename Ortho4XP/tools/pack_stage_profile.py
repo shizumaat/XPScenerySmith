@@ -262,6 +262,8 @@ def run_once(icao: str, cache_on: "bool | str", out_dir: Path,
         "digest": stage_digest(part, ps["clusters"], ps.get("ocache"),
                                ps.get("objects"), ps.get("report")),
         "pool_lines": [ln.strip() for ln in lines if "[pool]" in ln],
+        # RULINGS 2026-12-02a: the footprint view read with the partition
+        "groups_line": next((ln.strip() for ln in lines if "[groups]" in ln), None),
     }
     if pickle_out is not None:
         # the stage's airport (partition + clusters) in the capture's own

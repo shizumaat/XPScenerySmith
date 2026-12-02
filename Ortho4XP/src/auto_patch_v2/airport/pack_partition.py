@@ -173,6 +173,10 @@ class PackPartition:
     #: #1726: the kept parts that ε-touch a terrain-adapted member of their
     #: own frame (``adapted_riders.touching_adapted``); filtered reading only
     adapted_frame_pids: frozenset[int] = frozenset()
+    #: THE FOOTPRINT VIEW (owner RULINGS 2026-12-02a): the groups of the
+    #: load reading seen from underneath (``airport/footprint_view``), read
+    #: once here and cached with the partition; ``None`` on a screened read
+    footprint: _t.Any = _dc.field(default=None, compare=False)
 
     def member_at(self, key: tuple[int, int]) -> Member:
         return self.units[key[0]].members[key[1]]
@@ -895,7 +899,18 @@ def partition_pack(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
                          part.contacts, part.abutments, member_object,
                          frozenset(),
                          {r: len(ks) for r, ks in anchors_by_resource.items()},
-                         deferred, geom)
+                         deferred, geom,
+                         footprint=_footprint(units, objects, cache, law)
+                         if sc.is_empty() else None)
+
+
+def _footprint(units: _t.Sequence[Unit], objects: _t.Sequence[_obj8.PlacedObject],
+               cache: _obj8.ResourceCache, law: Law):
+    """THE FOOTPRINT VIEW of the load reading (RULINGS 2026-12-02a), the
+    pack's terrain models (its GROUND class) left out."""
+    from . import footprint_view as _fview
+    ground = {o.id for o in objects if getattr(o, "terrain_model", None) is not None}
+    return _fview.view(units, law, ground, _fview.shaped_by(cache, law))
 
 
 def _refuse_groundless(counts: _t.Mapping[str, int], icao: str) -> None:
