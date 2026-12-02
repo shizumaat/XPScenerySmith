@@ -173,7 +173,8 @@ def test_the_lane_along_the_wall_under_the_storey_is_an_airside_service_road():
     knife_storeys(final, cuts, LAW, 1.0, band)
     lanes = [f for f in final[2:] if f[0] == "apron"]
     assert lanes and all(f[4][SERVICE_LANE_KEY] and f[5] == SERVICE_LANE_KIND for f in lanes)
-    cell = types.SimpleNamespace(role="apron", ref=lanes[0][1], ring=list(lanes[0][2].exterior.coords),
+    cell = types.SimpleNamespace(role="apron", ref=lanes[0][1],
+                                 ring=list(lanes[0][2].exterior.coords),
                                  holes=[], code_number=None, code_letter=None, side="airside",
                                  evidence=lanes[0][4])
     assert cell_region(cell).service_lane and not cell_region(
