@@ -494,7 +494,10 @@ class _Weld(RingJogs, RimOffFloor):
             place[i] = (place[i][0], line, at)
 
     def _one_each(self, place: dict) -> None:
-        """Two rim vertices never take one place: the farther stays."""
+        """Two rim vertices never take one place -- on one line, or two
+        neighbours of a ring closer than the shortest constrained edge
+        (:meth:`_to_corners`: ``2 s``) on two lines that meet (CYYZ #2239: two
+        nodes 4 cm apart, 0.4 m apart in height): the farther stays."""
         at: dict[tuple[int, float], list] = {}
         for i, (kind, line, u) in place.items():
             if kind == "rim":
@@ -503,6 +506,12 @@ class _Weld(RingJogs, RimOffFloor):
         for got in at.values():
             for _d, i in sorted(got)[1:]:
                 place.pop(i)
+        to = {i: line.point(u) for i, (kind, line, u) in place.items() if kind == "rim"}
+        for a, b in {(a, b) for i in to for k in self.carriers[i]
+                     for a, b in self.closed_edges(k) if a in to and b in to and a != b}:
+            if a in place and b in place and math.dist(to[a], to[b]) < 2.0 * self.s:
+                far = max((a, b), key=lambda i: (math.dist(to[i], self.xy(i)), i))
+                place.pop(far)
 
     def _refuse_folds(self, name: str, place: dict, before: dict) -> dict:
         keys = sorted({k for i in place for k in self.carriers[i]})
