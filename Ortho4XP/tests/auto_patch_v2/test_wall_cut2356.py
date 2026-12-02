@@ -522,36 +522,3 @@ def test_a_sample_of_the_matrix_is_drawn_inside_its_walls():
            f"{r['reach_m']:.3f} m, outside {r['outside_cm']:.1f} cm, {r['why']} {r['refused']}"
            for r in rows if not r["ok"]]
     assert not bad, "\n".join(bad)
-
-
-def test_a_welded_floor_vertex_never_stands_on_its_own_rims_segment():
-    """OTHH basin:7 (a 0.1 m dock wall): LOW on HIGH put floor vertices on a rim
-    segment; the mesher split the rim there and drew the floor 4.7 m high.  The
-    vertex goes a DSF cell diagonal back into its floor; one off the rim stays."""
-    from auto_patch_v2.emit.wall_floor_rim import FloorOffRim
-
-    class Stub(FloorOffRim):
-        def __init__(self):
-            self.s, self.moved = 0.03, {}
-            self.rep = WW._WeldReport()
-            self._xy = {0: (0.0, 0.0), 1: (10.0, 0.0), 2: (10.0, -5.0), 3: (0.0, -5.0),
-                        4: (5.0, 0.004), 5: (2.0, -0.2), 10: (-1.0, 0.0), 11: (11.0, 0.0)}
-            # the floor 0-4-1-2-3 (vertex 4 on the rim's segment 10-11), the rim 10-11
-            self.seqs = {("ring", 7): [0, 4, 1, 2, 3], ("ring", 8): [0, 5, 3],
-                         ("break", 9): [10, 11]}
-            self.welded = [["basin_floor:7", "basin_wall:7", [7], [9], []]]
-
-        def xy(self, i):
-            return self.moved.get(i, self._xy[i])
-
-        def closed_edges(self, key):
-            ids = self.seqs[key]
-            return list(zip(ids, ids[1:], strict=False)) if key[0] == "break" else \
-                list(zip(ids, [*ids[1:], ids[0]], strict=False))
-    w = Stub()
-    w._off_own_rim()
-    assert set(w.moved) == {4} and w.rep.off_rim == 1
-    x, y = w.moved[4]
-    assert x == pytest.approx(5.0) and y == pytest.approx(-0.03)
-    w._off_own_rim()
-    assert w.rep.off_rim == 1

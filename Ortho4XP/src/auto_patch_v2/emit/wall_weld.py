@@ -49,7 +49,6 @@ from ..model.structures import OBJECT_FLOOR_REF, WalledCut
 from .graded import RIM_KIND
 from .ring_fold import refuse_moves_that_fold, ring_is_simple
 from .surface import GradedSurface, SurfaceVertex
-from .wall_floor_rim import FloorOffRim
 from .wall_jogs import RingJogs
 from .wall_line import Line, Outline, rises_of, short_of
 
@@ -82,8 +81,6 @@ class _WeldReport:
     dropped: int = 0
     joined: int = 0
     raised: int = 0
-    #: floor vertices taken off their own rim's segments (``emit/wall_floor_rim``)
-    off_rim: int = 0
     refused: list[str] = _dc.field(default_factory=list)
     #: ``(cut id, stretch)``: the stretches a vertex was moved onto
     lined: set[tuple[str, int]] = _dc.field(default_factory=set)
@@ -101,14 +98,13 @@ class _WeldReport:
                 f"vertices moved onto their wall's lines, {self.inserted} corner(s) inserted, "
                 f"{self.dropped} dropped, {self.joined} floor seam(s) joined, "
                 f"{self.raised} bare rim vertices raised, "
-                f"{self.off_rim} floor vertices off their rim, "
                 f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused)
                 + (f"; {len(self.drawn)} cut(s) on X-Plane's metres, up to "
                    f"{max(self.drawn):.2f} m off the engine's" if self.drawn else "")
                 + "".join(f"; engine frame kept: {k}" for k in self.kept))
 
 
-class _Weld(RingJogs, FloorOffRim):
+class _Weld(RingJogs):
     """One surface's weld, cut by cut."""
 
     def __init__(self, surface: GradedSurface, law: Law, rep: _WeldReport):
@@ -882,7 +878,6 @@ class _Weld(RingJogs, FloorOffRim):
 
     def result(self) -> GradedSurface:
         self._one_vertex()
-        self._off_own_rim()
         self.rep.moved = len(self.moved)
         live = {i for ids in self.seqs.values() for i in ids}
         verts = []
