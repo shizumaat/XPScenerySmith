@@ -93,6 +93,24 @@ def mapped_car_park(evid: dict, rules: Rules) -> bool:
         float(evid.get("source_parking_cover", 0.0)) >= float(rules.lot.parking_cover_fraction)
 
 
+#: the evidence key of a lot §27 kept groundside on its witness
+WITNESS_KEPT_KEY = "airside_edge_lot_witness_m"
+
+
+def witnessed_lot(role: str, evid: dict) -> bool:
+    """#2279 PHLI (owner sim read 2026-12-02T14:08Z, ``pav58`` "is not
+    apron, it's mostly groundside lot"): a ``parking_lot`` whose verdict
+    stands on a LOT WITNESS (``classify/lot_evidence``: E1 a mapped car
+    park, E2 a parking aisle, E3 the pack's parked cars).  §27 flips such a
+    lot only where it SITS against airside -- its lateral contact at least
+    ``[lot] road_airside_edge_frac`` of its perimeter, §37 (2)'s share --
+    so a car park that runs along an apron for a minority of its edge stays
+    a car park (11-13s (1)'s mapped car park, read for every witness the
+    lot ladder now has, 11-16p / 11-26).  MEASURED PHLI ``pav58``: 779 m of
+    5,831 (13 %).  A lot with no witness flips by edge as ever (12c)."""
+    return role == "parking_lot" and bool(evid.get("lot_evidence"))
+
+
 def _flank_car_park(evid: dict, rules: Rules) -> bool:
     """Owner 2026-11-16T14:18Z (#2099 G2, CYYZ ``dsf:pol88`` /
     ``dsf:pol89``: "a parking lot for vehicles ... even though a taxiway
@@ -552,6 +570,10 @@ def airside_edge_flip(final: list[list], cells, law: Law,
             # LEMD's 61 apron-side lanes run ALONGSIDE their apron (edges
             # to 828 m) and keep their flip.  A LOT is unchanged.
             if was_road[i] and shared < frac * per:
+                continue
+            # #2279: a lot on a witness flips by share (``witnessed_lot``)
+            if shared < frac * per and witnessed_lot(role, evid):
+                final[i][4] = dict(evid, **{WITNESS_KEPT_KEY: round(float(shared), 1)})
                 continue
             other_m = 0.0 if apron_tree is None else _lateral_airside_m(
                 face, was_road[i], apron_tree, apron_air, weld_m, factor, cache,

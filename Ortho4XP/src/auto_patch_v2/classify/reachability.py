@@ -27,7 +27,8 @@ THE READING, pure geometry over the scored faces (``roles.classify``'s
   (``open_default.unclassified_groundside_role`` names the role — the one
   derivation site of that verdict) — when it is joined to the taxi
   network by pavement at all (a detached island is the touch-chain
-  ladder's to judge) and it is a LOT: at least half of it
+  ladder's to judge, save an apron §27 made by its edge: that ladder ran
+  before §27, #2279) and it is a LOT: at least half of it
   is room for the law's default taxiway (a road network one page draws as
   apron, wide only at a junction or two, is passages).  A face with no
   room at all (a strip
@@ -130,7 +131,11 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     lot_room = rooms[float(r0)] = _Room(air, taxi, float(r0), weld)
     for f in aprons:
         face = f[2]
-        if not face.intersects(joined):
+        # a detached island is the touch-chain ladder's -- which ran before
+        # §27: an apron §27 made by its edge alone is judged here wherever
+        # it lies (#2279 PHLI ``pav57``: its only path to the taxiways was
+        # a lot §27 no longer makes apron)
+        if not face.intersects(joined) and not f[4].get("airside_edge_flip"):
             continue
         if stree is not None and len(stree.query(face, predicate="contains")):
             continue
