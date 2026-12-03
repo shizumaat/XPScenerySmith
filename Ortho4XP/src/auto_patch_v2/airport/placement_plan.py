@@ -573,15 +573,19 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _float_bar = ((float(split_bar.bar_m), float(split_tol_m))
                   if split_bar is not None else None)
 
-    #: stage 3: the file key of every viewed part -- its group; the free
-    #: lines of a placement share ONE key (V1: in no group, so never in a
-    #: group's file), and §9's coarsening joins them where their zeros
-    #: agree, as before stage 3 -- one key per line made a file per hedge
-    #: piece and per vegetation card (MMUN 1.0.608: 41,317 line bodies,
-    #: 44,953 OBJECT_DEFs; X-Plane hung loading them)
+    #: stage 3: the file key of every viewed part -- its group, a free
+    #: line its own (a free line is a body of its own, V1) -- except in a
+    #: placement made WHOLLY of free lines (a vegetation object: no group
+    #: to keep apart), whose lines share ONE key so §9's coarsening joins
+    #: them where their zeros agree, as before stage 3.  One key per card
+    #: wrote 33,560 files for one MMUN vegetation placement (1.0.608) and
+    #: X-Plane hung loading the pack.
     _bw = dict(_gw)
-    _bw.update((q, (f"{_fview.ROOT}line",)) for q, g in _groups.items()
-               if g == _fview.FREE)
+    _all_free = {p.pid for u in plan.units for m in u.members
+                 if m.parts and all(_groups.get(q.pid) == _fview.FREE for q in m.parts)
+                 for p in m.parts}
+    _bw.update((q, (f"{_fview.ROOT}line" if q in _all_free else f"{_fview.ROOT}line{q}",))
+               for q, g in _groups.items() if g == _fview.FREE)
 
     def _root_of(b: _t.Any) -> "str | None":
         return _body_root(b, _gw, _file_root)
@@ -1137,17 +1141,15 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 _ride(st, grp, [_wc[ti]])
                 continue
             st.own_ground.append(grp)
-        _line_key = (f"{_fview.ROOT}line",)
         for st in staged:
-            # §9 on the own-ground free lines: one file per card hung X-Plane
-            if len(st.own_ground) > 1:
+            # §9 on the own-ground pieces of a placement of free lines only:
+            # one file per canopy card hung X-Plane (``own_ground_coarsen``)
+            if len(st.own_ground) > 1 and st.m.parts and st.m.parts[0].pid in _all_free:
                 st.own_ground = _ogc.coarsen_own_ground(
                     st.own_ground, lambda g, _s=st: _pc.ground_under(
                         surface, _pc.foot_boxes([b for i in g for b in _s.part_boxes[i]]),
                         _pc.hull_of(b for i in g for b in _s.part_boxes[i])),
-                    st.boxes, lambda g, _r=st.raw: all(_bw.get(q.pid) == _line_key
-                                                       for i in g for q in _r[i][0]),
-                    split_tol_m, coarsen_reach_m)
+                    st.boxes, lambda g: True, split_tol_m, coarsen_reach_m)
             st.carried = _pc.merge_rides(_rides_of.get(st.mi, {}), by_key,
                                          split_tol_m, st.boxes,
                                          coarsen_reach_m,
