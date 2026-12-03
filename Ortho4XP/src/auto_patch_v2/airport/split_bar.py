@@ -146,13 +146,15 @@ def _senior(bodies: _t.Sequence[_t.Any], idx: _t.Iterable[int]) -> int:
     return min(idx, key=lambda j: (bool(bodies[j].elevated), -len(bodies[j].feet), j))
 
 
-def _whole(rec: _t.Any, m: _t.Any, k: int, z: float, bar: float) -> _t.Any:
-    """``rec``'s bodies as ONE body: body ``k`` (seated at ``z``) holding
-    every component, part and foot of the others, its file renamed."""
+def _whole(rec: _t.Any, m: _t.Any, k: int, z: float, bar: float,
+           idx: "_t.Sequence[int] | None" = None, why: str = "") -> _t.Any:
+    """``rec``'s bodies (those of ``idx``, else all) as ONE body: body ``k``
+    (seated at ``z``) holding every component, part and foot of the others,
+    its file renamed; ``why`` its reason (default :data:`REASON`)."""
     from .placement_file import named_body  # R1: the one file-name rule
-    bs = rec.bodies
-    a = bs[k]
-    why = REASON.format(bar=bar, z=z)
+    bs = rec.bodies if idx is None else tuple(rec.bodies[j] for j in idx)
+    a = rec.bodies[k]
+    why = why or REASON.format(bar=bar, z=z)
     anchor = _dc.replace(a.anchor, reason=f"{why}; was: {a.anchor.reason}")
     body = _dc.replace(
         a, components=tuple(sorted({c for b in bs for c in b.components})),

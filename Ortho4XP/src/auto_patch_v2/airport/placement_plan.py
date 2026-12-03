@@ -64,6 +64,8 @@ from . import obj8_split as _split
 from . import placement_carrier as _pc
 from .placement_carrier import coarsen, is_elevated   # noqa: F401  (§9 / §13)
 from . import own_ground_coarsen as _ogc
+from . import soft_group as _soft
+from . import soft_join as _soft_join
 # §2's RECORDS live next door (the 1,000-line law) and are re-exported:
 # every caller and every twin reads them as this module's.
 from . import placement_atom as _atom
@@ -595,6 +597,10 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
 
     def _root_of(b: _t.Any) -> "str | None":
         return _body_root(b, _gw, _file_root)
+
+    def _follow_own(m: _t.Any) -> frozenset:
+        """12-03d: the member's components ``own_ground_coarsen`` joins."""
+        return frozenset(p.comp for p in m.parts if p.pid in _all_free)
     # #1949 (RULINGS 2026-11-11f): a rail group meeting a walled pit stays
     # grouped with it; the more airside-visible of the two sets the frame
     _pit_join = _pit_joiner(plan, _gz, _gz_air, counts)
@@ -1364,7 +1370,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                          afloat=_afloat, solo=_gz_solo,
                                          led=_gz_led, float_bar=_float_bar,
                                          held=_held)
-                    record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
+                    record = _weld_own_ground(record, m, st.cutter, counts,  # #1146
+                                              follow_own=_follow_own(m))  # 12-03d
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 record, landed = _lifted(record, rows, reseated, surface,
                                           authored_keep_tol_m, footed_frame,
@@ -1451,7 +1458,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                          afloat=_afloat, solo=_gz_solo,
                                          led=_gz_led, float_bar=_float_bar,
                                          held=_held)
-                    record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
+                    record = _weld_own_ground(record, m, st.cutter, counts,  # #1146
+                                              follow_own=_follow_own(m))  # 12-03d
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 record, landed = _lifted(record, rows, reseated, surface,
                                           authored_keep_tol_m, footed_frame,
@@ -1500,7 +1508,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                          afloat=_afloat, solo=_gz_solo,
                                          led=_gz_led, float_bar=_float_bar,
                                          held=_held)
-                    record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
+                    record = _weld_own_ground(record, m, st.cutter, counts,  # #1146
+                                              follow_own=_follow_own(m))  # 12-03d
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 if record is not _pre:
                     # #1214 R3/R5: a body the group passes moved is never
@@ -1587,6 +1596,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         splits, _touch["split_bar"] = _sb.keep_whole(
             splits, plan, counts, law=split_bar, surface=surface, cut_log=_cut_log,
             write=write, shared=_touch.get("shared_bodies", ()), band_m=foot_band_m)
+    if splits and split_tol_m > 0.0 and coarsen_reach_m > 0.0:
+        # RULINGS 2026-12-03d: the soft bodies a placement still writes
+        # apart join by §9, after every solid body is seated (``soft_join``)
+        from .free_line import free_law as _free_law
+        splits = _soft_join.join_soft(
+            splits, plan, counts,
+            soft=_soft.soft_pids(plan, _groups, _free_law().solid) | {
+                q for q, g in _groups.items() if g == _fview.FREE},
+            tol_m=split_tol_m, reach_m=coarsen_reach_m, cut_log=_cut_log,
+            write=write, shared=_touch.get("shared_bodies", ()))
     return SplitSet(tuple(splits), tuple(kept), counts, tuple(whole),
                     tuple(_seats), tuple(tilted_whole),
                     plan_wide=_pw or {}, pit_shifts=_pit_shifts,
