@@ -16,8 +16,8 @@ is the one the file is written at (``zero``: the ground under the piece's
 own footprint), read again on the joined file: a member it would move by
 more than the tolerance leaves and keeps its own file.
 
-Only pieces made wholly of FREE LINES join: no group's file and no group's
-zero is touched.  The walk is senior-first (the piece with the most raws,
+Only a placement made wholly of FREE LINES is read (``placement_plan``):
+no group's file and no group's zero is touched.  The walk is senior-first (the piece with the most raws,
 then plan order) and "agree" is the span of the whole file's zeros, never a
 chain of steps.
 """
@@ -34,14 +34,13 @@ __all__ = ["coarsen_own_ground"]
 def coarsen_own_ground(pieces: _t.Sequence[_t.Sequence[int]],
                        zero: _t.Callable[[_t.Sequence[int]], "float | None"],
                        boxes: _t.Sequence["tuple | None"],
-                       free: _t.Callable[[_t.Sequence[int]], bool],
                        tol_m: float, reach_m: float) -> list[list[int]]:
     """``pieces`` (lists of raw indices) with the free-line pieces joined by
     §9's rule (module doc).  ``zero(piece)`` is the height the piece's file
-    would be written at (``None``: unread), ``boxes`` the plan box per raw
-    index and ``free(piece)`` whether the piece is all free lines.  A piece
-    that is not free, or whose zero or box does not read, is returned as it
-    was; ``tol_m <= 0`` or ``reach_m <= 0`` disarms."""
+    would be written at (``None``: unread) and ``boxes`` the plan box per
+    raw index; the caller passes only a placement made wholly of free
+    lines.  A piece whose zero or box does not read is returned as it was;
+    ``tol_m <= 0`` or ``reach_m <= 0`` disarms."""
     out = [list(p) for p in pieces]
     if tol_m <= 0.0 or reach_m <= 0.0 or len(out) < 2:
         return out
@@ -49,7 +48,7 @@ def coarsen_own_ground(pieces: _t.Sequence[_t.Sequence[int]],
     cand: list[tuple[list[int], float, tuple]] = []
     for p in out:
         bs = [boxes[i] for i in p if boxes[i]]
-        z = zero(p) if len(bs) == len(p) and free(p) else None
+        z = zero(p) if len(bs) == len(p) else None
         if z is None:
             keep.append(p)
             continue

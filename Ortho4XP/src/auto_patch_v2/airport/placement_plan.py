@@ -1149,7 +1149,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     st.own_ground, lambda g, _s=st: _pc.ground_under(
                         surface, _pc.foot_boxes([b for i in g for b in _s.part_boxes[i]]),
                         _pc.hull_of(b for i in g for b in _s.part_boxes[i])),
-                    st.boxes, lambda g: True, split_tol_m, coarsen_reach_m)
+                    st.boxes, split_tol_m, coarsen_reach_m)
             st.carried = _pc.merge_rides(_rides_of.get(st.mi, {}), by_key,
                                          split_tol_m, st.boxes,
                                          coarsen_reach_m,
