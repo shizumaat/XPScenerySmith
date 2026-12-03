@@ -21,6 +21,9 @@ V1 THE CLASSES, each by a law in force:
   (``free_line.closed_wall_rings``) -- read only where the caller can open
   the files (:func:`shaped_by`).  A free line is no node and no link; its
   group id is :data:`FREE`.
+  A free line in STACKED CONTACT (a piece standing on its top, or it on
+  another's, one authored frame: ``stacked_contact``, #2377) joins that
+  piece's group, and links nothing else.
 * GROUND SHEET (#2074, 12-02a (1)): a part neither solid nor free whose
   height is at most ``[placement] isolated_sheet_max_aspect`` of its plan
   diagonal -- links nothing.
@@ -370,6 +373,19 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
         contents[i] = True
     gids = pids[root]
     gids[free] = FREE
+    # #2377 (owner 2026-12-03): a free line in STACKED CONTACT -- a roof on
+    # its top, or it on another piece's -- joins THAT piece's group
+    from .stacked_contact import stacked
+    frame_of = {m.id: str(u.id) for u in units for m in u.members}
+    on = stacked(parts, [frame_of.get(m.id, "") for m in owners], polys, free,
+                 node, rules.touch_gap_m)
+    take = np.nonzero(on >= 0)[0]
+    if len(take):
+        gids[take] = gids[on[take]]
+        free[take] = False
+        ring[take] = False
+        solid[take] = np.fromiter((flaw.solid(parts[i]) for i in take), dtype=bool,
+                                  count=len(take))
     kind = np.full(n, THIN, dtype=np.int8)
     kind[solid] = SOLID
     kind[sheet] = SHEET

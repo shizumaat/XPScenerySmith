@@ -716,8 +716,10 @@ def _wall_base(un: _t.Any, units: _t.Sequence[_t.Any],
     31.95 m on y = 0).
 
     Else the median authored ``y`` of the ground-contact FEET of its walled
-    parts (solid height >= ``wall_min_m``); 0.0 (the zero on the pad) where
-    the unit names no walled part, or ``wall_min_m`` is 0."""
+    parts (solid height >= ``wall_min_m``), never above the lowest foot of a
+    shorter part standing under a wall (#2376, ``stand_floor``: a vehicle's
+    skids under its body); 0.0 (the zero on the pad) where the unit names
+    no walled part, or ``wall_min_m`` is 0."""
     if wall_min_m <= 0.0 or not getattr(un, "pids", None):
         return 0.0
     root = _unit_root(un.id)
@@ -733,6 +735,15 @@ def _wall_base(un: _t.Any, units: _t.Sequence[_t.Any],
                     and float(getattr(parts[q], "height_m", 0.0) or 0.0) >= wall_min_m
                     for f in (getattr(parts[q], "feet", ()) or ()))
         memo[root] = ys[len(ys) // 2] if ys else 0.0
+        if ys:
+            # #2376: never above what stands under the walls (a vehicle's
+            # skids under its body; ``stand_floor``)
+            from ..law import Law
+            from .stand_floor import floor_under_walls
+            low = floor_under_walls(pids, parts, wall_min_m, float(
+                Law.load().tables.structures.placement.authored_keep_tol_m), frame_of)
+            if low is not None and low < memo[root]:
+                memo[root] = low
         if frame_of:
             # the DOMINANT frame: the one standing on most of the walls' feet
             by: dict[tuple, list[float]] = {}

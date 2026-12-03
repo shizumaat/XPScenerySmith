@@ -1548,6 +1548,10 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         splits, _touch["split_bar"] = _sb.keep_whole(
             splits, plan, counts, law=split_bar, surface=surface, cut_log=_cut_log,
             write=write, shared=_touch.get("shared_bodies", ()), band_m=foot_band_m)
+    if splits:
+        # #2377: a rider of a carrier kept on its authored row stays with it
+        from .kept_rider import keep_riders
+        splits = keep_riders(splits, kept, whole, plan, counts, tilted_whole)
     return SplitSet(tuple(splits), tuple(kept), counts, tuple(whole),
                     tuple(_seats), tuple(tilted_whole),
                     plan_wide=_pw or {}, pit_shifts=_pit_shifts,
