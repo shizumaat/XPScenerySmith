@@ -575,8 +575,8 @@ def _machine_ledger_is_per_test(monkeypatch, tmp_path_factory, request):
     real builds there, and no test sees this machine's memory pressure or
     a running X-Plane: each test has its own ledger folder, the pressure
     reads normal, neither the compressor nor this machine's Python
-    processes are read (#2375), and no process is X-Plane.  The ledger twins set their own.  The folder is only named
-    here.
+    processes are read (#2375), and no process is X-Plane.  The ledger
+    twins set their own.  The folder is only named here.
 
     Nor does a test SWEEP the user's shared-memory records
     (``O4_Machine_Shm``, #2354): under a test's stubbed ``os.kill`` every
