@@ -29,6 +29,10 @@ module is the same machinery for a whole job — never a second one:
   job goes on, never stopped.
 * :func:`_admissible_workers` — how many workers of a pool the machine
   admits now: pools are sized by headroom, never by cores alone.
+* :func:`_admit_suite_workers` — a TEST SESSION is a heavy job too
+  (#2375: the second 2026-12-02 panic had pytest-xdist workers among 41
+  Python processes holding 463 GB): its controller trims ``-n`` to the
+  workers the machine admits and reserves them before any worker starts.
 
 SCALE BACK (owner 2026-11-25T18:12Z: "use all available resources, but
 … scale back if other apps start"): no fixed floor — an idle machine
@@ -211,6 +215,16 @@ def admit_process(kind: str, subject: str = "", **kw) -> float:
     need = gate.__enter__()
     atexit.register(gate.__exit__, None, None, None)
     return need
+
+
+def _admit_suite_workers(workers: int, per_worker_gb: float, **kw) -> int:
+    """A test session's gate (module doc): the workers of
+    ``per_worker_gb`` the machine admits now — at most ``workers``, at
+    least one — then :func:`admit_process` waits for and reserves their
+    memory for the session's life.  Returns the workers admitted."""
+    admitted = _admissible_workers(per_worker_gb, workers)
+    admit_process("suite", need_gb=admitted * float(per_worker_gb), **kw)
+    return admitted
 
 
 def _sample_lease(held: "_MEM.Reservation", what: str, emit,

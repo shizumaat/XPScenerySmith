@@ -42,6 +42,13 @@ its own record counts there, never twice).  Admission (:func:`admits`)::
 * **pressure**: at the kernel's ``warn`` level lane and command-line
   sessions start nothing new; at ``critical`` no session does.  Running
   steps are never stopped; they finish and give their memory back.
+* **the compressor** (#2375, two kernel panics on 2026-12-02 with the
+  pressure level normal and ~90 % free): its segment use and swapfile
+  count (``O4_Machine_Compressor``) read as a second pressure level by the
+  same rule — ``warn`` stops the lanes and command-line runs, ``critical``
+  every session.  And a lane or command-line caller is refused while this
+  machine's Python processes would hold more than its physical memory
+  with the need added (their footprints, read each process listing).
 * **progress**: a caller holding nothing (``idle``) still starts one step
   when no other session holds a reservation and the pressure is not
   critical — a lane only when no X-Plane and no pressure warning either.
@@ -83,6 +90,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+import O4_Machine_Compressor as _COMP
 import O4_Parallel_Utils as _PU
 
 if sys.platform == "win32":                # module level: a freezer sees it
@@ -688,6 +696,12 @@ class Snapshot:
     #: the part of ``outstanding_gb`` lane and command-line sessions booked
     #: (the app does not count it: the module doc's app-first rule)
     dev_outstanding_gb: float = 0.0
+    #: the compressor (#2375): its reading and its level, read every time
+    compressor: "_COMP.Reading" = field(default_factory=_COMP.Reading)
+    #: what this machine's Python processes hold (``None``: not read)
+    python_gb: "float | None" = None
+    #: physical memory (``None``: not read; the Python rule then rests)
+    physical_gb: "float | None" = None
 
 
 def _groups(records: list, table) -> list:
@@ -749,11 +763,14 @@ def snapshot() -> Snapshot:
             dev_outstanding_gb=sum(g[1] for g in groups
                                    if g[0][0].get("role", "cli") != "app"),
             sessions=_sessions(groups), xplane_gb=_xplane_gigabytes(table),
+            python_gb=_COMP.python_gigabytes(table),
             wants=[w for w in _live_records("want") if _want_live(w)]))
         with _CACHE_LOCK:
             _CACHE[key] = hit
     return Snapshot(free_gb=_PU.machine_available_memory_gigabytes(),
-                    pressure=_PU.machine_memory_pressure(), **hit[1])
+                    pressure=_PU.machine_memory_pressure(),
+                    compressor=_COMP.read(),
+                    physical_gb=_PU.machine_memory_gigabytes(), **hit[1])
 
 
 def _want_live(body: dict) -> bool:
@@ -814,10 +831,26 @@ def holders_text(snap: Snapshot) -> str:
     return ", ".join(parts) or "no build holds memory"
 
 
+def _strain(snap: Snapshot, need_gb: float = 0.0) -> str:
+    """Why the machine's own strain stops this session's role starting
+    ``need_gb`` more now — the kernel's pressure, the compressor, the
+    Python processes' footprint (module doc) — or ``""``."""
+    dev = role() != "app"
+    worst = ("critical", "warn") if dev else ("critical",)
+    why = []
+    if snap.pressure in worst:
+        why.append("memory pressure %s" % snap.pressure)
+    if _COMP.level(snap.compressor) in worst:
+        why.append(_COMP.text(snap.compressor))
+    if (dev and snap.python_gb is not None and snap.physical_gb
+            and snap.python_gb + float(need_gb) > snap.physical_gb):
+        why.append("Python processes hold %s GB of %s GB physical memory"
+                   % (_gb(snap.python_gb), _gb(snap.physical_gb)))
+    return "; ".join(why)
+
+
 def _pressure_refuses(snap: Snapshot) -> bool:
-    if snap.pressure == "critical":
-        return True
-    return snap.pressure == "warn" and role() != "app"
+    return bool(_strain(snap))
 
 
 def _app_waits(snap: Snapshot) -> bool:
@@ -846,20 +879,22 @@ def _counted_outstanding(snap: Snapshot) -> float:
 
 
 def pressure_refuses(snap: "Snapshot | None" = None) -> bool:
-    """:func:`admits`' pressure rule alone: does the kernel's pressure now
-    stop this session's role starting work?"""
+    """:func:`admits`' pressure rule alone: does the kernel's pressure,
+    the compressor or the Python footprint now stop this session's role
+    starting work?"""
     return _pressure_refuses(snapshot() if snap is None else snap)
 
 
-def _idle_may_run(snap: Snapshot) -> bool:
+def _idle_may_run(snap: Snapshot, need_gb: float = 0.0) -> bool:
     """The progress rule: an idle caller runs one step when no other
     session holds memory and nothing the owner runs stands in the way."""
     mine = session_id()
-    if any(sid != mine for sid in snap.sessions) or snap.pressure == "critical":
+    if any(sid != mine for sid in snap.sessions) or _strain(snap, need_gb):
         return False
     if role() == "app":
         return True
     return (snap.xplane_gb is None and snap.pressure == "normal"
+            and _COMP.level(snap.compressor) == "normal"
             and not _app_waits(snap))
 
 
@@ -873,12 +908,13 @@ def admits(need_gb: float, headroom_gb: float, *, idle: bool = False,
     booked = _counted_outstanding(snap)
     spare = alone - booked - _xplane_reserve(snap) - room
     yields = yields_to_app(snap)
-    ok = spare >= 0.0 and not _pressure_refuses(snap) and not yields
+    strain = _strain(snap, need_gb)
+    ok = spare >= 0.0 and not strain and not yields
     if not ok and idle:
-        ok = _idle_may_run(snap)
+        ok = _idle_may_run(snap, need_gb)
     mine = session_id()
     others = (room > 0.0 or snap.xplane_gb is not None
-              or _pressure_refuses(snap) or yields
+              or bool(strain) or yields
               or any(sid != mine for sid in snap.sessions))
     # The reason, as it is (owner 2026-11-18: "listing the memory need
     # which is far lower than the available memory"): what builds have
@@ -888,8 +924,7 @@ def admits(need_gb: float, headroom_gb: float, *, idle: bool = False,
             " builds and not yet in use; holding: %s%s%s"
             % (_gb(need_gb), _gb(snap.free_gb), _gb(headroom_gb),
                _gb(booked), holders_text(snap),
-               "; memory pressure %s" % snap.pressure
-               if _pressure_refuses(snap) else "",
+               "; " + strain if strain else "",
                "; the app goes first" if yields else ""))
     return Verdict(ok=ok, spare_gb=spare,
                    contended=not ok and (alone >= 0.0 or others), text=text)

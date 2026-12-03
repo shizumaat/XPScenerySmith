@@ -110,6 +110,7 @@ _HARNESS_DIR = os.path.join(ROOT, "tools", "harness")
 if _HARNESS_DIR not in sys.path:
     sys.path.insert(0, _HARNESS_DIR)
 from build_airport import (apply_xplane_install_paths,  # noqa: E402
+                           _step_ledger_gigabytes, claim_lane_memory,
                            provision_tile_cfg,
                            redirect_engine_caches)
 
@@ -382,6 +383,8 @@ def main():
     before = shared_repo_snapshot()
     guard = SharedRepoWriteGuard(set(), os.getcwd())
 
+    import O4_Machine_Slots as SLOTS
+    claim_lane_memory(os.getcwd())
     step_wall = {}
     t_run = time.time()
     # the session's own rule (o4_engine.session): beside only when the
@@ -404,7 +407,14 @@ def main():
                               f"{step_wall[step]:.1f} s ===", flush=True)
                         continue
                     print(f"   {step} step: building ({detail})", flush=True)
-                result = step_fn[step](tile)
+                # ONE machine slot and the step's memory on the machine
+                # ledger, as the build entry's tile steps take them
+                # (#2375); the step's wall starts once it is admitted
+                with SLOTS.step(gb=_step_ledger_gigabytes(step, tile),
+                                what=f"profiled {args.lat:+03d}"
+                                     f"{args.lon:+04d} step {step}"):
+                    t0 = time.time()
+                    result = step_fn[step](tile)
                 step_wall[step] = time.time() - t0
                 if args.reuse and result == 1 and step in REUSE.REUSABLE_STEPS:
                     REUSE.record(tile, step)
