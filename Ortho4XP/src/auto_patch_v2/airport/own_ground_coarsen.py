@@ -29,7 +29,7 @@ import numpy as np
 
 from . import anchor_rule as _ar
 
-__all__ = ["coarsen_own_ground"]
+__all__ = ["coarsen_own_ground", "walk"]
 
 def coarsen_own_ground(pieces: _t.Sequence[_t.Sequence[int]],
                        zero: _t.Callable[[_t.Sequence[int]], "float | None"],
@@ -57,13 +57,16 @@ def coarsen_own_ground(pieces: _t.Sequence[_t.Sequence[int]],
     if len(cand) < 2:
         return out
     cand.sort(key=lambda c: (-len(c[0]), c[0][0]))
-    for grp in _walk(cand, tol_m, reach_m):
+    for grp in walk(cand, tol_m, reach_m):
         keep.extend(_settle([cand[k] for k in grp], zero, tol_m))
     return keep
 
 
-def _walk(cand: _t.Sequence[tuple], tol_m: float, reach_m: float) -> list[list[int]]:
-    """The senior-first join: indices into ``cand``, one list per file."""
+def walk(cand: _t.Sequence[tuple], tol_m: float, reach_m: float) -> list[list[int]]:
+    """§9's senior-first join of ``cand`` (``(piece, zero, plan box)``,
+    senior first): indices into ``cand``, one list per file -- a file's
+    zeros span at most ``tol_m`` and each member lies within ``reach_m`` of
+    it in plan (``soft_join`` reads it too)."""
     h0 = cand[0][2]
     ml, mo = _ar._m_per_deg(0.5 * (h0[0] + h0[2]))
     n = len(cand)
