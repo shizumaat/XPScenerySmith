@@ -216,3 +216,20 @@ def test_t15_a_body_whose_dump_row_was_on_ground_is_written_agl():
     rt = PM.Body.from_dict(_pm(b, r).to_dict())
     assert rt.row_agl == _pm(b, r).row_agl
     np.testing.assert_allclose(_surface(b.anchor.lat, b.anchor.lon), b.anchor.surface_z)
+
+
+def test_a_held_carrier_moved_to_the_point_stays_held_under_its_new_name():
+    """A file the Q5 guard (or the water hold) keeps by NAME is renamed when
+    the point moves it: the hold follows it, or its riders -- naming the
+    written file in ``merged_into`` -- would take the group zero it was
+    held off (PHLI's avis group, +0.53 m)."""
+    m = _member()
+    parts = {"u1": [_part(1, 0, 0)]}
+    r = _record(0.0, LA0, LO0, *_xy(3, 3), m)
+    r2 = GA.reanchor(r, m, _elect(parts), lambda b: ROOT, _surface)
+    held, other = {r.bodies[0].new_resource}, {"objects/else.obj"}
+    GA.carry_names(r, r2, m, (held, other))
+    new = PF.named_body(m, r2.bodies[0]).new_resource
+    assert new != r.bodies[0].new_resource and new in held and new not in other
+    GA.carry_names(r, r, m, (held,))          # nothing moved: nothing added
+    assert len(held) == 2

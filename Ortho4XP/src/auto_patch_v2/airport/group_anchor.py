@@ -42,7 +42,7 @@ from .exclusion import excluder_of
 from .open_frame_seat import group_key, unit_root
 from .placement_motion import ground_contact_feet
 
-__all__ = ["elect", "reanchor"]
+__all__ = ["carry_names", "elect", "reanchor"]
 
 #: the body classes another law seats (a pit's ring, a deck on its end
 #: lines, a plate): never re-anchored
@@ -166,3 +166,23 @@ def reanchor(record: _t.Any, m: _t.Any, points: _Points,
             if n:
                 counts[k] = counts.get(k, 0) + n
     return _dc.replace(record, bodies=tuple(out)) if moved else record
+
+
+def carry_names(before: _t.Any, after: _t.Any, m: _t.Any,
+                sets: _t.Iterable[set]) -> None:
+    """Each name set of ``sets`` (files a pass holds by name: the Q5
+    ``held``, the water ``afloat``) that names a body of ``before`` also
+    names it as ``after`` (:func:`reanchor`) will write it -- its riders'
+    ``merged_into`` names the written file."""
+    if after is before:
+        return
+    from .placement_file import named_body          # lazy, as reanchor
+    sets = tuple(sets)
+    for b0, b1 in zip(before.bodies, after.bodies):
+        if b1 is b0:
+            continue
+        old = {str(b0.new_resource), str(named_body(m, b0).new_resource)}
+        new = str(named_body(m, b1).new_resource)
+        for s in sets:
+            if old & s:
+                s.add(new)

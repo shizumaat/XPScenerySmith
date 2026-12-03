@@ -563,7 +563,11 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                            contact_tol_m=split_tol_m)
 
     def _reanchor(r, mm):
-        return _ganchor.reanchor(r, mm, _gpts, _root_of, surface, exclusions, counts)
+        r2 = _ganchor.reanchor(r, mm, _gpts, _root_of, surface, exclusions, counts)
+        # a moved body's file is renamed: the Q5 / water holds its riders
+        # read by name (``merged_into``) follow it
+        _ganchor.carry_names(r, r2, mm, (_held, _afloat))
+        return r2
     # Q5 (RULINGS 2026-12-02a): no group zero leaves a standing part afloat
     _float_bar = ((float(split_bar.bar_m), float(split_tol_m))
                   if split_bar is not None else None)
