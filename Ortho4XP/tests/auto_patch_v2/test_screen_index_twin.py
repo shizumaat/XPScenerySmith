@@ -1,15 +1,13 @@
-"""The coarsening's contiguity / terrain screens and ``body_root``'s nearest
-root read an index (a group's hull and ground range; a root's hull) instead
-of every member (MMUN's scatter pieces: 34.6 M pairs, 3.35 M root reads).
+"""The coarsening's contiguity / terrain screens read an index (a group's hull
+and ground range) instead of every member (MMUN's scatter pieces: 34.6 M
+pairs).
 Same answer: each new reading is twinned here against the loop it replaced,
 on random fields with empty boxes, missing boxes and missing grounds."""
 from __future__ import annotations
 
 import random
-import types
 
 from auto_patch_v2.airport import anchor_rule as AR
-from auto_patch_v2.airport import open_frame_seat as OFS
 from auto_patch_v2.airport import placement_carrier as PC
 from auto_patch_v2.airport.placement_boxes import box_gap_m
 
@@ -69,26 +67,3 @@ def test_coarsen_groups_as_the_pairwise_loop_did():
         got = PC.coarsen(bodies, 0.05, frozenset(), boxes, reach_m=reach, grounds=grounds)
         assert got == _old_coarsen(bodies, 0.05, boxes, reach, grounds), seed
 
-
-def _old_body_root_box(box, root_boxes):
-    best = None
-    for r in sorted(root_boxes):
-        g = OFS._gap_m(tuple(box), root_boxes[r])
-        if g is not None and g <= OFS.TOUCH_M and (best is None or g < best[0]):
-            best = (g, r)
-    return None if best is None else best[1]
-
-
-def test_body_root_finds_the_root_the_loop_found():
-    for seed in range(40):
-        rng = random.Random(seed)
-        roots = {f"fu:{k}": [_box(rng) for _ in range(rng.randint(0, 6))]
-                 for k in range(rng.randint(1, 12))}
-        index = OFS.RootIndex(roots)
-        assert dict(index) == roots
-        for _ in range(30):
-            box = _box(rng)
-            b = types.SimpleNamespace(anchor=None, pids=(), merged_into="", plan_box=box)
-            want = _old_body_root_box(box, roots)
-            assert OFS.body_root(b, {}, None, index) == want
-            assert OFS.body_root(b, {}, None, roots) == want

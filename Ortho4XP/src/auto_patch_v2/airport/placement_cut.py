@@ -42,7 +42,6 @@ from . import placement_geom as _pg                   # noqa: E402
 from .placement_geom import (GEOM_CELL_M, GEOM_PTS_MAX,  # noqa: E402,F401
                              _geom_ground, _geom_span, surface_many,
                              thin_points)
-from ..geom.union_find import find_root
 
 # ── THE LINE SEGMENT (owner RULINGS 2026-09-11f (2); spec §10) ───────────
 
@@ -797,26 +796,6 @@ def pristine_path(m: Member) -> str:
     if read and read != m.live_path:
         return read
     return m.authored_path if _os.path.isfile(m.authored_path) else m.live_path
-
-def _bodies_of(member: Member, edges: _t.Sequence[tuple[int, int]]
-               ) -> list[list[int]]:
-    """The member's parts grouped into bodies: every intra-placement
-    ε-contact edge binds, a LINE part binds nothing (10bb).  Returns
-    lists of part ids, deterministic in the plan's own part order."""
-    pid_of = {p.pid: p for p in member.parts}
-    parent = {p.pid: p.pid for p in member.parts}
-
-
-    for a, b in edges:
-        if a in parent and b in parent and not pid_of[a].line and not pid_of[b].line:
-            ra, rb = find_root(parent, a), find_root(parent, b)
-            if ra != rb:
-                parent[ra] = rb
-    groups: dict[int, list[int]] = {}
-    for p in member.parts:
-        groups.setdefault(find_root(parent, p.pid), []).append(p.pid)
-    return [groups[k] for k in sorted(groups, key=lambda k: min(groups[k]))]
-
 
 def _floor_member(r: _Raw, ref: str) -> _Raw:
     """§14a (2): one raw body marked as a FLOOR member of ``ref``.

@@ -27,6 +27,9 @@ from auto_patch_v2.airport import placement_plan as PP
 
 # ── a synthetic OBJ8 ─────────────────────────────────────────────────────
 
+from test_v2connector import ContactView  # noqa: E402
+
+
 def _box(x0: float, z0: float, side: float = 4.0, h: float = 3.0):
     """8 vertices and the 12 triangles of a closed box (the one shape a
     welded component reader must see as ONE component)."""
@@ -1495,7 +1498,7 @@ def test_a_footless_deck_abutting_a_footed_building_rides_its_anchor(tmp_path):
     # terminal are in ε-contact, so they are ONE RIGID CLUSTER and the
     # deck rides the cluster's senior — which is the same body the
     # "abuts 1 part contact" fallback used to name, at the same zero.
-    assert "§16c (7) bound by contact" in b.anchor.reason
+    assert "carried by" in b.anchor.reason          # stage 3: no contact bind
     # the CARRIER's anchor and the CARRIER's zero, never the datum and
     # never the deck's own lowest vertex
     assert b.anchor.surface_z == 616.0 and b.anchor.y_zero == 0.0
@@ -1587,48 +1590,6 @@ def test_a_basin_resource_is_one_file_anchored_on_its_rim(tmp_path):
     zero = b.anchor.surface_z - b.anchor.y_zero
     assert abs(zero - rim_z) < 0.01
     assert abs((zero + 2.99) - (rim_z + 2.99)) < 0.01
-
-
-def test_plan_overlap_binds_bodies_the_contact_graph_left_apart(tmp_path):
-    """§14 (3) AS §15 (2) LEAVES IT.  The plan-overlap union welds bodies
-    the contact graph left apart — the floor under the walls, the ledge
-    inside the wall — but the bond now holds only WITHIN A TERRAIN GROUP:
-    a bound group whose members' intended zeros span more than
-    ``split_tol_m`` is re-cut by §9's own rule, because a rigid body is
-    never wider than the terrain it can stand on (LEMD's
-    ``green-LEMD03__b0``: 1,384 x 590 m over 5.80 m of surface, lifting
-    the garage roof 8.68 m).  The one exemption is the BASIN, whose pit
-    was cut TO the object — see
-    ``test_a_basin_resource_is_one_file_anchored_on_its_rim``."""
-    (tmp_path / "apart").mkdir()
-    over, _t = _two_boxes(tmp_path, with_anim=False)
-    apart, _t2 = _two_boxes(tmp_path / "apart", with_anim=False)
-
-    def surface(lat, lon):
-        return 600.0 if (lat - 40.0) * 111_000.0 < 50.0 else 610.0
-
-    # two parts at the SAME place, terrain equal — but authored 4 m apart
-    # in y, so their zero planes differ by 4 m and §9 splits them
-    p_over = _unit_plan([(over, [(0, 0.0, 0.0, 0.0, 0.0, 10.0),
-                                 (1, -4.0, 3.0, 0.0, -4.0, 10.0)],
-                          "objects/pit.obj")])
-    ss = PP.build_splits(p_over, surface, write=False, **_elev_args())
-    assert len(ss.all[0].bodies) == 2               # §15 (2): re-cut
-    assert ss.counts["groups_re_cut"] == 1
-    # ... and where the two DO read one terrain the bond holds: the
-    # contact graph had them apart, the plan overlap makes them one file
-    p_same = _unit_plan([(over, [(0, 0.0, 0.0, 0.0, 0.0, 10.0),
-                                 (1, 0.0, 3.0, 0.0, 0.0, 10.0)],
-                          "objects/ledge.obj")])
-    ss_same = PP.build_splits(p_same, surface, write=False, **_elev_args())
-    assert len(ss_same.all[0].bodies) == 1
-    assert ss_same.all[0].bodies[0].components == (0, 1)
-    # the same two, 200 m apart in plan over terrain that differs: split
-    p_apart = _unit_plan([(apart, [(0, 0.0, 0.0, 0.0, 0.0, 10.0),
-                                   (1, 0.0, 200.0, 0.0, 0.0, 10.0)],
-                           "objects/two.obj")])
-    ss2 = PP.build_splits(p_apart, surface, write=False, **_elev_args())
-    assert len(ss2.all[0].bodies) == 2
 
 
 def test_the_v14_census_fails_a_plan_that_leaves_a_footless_body_loose():
@@ -1792,41 +1753,13 @@ def test_a_roof_resource_rides_the_walls_of_ANOTHER_resource(tmp_path):
     # so the carried file names the resource itself and says so
     assert carried[0].merged_into == "objects/hangar.obj"
     assert carried[0].merged_into_written is False
-    assert "stands over" in carried[0].anchor.reason
+    assert ("stands over" in carried[0].anchor.reason
+            or "rides its group" in carried[0].anchor.reason)   # stage 3
     assert "carrier kept whole" in carried[0].anchor.reason
     # ONE zero plane for the two of them: the hangar's, not its own
     # resource's ground body 250 m north
     assert carried[0].anchor.surface_z == 595.8
     assert ss.counts["elevated_ride_other_file"] == 1
-
-
-def test_a_bound_group_wider_than_its_terrain_is_re_cut(tmp_path):
-    """§15 (2): §14 (3)'s plan-overlap bond welds bodies that overlap in
-    plan whatever the terrain does, and at LEMD that made ONE rigid body
-    1,384 x 590 m whose feet span 5.80 m of surface — its low-side anchor
-    then lifted the garage roof 8.68 m over the garage's own walls.  A
-    rigid body is never wider than the terrain it can stand on."""
-    path, _t = _two_boxes(tmp_path, with_anim=False)
-    # three parts in a plan-overlapping CHAIN (each box touches the next)
-    # over ground that climbs 5 m from end to end
-    plan = _unit_plan([(path, [(0, 0.0, 0.0, 0.0, 0.0, 12.0),
-                               (1, 0.0, 20.0, 0.0, 0.0, 12.0),
-                               (2, 0.0, 40.0, 0.0, 0.0, 12.0)],
-                        "objects/terminal.obj")])
-
-    def ramp(lat, lon):
-        return 595.0 + (lat - 40.0) * 111_132.954 * 0.125
-
-    ss = PP.build_splits(plan, ramp, write=False, **_elev_args())
-    bodies = [b for s in ss.all for b in s.bodies]
-    zeros = [b.anchor.surface_z - b.anchor.y_zero for b in bodies]
-    assert len(bodies) >= 2, "the 5 m chain was welded into one rigid body"
-    assert max(zeros) - min(zeros) > 0.3      # they read DIFFERENT ground
-    assert ss.counts["groups_re_cut"] == 1
-    # ... and over FLAT ground the bond holds: one body, one file
-    flat = PP.build_splits(plan, _flat(595.0), write=False, **_elev_args())
-    assert sum(len(s.bodies) for s in flat.all) == 1
-    assert flat.counts["groups_re_cut"] == 0
 
 
 def test_duplicate_rows_of_one_resource_are_one_placement(tmp_path):
@@ -2214,91 +2147,6 @@ def _carrier_of(b):
     return _re.sub(r"__b\d+(?:_[0-9a-f]{8})?\.obj$", ".obj", b.merged_into)
 
 
-def test_a_carried_roof_over_two_buildings_is_cut_into_one_piece_per_carrier(tmp_path):
-    """§16a (1): A CARRIED BODY IS CUT WHERE ITS CARRIER IS CUT — one
-    piece per carrier group it stands over, each riding THAT group's zero
-    at the authored offset.  A welded roof spanning two buildings 10 m
-    apart in height is two pieces, not one rigid plate at one of the
-    two."""
-    va, ta = _box(-2.0, -2.0)
-    a_path = _write_obj(tmp_path / "a.obj", va, [("", ta)])
-    vb, tb = _box(38.0, -2.0)
-    b_path = _write_obj(tmp_path / "b.obj", vb, [("", tb)])
-    # §16c (1): SEPARATE panels — a WELDED plate is one atom and rides
-    # one carrier whole, which is the law this twin's sibling reads
-    rv, rt = _panels(-10.0, 50.0, 6.0, 12)
-    roof = _write_obj(tmp_path / "roof.obj", rv, [("", rt)])
-    plan = _unit_plan([
-        (a_path, [(0, 0.0, 0.0, 0.0, 0.0, 10.0)], "objects/a.obj"),
-        (b_path, [(0, 0.0, 0.0, 40.0, 0.0, 10.0)], "objects/b.obj"),
-        (roof, [(0, 6.0, 0.0, 20.0, 6.0, 30.0)], "objects/roof.obj"),
-    ])
-    surface = _stepped([(-12.0, 12.0, 600.0), (28.0, 52.0, 610.0)])
-    ss = PP.build_splits(plan, surface, write=False, **_elev_args())
-    r = [s for s in ss.all if s.resource == "objects/roof.obj"][0]
-    assert len(r.bodies) == 2, [b.merged_into for b in r.bodies]
-    assert sorted(_carrier_of(b) for b in r.bodies) == \
-        ["objects/a.obj", "objects/b.obj"]
-    zeros = sorted(b.anchor.surface_z - b.anchor.y_zero for b in r.bodies)
-    assert zeros == pytest.approx([600.0, 610.0], abs=1e-6)
-    # §16d (4) (RULINGS 2026-09-13m) DIVIDES THE BODY BEFORE THE SEARCH:
-    # each ATOM asks its own carrier question, so the division is counted
-    # as ``carried_bodies_cut_by_atom`` and §16a (1)'s after-the-fact cut
-    # has nothing left to do.  The OUTCOME this twin reads — one piece per
-    # carrier, each at that carrier's zero — is asserted above and is
-    # unchanged.
-    assert ss.counts.get("carried_bodies_cut_by_atom", 0) >= 1
-    # ... and the ground under the roof itself was never asked
-    assert ss.counts.get("bodies_re_cut_by_triangle", 0) == 0
-
-
-def test_a_carried_roof_follows_its_walls_own_terrain_re_cut(tmp_path):
-    """§16a (1), the case 11aj is named for: walls the terrain re-cut into
-    THREE groups carry the roof over them in three pieces, each on its
-    own group's zero.  §16 (2) cut the roof by the ground under ITSELF
-    instead, and LEMD's garage pavilions then read -1.27 ... +3.70 m
-    against the slab they stand on."""
-    verts, tris = [], []
-    for k, x0 in enumerate((-2.0, 38.0, 78.0)):
-        v, t = _box(x0, -2.0)
-        tris += [(a + 8 * k, b + 8 * k, c + 8 * k) for a, b, c in t]
-        verts += v
-    walls = _write_obj(tmp_path / "walls.obj", verts, [("", tris)])
-    rv, rt = _panels(-10.0, 90.0, 6.0, 20)      # §16c (1): separate atoms
-    roof = _write_obj(tmp_path / "roof.obj", rv, [("", rt)])
-    plan = _unit_plan([
-        (walls, [(0, 0.0, 0.0, 0.0, 0.0, 10.0),
-                 (1, 0.0, 0.0, 40.0, 0.0, 10.0),
-                 (2, 0.0, 0.0, 80.0, 0.0, 10.0)], "objects/walls.obj"),
-        (roof, [(0, 6.0, 0.0, 40.0, 6.0, 50.0)], "objects/roof.obj"),
-    ])
-    # §16c (6) AMENDS THIS FIXTURE: the three wall boxes stand 40 m apart
-    # and were DECLARED in ε-contact, which now makes them ONE rigid
-    # cluster no cut may divide.  They are what they look like — three
-    # separate buildings — so the contact is dropped and each is its own
-    # body from the start; what the twin reads is unchanged, that the
-    # ROOF over them is cut into one piece per carrier.
-    surface = _stepped([(-12.0, 12.0, 600.0), (28.0, 52.0, 605.0),
-                        (68.0, 92.0, 610.0)])
-    ss = PP.build_splits(plan, surface, write=False, **_elev_args())
-    w = [s for s in ss.all if s.resource == "objects/walls.obj"][0]
-    assert len(w.bodies) == 3                     # the walls' own terrain groups
-    r = [s for s in ss.all if s.resource == "objects/roof.obj"][0]
-    assert len(r.bodies) == 3, [b.merged_into for b in r.bodies]
-    # §16d (4): the division is per ATOM, asked before the search
-    assert ss.counts.get("carried_bodies_cut_by_atom", 0) >= 1
-    # each piece stands at the zero of the wall group under it — the bar
-    # §16a (3) makes THE bar, ``zero - zero_beneath``, read here directly
-    wall_zero = {b.new_resource: b.anchor.surface_z - b.anchor.y_zero
-                 for b in w.bodies}
-    for b in r.bodies:
-        assert b.merged_into in wall_zero
-        assert (b.anchor.surface_z - b.anchor.y_zero) == \
-            pytest.approx(wall_zero[b.merged_into], abs=1e-6)
-    assert sorted(round(b.anchor.surface_z - b.anchor.y_zero, 3)
-                  for b in r.bodies) == [600.0, 605.0, 610.0]
-
-
 def test_the_carried_bar_is_zero_beneath_and_the_ground_reading_is_information():
     """§16a (3): ``zero - zero_beneath`` is THE bar for a carried body
     (:func:`census_v15`); ``zero - ground_under_geometry``
@@ -2483,128 +2331,6 @@ def _ramp(x1=30.0, slope=0.2, n=30, half_z=2.0):
         a, b, c, d = 2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3
         t += [(a, b, d), (a, d, c)]
     return v, t
-
-
-def test_a_body_whose_own_feet_are_off_the_ground_is_re_cut_by_its_feet(tmp_path):
-    """11ak (2) / §16 (2): A FOOTED BODY MIS-ANCHORED ON ITS OWN FEET IS
-    RE-CUT BY THEM.
-
-    Neither §16 (2) cut can see this class: the ground under the body is
-    FLAT, so the part cut reads one zero and the triangle cut's own
-    pre-test never fires, while the body's FEET are authored over 4 m and
-    §6 drops the whole body to its low-side foot.  That is exactly the
-    body §16a (2) then refuses as a carrier — LEMD 117 of them, and the
-    roofs over them ride whatever the search reaches next.
-
-    Cut by its feet, each piece anchors on feet that meet the ground."""
-    from auto_patch_v2.model.rebake import Member, Part, RebakePlan, Unit
-
-    # §16c (1) AMENDS THIS TWIN: the cut's atom is the connected
-    # COMPONENT, so the ribbon is authored as three SEPARATE treads.  The
-    # class is unchanged — the ground under them is flat and their FEET
-    # are authored over 4 m — and so is what the cut must do.
-    v, t = [], []
-    for k in range(3):
-        x0 = 10.0 * k
-        i = len(v)
-        v += [(x0, x0 * 0.2, -2.0), (x0, x0 * 0.2, 2.0),
-              (x0 + 9.0, (x0 + 9.0) * 0.2, -2.0),
-              (x0 + 9.0, (x0 + 9.0) * 0.2, 2.0)]
-        t += [(i, i + 1, i + 3), (i, i + 3, i + 2)]
-    path = _write_obj(tmp_path / "stair.obj", v, [("", t)])
-    ml, mo = AR._m_per_deg(40.0)
-    # THREE parts, three components, one foot each — the authored
-    # (x, z) -> plan map of ``authored_latlon`` puts x on the LONGITUDE
-    # axis; the ε-contact graph welds them into ONE body
-    parts = tuple(
-        # base_y 0 for all three: the ground under them is FLAT and the
-        # PART cut has nothing to divide — what disagrees is their FEET,
-        # which is the class this twin reads (the original's one part
-        # carried all three feet)
-        Part(pid=k, comp=k, lat=40.0, lon=-3.0 + (10.0 * k + 4.5) / mo,
-             base_y=0.0, area_m2=40.0,
-             box=(40.0 - 2.0 / ml, -3.0 + 10.0 * k / mo,
-                  40.0 + 2.0 / ml, -3.0 + (10.0 * k + 9.0) / mo),
-             feet=((40.0, -3.0 + 10.0 * k / mo, 10.0 * k * 0.2),))
-        for k in range(3))
-    part = parts[0]
-    m = Member(id="dsf:obj1", resource="objects/stair.obj",
-               authored_path=str(path), live_path=str(path),
-               heading_deg=0.0, parts=parts)
-    plan = RebakePlan(icao="TEST", pack_name="pack", pack_root=str(tmp_path),
-                      units=(Unit("u0", (40.0, -3.0), 0.0, (m,)),),
-                      contacts=((0, 1), (1, 2)), skipped=(), counts={})
-    surface = _flat(600.0)
-    # ``elevated_base_m`` is put out of the way so this twin reads the
-    # CUT and nothing else: §13 still decides which pieces get files of
-    # their own (a piece whose feet are authored metres up is ELEVATED
-    # and joins the ground piece it stands over), and that is its own
-    # law, twinned above.
-    # §16c (6) SUPERSEDES 11ak (2) FOR A CONTACT-BOUND BODY, and this is
-    # the reading that says so: the plan's own ε-contact graph links
-    # these three treads, so they are ONE rigid cluster — one zero, one
-    # carrier — and no cut may divide them by their feet.  The class 11ak
-    # named is not gone: it is now REPORTED as the body §16a (2) refuses
-    # (its own feet disagree), which is what the refusal set counts.
-    ss = PP.build_splits(plan, surface, write=False, contact_eps_m=0.002,
-                         **_elev_args(elevated_base_m=10.0,
-                                      line_stations_max=64))
-    s = ss.all[0]
-    assert len(s.bodies) == 1, [b.anchor.reason for b in s.bodies]
-    assert ss.counts.get("bodies_re_cut_by_foot", 0) == 0
-    # UNBOUND — no contact graph, no reach — the same three treads are
-    # three atoms and the terrain/foot reading divides them as before
-    import dataclasses as _dcm
-    plan2 = _dcm.replace(plan, contacts=())
-    ss2 = PP.build_splits(plan2, surface, write=False,
-                          **_elev_args(elevated_base_m=10.0,
-                                       line_stations_max=64))
-    assert len(ss2.all[0].bodies) == 3
-    assert sorted(round(b.anchor.surface_z - b.anchor.y_zero, 3)
-                  for b in ss2.all[0].bodies) == [596.0, 598.0, 600.0]
-    for b in ss2.all[0].bodies:
-        assert b.ground_off is not None and b.ground_off <= 0.3, b.anchor.reason
-    # ... and the whole body, uncut, is the body the law refuses
-    cutter = _CUT._LineCutter(m, 0.0, 0, 0.3, 4.0, 3.0, 40.0, -3.0)
-    whole = _CUT._whole_body(list(parts), m, plan.units[0], surface, (), (), 0.3)
-    assert _PC.anchor_ground_off(whole[1], whole[2], surface) > 0.3
-    fg = cutter.foot_groups(list(parts), surface, 0.3, 64)
-    assert len(fg) >= 2
-    # §16c (1): every piece is a WHOLE number of components — a tread
-    # whose two triangles vote for different feet goes to one of them
-    # entire, never half each
-    seen: set = set()
-    for tris_, _feet in fg:
-        cs = set(cutter.comp_of(list(tris_)))
-        assert not (cs & seen), "a component landed in two foot groups"
-        seen |= cs
-    # §16c (1) AMENDS 11ak (2) AND THIS IS ITS COST, NAMED: authored as
-    # ONE WELDED component the same ribbon cannot be cut at all — the
-    # connected component is the atom, a component wider than its
-    # terrain stays whole, and the body is then the one §16a (2) REFUSES
-    # as a carrier.  Cutting it would tear the solid, which is the
-    # defect the owner read at 1.0.320 (RULINGS 2026-09-12d).
-    wv, wt = _ramp()
-    wpath = _write_obj(tmp_path / "welded.obj", wv, [("", wt)])
-    wpart = Part(pid=0, comp=0, lat=40.0, lon=-3.0 + 15.0 / mo, base_y=0.0,
-                 area_m2=120.0,
-                 box=(40.0 - 2.0 / ml, -3.0, 40.0 + 2.0 / ml,
-                      -3.0 + 30.0 / mo),
-                 feet=tuple((40.0, -3.0 + x / mo, x * 0.2)
-                            for x in (0.0, 10.0, 20.0)))
-    wm = Member(id="dsf:obj1", resource="objects/welded.obj",
-                authored_path=str(wpath), live_path=str(wpath),
-                heading_deg=0.0, parts=(wpart,))
-    wplan = RebakePlan(icao="TEST", pack_name="pack", pack_root=str(tmp_path),
-                       units=(Unit("u0", (40.0, -3.0), 0.0, (wm,)),),
-                       skipped=(), counts={})
-    ss2 = PP.build_splits(wplan, surface, write=False,
-                          **_elev_args(elevated_base_m=10.0,
-                                       line_stations_max=64))
-    assert ss2.counts.get("bodies_re_cut_by_foot", 0) == 0
-    assert ss2.counts.get("bodies") == 1
-    wcut = _CUT._LineCutter(wm, 0.0, 0, 0.3, 4.0, 3.0, 40.0, -3.0)
-    assert wcut.foot_groups([wpart], surface, 0.3, 64) == []
 
 
 def test_a_deck_on_a_kept_whole_carrier_names_that_carrier(tmp_path):
@@ -3315,29 +3041,6 @@ def test_components_in_contact_are_one_rigid_body(tmp_path):
     assert Law.load().tables.structures.placement.contact_eps_m > 0.0
 
 
-def test_the_plans_contact_graph_binds_components_whatever_the_distance(tmp_path):
-    """§16c (6), the other half: components the PLAN's own ε-contact
-    graph already calls touching bind whether or not the distance test
-    fires."""
-    v, tris = [], []
-    for k in range(3):                      # three plates 20 m apart
-        i = len(v)
-        x = 20.0 * k
-        v += [(x, 0.0, 0.0), (x + 4.0, 0.0, 0.0), (x + 4.0, 0.0, 4.0),
-              (x, 0.0, 4.0)]
-        tris += [(i, i + 1, i + 2), (i, i + 2, i + 3)]
-    path = _write_obj(tmp_path / "apart.obj", v, [("", tris)])
-    plan = _member_plan(path, [(0, 0.0, 0.0, 0.0)], span_m=0.0)
-    m = plan.units[0].members[0]
-    loose = _CUT._LineCutter(m, 0.0, 0, 0.3, 4.0, 3.0, 40.0, -3.0,
-                             contact_eps_m=0.002)
-    assert len(set(loose.comp_cluster())) == 3
-    bound = _CUT._LineCutter(m, 0.0, 0, 0.3, 4.0, 3.0, 40.0, -3.0,
-                             contact_eps_m=0.002,
-                             contact_pairs=((0, 1), (1, 2)))
-    assert len(set(bound.comp_cluster())) == 1
-
-
 def test_the_report_tool_arms_the_shared_repo_write_guard():
     """RULINGS 2026-09-12j: a lane replay is a MEASUREMENT and must cost
     the shared data repo ZERO writes.
@@ -3371,42 +3074,6 @@ def test_the_report_tool_arms_the_shared_repo_write_guard():
     # and the real work is one level down, so the audit wraps all of it
     assert any(isinstance(n, ast.FunctionDef) and n.name == "_main"
                for n in tree.body)
-
-
-def test_the_rigid_reach_chains_solids_and_never_a_line_object(tmp_path):
-    """§16c (7) (RULINGS 2026-09-12j): SOLID components of one resource
-    within `[placement] rigid_reach_m` chain into ONE rigid cluster —
-    LEMD's `HANG3` vault arcs stand 1.507-1.853 m from its spines with
-    ZERO ε-contacts, and written at their own zeros a continuous arcing
-    roof steps.  A LINE object is EXCLUDED: §10 cuts a fence into
-    stations on purpose and chaining its posts re-assembles the run."""
-    # three plates 1 m apart: one rigid object under the 2 m reach
-    v, tris = [], []
-    for k in range(3):
-        i = len(v)
-        x = 5.0 * k
-        v += [(x, 0.0, 0.0), (x + 4.0, 0.0, 0.0), (x + 4.0, 0.0, 4.0),
-              (x, 0.0, 4.0)]
-        tris += [(i, i + 1, i + 2), (i, i + 2, i + 3)]
-    path = _write_obj(tmp_path / "vault.obj", v, [("", tris)])
-    plan = _member_plan(path, [(0, 0.0, 0.0, 0.0)], span_m=0.0)
-    m = plan.units[0].members[0]
-    far = _CUT._LineCutter(m, 0.0, 0, 0.3, 4.0, 3.0, 40.0, -3.0,
-                           contact_eps_m=0.002, rigid_reach_m=0.0)
-    assert len(set(far.comp_cluster())) == 3          # the reach disarmed
-    near = _CUT._LineCutter(m, 0.0, 0, 0.3, 4.0, 3.0, 40.0, -3.0,
-                            contact_eps_m=0.002, rigid_reach_m=2.0)
-    assert len(set(near.comp_cluster())) == 1         # ONE rigid cluster
-    # a LINE object of the same shape is never chained: the line law's
-    # own verdict (`is_line_object`) gates the reach
-    line = _CUT._LineCutter(m, 0.0, 0, 0.3, 4.0, 3.0, 40.0, -3.0,
-                            contact_eps_m=0.002, rigid_reach_m=2.0)
-    line._is_line = True
-    assert len(set(line.comp_cluster())) == 3
-    # and the law ships the reach armed, above the contact tolerance
-    from auto_patch_v2.law import Law
-    pl = Law.load().tables.structures.placement
-    assert pl.rigid_reach_m > pl.contact_eps_m > 0.0
 
 
 def test_the_16b_float_bar_excludes_a_footed_body():
@@ -3456,182 +3123,6 @@ def _stepped_surface(lat, lon):
     """0.5 m of fall between the two walls — enough that §9 gives them
     two files and two zeros of their own."""
     return 600.0 if (lat - 40.0) * 111_000.0 < 20.0 else 600.5
-
-
-def test_the_unit_binds_by_contact(tmp_path):
-    """§16c (7): two MEMBERS of one unit whose parts the plan's ε-contact
-    graph links are ONE RIGID BODY at ONE zero — the senior footed
-    body's — and the roof of one of them rides that zero too.
-
-    Measured at LEMD: the T2 block's walls stood at 602.89 ... 603.35
-    and `LEMD47` at three zeros 1.19 m apart, each roof inheriting
-    whichever the carrier ranking handed it (RULINGS 2026-09-12q)."""
-    plan, _a, _b = _t2_block(tmp_path, contacts=((0, 1), (1, 2)))
-    ss = PP.build_splits(plan, _stepped_surface, write=False, **_elev_args())
-    zeros = {}
-    for sp in ss.all:
-        for bd in sp.bodies:
-            zeros[sp.resource] = bd.anchor.surface_z - bd.anchor.y_zero
-    assert len(set(round(v, 3) for v in zeros.values())) == 1, zeros
-    assert ss.counts.get("bodies_bound_by_unit_contact", 0) >= 1
-    # ... and WITHOUT the contact the two walls keep their own readings
-    plan2, _a2, _b2 = _t2_block(tmp_path, contacts=())
-    ss2 = PP.build_splits(plan2, _stepped_surface, write=False, **_elev_args())
-    z2 = {sp.resource: bd.anchor.surface_z - bd.anchor.y_zero
-          for sp in ss2.all for bd in sp.bodies}
-    assert len(set(round(v, 3) for v in z2.values())) > 1, z2
-
-
-def test_a_cluster_never_grows_wider_than_a_building(tmp_path):
-    """§16c (7): the chain is BOUNDED in plan.  The unit's contact graph
-    is not a building — unbounded it chained LEMD's fences and grass
-    mats over 1,190 m and collapsed 10.46 m of honest terrain reading
-    onto one zero — so a union whose cluster would exceed
-    ``UNIT_CLUSTER_SPAN_MAX_M`` is refused."""
-    from auto_patch_v2.airport import placement_atom as ATOM
-    far = ATOM.UNIT_CLUSTER_SPAN_MAX_M * 2.0 / 111_000.0
-    near = ATOM.RigidNode(0, frozenset([1]), (40.0, -3.0, 40.0005, -2.9995),
-                          footprint_m2=100.0, footed=True, bindable=True,
-                          zero=600.0, feet=8)
-    away = ATOM.RigidNode(1, frozenset([2]),
-                          (40.0 + far, -3.0, 40.0005 + far, -2.9995),
-                          footprint_m2=10.0, footed=True, bindable=True,
-                          zero=610.0, feet=2)
-    senior, census = ATOM.unit_rigid([near, away], [(1, 2)])
-    assert senior == [-1, -1] and census == []
-    close = ATOM.RigidNode(1, frozenset([2]), (40.0004, -3.0, 40.0009, -2.9995),
-                           footprint_m2=10.0, footed=True, bindable=True,
-                           zero=610.0, feet=2)
-    senior2, census2 = ATOM.unit_rigid([near, close], [(1, 2)])
-    assert senior2[1] == 0 and senior2[0] == -1      # the senior is the
-    assert census2 and census2[0][1] == 2            # body with the feet
-
-
-def test_a_line_object_and_a_basin_never_join_a_unit_cluster():
-    """§16c (7): §10 cuts a fence into stations ON PURPOSE and each reads
-    its own ground; §14 (2) makes a basin's zero its RIM.  Neither binds
-    — bound, LEMD's `LEMDzaun` came onto one zero across 10.46 m of real
-    relief and the pits at LEMD03/36/85 split into 8 torn seams."""
-    from auto_patch_v2.airport import placement_atom as ATOM
-    a = ATOM.RigidNode(0, frozenset([1]), (40.0, -3.0, 40.0005, -2.9995),
-                       footprint_m2=100.0, footed=True, bindable=True,
-                       zero=600.0, feet=8)
-    fence = ATOM.RigidNode(1, frozenset([2]), (40.0002, -3.0, 40.0007, -2.9995),
-                           footprint_m2=10.0, footed=True, bindable=False,
-                           zero=610.0, feet=2)
-    senior, _c = ATOM.unit_rigid([a, fence], [(1, 2)])
-    assert senior == [-1, -1]
-
-
-def test_an_elevated_body_joins_its_own_members_footed_cluster():
-    """§16c (7) rule (a), AND THE FIELD ORDER THAT KILLED IT (owner
-    RULINGS 2026-09-12am (1)).
-
-    A member is ONE authored object: its ELEVATED bodies ride the footed
-    body of their own member whether or not the plan records a contact
-    between them — a roof welded into its own walls often shares no PART
-    with them.  ``bind_unit`` built its nodes POSITIONALLY and put the
-    footprint where ``footed`` is declared, so every node read
-    ``footed`` true, a member's ``feet_i`` held all of its bodies and
-    NOTHING was ever unioned by this rule.  LEMD's `LEMD47` was the
-    residue: its footed walls carry no ε-contact at all (all 114 with
-    `LEMD48` are on its elevated parts) and the resource was written at
-    two zeros 0.804 m apart, over §31's 0.5 m visual threshold.
-
-    So: no contacts, one member, one footed body and one elevated — the
-    elevated body's senior IS the footed one."""
-    from auto_patch_v2.airport import placement_atom as ATOM
-    walls = ATOM.RigidNode(7, frozenset([1]), (40.0, -3.0, 40.0005, -2.9995),
-                           footprint_m2=100.0, footed=True, bindable=True,
-                           zero=600.0, feet=16)
-    roof = ATOM.RigidNode(7, frozenset([2]), (40.0, -3.0, 40.0005, -2.9995),
-                          footprint_m2=90.0, footed=False, bindable=True,
-                          zero=None)
-    senior, census = ATOM.unit_rigid([walls, roof], ())
-    assert senior[1] == 0 and senior[0] == -1, senior
-    assert census and census[0][1] == 2
-    # ... and the same through ``bind_unit``, which is where the swap
-    # was: ONE member, a footed part and an elevated part OVER it (the
-    # rule's own plan-overlap test), NO contacts at all — the two are
-    # separate components 100 m apart in the authored file, so §16c (8)
-    # does not weld them either.
-    import tempfile
-    with tempfile.TemporaryDirectory() as td:
-        import pathlib
-        p, _n = _two_boxes(pathlib.Path(td), with_anim=False)
-        plan = _unit_plan([(p, [(0, 0.0, 0.0, 0.0, 0.0, 12.0),
-                                (1, 8.0, 0.0, 0.0, 8.0, 12.0)],
-                            "objects/one.obj")], contacts=())
-        ss = PP.build_splits(plan, _stepped_surface, write=False,
-                             **_elev_args())
-        zs = {round(bd.anchor.surface_z - bd.anchor.y_zero, 3)
-              for sp in ss.all for bd in sp.bodies
-              if bd.anchor.surface_z is not None}
-        assert len(zs) == 1, zs
-        assert ss.counts.get("bodies_bound_to_cluster_by_contact", 0) >= 1
-    # the swapped reading is what the defect was: a node whose `footed`
-    # is truthy is a FOOTED body, and two of one member never union
-    import dataclasses as _dc0
-    roof_as_footed = _dc0.replace(roof, footed=True, zero=601.0)
-    senior2, _c2 = ATOM.unit_rigid([walls, roof_as_footed], ())
-    assert senior2 == [-1, -1], senior2
-
-
-def test_a_bind_across_members_holds_only_while_the_ground_agrees():
-    """(A), owner RULINGS 2026-09-12ap.
-
-    §16c (7) hands a bound body the senior's zero WHOLE, with no height
-    test at all, and 12ap measured what that costs: 41 of LEMD's 76 sunk
-    bodies were anchored more than 2 m from their own feet — the
-    `TABOX`/`TABOXzwei`/`TAPSL` row of 12 GSE boxes bound over 154 m of
-    apron, each ~1.9 m INTO it.  A box a metre under its apron is a
-    visible burial.  So a FOOTED body of ANOTHER MEMBER keeps the cluster
-    only while its own zero stands within ``bind_ground_m``
-    (``[cockpit] visual_m`` 0.5) of the senior's, and beyond it keeps its
-    own anchor and is COUNTED.
-
-    §16d (5) (owner RULINGS 2026-09-13m) MAKES THE BOUND
-    MEMBER-AGNOSTIC.  12ap wrote it as ``member != top.member`` on the
-    reading that within one member 12z's own veto already stands — it
-    does not: a NATIVE pack authors one master model per MATERIAL, so a
-    member spans the whole airport and a same-member bind is a bind
-    across a kilometre (KCLT's hangar wall `005_ALB__b9` sank 5.04 m into
-    its pad on one)."""
-    from auto_patch_v2.airport import placement_atom as ATOM
-    box = (40.0, -3.0, 40.0005, -2.9995)
-    near = (40.0004, -3.0, 40.0009, -2.9995)
-    senior_n = ATOM.RigidNode(0, frozenset([1]), box, footprint_m2=100.0,
-                              footed=True, bindable=True, zero=600.0, feet=8)
-    agrees = ATOM.RigidNode(1, frozenset([2]), near, footprint_m2=10.0,
-                            footed=True, bindable=True, zero=600.4, feet=2)
-    sunk = ATOM.RigidNode(1, frozenset([2]), near, footprint_m2=10.0,
-                          footed=True, bindable=True, zero=601.9, feet=2)
-    # unarmed (``bind_ground_m`` 0) the old reading stands
-    assert ATOM.unit_rigid([senior_n, sunk], [(1, 2)])[0][1] == 0
-    # armed: 0.4 m of disagreement binds, 1.9 m does not
-    cnt: dict = {}
-    assert ATOM.unit_rigid([senior_n, agrees], [(1, 2)],
-                           bind_ground_m=0.5, counts=cnt)[0][1] == 0
-    assert not cnt.get("bind_refused_for_ground")
-    sen, _c = ATOM.unit_rigid([senior_n, sunk], [(1, 2)],
-                              bind_ground_m=0.5, counts=cnt)
-    assert sen == [-1, -1], sen
-    assert cnt["bind_refused_for_ground"] == 1
-    assert cnt["bind_refused_worst_m"] == pytest.approx(1.9, abs=1e-6)
-    # §16d (5): AND INSIDE ONE MEMBER TOO — the same pair, one resource,
-    # is refused for exactly the same disagreement
-    import dataclasses as _dc0
-    same = _dc0.replace(sunk, member=0)
-    cnt2: dict = {}
-    assert ATOM.unit_rigid([senior_n, same], [(1, 2)],
-                           bind_ground_m=0.5, counts=cnt2)[0][1] == -1
-    assert cnt2["bind_refused_for_ground"] == 1
-    # an ELEVATED body has no ground of its own and is never refused:
-    # it is the class §16c (7) exists for
-    roof = ATOM.RigidNode(1, frozenset([2]), near, footprint_m2=10.0,
-                          footed=False, bindable=True, zero=None)
-    assert ATOM.unit_rigid([senior_n, roof], [(1, 2)],
-                           bind_ground_m=0.5, counts={})[0][1] == 0
 
 
 def test_the_rest_on_carrier_is_not_refused_for_its_own_ground():
@@ -4155,25 +3646,6 @@ def _building_comp(path):
     return max(range(len(cs)), key=lambda i: cs[i].max_y - cs[i].min_y)
 
 
-def test_16d_1_a_component_beyond_the_reach_is_its_own_body(tmp_path):
-    """§16d (1): the plate is 500 m from the building's parts, so it is
-    NOT the building's — it becomes its own footless body, and every
-    body's ``geom_box`` contains its own written triangles."""
-    path = _plate_object(tmp_path)
-    plan = _member_plan(path, [(_building_comp(path), 0.0, 0.0, 0.0)],
-                        span_m=8.0)
-    ss = PP.build_splits(plan, _flat(100.0), write=True,
-                         coarsen_reach_m=100.0, **_elev_args())
-    assert ss.counts["orphan_components_own_body"] >= 1
-    bodies = [b for s in ss.splits for b in s.bodies] or \
-             [b for s in ss.whole for b in s.bodies]
-    assert len(bodies) >= 2
-    plate = [b for b in bodies if PP.OWN_GROUND in (b.anchor.reason or "")]
-    assert plate, [b.anchor.reason for b in bodies]
-    # its authored y is KEPT: the plate renders 5 m under its own ground
-    assert abs(plate[0].anchor.y_zero) < 1e-6
-
-
 def test_16d_1_every_written_triangle_lies_inside_its_body_box(tmp_path):
     """§16d (1)'s BAR, as a twin: the triangles ``obj8_split`` puts in a
     body's file all lie inside the ``geom_box`` the plan published for
@@ -4246,50 +3718,6 @@ def test_16d_3_the_cockpit_coordinate_is_the_bodys_not_the_row(tmp_path):
 
 
 # ── §16d (4)–(6) (owner RULINGS 2026-09-13m) ─────────────────────────────
-
-def test_16d_4_each_atom_of_a_carried_body_finds_its_own_carrier(tmp_path):
-    """§16d (4): a roof resource of separate plates over buildings at two
-    heights is TWO pieces at two zeros — the atom asks its own question,
-    before the search, not after it.  (The pre-13m route asked once for
-    the whole body and cut the answer; at KCLT a native pack's master
-    roof model spans 1,774 m and 5,295 carried bodies were left uncut.)"""
-    va, ta = _box(-2.0, -2.0)
-    a_path = _write_obj(tmp_path / "a4.obj", va, [("", ta)])
-    vb, tb = _box(38.0, -2.0)
-    b_path = _write_obj(tmp_path / "b4.obj", vb, [("", tb)])
-    rv, rt = _panels(-10.0, 50.0, 6.0, 12)
-    roof = _write_obj(tmp_path / "roof4.obj", rv, [("", rt)])
-    plan = _unit_plan([
-        (a_path, [(0, 0.0, 0.0, 0.0, 0.0, 10.0)], "objects/a4.obj"),
-        (b_path, [(0, 0.0, 0.0, 40.0, 0.0, 10.0)], "objects/b4.obj"),
-        (roof, [(0, 6.0, 0.0, 20.0, 6.0, 30.0)], "objects/roof4.obj"),
-    ])
-    surface = _stepped([(-12.0, 12.0, 600.0), (28.0, 52.0, 610.0)])
-    ss = PP.build_splits(plan, surface, write=False, **_elev_args())
-    r = [s for s in ss.all if s.resource == "objects/roof4.obj"][0]
-    assert len(r.bodies) == 2
-    assert sorted(round(b.anchor.surface_z - b.anchor.y_zero, 3)
-                  for b in r.bodies) == [600.0, 610.0]
-    assert ss.counts.get("carried_bodies_cut_by_atom", 0) >= 1
-
-
-def test_16d_5_the_ground_bound_holds_inside_one_member_too():
-    """§16d (5): the 12ap bound tested `member != top.member`, so a
-    same-member bind across a kilometre was never checked — KCLT's
-    `005_ALB__b9` sank 5.04 m into its pad on one."""
-    from auto_patch_v2.airport import placement_atom as ATOM
-    box = (40.0, -3.0, 40.0005, -2.9995)
-    near = (40.0004, -3.0, 40.0009, -2.9995)
-    senior_n = ATOM.RigidNode(0, frozenset([1]), box, footprint_m2=100.0,
-                              footed=True, bindable=True, zero=600.0, feet=8)
-    sunk_same = ATOM.RigidNode(0, frozenset([2]), near, footprint_m2=10.0,
-                               footed=True, bindable=True, zero=605.0, feet=2)
-    cnt: dict = {}
-    sen, _c = ATOM.unit_rigid([senior_n, sunk_same], [(1, 2)],
-                              bind_ground_m=0.5, counts=cnt)
-    assert sen == [-1, -1]
-    assert cnt["bind_refused_for_ground"] == 1
-
 
 def test_16d_6_a_body_anchors_on_the_pad_it_stands_on():
     """§16d (6): a body whose ground contacts lie MOSTLY on a `building`
@@ -4545,48 +3973,6 @@ def test_16g_1_two_bodies_that_touch_are_one_unit_whatever_their_row():
     assert FAM._clusters([deck, solo], 0.5, min_members=1)[0] == [[0, 1]]
 
 
-def test_16g_2_the_unit_datum_is_deck_then_pad_then_ground():
-    """§16g (2): ONE zero per unit, by priority.  The same three bodies
-    read three ways — with a DECK member in the unit, with a pad under it,
-    and with neither."""
-    from auto_patch_v2.airport import footprint_unit as FU
-    import types
-    pad = AR.PadRing("building80", ((39.999, -3.001), (40.003, -3.001),
-                                    (40.003, -2.997), (39.999, -2.997)),
-                     (100.0,) * 4)
-
-    def surface(la, lo):
-        return 100.0 + 6000.0 * (la - 40.0)     # rises 6 m across the unit
-
-    def arm(pads, deck):
-        a = _fam_cand(0, (40.0000, -3.0000, 40.0010, -2.9990), 100.0)
-        b = _fam_cand(1, (40.0008, -3.0005, 40.0016, -2.9985), 104.8)
-        st = [_FamStaged(0, "objects/a.obj", [(40.0004, -2.9996, 0.0)]),
-              _FamStaged(1, "objects/b.obj", [(40.0012, -2.9992, 0.0)])]
-        if deck:
-            st[0].m = types.SimpleNamespace(resource="objects/a.obj",
-                                            deck_kind="flag", deck_ring=None)
-        cands = [a, b]
-        counts: dict = {}
-        got = FU.bind_footprint_units(cands, st, surface, pads, counts,
-                                      unit_id="unit:1", touch_m=0.5,
-                                      visual_m=0.5, cluster_min_m2=0.0,
-                                      connector_span_m=0.0)
-        zs = [c.anchor.surface_z - c.anchor.y_zero for c in cands]
-        return got, zs, counts
-
-    got, zs, counts = arm((pad,), True)
-    assert zs[0] == zs[1] and counts["unit_datum_deck"] == 1
-    assert got[0].zero_z == 100.0               # the deck's own zero leads
-    got, zs, counts = arm((pad,), False)
-    assert zs[0] == zs[1] == 100.0 and counts["unit_datum_pad"] == 1
-    assert got[0].pad == "building80"
-    got, zs, counts = arm((), False)
-    assert zs[0] == zs[1] and counts["unit_datum_ground"] == 1
-    # one zero per unit in every arm — that is the whole of §16g (2)
-    assert got[0].spread_before_m > 0.0
-
-
 def test_16g_3_only_a_long_connector_with_a_step_is_cut():
     """§16g (3) AS AMENDED BY §16g (6) (owner RULINGS 2026-09-13cn): the
     HECA elevated-rail class and nothing else — span, end-ground step AND
@@ -4645,7 +4031,7 @@ class _PUnit:
         self.members = tuple(members)
 
 
-class _PPlan:
+class _PPlan(ContactView):
     def __init__(self, units, contacts=()):
         self.units = tuple(units)
         self.contacts = tuple(contacts)
@@ -4664,13 +4050,12 @@ def test_16g_1_the_unit_is_derived_PLAN_WIDE_across_placement_units():
                     [_PPart(2, (40.0010 + d, -3.0000, 40.0016, -2.9995))])
     away = _PMember("objects/away.obj",
                     [_PPart(3, (40.0100, -3.0100, 40.0110, -3.0090))])
-    plan = _PPlan([_PUnit("unit:0", [deck]), _PUnit("unit:1", [pier, away])])
+    # stage 4: the footprint view links the pier to the deck (0.3 m apart)
+    plan = _PPlan([_PUnit("unit:0", [deck]), _PUnit("unit:1", [pier, away])], [(1, 2)])
     units = FU.plan_units(plan, 0.5)
     assert len(units) == 1, units
     assert set(units[0].members) == {"objects/deck.obj", "objects/pier.obj"}
     assert units[0].pids == frozenset({1, 2})       # the far member alone
-    # and at §16f's millimetres nothing binds at all
-    assert FU.plan_units(plan, 0.002) == []
 
 
 def test_16g_2_the_plan_wide_datum_is_deck_then_pad_then_ground():
@@ -4697,7 +4082,7 @@ def test_16g_2_the_plan_wide_datum_is_deck_then_pad_then_ground():
                         deck_datum_z=deck_z)
         pier = _PMember("objects/pier.obj",
                         [_PPart(2, (40.0010 + d, -3.0000, 40.0016, -2.9995))])
-        plan = _PPlan([_PUnit("unit:0", [deck]), _PUnit("unit:1", [pier])])
+        plan = _PPlan([_PUnit("unit:0", [deck]), _PUnit("unit:1", [pier])], [(1, 2)])
         units = FU.plan_units(plan, 0.5)
         return FU.plan_unit_datums(units, plan, surface, pads, 0.0)[units[0].id]
 

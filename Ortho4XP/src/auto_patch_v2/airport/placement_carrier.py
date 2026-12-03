@@ -395,17 +395,6 @@ def bind_plan_overlaps(groups: _t.Sequence[_t.Sequence[int]],
     return [sorted(v) for _k, v in sorted(out.items(), key=lambda kv: min(kv[1]))]
 
 
-def senior_of(raw: _t.Sequence[_t.Any], grp: _t.Sequence[int]) -> int:
-    """The body whose ANCHOR a group takes (11e (1)): the one with the
-    most ground-contact feet among the group's GROUND bodies (§13 (3):
-    an elevated member's vertices are not feet), ties to the earliest —
-    except that a BASIN body's anchor always wins its group (§14 (2):
-    floor, walls and parapet share the rim's one zero)."""
-    cands = [i for i in grp if not raw[i][4]] or list(grp)
-    basins = [i for i in cands if raw[i][1] == _ar.BASIN]
-    return max(basins or cands, key=lambda i: (len(raw[i][3]), -i))
-
-
 # ── §15 (2): THE BINDING RE-CUT ──────────────────────────────────────────
 
 def re_cut_by_terrain(groups: _t.Sequence[_t.Sequence[int]],
@@ -941,24 +930,32 @@ def carriers_for(pids: _t.AbstractSet[int],
             la, lo = c.centre
             return (((la - clat) * ml) ** 2 + ((lo - clon) * mo) ** 2, c.member)
 
-        for c in sorted(solid, key=_d2):
-            # §16d (2) (owner RULINGS 2026-09-13h): THE NEAREST-FOOTED
-            # FALLBACK IS CAPPED at ``coarsen_reach_m``.  Uncapped it
-            # bound 35 of LEMD's bodies to a footed body somewhere else
-            # on the airport — 19 of them over 100 m away, one 3,323 m —
-            # and a zero read a kilometre off is not this body's ground
-            # by any reading.  Beyond the cap the body takes its OWN
-            # ground (§16 (3)), which is what the caller does with an
-            # empty list.
-            d = _d2(c)[0] ** 0.5
-            if reach_m > 0.0 and d > reach_m:
-                if refusals is not None:
-                    refusals["nearest_beyond_reach"] = \
-                        refusals.get("nearest_beyond_reach", 0) + 1
-                break
+        # §16d (2) (owner RULINGS 2026-09-13h): THE NEAREST-FOOTED
+        # FALLBACK IS CAPPED at ``coarsen_reach_m``.  Uncapped it bound 35
+        # of LEMD's bodies to a footed body somewhere else on the airport
+        # -- 19 of them over 100 m away, one 3,323 m -- and a zero read a
+        # kilometre off is not this body's ground by any reading.  Beyond
+        # the cap the body takes its OWN ground (§16 (3)), which is what
+        # the caller does with an empty list.  The candidates within the
+        # cap are the index's around the body (a candidate's box holds its
+        # centre), ranked as before; the rest are never asked.
+        pool = solid
+        if reach_m > 0.0 and index is not None:
+            rl, ro = reach_m / ml, reach_m / mo
+            ids = {id(c) for c in solid}
+            pool = [c for c in index.near((clat - rl, clon - ro,
+                                           clat + rl, clon + ro))
+                    if id(c) in ids]
+        ranked = sorted(((_d2(c), c) for c in pool), key=lambda q: q[0])
+        if reach_m > 0.0:
+            ranked = [q for q in ranked if q[0][0] ** 0.5 <= reach_m]
+        for (d2, _m), c in ranked:
             if _ok(c) and _near_carried(c):
                 return _out([(c, f"nearest footed body of the unit "
-                              f"({d:.0f} m)")])
+                              f"({d2 ** 0.5:.0f} m)")])
+        if reach_m > 0.0 and len(ranked) < len(solid) and refusals is not None:
+            refusals["nearest_beyond_reach"] = \
+                refusals.get("nearest_beyond_reach", 0) + 1
         return _out([])
     for c in sorted(solid, key=lambda c: (-c.feet, c.member)):
         if _ok(c) and _near_carried(c):
@@ -1065,7 +1062,7 @@ def cut_order(deps: _t.Mapping[int, _t.AbstractSet[int]]) -> list[int]:
 
 # ── the instruments (``placement_census``) ───────────────────────────────
 
-from .placement_boxes import group_at_zero            # noqa: E402,F401
+from .placement_boxes import group_at_zero, senior_of  # noqa: E402,F401
 from .placement_census import (                          # noqa: E402
     CARRIED_GROUND_TOL_M, CARRIED_OWN_GROUND_TOL_M, FOOTLESS_KEPT,
     GEOM_GROUND_TOL_M, KEPT_FOOTLESS,

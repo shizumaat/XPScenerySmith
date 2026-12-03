@@ -20,6 +20,9 @@ from auto_patch_v2.airport import obj8 as _obj8
 from auto_patch_v2.airport import pack_partition as _pp
 
 
+from test_v2connector import ContactView  # noqa: E402
+
+
 def _box_geom(h: float) -> _obj8.ObjGeometry:
     """A 10 x 10 box ``h`` metres tall, authored with its base at y=0."""
     v = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 10.0],
@@ -124,7 +127,7 @@ class _PUnit:
         self.id, self.members = uid, tuple(members)
 
 
-class _PPlan:
+class _PPlan(ContactView):
     def __init__(self, units):
         self.units, self.contacts = tuple(units), ()
 
@@ -391,7 +394,7 @@ class _LUnit:
         self.id, self.members, self.anchor = uid, tuple(members), anchor
 
 
-class _LPlan:
+class _LPlan(ContactView):
     def __init__(self, units, contacts=()):
         self.units, self.contacts = tuple(units), tuple(contacts)
 
@@ -456,97 +459,6 @@ def _t3_plan():
                     feet=((_lat_m(50), -2.9995, 0.0),))
     shell = _LMember("objects/shell.obj", [panel, plinth])
     return wall, panel, plinth, _LPlan([_LUnit("unit:0", [wall, shell])])
-
-
-def _t3_arms(surface):
-    """``(counts, the plinth candidate after the bind)`` — the whole
-    §16g pipeline the shipped ``build_splits`` runs, on the fixture."""
-    from auto_patch_v2.airport import footprint_unit as FU
-    _wall, panel, plinth, plan = _t3_plan()
-    counts: dict = {}
-    pw, _s = FU.plan_wide_seats(plan, surface, (), 0.5, 0.0, counts,
-                                0.0, 2.5)
-    cands = [_lcand(0, [_lbox(0, 40)], surface(_lat_m(20), -2.9995), {1}),
-             _lcand(1, [plinth.box], surface(_lat_m(57), -2.9995), {11})]
-    st = [_LStaged(0, "objects/wall.obj",
-                   [([_LPart(1, _lbox(0, 40), 12.0)], _lbox(0, 40),
-                     ((_lat_m(5), -2.9995, 0.0),))]),
-          _LStaged(1, "objects/shell.obj",
-                   [([plinth], plinth.box, ((_lat_m(50), -2.9995, 0.0),)),
-                    ([panel], panel.box, ())],
-                   elevated={1})]
-    FU.bind_footprint_units(cands, st, surface, (), counts, unit_id="unit:0",
-                            touch_m=0.5, visual_m=0.5, connector_span_m=0.0,
-                            plan_wide=pw)
-    return counts, cands[1]
-
-
-def test_a_leaf_seats_in_the_unit_its_own_elevated_members_belong_to():
-    """§16g (10) (4) AMENDED (17t, fix A): the 0.49 m plinth is a LEAF and
-    its own pids name no unit — but the façade panel §15 merges into its
-    file is a member of the wall's unit, so the plinth takes the UNIT's
-    zero instead of the sloping ground under itself."""
-    from auto_patch_v2.airport import footprint_unit as FU
-
-    def surface(la, lo):          # the ground climbs 3 m over the site
-        return 10.0 + 3.0 * (la - 41.0) / (_lat_m(70) - 41.0)
-
-    counts, plinth = _t3_arms(surface)
-    assert counts["unit_leaf_seated_by_elevated"] == 1
-    assert plinth.anchor.reason.startswith(FU.UNIT_REASON)
-    assert plinth.anchor.unit_seat is True
-    # and it is on the UNIT's zero — the median ground under the unit's
-    # parts, 11.50 — not on the ground under its own plinth, which the
-    # sloping site puts ~1 m higher.  That difference IS the 2.34 m the
-    # shell's pieces were written apart at HECA.
-    zero = plinth.anchor.surface_z - plinth.anchor.y_zero
-    own = surface(_lat_m(57), -2.9995)
-    assert zero == pytest.approx(11.50, abs=0.05), zero
-    assert own - zero > 0.8, (own, zero)
-
-
-def test_the_chain_is_untouched_a_leaf_is_still_never_a_link():
-    """The other half of the amendment, and the bar 17s set: the leaf
-    count and the chain are read BEFORE the seat and cannot move.
-    Disarming ``chain_min_height_m`` was REFUTED by replay (HECA units
-    180 -> 323, chain bodies 7,264 -> 24,165) and this twin is what keeps
-    fix A from becoming that."""
-    from auto_patch_v2.airport import footprint_unit as FU
-    _w, _p, _pl, plan = _t3_plan()
-    counts: dict = {}
-    FU.plan_wide_seats(plan, lambda la, lo: 10.0, (), 0.5, 0.0, counts,
-                       0.0, 2.5)
-    # the plinth (0.49 m) is a LEAF and never links; only the wall and the
-    # panel chain, so the plan-wide partition is the pre-17t one
-    assert counts["unit_leaf_bodies"] == 1
-    assert counts["plan_wide_units"] == 1
-
-
-def test_a_leaf_with_no_elevated_member_in_any_unit_is_unchanged():
-    """The negative: a leaf standing alone keeps §16c's own anchor — fix
-    A reads the elevated members ONLY where the body's own pids name no
-    unit, and adds nothing when they name none either."""
-    from auto_patch_v2.airport import footprint_unit as FU
-    lone = _LMember("objects/slab.obj",
-                    [_LPart(1, _lbox(0, 30), 0.30,
-                            feet=((_lat_m(10), -2.9995, 0.0),))])
-    far = _LMember("objects/other.obj",
-                   [_LPart(2, _lbox(900, 940), 12.0,
-                           feet=((_lat_m(910), -2.9995, 0.0),))])
-    plan = _LPlan([_LUnit("unit:0", [lone, far])])
-    counts: dict = {}
-    pw, _s = FU.plan_wide_seats(plan, lambda la, lo: 10.0, (), 0.5, 0.0,
-                                counts, 0.0, 2.5)
-    cands = [_lcand(0, [_lbox(0, 30)], 10.0, {1})]
-    st = [_LStaged(0, "objects/slab.obj",
-                   [([_LPart(1, _lbox(0, 30), 0.30)], _lbox(0, 30),
-                     ((_lat_m(10), -2.9995, 0.0),))])]
-    FU.bind_footprint_units(cands, st, lambda la, lo: 10.0, (), counts,
-                            unit_id="unit:0", touch_m=0.5, visual_m=0.5,
-                            connector_span_m=0.0, plan_wide=pw)
-    assert counts.get("unit_leaf_seated_by_elevated", 0) == 0
-    assert cands[0].anchor.reason == "surface at the body's zero"
-    assert cands[0].anchor.unit_seat is False
 
 
 def test_a_unit_seated_body_is_not_refused_as_a_carrier():
@@ -688,66 +600,6 @@ class _Surface:
         return self._fn(la, lo)
 
 
-def _floor_fixture(cluster_of, armed=True):
-    """A four-member unit on a pad at 600.00 with the apron stepping up
-    2.00 m under the last two members — LEMD T4 in miniature (17u: one
-    rigid plane carried 600 m to an apron 1–1.9 m higher)."""
-    from auto_patch_v2.airport import footprint_unit as FU
-    import auto_patch_v2.airport.anchor_rule as AR
-    mem, cands, st = [], [], []
-    for i, (m0, m1, g) in enumerate([(0, 40, 600.0), (38, 78, 600.0),
-                                     (76, 116, 602.0), (114, 154, 602.0)]):
-        box = _lbox(m0, m1)
-        mem.append(_LMember(f"objects/m{i}.obj",
-                            [_LPart(1 + i, box, 12.0,
-                                    feet=((_lat_m(m0 + 20), -2.9995, 0.0),))]))
-        cands.append(_lcand(i, [box], g, {1 + i}))
-        st.append(_LStaged(i, f"objects/m{i}.obj",
-                           [([_LPart(1 + i, box, 12.0)], box,
-                             ((_lat_m(m0 + 20), -2.9995, 0.0),))]))
-    plan = _LPlan([_LUnit("unit:0", mem)])
-    # one pad over the whole unit, its plane 600.00
-    ring = ((_lat_m(-5), -3.0001), (_lat_m(-5), -2.9989),
-            (_lat_m(160), -2.9989), (_lat_m(160), -3.0001))
-    pads = (AR.PadRing("building1", ring, (600.0, 600.0, 600.0, 600.0)),)
-    # member 0's foot stands on GROUND, not apron: §16g (2)'s "pavement is
-    # king" stands down for a unit only PART of which is on pavement,
-    # which is the mixed case the datum rule is written for
-    surf = _Surface(lambda la, lo: 600.0 if la < _lat_m(76) else 602.0,
-                    roles=_Roles(((_lat_m(-5), -3.0001,
-                                   _lat_m(30), -2.9989),)))
-    counts: dict = {}
-    pw, _s = FU.plan_wide_seats(plan, surf, pads, 0.5, 0.0, counts, 0.0, 2.5)
-    FU.bind_footprint_units(cands, st, surf, pads, counts, unit_id="unit:0",
-                            touch_m=0.5, visual_m=0.5, connector_span_m=0.0,
-                            plan_wide=pw, cluster_of=cluster_of,
-                            airside_floor=armed)
-    return counts, [round(c.anchor.surface_z - c.anchor.y_zero, 2)
-                    for c in cands]
-
-
-def test_a_member_on_a_higher_apron_floors_at_its_own_feet():
-    """17x (1): the unit's pad plane is 600.00 and members 2 and 3 stand
-    on apron 2.00 m above it.  Rigidity yields to the apron — those two
-    seat at 602.00, the two over the pad stay at 600.00.  Before this
-    every member took 600.00 and the last two were buried 2 m."""
-    counts, zeros = _floor_fixture({})
-    assert zeros == [600.0, 600.0, 602.0, 602.0], zeros
-    assert counts["unit_members_floored"] == 2   # members 2 and 3
-    assert counts["unit_floor_worst_lift_m"] == pytest.approx(2.0, abs=1e-3)
-
-
-def test_a_rigid_cluster_rises_together_so_a_weld_is_never_a_step():
-    """The session's refinement, and the reason the cross-body contact
-    census is 17x's bar: member 1 is welded to member 2 (§16c (7)'s rigid
-    cluster, published by ``placement_atom.bind_unit``).  The cluster
-    takes the HIGHEST floor among its members, so the two are written at
-    ONE zero and the 2 mm pack contact between them is not a step."""
-    counts, zeros = _floor_fixture({1: 1, 2: 1})
-    assert zeros == [600.0, 602.0, 602.0, 602.0], zeros
-    assert counts["unit_members_floored"] == 3
-
-
 def test_no_airside_foot_and_no_roles_both_read_NO_FLOOR():
     """Two negatives, and both are "no reading is no evidence": a member
     whose every foot stands on `ground` has no airside floor, and a
@@ -774,24 +626,6 @@ def test_the_floor_is_the_MEDIAN_foot_not_the_lowest_and_not_the_box():
           (_lat_m(30), -2.9995, 0.0, 602.2)]
     got = FU._airside_floor(cc, _Surface(lambda la, lo: 0.0, roles=_Roles()))
     assert got == pytest.approx(602.0, abs=1e-6), got
-
-
-def test_the_floor_ships_OFF_and_the_key_reproduces_both_arms():
-    """`[placement] airside_floor` ships FALSE and the reason is measured,
-    not doubted: the 17x bar (17s's cross-body contact census within 60 m
-    of the owner's site) is MET at LEMD T4 (pairs > 0.5 m 99 -> 42, worst
-    1.748 -> 0.807 m, worst buried foot 1.73 -> 0.43 m) and MISSED at
-    HECA T3 (44 -> 245, the six `T3_brick_clean` shells back on SEVEN
-    datums, site datums 5 -> 18) — HECA's shells stand on an apron that
-    falls 5.4 m across the district and are not one rigid cluster, so
-    each floors locally and fix A is undone at the owner's own site.  17x
-    (1)'s reserve shape (partition the unit by reach) is the answer and
-    is not this lane's to choose.  Disarmed, NOTHING moves."""
-    counts, zeros = _floor_fixture({}, armed=False)
-    assert zeros == [600.0, 600.0, 600.0, 600.0], zeros
-    assert "unit_members_floored" not in counts
-    armed, _z = _floor_fixture({}, armed=True)
-    assert armed["unit_members_floored"] == 2
 
 
 def test_the_shipped_law_value_is_false():

@@ -30,6 +30,9 @@ from auto_patch_v2.planar.build import build
 from tests.auto_patch_v2.test_v2clusterpad import (PAD_A, PAD_B, _Cluster,
                                                    _airport, _cells, _rect)
 
+from test_v2connector import ContactView  # noqa: E402
+
+
 #: two landside pads on bare ground, 30 m apart, far from the apron
 LAND_A = (-120.0, 420.0, -20.0, 500.0)
 LAND_B = (10.0, 420.0, 110.0, 500.0)
@@ -146,7 +149,7 @@ def _terminal(contacts=()):
     import types
 
     @dataclasses.dataclass(frozen=True)
-    class _Plan:
+    class _Plan(ContactView):
         units: tuple
         contacts: tuple
         abutments: tuple = ()

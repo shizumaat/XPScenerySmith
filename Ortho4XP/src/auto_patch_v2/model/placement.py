@@ -437,6 +437,11 @@ class Body:
     #: §9a (#2063 round 3): the ISOLATED share this body is written in
     #: (``isolated_seat``: its lowest contact feet, one frame), else ``""``
     isolated_of: str = ""
+    #: stage 5 (V5, RULINGS 2026-12-02a): the ``OBJECT_AGL`` elevation this
+    #: body's row is WRITTEN at -- its file keeps the pristine y and the
+    #: row seats it at its group's one DSF point -- or ``None`` (the row as
+    #: before: on-ground, the authored lift, or ``msl_z``)
+    row_agl: float | None = None
 
     def to_dict(self) -> dict[str, _t.Any]:
         d = self._dict()
@@ -446,6 +451,8 @@ class Body:
             d["msl_z"] = self.msl_z
         if self.isolated_of:
             d["isolated_of"] = self.isolated_of
+        if self.row_agl is not None:
+            d["row_agl"] = self.row_agl
         return d
 
     def _dict(self) -> dict[str, _t.Any]:
@@ -500,7 +507,8 @@ class Body:
                    str(d.get("connector_of") or ""),
                    _f(d.get("lift_m", 0.0)),
                    None if d.get("msl_z") is None else _f(d["msl_z"]),
-                   str(d.get("isolated_of") or ""))
+                   str(d.get("isolated_of") or ""),
+                   None if d.get("row_agl") is None else _f(d["row_agl"]))
 
 
 @_dc.dataclass(frozen=True)

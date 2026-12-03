@@ -53,11 +53,9 @@ from .open_frame_seat import UNIT_FREE_PLATES, WALLED_SRC, walled_unit_zero
 # module, so it imports with the rest.
 from .footprint_carry import (  # noqa: F401
     CONTENTS_SEAT, UNIT_CARRY, UNIT_CARRY_BOXES_MAX, UnitCarry,
-    _is_connector_row, contents_seat, is_connector_length, unit_by_pid,
-    unit_carry, unit_carry_index)
+    _is_connector_row, is_connector_length)
 
 __all__ = ["UNIT_REASON", "UNIT_CARRY", "UnitCarry", "VIADUCT_SRC",
-           "bind_footprint_units", "seat_viaducts", "unit_carry", "unit_carry_index",
            "PlanConnector", "ClusterTopology"]
 
 
@@ -69,279 +67,6 @@ UNIT_REASON = "§16g unit"
 #: body is written with (``seat_viaducts``) — the unit's level, carried
 #: by every piece of the viaduct as one rigid unit.
 VIADUCT_SRC = "viaduct"
-
-
-def _is_deck_member(st: _t.Any) -> bool:
-    """§16e (2): does this staged member carry a DECK?  The same test
-    ``bridge_family.deck_prints`` uses (``deck_kind`` flag / signature),
-    widened by ``deck_ring`` for a member the signature pass named
-    without re-parsing."""
-    return member_is_deck(getattr(st, "m", None))
-
-
-def bind_footprint_units(cands: list, staged: _t.Sequence[_t.Any],
-                         surface: _ar.Surface,
-                         pads: _t.Sequence[_ar.PadRing], counts: dict, *,
-                         unit_id: str = "", touch_m: float = 0.0,
-                         visual_m: float = 0.0, cluster_min_m2: float = 0.0,
-                         connector_span_m: float = 0.0,
-                         plan_wide: "_t.Mapping[int, tuple[str, float, str, str]] | None" = None,
-                         cluster_of: "_t.Mapping[int, int] | None" = None,
-                         airside_floor: bool = False,
-                         welded: "_t.Mapping[int, _t.Iterable[int]] | None" = None
-                         ) -> list[Family]:
-    """§16g THE FOOTPRINT UNIT (owner RULINGS 2026-09-13bo, interviewed;
-    spec §16g) — the ONE rule that replaces every family derivation of
-    2026-09-13: §16e (3)'s row / ring / footprint / NAME attempts, §16f
-    (1)'s shared-authored-datum condition and §16f (4)'s partition by pad.
-
-    (1) THE UNIT: bodies whose plan footprints overlap or come within
-    ``touch_m`` are one unit, chained transitively — :func:`_clusters`
-    with ``min_members=1``, so two bodies of ONE member bind as readily
-    as a deck and its piers, which is what "covering the same footprint"
-    means.  A body touching nothing is its own unit and is not here.
-
-    (2) ONE ZERO PER UNIT, the datum by PRIORITY: a DECK member's own
-    zero (§16e (2)/(6)); else the plane of the emitted ``building`` pad
-    most of the unit's contacts stand on — the CLUSTER pad (§30 (4)) where
-    the unit's footprint union passes ``cluster_min_m2``; else the median
-    ground under the unit's contacts.  A member further than ``visual_m``
-    off the plane is REPORTED and seated anyway.  PAVEMENT IS KING only
-    for a unit standing ENTIRELY on rolled-on pavement — inside a mixed
-    unit the datum rule wins (13bo, superseding §16f (5)).
-
-    (3) AS AMENDED BY §16g (6) (owner RULINGS 2026-09-13cn): a CONNECTOR
-    (:func:`_is_connector`) is a body that CONNECTS TWO UNITS, and it is
-    no longer left out of anything — it is seated on the datum of the unit
-    its HIGH end touches and records both ends in ``connector_of`` until
-    §10's station cut is written for it.  A body whose every contact
-    chains into ONE unit is that unit's MEMBER however long it is.  The
-    topology can only be read from the plan-wide partition, so the
-    per-``Unit`` path below never names a connector at all.
-
-    Mutates ``cands`` and the staged members' ``raw`` / ``ground_off`` in
-    place, the shape :func:`bind_families` and
-    ``placement_atom.bind_unit`` both take.  Returns the units, for the
-    census."""
-    if touch_m <= 0.0 or not cands:
-        return []
-    from . import placement_carrier as _pc
-    by_mi = {st.mi: st for st in staged}
-    if plan_wide:
-        return _bind_plan_wide(cands, by_mi, surface, counts, plan_wide,
-                               visual_m=visual_m, touch_m=touch_m,
-                               connector_span_m=connector_span_m,
-                               cluster_of=cluster_of,
-                               airside_floor=airside_floor,
-                               pads=pads, welded=welded)
-    clusters, _adj = _clusters(cands, touch_m, min_members=1)
-    units: list[Family] = []
-    bound_ci: set[int] = set()
-    counts.setdefault("unit_connectors_cut", 0)
-    for cl in clusters:
-        per: dict[int, list] = {}
-        for ci in cl:
-            c = cands[ci]
-            st = by_mi.get(c.member)
-            if st is None:
-                continue
-            cc = _contacts_of(c, st, surface)
-            if not cc:
-                continue
-            # §16g (6): NO connector test here.  This path sees ONE
-            # cluster and nothing outside it, so it can never witness the
-            # "two DIFFERENT units" the law requires — and a body whose
-            # every contact chains into one unit is that unit's member
-            # however long it is (13cn).  The topology is asked only where
-            # the plan-wide partition exists (:func:`_bind_plan_wide`).
-            per[ci] = cc
-        if len(per) < 2:
-            continue
-        # §16g (2): PAVEMENT IS KING only for a unit standing ENTIRELY on
-        # rolled-on pavement — an object never moves the aircraft, but a
-        # terminal wall with one foot on apron is not "on pavement".
-        if all(_all_on_pavement(cc, surface) for cc in per.values()):
-            counts["unit_all_on_pavement"] = \
-                counts.get("unit_all_on_pavement", 0) + 1
-            continue
-        boxes = [b for ci in cl for b in (cands[ci].part_boxes or
-                                          ([cands[ci].box] if cands[ci].box else []))]
-        area = union_area_m2(boxes)
-        # ── the datum, by priority ───────────────────────────────────
-        zero: float | None = None
-        where = ""
-        src = ""
-        deck = [ci for ci in per if _is_deck_member(by_mi[cands[ci].member])]
-        for ci in sorted(deck):
-            a = cands[ci].anchor
-            if a.surface_z is not None:
-                zero = float(a.surface_z) - float(a.y_zero)
-                where = by_mi[cands[ci].member].m.resource.rsplit("/", 1)[-1]
-                src = "deck"
-                break
-        if zero is None:
-            # §16g (2): THE PAD MOST OF THE UNIT'S CONTACTS STAND ON, and
-            # its OWN plane (``median(pad.z)``, 13aq's reading).  This IS
-            # the §30 (4) CLUSTER PAD for a large unit and needs no second
-            # branch to say so: where the unit's footprint union passes
-            # ``cluster_pad_min_m2`` the design surface has already priced
-            # every pad the union stands on as ONE plane
-            # (``constraints.pads._plane_groups``), so the pad the
-            # plurality names carries that plane's level.  A branch that
-            # took the MEDIAN OVER SEVERAL PADS instead was written and
-            # DELETED: at KCLT it fired on ``unit:3``'s hangars, whose
-            # 5,000 m2 union the design surface does NOT fuse, and
-            # averaged two planes that are not one.
-            allc = [q for cc in per.values() for q in cc]
-            step = max(1, len(allc) // FAMILY_CONTACTS_MAX)
-            p = pad_plurality(allc[::step], pads)
-            if p is not None and p.z:
-                zero, where, src = _median(p.z), p.ref, "pad"
-                if cluster_min_m2 > 0.0 and area >= cluster_min_m2:
-                    src = "cluster_pad"
-        if zero is None:
-            zero = _median([q[3] - q[2] for cc in per.values() for q in cc])
-            where, src = "", "ground"
-        fid = f"{unit_id or 'unit'}#{cl[0]}@{src}"
-        mems = sorted({cands[ci].member for ci in per})
-        gz = [cands[ci].anchor.surface_z - cands[ci].anchor.y_zero
-              for ci in per if cands[ci].anchor.surface_z is not None]
-        moved = 0
-        n_off = 0
-        n_contacts = 0
-        for ci, cc in sorted(per.items()):
-            c = cands[ci]
-            st = by_mi[c.member]
-            if (src != "ground" and _far_below(cc, zero, visual_m)
-                    and not _rests_on_unit(cands[ci], cc, _others(cands, per, ci),
-                                           zero, touch_m, visual_m)):
-                # owner RULINGS 2026-10-19aq (#721): it leaves the unit
-                counts["unit_members_left_far_below"] = \
-                    counts.get("unit_members_left_far_below", 0) + 1
-                _leave(cands, ci, st, unit_id or "unit")
-                continue
-            n_contacts += len(cc)
-            if visual_m > 0.0 and abs(_own_zero(cc) - zero) > visual_m:
-                n_off += 1
-            best = min(cc, key=lambda q: (round(abs(q[3] - q[2] - zero), 6),
-                                          round(abs(q[2]), 6), q[0], q[1]))
-            own = best[3] - best[2]
-            a = _ar.Anchor(
-                c.anchor.body_class, best[0], best[1], best[3] - zero,
-                f"{UNIT_REASON} {fid} of {len(mems)} member(s) on "
-                + (f"pad {where}" if src in ("pad", "cluster_pad")
-                   else (f"deck {where}" if src == "deck"
-                         else "its median ground"))
-                + f" at {zero:.2f} (own ground {own - zero:+.2f} m)",
-                best[3], family=fid)
-            grp0 = (st.groups[c.group] if 0 <= c.group < len(st.groups) else ())
-            if not grp0:
-                continue
-            k0 = _pc.senior_of(st.raw, grp0)
-            r0 = st.raw[k0]
-            st.raw[k0] = (r0[0], r0[1], a) + tuple(r0[3:])
-            _off = _pb.anchor_ground_off(
-                a, tuple(f for j in grp0 for f in st.raw[j][3]), surface)
-            if c.group < len(st.ground_off):
-                st.ground_off[c.group] = _off
-            cands[ci] = _dc.replace(c, anchor=a, ground_off=_off)
-            bound_ci.add(ci)
-            moved += 1
-        if not moved:
-            continue
-        counts["bodies_bound_to_unit"] = \
-            counts.get("bodies_bound_to_unit", 0) + moved
-        counts["footprint_units"] = counts.get("footprint_units", 0) + 1
-        counts[f"unit_datum_{src}"] = counts.get(f"unit_datum_{src}", 0) + 1
-        if n_off:
-            counts["unit_members_off_the_plane"] = \
-                counts.get("unit_members_off_the_plane", 0) + n_off
-        units.append(Family(
-            id=fid, unit=unit_id or "",
-            members=tuple(by_mi[m].m.resource for m in mems if m in by_mi),
-            bodies=moved, contacts=n_contacts, zero_z=zero, pad=where,
-            spread_before_m=((max(gz) - min(gz)) if gz else 0.0),
-            spread_after_m=0.0, apart=()))
-    return units
-
-
-def seat_viaducts(cands: list, staged: _t.Sequence[_t.Any],
-                  surface: _ar.Surface, counts: dict,
-                  viaducts: _t.Mapping[str, _t.Any], *, unit_index: int,
-                  visual_m: float = 0.0,
-                  beside: "_t.Callable[[str, _t.Sequence[_t.Any]], bool] | None" = None
-                  ) -> list[Family]:
-    """owner RULINGS 2026-10-03e (#290): A UNIT'S VIADUCT RIDES THE UNIT.
-
-    ``viaducts`` is :func:`bridge_family.unit_viaducts`'s plan-wide
-    answer.  Every candidate of this pass that is a piece of one — the
-    DECK member's own bodies, and every body §16e (3) names as that
-    deck's (``Body.bridge_of``: its plan centre inside the deck's model
-    footprint) which no §16g unit seat already placed, and every such
-    body of a member SHARING THE DECK'S PLACEMENT FRAME that stands on
-    the deck's authored surface at its edge (``beside(deck, parts)`` —
-    ``placement_plan._deck_rider``: a sidewalk or kerb beside the plate,
-    the OTHH lesson of §16e (3)) — is seated at the viaduct's unit zero by the one anchor rewrite (:func:`_seat`), so the
-    deck's y = 0 stands at the unit datum and the piers, sidewalks,
-    railings, signs and kerb segments with it: ONE rigid unit, spread 0.
-    A body a unit seat already placed keeps it (it IS the unit's level,
-    or another block's).  A free-standing deck is not in ``viaducts``
-    and keeps 2026-09-30g (3).
-
-    Runs AFTER :func:`bind_footprint_units` and BEFORE the carrier search,
-    so whatever rides the deck rides it at the unit's level."""
-    if not viaducts or not cands:
-        return []
-    from .bridge_family import body_bridge, frame_of, viaduct_of
-    by_mi = {st.mi: st for st in staged}
-    # issue #1179: a deck resource may be SEVERAL connected structures,
-    # each claimed (or not) on its own — a body is the viaduct's only
-    # where it stands in a claimed piece (``bridge_family.viaduct_of``)
-    mine: dict[tuple, list] = {}
-    by_res: dict[str, list] = {}
-    for _k, w in sorted(viaducts.items()):
-        mine.setdefault((w.unit, w.member), []).append(w)
-        by_res.setdefault(w.resource or w.deck, []).append(w)
-    per_v: dict[str, dict[int, list]] = {}
-    for ci, c in enumerate(cands):
-        st = by_mi.get(c.member)
-        # §9a: an isolated share is no viaduct's (13y (4))
-        if st is None or c.body_class == _ar.BASIN or c.anchor.isolated:
-            continue
-        grp = (st.groups[c.group]
-               if 0 <= c.group < len(st.groups) else ())
-        parts = [q for i in grp for q in st.raw[i][0]]
-        v = viaduct_of(mine.get((unit_index, c.member)), parts)
-        if v is None:
-            if getattr(c.anchor, "unit_seat", False):
-                continue
-            key = body_bridge(getattr(st, "bridge", ()) or (), grp)
-            v = viaduct_of(by_res.get(key), parts) if key else None
-            if v is None and beside is not None:
-                fr = frame_of(getattr(st, "m", None))
-                v = next((w for _k, w in sorted(viaducts.items())
-                          if fr is not None and w.frame == fr
-                          and beside(w.deck, parts)), None)
-                if v is not None:
-                    counts["viaduct_bodies_beside_the_plate"] = \
-                        counts.get("viaduct_bodies_beside_the_plate", 0) + 1
-            if v is None:
-                continue
-        cc = _contacts_of(c, st, surface)
-        if not cc:
-            continue
-        per_v.setdefault(v.deck, {})[ci] = cc
-    out: list[Family] = []
-    for key, per in sorted(per_v.items()):
-        v = viaducts[key]
-        n0 = counts.get("bodies_bound_to_unit", 0)
-        out.extend(_seat(cands, by_mi, surface, counts, per, v.zero,
-                         f"{key.rsplit('/', 1)[-1]} on {v.where or v.src}",
-                         VIADUCT_SRC, v.uid, visual_m))
-        counts["viaduct_bodies_seated"] = \
-            counts.get("viaduct_bodies_seated", 0) \
-            + counts.get("bodies_bound_to_unit", 0) - n0
-    return out
 
 
 def cluster_zero_allowed(forced: _t.Sequence[int], st: _t.Any,
@@ -606,86 +331,44 @@ def plan_units_and_connectors(plan: _t.Any, touch_m: float,
                               ) -> "tuple[list[PlanUnit], list[PlanConnector]]":
     """§16g (1) PLAN-WIDE with §16g (6)'s CONNECTOR reading.
 
-    THE PARTITION IS UNCHANGED — the units are exactly the ones §16g (1)
-    already derived, and an identified connector STAYS IN ITS UNIT for the
-    census (§16g (6) (2): "still chained for the purpose of the unit
-    census").  What the connector reading adds is a question asked of each
-    LONG body inside its own unit: **is this body the link?**  Remove it
-    and see what its unit falls into.
+    ONE UNIT PER GROUP (owner RULINGS 2026-12-02a, spec ``grouping-20261202``
+    stage 4): a unit is one FOOTPRINT-VIEW GROUP of two or more bodies
+    (``footprint_view.plan_groups``), across placement units -- the same
+    population the design surface's ``plan_clusters`` reads (§16g (9) ONE
+    POPULATION).  The touch chain, the spanning-sheet links (27a (1)) and
+    the S6 contents attachment that used to derive it here are deleted: the
+    view is that derivation (a ground sheet links nothing, a free line is in
+    no group, contents join their host).  A body in a group of its own is no
+    unit and seats alone (§16c), as before.  ``contents_min_fraction`` and
+    ``sheet_chain_min_fraction`` are read by nothing and kept only so the
+    callers' signature stands.
 
-    * The remainder breaks into two or more COMPONENTS and the body's two
-      hull ends touch two DIFFERENT ones — it CONNECTS them.  "Two
-      different units" can only ever mean this: a body that chains two
-      groups makes them one unit by existing, so the partition WITH it in
-      can never witness the split.
-    * The remainder stays connected and the body touches it at ONE end
-      only, with nothing within ``connector_span_m`` of the other — it
-      connects that unit to open ground (the HECA elevated rail running
-      off the terminal).
-    * Anything else — every contact into one component, or a free end with
-      a unit inside the reach — is a MEMBER however long it is.  That is
-      13cn's correction and the SPJC viaduct.
+    A WALL-TOP PLATE (#2099 P5b) and a RETAINING wall's plate (#2120 R2 W5)
+    keep their own datum and are no unit member.  THE CUT CONNECTORS
+    (unit-platform spec §2, owner RULINGS 2026-09-28a (2), V3 kept): a body
+    carrying a part of ``cut`` is out of its unit.
 
-    Held to the LONG bodies (``connector_span_m``), so the cost is one
-    sub-clustering per long body and nothing at all when the law is
-    disarmed.
-
-    §16g (10) (4) ONLY A WALLED BODY LINKS A UNIT (owner RULINGS
-    2026-09-14ah).  The same rule the design surface's ``plan_clusters``
-    applies to its clusters, applied to the UNIT — they are one relation
-    (§16g (9) ONE POPULATION) and a leaf rule that held on one side only
-    would be two populations again.
-
-    S6 CONTENTS (spec ``pack-read-once-fast-spec.md`` §F.2, issue #30,
-    #10): a LEAF whose footprint lies inside a walled host (``[placement]
-    contents_min_fraction`` of it, the host widened by ``touch_m``) JOINS
-    that host's unit — its pids and bodies, never its boxes, so the unit's
-    datum is its hosts' alone (F.4) — and a walled body that chains with
-    nothing becomes a unit of its own when it holds contents.  The chain,
-    the connector reading and the design surface's clusters are computed
-    over the walled bodies exactly as before; contents are attached to
-    the result and link nothing.  0 disarms.  MEASURED at HECA: with the design
-    cluster resolved but the unit still chaining through slabs, the T3
-    terminal stayed in ``fu:38:23@cluster_pad`` — 52 members on one datum
-    — and its body sat 7.50 m above its own ground.  A body whose tallest
-    component's ``Part.height_m`` is under ``chain_min_height_m``, or
-    whose member the plan already calls a DECK, is its own unit.  0
-    disarms; a plan carrying no height at all does not apply it and the
-    count says so (``unit_chain_no_height``).
-
-    A SPANNING SHEET CHAINS (owner RULINGS 2026-09-27a (1), issue #69):
-    a non-deck leaf overlapping TWO or more walled bodies' footprints by
-    ``sheet_chain_min_fraction`` of the smaller footprint LINKS them and
-    joins their unit — :mod:`sheet_chain`, the one derivation
-    ``plan_clusters`` asks too.  Over one body it stays a leaf (and may
-    still be CONTENTS).  0 disarms.
-
-    THE CUT CONNECTORS (unit-platform spec §2, owner RULINGS 2026-09-28a
-    (2)): ``cut`` is the part-id set of every connector the plan's ONE
-    verdict (``footprint_connector.solid_connectors``) calls NOT solid.  A
-    body carrying one of them neither chains, links as a sheet, nor rides
-    as contents — it is cut out of its chain exactly as
-    ``plan_clusters`` cuts it, so the rail no longer makes HECA's T2 and
-    T3 one unit.  Empty = every body chains as before (a plan with no
-    stamped verdict).
-
-    ``pool`` (``airport/pool.WorkPool``, issue #362) reads the spanning
-    sheets' overlaps and a large cluster's contact sweep; units and
-    connectors are the ones no pool gives."""
+    THE CONNECTOR READING is unchanged: inside a unit, a LONG walled body
+    (``connector_span_m``) whose removal parts the unit's walled bodies, or
+    leaves one end free with nothing within the span, is a CONNECTOR
+    (``footprint_connector.connectors_of_cluster``).  ``pool`` reads a
+    large unit's contact sweep there."""
     if touch_m <= 0.0 or not getattr(plan, "units", ()):
         return [], []
+    from .footprint_view import FREE, cut_groups, plan_groups
+    from .placement_family import _groups_memo
     bodies, _of_pid = bodies_of_plan(plan)
+    gid_of = _groups_memo(plan, plan_groups)
+    if cut:
+        gid_of = cut_groups(plan, gid_of, cut, touch_m)
     parts_of = {p.pid: p for u in plan.units for m in u.members
                 for p in m.parts}
     any_height = any(float(getattr(q, "height_m", 0.0)) > 0.0
                      for q in parts_of.values())
     shims: list[_PShim] = []
+    key_of: list[_t.Any] = []
     for key, pids in sorted(bodies.items()):
         ui, mi, _gi = key
-        # #2099 P5b: a WALL-TOP PLATE keeps its §16e datum and is no unit
-        # member -- a pad it touches would lend it the pad's zero; #2120 R2
-        # W5: nor is a RETAINING wall's (16k, 14a (2): a wall never chains a
-        # building; its plate is never another frame's zero)
         kind = getattr(plan.units[ui].members[mi], "plate_kind", "")
         if kind == WALL_TOP_PLATE or kind in UNIT_FREE_PLATES:
             if counts is not None:
@@ -694,167 +377,56 @@ def plan_units_and_connectors(plan: _t.Any, touch_m: float,
             continue
         live = [parts_of[q] for q in pids
                 if q in parts_of and not parts_of[q].line]
-        bx = [q.box for q in live]
-        if bx:
-            tall = max((float(getattr(q, "height_m", 0.0)) for q in live),
-                       default=0.0)
-            walled = (chain_min_height_m <= 0.0 or not any_height
-                      or (tall >= chain_min_height_m
-                          and not member_is_bridge_deck(       # 10-22b
-                              plan.units[ui], plan.units[ui].members[mi])))
-            shims.append(_PShim(len(shims), key, bx, frozenset(pids),
-                                plan.units[ui].members[mi].resource,
-                                tuple(r for q in live
-                                      for r in getattr(q, "rings", ())
-                                      if len(r) >= 3), walled,
-                                base_y=min(float(q.base_y) for q in live),
-                                footed=any(getattr(q, "feet", ()) for q in live)))
-    if len(shims) < 2:
-        return [], []
-    # §16g (10) (4): the chain runs over the WALLED bodies alone; a LEAF
-    # is its own unit, seated on its own ground or its carrier.  §2: a
-    # CUT connector is neither — it is out of the chain altogether.
-    gone = ({i for i, q in enumerate(shims) if q.pids & cut}
-            if cut else set())
-    walled_ix = [i for i, q in enumerate(shims) if q.walled and i not in gone]
-    leaves = [i for i, q in enumerate(shims)
-              if not q.walled and i not in gone]
+        if not live:
+            continue
+        tall = max((float(getattr(q, "height_m", 0.0)) for q in live), default=0.0)
+        walled = (chain_min_height_m <= 0.0 or not any_height
+                  or (tall >= chain_min_height_m
+                      and not member_is_bridge_deck(       # 10-22b
+                          plan.units[ui], plan.units[ui].members[mi])))
+        shims.append(_PShim(len(shims), key, [q.box for q in live], frozenset(pids),
+                            plan.units[ui].members[mi].resource,
+                            tuple(r for q in live for r in getattr(q, "rings", ())
+                                  if len(r) >= 3), walled,
+                            base_y=min(float(q.base_y) for q in live),
+                            footed=any(getattr(q, "feet", ()) for q in live)))
+        g = gid_of.get(min(pids), FREE)
+        key_of.append(("p", min(pids)) if g == FREE else ("g", g))
+    gone = {i for i, q in enumerate(shims) if q.pids & cut} if cut else set()
     if counts is not None and cut:
         counts["unit_connectors_cut_out"] = len(gone)
-    if walled_ix:
-        sub = [shims[i] for i in walled_ix]
-        clusters, _adj = _clusters(sub, touch_m, min_members=1, counts=counts)
-        clusters = [[walled_ix[k] for k in cl] for cl in clusters]
-    else:
-        clusters, _adj = [], {}
-    # §16g (10) (4) AMENDED (RULINGS 2026-09-27a (1)): a SPANNING SHEET
-    # links the walled bodies it overlaps and joins their unit; a walled
-    # body it links that chained with nothing enters the unit with it
-    links: list = []
-    if sheet_chain_min_fraction > 0.0 and leaves and len(walled_ix) >= 2:
-        from .sheet_chain import merge_by_sheets, sheet_links
-        _ml, _mo = m_per_deg_exact(shims[walled_ix[0]].box[0])
-        links = sheet_links(
-            shims, walled_ix, leaves, sheet_chain_min_fraction,
-            is_deck=lambda i: member_is_bridge_deck(           # 10-22b
-                plan.units[shims[i].key[0]],
-                plan.units[shims[i].key[0]].members[shims[i].key[1]]),
-            is_footed=lambda i: shims[i].footed,
-            ml=_ml, mo=_mo, counts=counts, prefix="unit_", pool=pool,
-            top_y=lambda i, _s=shims, _p=parts_of: _top_y(_s[i].pids, _p))
-        if links:
-            clusters = [cl for cl in merge_by_sheets(clusters, links)
-                        if len(cl) >= 2]
-            _sheets = {s for s, _b in links}
-            leaves = [i for i in leaves if i not in _sheets]
-    # NO BACKFILL: a body that chains with nothing has never been a
-    # PlanUnit here (``_clusters`` drops the singletons) and is seated on
-    # its own ground by the default path — which is exactly what §16g
-    # (10) (4) says a LEAF must be.  Adding singleton units would be a
-    # second change riding on this one.
+    groups: dict[_t.Any, list[int]] = {}
+    for i, k in enumerate(key_of):
+        if i not in gone:
+            groups.setdefault(k, []).append(i)
+    units = [g for _k, g in sorted(groups.items(), key=lambda kv: kv[1][0]) if len(g) >= 2]
     if counts is not None:
-        counts["unit_leaf_bodies"] = len(leaves)
+        counts["unit_leaf_bodies"] = sum(1 for i, q in enumerate(shims)
+                                         if not q.walled and i not in gone)
         counts["unit_chain_no_height"] = 0 if any_height else 1
-    # every body that is IN a unit: the "nothing at the other end" test is
-    # about the whole plan, not about the connector's own unit (a rail
-    # ending 50 m short of the NEXT building connects two things).  The
-    # index is built ONCE (RULINGS 2026-09-14e).
-    index = (_near_index([i for cl in clusters for i in cl], shims)
+    # every walled body that is IN a unit: the "nothing at the other end"
+    # test is about the whole plan (a rail ending 50 m short of the NEXT
+    # building connects two things); the index is built ONCE (14e)
+    walled_in = [[i for i in g if shims[i].walled] for g in units]
+    index = (_near_index([i for w in walled_in for i in w], shims)
              if connector_span_m > 0.0 else None)
-    # S6 CONTENTS (issue #30 / #10): attached AFTER the chain, so no leaf
-    # can link two units and the connector index above is the walled one
-    contents: dict[int, int] = {}
-    singles: list[int] = []
-    freed: list[list[int]] = []
-    if contents_min_fraction > 0.0 and leaves and walled_ix:
-        from .contents import attach_contents
-        ml, mo = m_per_deg_exact(shims[walled_ix[0]].box[0])
-        contents, singles = attach_contents(
-            shims, clusters, walled_ix, leaves, touch_m,
-            contents_min_fraction, counts,
-            is_deck=lambda i: member_is_bridge_deck(           # 10-22b
-                plan.units[shims[i].key[0]],
-                plan.units[shims[i].key[0]].members[shims[i].key[1]]),
-            base_y=lambda i: shims[i].base_y, ml=ml, mo=mo,
-            deck_verdict=lambda i: member_is_deck(
-                plan.units[shims[i].key[0]].members[shims[i].key[1]]),
-            stands_free=_rider_witness(plan, shims, ml, mo),     # 13r
-            freed=freed)
-    held: dict[int, list[int]] = {}
-    for i, k in sorted(contents.items()):
-        held.setdefault(k, []).append(i)
     out: list[PlanUnit] = []
     conns: list[PlanConnector] = []
-    conn_keys: set = set()
-    hosts = [(k, list(cl)) for k, cl in enumerate(clusters)]
-    hosts += [(-1 - s, [s]) for s in singles]
-    for k, cl in hosts:
+    for cl, wl in zip(units, walled_in):
         boxes = [b for i in cl for b in shims[i].part_boxes]
-        uid = (f"fu:{shims[cl[0]].key[0]}:{cl[0]}" if k >= 0
-               else f"fu:{shims[cl[0]].key[0]}:{cl[0]}/host")
-        full = cl + held.get(k, [])
-        deck_pids, deck = _deck_lending(full, shims, plan, touch_m,
+        uid = f"fu:{shims[cl[0]].key[0]}:{cl[0]}"
+        deck_pids, deck = _deck_lending(cl, shims, plan, touch_m,
                                         connector_span_m, counts)
         out.append(PlanUnit(
-            id=uid,
-            bodies=tuple(shims[i].key for i in full),
-            pids=frozenset().union(*(shims[i].pids for i in full)),
-            members=tuple(sorted({shims[i].resource for i in full})),
-            # F.4: the datum is the HOSTS' — contents add no box
+            id=uid, bodies=tuple(shims[i].key for i in cl),
+            pids=frozenset().union(*(shims[i].pids for i in cl)),
+            members=tuple(sorted({shims[i].resource for i in cl})),
             boxes=tuple(boxes), area_m2=union_area_m2(boxes),
             deck_pids=deck_pids, deck=deck))
-        if connector_span_m <= 0.0 or k < 0:
-            continue
-        conns.extend(connectors_of_cluster(cl, uid, shims, touch_m,
-                                           connector_span_m, index, pool))
-    out.extend(_rider_units(freed, shims))
+        if connector_span_m > 0.0 and len(wl) >= 2:
+            conns.extend(connectors_of_cluster(wl, uid, shims, touch_m,
+                                               connector_span_m, index, pool))
     return out, conns
-
-
-def _rider_units(freed: _t.Sequence[_t.Sequence[int]],
-                 shims: _t.Sequence[_PShim]) -> list[PlanUnit]:
-    """owner RULINGS 2026-11-13r (#2053): each rider the witness freed is a
-    unit of its OWN (``fu:<unit>:<body>/rider``, a root of its own), so
-    :func:`plan_unit_datums` seats it on the ground (or pad) under its own
-    parts with no wall base — never on its host's walls, and never on the
-    per-body low-side foot, which reads a figure's hands inside the contact
-    band as feet (SBRJ ``policeman4``: 0.90 m under)."""
-    out = []
-    for body in freed:
-        boxes = [b for i in body for b in shims[i].part_boxes]
-        out.append(PlanUnit(
-            id=f"fu:{shims[body[0]].key[0]}:{body[0]}/rider",
-            bodies=tuple(shims[i].key for i in body),
-            pids=frozenset().union(*(shims[i].pids for i in body)),
-            members=tuple(sorted({shims[i].resource for i in body})),
-            boxes=tuple(boxes), area_m2=union_area_m2(boxes)))
-    return out
-
-
-def _rider_witness(plan: _t.Any, shims: _t.Sequence[_PShim], ml: float,
-                   mo: float) -> _t.Callable:
-    """owner RULINGS 2026-11-13r (#2053): the free-rider witness at the
-    law's ``[basin] contact_band_m`` and ``[placement] split_tol_m``
-    (``airport/rider_floor``)."""
-    from ..law import Law
-    from .contents import _poly
-    from .rider_floor import free_rider_witness
-    st = Law.load().tables.structures
-    return free_rider_witness(
-        plan, shims, lambda i: _poly(shims[i].rings, shims[i].part_boxes,
-                                     ml, mo), ml, mo,
-        float(st.basin.contact_band_m), float(st.placement.split_tol_m))
-
-
-def _top_y(pids: _t.AbstractSet[int], parts_of: _t.Mapping[int, _t.Any]
-           ) -> "float | None":
-    """A body's highest authored y over its solid parts (``base_y +
-    height_m``) — the reading ``sheet_chain`` refuses a below-grade sheet
-    on (issue #1172); ``None`` where no part is known."""
-    tops = [float(parts_of[q].base_y)
-            + float(getattr(parts_of[q], "height_m", 0.0) or 0.0)
-            for q in pids if q in parts_of and not parts_of[q].line]
-    return max(tops) if tops else None
 
 
 def _centres(boxes: _t.Sequence[tuple[float, float, float, float]],

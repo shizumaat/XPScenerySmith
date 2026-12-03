@@ -46,8 +46,7 @@ def _member(path: str, **kw):
 
 
 def _partition(members, scatter=(), touch=0.5):
-    return C.partition(members, 0.25, 0.001, 200_000, 1.0, 50_000, 1.0, 4, None,
-                       (), 0.0, 0, list(range(len(members))), 0.0, 0.0, 0.0,
+    return C.partition(members, 1.0, 1.0, 4, None,
                        scatter_members=scatter, piece_touch_m=touch)
 
 
@@ -110,10 +109,8 @@ def test_no_scatter_member_partitions_as_before(field, tmp_path):
     other = _write_obj(tmp_path / "Terminal" / "shed.obj", [_box(10.0, 0.0, 3.0, 3.0, 4.0)])
     ms = [_member(field), _member(other, oid="o2")]
     a = _partition(ms, scatter=())
-    b = C.partition(ms, 0.25, 0.001, 200_000, 1.0, 50_000, 1.0, 4, None,
-                    (), 0.0, 0, list(range(len(ms))), 0.0, 0.0, 0.0)
-    assert a.contacts == b.contacts and a.abutments == b.abutments
-    assert a.structures == b.structures and a.pairs_tested == b.pairs_tested
+    b = C.partition(ms, 1.0, 1.0, 4, None)
+    assert a.contacts == b.contacts
     for p, q in zip(a.parts, b.parts):
         assert not p.scatter and np.array_equal(p.feet, q.feet)
         assert len(p.rings) == len(q.rings)

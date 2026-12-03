@@ -16,6 +16,9 @@ from auto_patch_v2.airport.placement_plan import _split_by_unit
 import auto_patch_v2.airport.anchor_rule as AR
 
 
+from test_v2connector import ContactView  # noqa: E402
+
+
 def _lat(m: float) -> float:
     return 41.0 + m / 111_132.0
 
@@ -67,7 +70,7 @@ class _Unit:
         self.members = tuple(members)
 
 
-class _Plan:
+class _Plan(ContactView):
     def __init__(self, units, contacts=()):
         self.units = tuple(units)
         self.contacts = tuple(contacts)
@@ -98,79 +101,9 @@ def _units(plan, frac=0.95):
                                         contents_min_fraction=frac)[0]
 
 
-def test_contents_join_their_building_and_do_not_move_its_datum():
-    """F.2: the floor, the glass and the chair are CONTENTS of the hangar's
-    unit — one unit, all their parts in its join — while the unit's datum
-    boxes are the WALLS' alone (F.4) and the free cart stays out."""
-    plan = _building()
-    off = _units(plan, 0.0)
-    on = _units(plan)
-    assert len(off) == 1 and off[0].pids == frozenset({1, 2})
-    assert len(on) == 1
-    assert on[0].pids == frozenset({1, 2, 10, 11, 12})
-    assert on[0].boxes == off[0].boxes           # the datum is the hosts'
-    assert 13 not in on[0].pids                  # the free cart seats alone
-
-
-def test_a_walled_singleton_with_contents_becomes_a_unit():
-    """A building that is ONE walled body touching nothing was never a
-    unit (it seated alone by §16c) — its contents had nothing to join.
-    Holding contents makes it one; without contents nothing changes."""
-    plan = _building(second=False)
-    counts: dict = {}
-    assert FU.plan_units_and_connectors(plan, 0.5, 200.0, counts, 2.5)[0] == []
-    on = FU.plan_units_and_connectors(plan, 0.5, 200.0, counts, 2.5,
-                                      contents_min_fraction=0.95)[0]
-    # the 38 m floor slab runs past the 20 m building: not contents
-    assert len(on) == 1 and on[0].pids == frozenset({1, 11, 12})
-    assert counts["contents_host_singletons"] == 1
-
-
-def test_a_leaf_never_links_two_buildings():
-    """§16g (10) (4) stands: a slab lying half in each of two separate
-    buildings is contents of NEITHER, and the two stay two units."""
-    other = _Member("objects/other_walls.obj",
-                    [_Part(3, _box(0, 40, 40, 60), 8.0)])
-    other2 = _Member("objects/other_walls2.obj",
-                     [_Part(4, _box(40, 40, 60, 60), 8.0)])
-    bridge = _Member("objects/slab.obj", [_Part(20, _box(10, 10, 30, 50), 0.3)])
-    plan = _building(extra=[other, other2, bridge])
-    on = _units(plan)
-    assert len(on) == 2
-    assert all(20 not in u.pids for u in on)
-
-
-def test_below_grade_and_deck_leaves_are_never_contents():
-    """§48 (1) (c)/(d) adopted unchanged: a pit floor authored 4 m under its
-    own zero and a DECK member are never contents, however roofed."""
-    pit = _Member("objects/pit.obj", [_Part(30, _box(10, 5, 12, 7), 1.0,
-                                           base_y=-4.0)])
-    deck = _Member("objects/deck.obj", [_Part(31, _box(25, 5, 30, 10), 0.5)],
-                   deck_datum_z=100.0)
-    deck.deck_kind = "flag"
-    counts: dict = {}
-    on = FU.plan_units_and_connectors(_building(extra=[pit, deck]), 0.5,
-                                      200.0, counts, 2.5,
-                                      contents_min_fraction=0.95)[0]
-    assert 30 not in on[0].pids and 31 not in on[0].pids
-    assert counts["contents_refused_below_grade"] == 1
-    assert counts["contents_refused_deck"] == 1
-
-
-def test_contents_take_the_units_one_zero():
-    """§16g (2) through S6: host and contents read ONE seat row (the same
-    unit id and zero) from ``plan_wide_seats``; with the law disarmed the
-    contents have no row and seat on their own ground."""
-    plan = _building()
-    surface = lambda la, lo: 50.0 + (la - 41.0) * 111_132.0 * 0.05
-    rows_off, _ = FU.plan_wide_seats(plan, surface, (), 0.5, 0.0, {},
-                                     200.0, 2.5)
-    rows_on, _ = FU.plan_wide_seats(plan, surface, (), 0.5, 0.0, {},
-                                    200.0, 2.5, contents_min_fraction=0.95)
-    assert {10, 11, 12} & set(rows_off) == set()
-    zs = {rows_on[q][:2] for q in (1, 2, 10, 11, 12)}
-    assert len(zs) == 1
-    assert rows_on[1][:2] == rows_off[1][:2]      # the building did not move
+# stage 3/4 (owner RULINGS 2026-12-02a): CONTENTS are the footprint view's
+# L3 (a sheet or lone thin piece inside a group's outline joins that group),
+# pinned by ``test_footprint_view``; ``airport/contents.py`` is deleted.
 
 
 def test_one_file_never_straddles_two_units():

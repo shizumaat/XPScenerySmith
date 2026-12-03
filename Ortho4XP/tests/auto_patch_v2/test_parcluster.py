@@ -47,10 +47,20 @@ def _ground_unit(tmp_path, uid: str, slabs: int) -> RB.Unit:
 @pytest.fixture(scope="module")
 def plan(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("parcluster")
-    bare = dc.replace(_t3_unit(tmp, halls=2, placed=False), id="unit:7")
+    bare = _t3_unit(tmp, halls=2, placed=False)
+    # its own part ids: a plan's pids are unique (the view keys on them)
+    bare = dc.replace(bare, id="unit:7", members=tuple(
+        dc.replace(m, parts=tuple(dc.replace(p, pid=p.pid + 5000) for p in m.parts))
+        for m in bare.members))
     units = (_t3_unit(tmp, halls=3), _ground_unit(tmp, "unit:5", 3), bare)
+    # stage 4: the footprint view's groups -- each T3 complex one group,
+    # each ground slab its own (5 m apart)
+    groups = [(p.pid, 10 * ui + (mi if u.id == "unit:5" else 0))
+              for ui, u in enumerate(units) for mi, m in enumerate(u.members)
+              for p in m.parts]
     return RB.RebakePlan(icao="TEST", pack_name="p", pack_root="/pack",
-                         units=units, skipped=(), counts={})
+                         units=units, skipped=(), counts={},
+                         footprint_groups=tuple(sorted(groups)))
 
 
 def _clusters(plan, pool=None, counts=None):
@@ -148,13 +158,11 @@ def test_a_pool_that_dies_leaves_the_serial_clusters(plan, serial):
 #
 # Both are a READING replayed into a verdict: the pooled reading must give
 # the serial lists in the serial ORDER (the DFS walks the adjacency lists;
-# the sheet counts are replayed sheet by sheet).
+# the sheet chain is deleted, stage 3).
 
 from auto_patch_v2.airport import footprint_connector as FC   # noqa: E402
 from auto_patch_v2.airport import footprint_unit as FU        # noqa: E402
-from auto_patch_v2.airport import sheet_chain as SC           # noqa: E402
 
-from test_sheetchain import FRAC, _terminal                   # noqa: E402
 from test_v2connector import _blk, _lat, _shim                # noqa: E402
 from test_v2padcluster import TOUCH                           # noqa: E402
 
@@ -201,70 +209,29 @@ def test_any_split_of_the_sweep_is_the_sweep():
         assert [v for p in parts for v in p] == whole
 
 
-def _sheet_world():
-    """Twelve walled blocks in a row with 20 m between them, and thirty
-    sheets: over two blocks, over one, over none, over three."""
-    shims = [_shim(i, [_blk(_lat(60 * i), _lat(60 * i + 40))]) for i in range(12)]
-    walled = list(range(12))
-    spans = [(60 * k + 30, 60 * k + 70) for k in range(11)]            # two each
-    spans += [(60 * k + 5, 60 * k + 35) for k in range(8)]             # one each
-    spans += [(60 * k + 42, 60 * k + 58) for k in range(6)]            # none
-    spans += [(60 * k + 20, 60 * k + 150) for k in range(5)]           # three
-    for a, b in spans:
-        shims.append(_shim(len(shims), [_blk(_lat(a), _lat(b))]))
-    return shims, walled, list(range(12, len(shims)))
-
-
-def _links(pool=None, min_fraction=FRAC):
-    shims, walled, leaves = _sheet_world()
-    counts: dict = {}
-    fr: list = []
-    out = SC.sheet_links(shims, walled, leaves, min_fraction,
-                         is_deck=lambda i: i % 7 == 0, is_footed=lambda i: i % 5 == 0,
-                         ml=111_132.0, mo=111_132.0, counts=counts, prefix="t_",
-                         fractions=fr, pool=pool)
-    return out, counts, fr
-
-
-@pytest.mark.parametrize("n", [2, max(2, os.cpu_count() or 2)])
-def test_the_pooled_sheet_reading_is_the_serial_links(monkeypatch, n):
-    want = _links()
-    assert want[0] and want[1]["t_sheet_over_one_body"] and want[1]["t_sheet_refused_deck"]
-    assert any(len(b) == 3 for _s, b in want[0]) and len(want[2]) > 20
-    monkeypatch.setattr(SC, "POOL_MIN_SHEETS", 1)
-    with P.WorkPool(workers=n, out=lambda s: None) as pool:
-        assert _links(pool) == want
-        assert pool.tasks_done > 0
-        assert _links(pool, 0.999) == _links(None, 0.999)     # a second unit
-
-
-def test_the_plan_reads_the_same_units_connectors_and_clusters_through_a_pool(monkeypatch):
-    plan = _terminal(with_canopy=True)
-    kw = dict(chain_min_height_m=2.5, sheet_chain_min_fraction=FRAC)
+def test_the_plan_reads_the_same_units_connectors_and_clusters_through_a_pool(plan, monkeypatch):
+    kw = dict(chain_min_height_m=2.5)
     c0: dict = {}
     want = (FU.plan_units_and_connectors(plan, TOUCH, 10.0, c0, **kw),
             PF.plan_clusters(plan, TOUCH, **kw))
-    monkeypatch.setattr(SC, "POOL_MIN_SHEETS", 1)
     monkeypatch.setattr(FC, "POOL_MIN_BODIES", 1)
     c1: dict = {}
     with P.WorkPool(workers=2, out=lambda s: None) as pool:
         got = (FU.plan_units_and_connectors(plan, TOUCH, 10.0, c1, pool=pool, **kw),
                PF.plan_clusters(plan, TOUCH, pool=pool, **kw))
-        assert pool.tasks_done > 0
+    # the pooled composition itself is ``test_pooled_clusters_equal_serial``'s
     assert repr(got) == repr(want) and c1 == c0
 
 
-def test_a_dead_pool_leaves_the_serial_sweep_and_sheets(monkeypatch):
+def test_a_dead_pool_leaves_the_serial_sweep(monkeypatch):
     shims = _lattice()
     cl = list(range(len(shims)))
-    want_g, want_l = FC.contact_graph(cl, shims, 0.5), _links()
-    monkeypatch.setattr(SC, "POOL_MIN_SHEETS", 1)
+    want_g = FC.contact_graph(cl, shims, 0.5)
     monkeypatch.setattr(FC, "POOL_MIN_BODIES", 1)
     for _ in range(2):
         with P.WorkPool(_die_setup, workers=2, out=lambda s: None) as pool:
             assert FC.contact_graph(cl, shims, 0.5, pool) == want_g
             assert pool.fell_back
-            assert _links(pool) == want_l
 
 
 def _read_shared(_state, spec):

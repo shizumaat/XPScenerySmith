@@ -27,15 +27,14 @@ roots before the unit loop).
   5,354 pairs, is this reading).  A line part (fence,
   wall, barrier) never touches; ``line_segment`` and ``basin`` bodies are
   not nodes.  A pair of two frames is listed, never judged.
-* The group graph (§1.3): building ~ building where they touch; a
-  connector with an EVIDENCE carrier (``merged_into``, its reason not a
-  ``free_column._FALLBACKS`` answer) belongs to its carrier's group, and
-  its touches to buildings are edges; a connector with no evidence carrier
-  joins the buildings it touches; the bodies of one §16g unit in one frame
-  are one group (22o never torn) — the unit most of a body's parts are
-  seated in, the unit its own seat names (a §16c (7) bind seats a body in
-  its cluster's unit: LOWS ``domiki_lows_20`` b150 / ``_19`` b93) and the
-  22o group its seat was set by (``domiki_lows_37`` b152, fu:1:1493).
+* THE GROUPS (owner RULINGS 2026-12-02a, stage 2) are the footprint
+  view's, one per frame: the bodies whose parts are mostly in one group
+  (``plan_wide`` is ``footprint_view.group_seats``; ``Node.unit`` its
+  root), each of at least two bodies and one BUILDING; a connector with an
+  EVIDENCE carrier (``merged_into``, its reason not a
+  ``free_column._FALLBACKS`` answer) is in its carrier's.  The touching
+  PAIRS no longer group anything: they are the steps the pass lists, the
+  stacked decks and the connectors the deck warp reads.
 """
 from __future__ import annotations
 
@@ -73,8 +72,6 @@ class Node:
     fallback: str = ""              # a no-evidence carrier's file, or ""
     fixed: str = ""                 # why it is no node (§1.3 FIXED), or ""
     area: float = 0.0               # plan footprint, m2 (buildings)
-    family: str = ""                # the unit its SEAT names (anchor.family root)
-    grouped: str = ""               # the 22o group it was seated in (its reason)
 
     def span(self, p: _t.Any) -> tuple[float, float]:
         """A part's authored height span over the frame's one zero."""
@@ -101,16 +98,6 @@ def _majority_unit(b: _t.Any, plan_wide: _t.Mapping[int, tuple]) -> str:
             r = unit_root(seat[0])
             n[r] = n.get(r, 0) + 1
     return max(sorted(n), key=lambda r: n[r]) if n else ""
-
-
-def _grouped(reason: str) -> str:
-    """The 22o connected group a body's standing seat names
-    (``open_frame_seat.GROUP_REASON`` ``fu:N:M at``), or ""."""
-    from .open_frame_seat import GROUP_REASON
-    head = reason.split("; was:", 1)[0]
-    if not head.startswith(GROUP_REASON + " fu:"):
-        return ""
-    return unit_root(head[len(GROUP_REASON) + 1:].split(" ", 1)[0])
 
 
 def _carriers(b: _t.Any) -> tuple[str, str]:
@@ -145,13 +132,10 @@ def read_nodes(splits: _t.Sequence[_t.Any], members: _t.Mapping[str, tuple],
             kind = (CONNECTOR if not b.feet else
                     BUILDING if any(float(p.height_m) >= walled_m for p in ps) else GROUND)
             ev, fb = _carriers(b)
-            fam = str(getattr(a, "family", "") or "")
             out.append(Node((i, j), str(u.id), str(b.new_resource),
                             float(a.surface_z) - float(a.y_zero), kind,
                             _majority_unit(b, plan_wide), ps,
-                            float(getattr(b, "lift_m", 0.0) or 0.0), ev, fb,
-                            family=unit_root(fam) if fam.startswith("fu:") else "",
-                            grouped=_grouped(str(a.reason))))
+                            float(getattr(b, "lift_m", 0.0) or 0.0), ev, fb))
     return out
 
 
@@ -223,10 +207,10 @@ def touch_pairs(nodes: _t.Sequence[Node], touch_m: float
     return out, listed
 
 
-def groups_of(nodes: _t.Sequence[Node], pairs: _t.Iterable[tuple[int, int]],
+def groups_of(nodes: _t.Sequence[Node],
               by_name: _t.Mapping[tuple[str, str], int]) -> list[list[int]]:
-    """The §1.3 groups: node indices, each group of at least two bodies
-    and at least one BUILDING; a FIXED node is in none.  ``by_name``:
+    """The groups (module doc): node indices, each group of at least two
+    bodies and at least one BUILDING; a FIXED node is in none.  ``by_name``:
     ``(frame, file) -> node`` — one file is shared by every placement that
     bakes the same offset, so a carrier is looked up in its rider's frame."""
     up = list(range(len(nodes)))
@@ -240,17 +224,10 @@ def groups_of(nodes: _t.Sequence[Node], pairs: _t.Iterable[tuple[int, int]],
     def join(i: int, j: int) -> None:
         if not nodes[i].fixed and not nodes[j].fixed:
             up[find(i)] = find(j)
-    for (i, j) in pairs:
-        ki, kj = nodes[i].kind, nodes[j].kind
-        if GROUND in (ki, kj) or (ki == CONNECTOR and kj == CONNECTOR):
-            continue            # (a) / (b) / (c): every edge reaches a building
-        join(i, j)
     first: dict[str, int] = {}
     for i, n in enumerate(nodes):
-        # (d): one unit, read by its parts or named by its seat (a §16c (7)
-        # bind seats a body in the unit of the cluster it joined)
-        for unit in {n.unit, n.family, n.grouped} - {""} if not n.fixed else ():
-            k = f"{unit}|{n.frame}"
+        if n.unit and not n.fixed:
+            k = f"{n.unit}|{n.frame}"
             if k in first:
                 join(i, first[k])
             else:
@@ -258,7 +235,7 @@ def groups_of(nodes: _t.Sequence[Node], pairs: _t.Iterable[tuple[int, int]],
     for i, n in enumerate(nodes):
         if n.kind != CONNECTOR or not n.carrier:
             continue
-        j = by_name.get((n.frame, n.carrier))                     # (b)
+        j = by_name.get((n.frame, n.carrier))
         if j is None:
             # a piece riding a UNIT (``merged_into`` names it, #31)
             j = first.get(f"{unit_root(n.carrier)}|{n.frame}")

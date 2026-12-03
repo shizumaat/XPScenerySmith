@@ -43,6 +43,7 @@ from auto_patch_v2.law import Law
 from auto_patch_v2.model.constraints import Diff, Source
 from auto_patch_v2.model.rebake import Member, Part, RebakePlan, Unit
 from auto_patch_v2.planar import group as G
+from test_v2canopy import view_of
 from auto_patch_v2.solve.rows import _law_sides
 from auto_patch_v2.model.constraints import ConstraintSet
 
@@ -69,8 +70,9 @@ def _partition(members, contacts=(), abutments=()):
               "parts": sum(len(m.parts) for m in members),
               "contacts": len(contacts), "abutments": len(abutments)}
     return PackPartition("ZZZZ", "pack", "/p", (unit,), (), counts,
-                         tuple(contacts), tuple(abutments),
-                         {(0, i): (m.id, m.resource) for i, m in enumerate(members)})
+                         tuple(contacts), (),
+                         {(0, i): (m.id, m.resource) for i, m in enumerate(members)},
+                         footprint=view_of(members, abutments))
 
 
 # ── 1. THE ORDER: plan() filters a partition (§11a (3)) ─────────────────

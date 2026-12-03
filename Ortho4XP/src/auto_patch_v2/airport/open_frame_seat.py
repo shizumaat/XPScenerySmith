@@ -8,22 +8,26 @@ ground connecting shape, so bridges, road decks, etc. that touch or even
 come within a meter of a building must always move together with that
 building."
 
+THE GROUP IS THE FOOTPRINT VIEW'S (owner RULINGS 2026-12-02a, stage 2):
+the airport seen from underneath, its objects joined by anything but a free
+line (``footprint_view``); the object stage reads it as ``part id -> (group
+root, plan-wide zero)`` (``footprint_view.group_seats``).  No join is made
+here: the §16g roots' merges by plan box, by unchained parts and by pad
+level, and the plan-box fallback of a body with no part in a group, are
+gone with it.
+
 Two passes, both applied to one placement's record after its bodies are
 formed and before the lift and the cut:
 
 * :func:`rigid_open` — an OPEN frame (every member a deck or a deck
-  candidate: a bridge, a canopy) takes ONE zero per placement: the deck
-  datum where a body carries it, else the lowest (10-22c: no support
-  floats).  Moved out of ``placement_plan``.
-* :func:`group_zero` — every body whose parts belong to one CONNECTED SET
-  (a §16g footprint unit's ROOT: the pad-level and block passes cut one
-  connected unit into pieces, ``fu:16:6938/p2/b1``, and 22o puts the
-  pieces back together) takes that set's one zero — basin rims, line
-  segments, viaduct spans, decks, garage connectors alike; no per-pass
-  datum for a group member.  The set's zero is the median of its pieces'
-  zeros over its parts (:func:`root_zeros`).  The §16g chain is the
-  "touch or within a metre" relation (``[placement] touch_m``); a body
-  none of whose parts is chained keeps its own seat.
+  candidate: a bridge, a canopy) takes ONE zero per group: the deck datum
+  where a body carries it, else the lowest (10-22c: no support floats).
+* :func:`group_zero` — every body whose parts belong to one GROUP takes
+  that group's one zero in its frame — basin rims, line segments, viaduct
+  spans, decks, garage connectors alike; no per-pass datum for a group
+  member.  The zero is the rules' in force (:func:`root_zeros`: the
+  airside floor, else the median of the plan-wide zeros over its parts);
+  a body in no group keeps its own seat.
 
 Each re-anchored body's file is renamed for what it now bakes (R1,
 ``placement_file.named_body``).
@@ -36,10 +40,9 @@ import typing as _t
 from .adapted_riders import ADAPTED_SRC, ADAPTED_ZERO_REASON
 from .cut_portal_seat import CUT_BRIDGE_PLATE
 
-__all__ = ["OPEN_KINDS", "rigid_open", "open_sets", "open_zero", "frame_zero", "unit_root",
+__all__ = ["OPEN_KINDS", "rigid_open", "open_zero", "frame_zero", "unit_root",
            "frame_lifts", "carried_lift",
            "group_key", "root_zeros", "body_root",
-           "frame_root_boxes", "RootIndex", "merge_frame_roots", "unchained_links",
            "group_zero",
            "GROUP_REASON", "at_zero", "walled_lead", "walled_unit_zero", "UNIT_FREE_PLATES",
            "plate_led",
@@ -55,36 +58,63 @@ OPEN_KINDS = frozenset({"flag", "signature", "candidate"})
 GROUP_REASON = "one connected group"
 
 
-def rigid_open(record: _t.Any, m: _t.Any, open_frame: bool) -> _t.Any:
+def rigid_open(record: _t.Any, m: _t.Any, open_frame: bool,
+               root_of: "_t.Callable[[_t.Any], str | None]" = lambda b: None,
+               surface: _t.Any = None, float_bar: "tuple[float, float] | None" = None,
+               counts: "dict | None" = None) -> _t.Any:
     """Owner RULINGS 2026-10-22c (#1214): "prioritize the canopy or bridge
     deck, and that the pillars or supports stay attached, then seating the
     whole unit so no pillars are floating" — and 10-22f: "they should
     always move as a group".  Every body of a placement in an OPEN frame
-    takes ONE zero: the deck's datum where a body carries it, else the
-    LOWEST of the bodies' own zeros, so no support floats.  A body whose
+    takes ONE zero per GROUP: the deck's datum where a body carries it, else
+    the LOWEST of the bodies' own zeros, so no support floats.  A body whose
     seat tilt is baked into its vertices leaves the placement as it was.
 
-    ONE STRUCTURE IS ONE CONNECTED SET (#1599, 22o: "we only split and
-    seat separately, objects that are clearly at least a couple meters
-    apart with no above ground connecting shape"): one placement may hold
-    many structures — KATL's ``techo1.obj`` is 51 roofs over 600 m, each
-    on its own hall — so the one zero is taken per set of bodies whose
-    geometry boxes touch or come within :data:`TOUCH_M`
-    (:func:`open_sets`); a body alone in its set keeps its own seat, and a
-    set holding a body its building carries rests on that building."""
+    THE GROUP IS THE FOOTPRINT VIEW'S (owner RULINGS 2026-12-02a, stage 2;
+    #1599, 22o): one placement may hold many structures — KATL's
+    ``techo1.obj`` is 51 roofs over 600 m, each on its own hall — so the
+    one zero is taken per set of bodies ``root_of`` puts in one group
+    (:func:`body_root`); a body in no group is a set of its own, and a set
+    holding a body its building carries rests on that building.
+
+    THE Q5 GUARD (RULINGS 2026-12-02a Q5): a body the one zero would RAISE
+    so that a standing part of it floats over the bar (``float_bar`` on
+    ``surface``, :func:`group_zero`'s) keeps its seat, counted
+    ``rigid_open_kept_afloat``."""
     bodies = record.bodies
     if not open_frame or len(bodies) < 2:
         return record
     if any(getattr(b.seat, "applied", False) for b in bodies if b.seat is not None):
         return record
+    sets: dict[_t.Any, list[_t.Any]] = {}
+    for b in bodies:
+        r = root_of(b)
+        sets.setdefault(r if r else id(b), []).append(b)
     out = record
-    for group in open_sets(bodies):
+    for group in sets.values():
         zs = [float(b.anchor.surface_z) - float(b.anchor.y_zero) for b in group
               if b.anchor.surface_z is not None]
         if len(zs) < 2 or max(zs) - min(zs) <= 0.05:
             continue
         target = _set_zero(group)
         ids = {id(b) for b in group}
+        if float_bar is not None and surface is not None and target is not None \
+                and not any(b.anchor.datum for b in group):
+            # 10-22c "so no pillars are floating": the lowest own zero still
+            # floats a standing part over a dip of the relief it spans (PHLI
+            # phli-storage +2.96 m at 19.39) -- the set takes the zero that
+            # floats none (stage 4 R4)
+            nf = _no_float_zero(group, m, surface, float_bar[1], float_bar[0])
+            if nf is not None and target - nf > float_bar[0]:
+                target = nf
+                if counts is not None:
+                    _count(counts, "rigid_open_no_float", 1)
+        if float_bar is not None and surface is not None and target is not None:
+            held = {id(b) for b in group if b.anchor.surface_z is not None
+                    and _floats(b, m, target, surface, *float_bar)}
+            ids -= held
+            if counts is not None:
+                _count(counts, "rigid_open_kept_afloat", len(held))
         out = _at_zero(out, m, target, lambda b, _i=ids: id(b) in _i,
                        f"one rigid open structure at {target:.2f} (RULINGS 2026-10-22c)")
     return out
@@ -100,32 +130,6 @@ def _set_zero(group: _t.Sequence[_t.Any]) -> "float | None":
         if held:
             return min(held)
     return open_zero(group)
-
-
-def open_sets(bodies: _t.Sequence[_t.Any]) -> list[list[_t.Any]]:
-    """The bodies of one placement in CONNECTED SETS: two bodies are one
-    set where their geometry boxes (``geom_box``, else ``plan_box``) touch
-    or come within :data:`TOUCH_M`.  A body with no box joins every set
-    (the reading before #1599), so a record with no boxes is one set."""
-    boxes = [getattr(b, "geom_box", None) or getattr(b, "plan_box", None)
-             for b in bodies]
-    if any(q is None for q in boxes):
-        return [list(bodies)]
-    up = list(range(len(bodies)))
-
-    def find(i: int) -> int:
-        while up[i] != i:
-            up[i] = up[up[i]]
-            i = up[i]
-        return i
-    for i in range(len(bodies)):
-        for j in range(i + 1, len(bodies)):
-            if find(i) != find(j) and _gap_m(tuple(boxes[i]), [boxes[j]]) <= TOUCH_M:
-                up[find(i)] = find(j)
-    sets: dict[int, list[_t.Any]] = {}
-    for i, b in enumerate(bodies):
-        sets.setdefault(find(i), []).append(b)
-    return list(sets.values())
 
 
 def open_zero(bodies: _t.Sequence[_t.Any]) -> "float | None":
@@ -273,8 +277,8 @@ def root_zeros(plan_wide: _t.Mapping[int, tuple], plan: _t.Any = None,
             counts["groups_on_adapted_frame"] = len(fixed)
         if airside_out is not None:
             # the keys seated on the airside floor with their stand-side
-            # feet (``unchained_links``' precedence, owner RULINGS
-            # 2026-10-23e: airside wins)
+            # feet (owner RULINGS 2026-10-23e: airside wins; the #1949 pit
+            # join reads them)
             airside_out.update(az)
     return out
 
@@ -340,214 +344,18 @@ def carried_lift(record: _t.Any, m: _t.Any, lifts: _t.Mapping[str, float]) -> _t
 TOUCH_M = 1.0
 
 
-def frame_root_boxes(u: _t.Any, plan_wide: _t.Mapping[int, tuple]
-                     ) -> "RootIndex":
-    """``root -> the plan boxes of its parts`` in ONE frame (plan unit
-    ``u``) — what an unchained body of the frame is measured against.  A
-    LINE part's box is no root's (RULINGS 2026-11-14a (2)): a fence never
-    merges two roots nor takes a body into its unit."""
-    out: dict[str, list[tuple]] = {}
-    for m in getattr(u, "members", ()) or ():
-        for p in getattr(m, "parts", ()) or ():
-            seat = plan_wide.get(p.pid)
-            if (seat and seat[0] and getattr(p, "box", None)
-                    and not getattr(p, "line", False)):
-                out.setdefault(unit_root(seat[0]), []).append(tuple(p.box))
-    return RootIndex(out)
-
-
-def merge_frame_roots(root_boxes: _t.Mapping[str, _t.Sequence[tuple]],
-                      parts: "_t.Mapping[str, int] | None" = None
-                      ) -> dict[str, str]:
-    """``root -> the root it moves with`` inside ONE frame: connected units
-    whose parts touch or come within :data:`TOUCH_M` of each other are one
-    group (22o: a thin deck or a viaduct links two halls even where the
-    §16g chain, which never links through a thin body, keeps them apart);
-    each group moves with its largest unit (``parts``: parts per root, else
-    the box count)."""
-    roots = sorted(root_boxes)
-    size = {r: (parts or {}).get(r, len(root_boxes[r])) for r in roots}
-    up = {r: r for r in roots}
-
-    def find(r: str) -> str:
-        while up[r] != r:
-            up[r] = up[up[r]]
-            r = up[r]
-        return r
-    hull = {r: _hull(root_boxes[r]) for r in roots}
-    for i, a in enumerate(roots):
-        for b in roots[i + 1:]:
-            if find(a) == find(b) or _gap_m(hull[a], [hull[b]]) > TOUCH_M:
-                continue
-            small, big = sorted((a, b), key=lambda r: len(root_boxes[r]))
-            if any(_gap_m(q, root_boxes[big]) <= TOUCH_M for q in root_boxes[small]):
-                ra, rb = find(a), find(b)
-                keep, drop = sorted((ra, rb), key=lambda r: (-size[r], r))
-                up[drop] = keep
-    return {r: find(r) for r in roots}
-
-
-def unchained_links(u: _t.Any, plan_wide: _t.Mapping[int, tuple],
-                    merged: "_t.Mapping[str, str] | None" = None,
-                    airside: "_t.Mapping[str, tuple] | _t.AbstractSet[str]" = frozenset(),
-                    counts: "dict | None" = None) -> dict[str, str]:
-    """``root -> the root it moves with`` inside ONE frame (plan unit
-    ``u``), read THROUGH ITS UNCHAINED PARTS (#1214 round 6; 22o: pieces
-    that "touch or even come within a meter of a building must always move
-    together with that building"): the frame's parts are a graph, two parts
-    joined where their footprint RINGS come within :data:`TOUCH_M` and one
-    of them is UNCHAINED (a thin deck, a railing, a road surface: no §16g
-    unit holds it); the units a component holds are one group.  Rings,
-    never plan boxes: the boxes of an unlifted shared-datum frame overlap
-    neighbours 20 m away.
-
-    AIRSIDE WINS (owner RULINGS 2026-10-23e): the group moves with its
-    AIRSIDE-SEATED unit (``airside``: the :func:`group_key` s
-    ``airside_group_seat.airside_zeros`` seated, with their ``(zero, feet
-    read)``) and the groundside units take its zero; with none, with its
-    largest unit.  A component holding SEVERAL airside-seated units moves
-    with the one whose floor the MOST stand-side feet read, and every other
-    share, airside and groundside alike, takes its zero (counted,
-    ``unchained_airside_joined``): LFPG T2 (1.0.424) kept its halls and its
-    trench block apart as six roots, the group floating where the trench
-    block's floor won.  ``merged`` (``merge_frame_roots``' answer) is
-    composed in.
-
-    A LINE part (a fence, wall or barrier: ``Part.line``) is no node of the
-    graph: it forms no body with what it touches and never joins two units
-    into one group (owner RULINGS 2026-11-14a (2), restating 23e for lines;
-    LOWS: the perimeter fence touching Terminal_42 and Terminal_35 glued a
-    1.1 km group into one height).  Nor is an unchained FREE LINE of a mixed
-    file (``free_line``: a fence or a hedge; owner RULINGS 2026-12-01g,
-    #2266: MMUN, a gate of two 4 m panels put a terminal at 4.30 on the 5.52
-    floor of one 390 m away).  Every other unchained part joins as before:
-    a deck, a railing on one, a wall with its building beside it, anything
-    taller."""
-    import math
-
-    from shapely.geometry import Polygon
-    from shapely.strtree import STRtree
-
-    from .free_line import free_line_pids
-    lines = free_line_pids(u, TOUCH_M)
-    la0, lo0 = (float(q) for q in u.anchor)
-    ml, mo = 111132.0, 111320.0 * math.cos(math.radians(la0))
-    fid = str(getattr(u, "id", ""))
-    base = dict(merged or {})
-    geoms, owner = [], []
-    size: dict[str, int] = {}
-    for m in getattr(u, "members", ()) or ():
-        for p in getattr(m, "parts", ()) or ():
-            seat = plan_wide.get(p.pid)
-            r = unit_root(seat[0]) if seat and seat[0] else None
-            if r is not None:
-                r = base.get(r, r)
-                size[r] = size.get(r, 0) + 1
-            if getattr(p, "line", False) or (r is None and p.pid in lines):
-                continue           # 14a (2), 12-01g: a fence joins nothing
-            for rg in getattr(p, "rings", ()) or ():
-                if len(rg) < 3:
-                    continue
-                g = Polygon([((lo - lo0) * mo, (la - la0) * ml) for la, lo in rg])
-                if not g.is_valid:
-                    g = g.buffer(0.0)
-                if not g.is_empty:
-                    geoms.append(g)
-                    owner.append(r)
-    if len(size) < 2 or not geoms:
-        return base
-    up = list(range(len(geoms)))
-
-    def find(i: int) -> int:
-        while up[i] != i:
-            up[i] = up[up[i]]
-            i = up[i]
-        return i
-    a, b = STRtree(geoms).query(geoms, predicate="dwithin", distance=TOUCH_M)
-    for i, j in zip(a.tolist(), b.tolist(), strict=True):
-        if i < j and (owner[i] is None or owner[j] is None):
-            ri, rj = find(i), find(j)
-            if ri != rj:
-                up[ri] = rj
-    comp: dict[int, set[str]] = {}
-    for i, r in enumerate(owner):
-        if r is not None:
-            comp.setdefault(find(i), set()).add(r)
-    out = dict(base)
-    n_joined = 0
-    for rs in comp.values():
-        if len(rs) < 2:
-            continue
-        n_joined += sum(1 for r in rs if group_key(r, fid) in airside) > 1
-        keep = _group_keep(rs, fid, airside, size)
-        for r in rs:
-            if r != keep:
-                out[r] = keep
-    out = _resolved(out)
-    if counts is not None and n_joined:
-        k = "unchained_airside_joined"
-        counts[k] = counts.get(k, 0) + n_joined
-    return out
-
-
-def _group_keep(rs: _t.Iterable[str], fid: str, airside: _t.Any,
-               size: _t.Mapping[str, int]) -> str:
-    """The root a group of connected units ``rs`` (one frame ``fid``)
-    moves with — the ONE rule every within-frame join reads (23e): its
-    AIRSIDE-SEATED unit (``airside``: ``group_key`` -> ``(zero, feet
-    read)``) whose floor the most stand-side feet read; with none, its
-    largest unit (``size``: parts per root), ties by name."""
-    rs = sorted(rs)
-    air = [r for r in rs if group_key(r, fid) in airside]
-    if air:
-        return max(air, key=lambda r: _feet_read(airside, group_key(r, fid)))
-    return max(rs, key=lambda r: size.get(r, 0))
-
-
-def _resolved(links: _t.Mapping[str, str]) -> dict[str, str]:
-    """``links`` (root -> the root it moves with) followed to the end of
-    each chain, so every root names its group's final root."""
-    out = dict(links)
-    for r in list(out):
-        t, seen = out[r], {r}
-        while t in out and t not in seen:
-            seen.add(t)
-            t = out[t]
-        out[r] = t
-    return out
-
-
-def _feet_read(airside: _t.Any, key: str) -> int:
-    """The stand-side feet ``airside_zeros`` read for ``key`` (0 for a
-    bare key set): the witness that picks a group's one airside zero."""
-    v = airside.get(key) if hasattr(airside, "get") else None
-    return int(v[1]) if isinstance(v, tuple) and len(v) > 1 else 0
-
-
-def _hull(boxes: _t.Sequence[tuple]) -> tuple:
-    return (min(q[0] for q in boxes), min(q[1] for q in boxes),
-            max(q[2] for q in boxes), max(q[3] for q in boxes))
-
-
-def body_root(b: _t.Any, plan_wide: _t.Mapping[int, tuple],
-              file_root: "_t.Mapping[str, str] | None" = None,
-              root_boxes: "_t.Mapping[str, _t.Sequence[tuple]] | None" = None
-              ) -> "str | None":
-    """The connected unit the body's seat already names (its anchor's
-    ``family``, a §16g unit — its own, or its carrier's), else the one most
-    of its parts belong to; for a body none of whose parts is chained,
-    its CARRIER's (``merged_into``, through
-    ``file_root``: the written file -> its unit, filled as the carriers are
-    written), else the unit of its own frame whose parts its plan box
-    touches or comes within :data:`TOUCH_M` of (``root_boxes``,
-    :func:`frame_root_boxes`; the nearest)."""
-    fam = str(getattr(getattr(b, "anchor", None), "family", "") or "")
-    if fam.startswith("fu:"):
-        # seated by a unit already (its own, or its carrier's): that unit
-        return unit_root(fam)
+def body_root(b: _t.Any, seats: _t.Mapping[int, tuple],
+              file_root: "_t.Mapping[str, str] | None" = None) -> "str | None":
+    """The GROUP a body belongs to (owner RULINGS 2026-12-02a, stage 2):
+    the one most of its parts are in (``seats``,
+    ``footprint_view.group_seats``: part id -> (group root, ...)), else --
+    a body with no part in a group, a carried file of orphan geometry --
+    its CARRIER's (``merged_into``, through ``file_root``: the written
+    file -> its group, filled as the carriers are written); else none.
+    No plan-box proximity: the view is the one relation."""
     n: dict[str, int] = {}
     for pid in getattr(b, "pids", ()) or ():
-        seat = plan_wide.get(pid)
+        seat = seats.get(pid)
         if seat and seat[0]:
             r = unit_root(seat[0])
             n[r] = n.get(r, 0) + 1
@@ -556,86 +364,36 @@ def body_root(b: _t.Any, plan_wide: _t.Mapping[int, tuple],
     carrier = getattr(b, "merged_into", "") or ""
     if carrier and file_root and carrier in file_root:
         return file_root[carrier]
-    box = getattr(b, "plan_box", None) or getattr(b, "geom_box", None)
-    if box and root_boxes:
-        index = root_boxes if isinstance(root_boxes, RootIndex) else RootIndex(root_boxes)
-        best = None
-        for r in index.near(tuple(box), TOUCH_M):
-            g = _gap_m(tuple(box), index.boxes(r))
-            if g is not None and g <= TOUCH_M and (best is None or g < best[0]):
-                best = (g, r)
-        if best is not None:
-            return best[1]
     return None
-
-
-class RootIndex(dict):
-    """:func:`frame_root_boxes`' ``root -> boxes``, read by :func:`body_root`
-    once per frame rather than once per body (MMUN: 43,412 bodies x 77
-    roots re-read every root's boxes): each root's boxes as one array, and
-    the roots whose HULL comes within reach of a box — the gap to a hull
-    bounds the gap to every box in it, so no other root can be within
-    reach.  The mapping it was built from is never changed after."""
-
-    def __init__(self, root_boxes: _t.Mapping[str, _t.Sequence[tuple]]) -> None:
-        import numpy as np
-        super().__init__(root_boxes)
-        self._roots = sorted(self)
-        self._arr = {r: np.asarray(self[r], dtype=float).reshape(-1, 4) for r in self._roots}
-        self._hull = np.array([(a[:, 0].min(), a[:, 1].min(), a[:, 2].max(), a[:, 3].max())
-                               if len(a) else (np.inf, np.inf, -np.inf, -np.inf)
-                               for a in (self._arr[r] for r in self._roots)]).reshape(-1, 4)
-
-    def boxes(self, r: str) -> _t.Any:
-        return self._arr[r]
-
-    def near(self, box: tuple, reach_m: float) -> list[str]:
-        """The roots, in sorted order, whose hull is within ``reach_m`` of ``box``."""
-        import numpy as np
-
-        from . import anchor_rule as _ar
-        if not self._roots:
-            return []
-        q = self._hull
-        ml, mo = _ar._m_per_deg(0.5 * (box[0] + box[2]))
-        dla = np.maximum(0.0, np.maximum(box[0] - q[:, 2], q[:, 0] - box[2])) * ml
-        dlo = np.maximum(0.0, np.maximum(box[1] - q[:, 3], q[:, 1] - box[3])) * mo
-        ok = np.sqrt(dla * dla + dlo * dlo) <= reach_m
-        return [r for r, k in zip(self._roots, ok, strict=True) if k]
-
-
-def _gap_m(box: tuple, boxes: _t.Any) -> "float | None":
-    """The least plan gap in metres between ``box`` and any of ``boxes``
-    (``placement_boxes.box_gap_m``'s reading, over an array at once)."""
-    import numpy as np
-
-    from . import anchor_rule as _ar
-    q = np.asarray(boxes, dtype=float).reshape(-1, 4)
-    if not len(q):
-        return None
-    ml, mo = _ar._m_per_deg(0.5 * (box[0] + box[2]))
-    dla = np.maximum(0.0, np.maximum(box[0] - q[:, 2], q[:, 0] - box[2])) * ml
-    dlo = np.maximum(0.0, np.maximum(box[1] - q[:, 3], q[:, 1] - box[3])) * mo
-    return float(np.sqrt(dla * dla + dlo * dlo).min())
 
 
 def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
                zeros: _t.Mapping[str, tuple[float, float]], counts: dict,
                frame: str = "", tol_m: float = 0.05,
                file_root: "_t.Mapping[str, str] | None" = None,
-               root_boxes: "_t.Mapping[str, _t.Sequence[tuple]] | None" = None,
-               merged: "_t.Mapping[str, str] | None" = None,
                adapted_zero: "float | None" = None,
                surface: _t.Any = None, gap_m: float = 0.0,
                afloat: "set[str] | None" = None,
                solo: _t.AbstractSet[str] = frozenset(),
-               led: "set[str] | None" = None) -> _t.Any:
+               led: "set[str] | None" = None,
+               float_bar: "tuple[float, float] | None" = None,
+               held: "set[str] | None" = None) -> _t.Any:
     """R5 / 22o: every body of ``record`` (a placement of frame ``frame``,
-    the plan unit id) whose parts belong to a connected unit takes the ONE
-    zero of that frame's share of it (:func:`root_zeros`), whatever pass
-    seated it.  A body carried by one of the unit's files takes it too
-    (:func:`body_root`).  A body already within ``tol_m`` of its target is
-    left as it is.
+    the plan unit id) whose parts belong to a GROUP takes the ONE zero of
+    that frame's share of it (:func:`root_zeros`), whatever pass seated it.
+    The group is the footprint view's (owner RULINGS 2026-12-02a, stage 2:
+    ``plan_wide`` is ``footprint_view.group_seats``); a body carried by one
+    of the group's files takes it too (:func:`body_root`).  A body already
+    within ``tol_m`` of its target is left as it is.
+
+    THE Q5 GUARD (RULINGS 2026-12-02a Q5, until stage 4): a body the zero
+    would RAISE so that one of its lowest contact feet stands more than the
+    bar over the ground under it keeps today's seat (``float_bar``: ``(bar,
+    band)``, ``[placement] split_bar_m`` and ``split_tol_m``; the feet read
+    on ``surface``), counted ``group_zero_kept_afloat``; under the ground is
+    accepted (22o).  ``None`` disarms it.  Its file joins ``held`` (the
+    plan's, filled across placements), and a body it carries
+    (``merged_into``) keeps its seat with it.
 
     #1896: A BODY THE ZERO WOULD HANG OVER WATER KEEPS ITS SEAT
     (``anchor_rule.hangs_over_water`` at the target, read on ``surface``
@@ -686,12 +444,7 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
         return record
     if not plan_wide or not zeros:
         return record
-    if root_boxes and not isinstance(root_boxes, RootIndex):
-        root_boxes = RootIndex(root_boxes)
-    roots = {id(b): body_root(b, plan_wide, file_root, root_boxes)
-             for b in record.bodies}
-    if merged:
-        roots = {k: (merged.get(r, r) if r else r) for k, r in roots.items()}
+    roots = {id(b): body_root(b, plan_wide, file_root) for b in record.bodies}
 
     def target(r: str) -> "float | None":
         z = zeros.get(group_key(r, frame))
@@ -708,17 +461,27 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
         return abs(z - t) > tol_m and id(b) not in kept
 
     kept: set[int] = set()
-    if afloat is not None:
+    if float_bar is not None and surface is not None:
+        # Q5: kept off the group's zero, and so are its riders (``held``)
+        held = set() if held is None else held
         for b in record.bodies:
             r = roots.get(id(b))
             t = None if r is None or b.anchor.surface_z is None else target(r)
-            if t is not None and apart(b) and _hangs(b, r, t, surface, gap_m, afloat,
-                                                   plan_wide, file_root):
+            if t is not None and apart(b) and (
+                    (getattr(b, "merged_into", "") or "") in held
+                    or _floats(b, m, t, surface, *float_bar)):
+                kept.add(id(b))
+                held.add(str(b.new_resource))
+        _count(counts, "group_zero_kept_afloat", len(kept))
+    if afloat is not None:
+        n0 = len(kept)
+        for b in record.bodies:
+            r = roots.get(id(b))
+            t = None if r is None or b.anchor.surface_z is None else target(r)
+            if t is not None and apart(b) and _hangs(b, t, surface, gap_m, afloat):
                 kept.add(id(b))
                 afloat.add(str(b.new_resource))
-        if kept:
-            counts["group_zero_kept_over_water"] = \
-                counts.get("group_zero_kept_over_water", 0) + len(kept)
+        _count(counts, "group_zero_kept_over_water", len(kept) - n0)
 
     def alone(b: _t.Any) -> bool:
         r = roots.get(id(b))
@@ -761,29 +524,18 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     return out
 
 
-def _hangs(b: _t.Any, root: str, zero: float, surface: _t.Any, gap_m: float,
-           afloat: _t.AbstractSet[str], plan_wide: _t.Mapping[int, tuple],
-           file_root: "_t.Mapping[str, str] | None") -> bool:
-    """#1896 (:func:`group_zero`): does body ``b`` stay off unit ``root``'s
-    ``zero`` over water?  Its carrier was kept off (``afloat``); or ``zero``
-    would hang it over water (``anchor_rule.hangs_over_water``) and its only
-    tie to the unit is one no pass weighed it on — the unit pass LET IT GO
-    over water (``left_unit``, read there with the #1140 rest test), or its
-    root is :func:`body_root`'s last fallback, plan-box proximity, with no
-    part chained, no unit seat and no carrier in the unit.  A body chained
-    into the unit (a bridge's deck piece, a pier's building) is never
-    asked."""
+def _hangs(b: _t.Any, zero: float, surface: _t.Any, gap_m: float,
+           afloat: _t.AbstractSet[str]) -> bool:
+    """#1896 (:func:`group_zero`): does body ``b`` stay off its group's
+    ``zero`` over water?  Its carrier was kept off (``afloat``); or the unit
+    pass LET IT GO over water (``left_unit``, read there with the #1140 rest
+    test) and ``zero`` would hang it over water
+    (``anchor_rule.hangs_over_water``).  Any other body of the group (a
+    bridge's deck piece, a pier's building) is the view's and never asked
+    (stage 2: no plan-box joins are left to second-guess)."""
     if (getattr(b, "merged_into", "") or "") in afloat:
         return True
-    if surface is None:
-        return False
-    a = b.anchor
-    left = unit_root(str(getattr(a, "left_unit", "") or "")) == root
-    fam = str(getattr(a, "family", "") or "")
-    chained = (fam.startswith("fu:")
-               or any((plan_wide.get(q) or ("",))[0] for q in getattr(b, "pids", ()) or ())
-               or (getattr(b, "merged_into", "") or "") in (file_root or {}))
-    if not left and chained:
+    if surface is None or not str(getattr(b.anchor, "left_unit", "") or ""):
         return False
     from . import anchor_rule as _ar
     pts = tuple(getattr(b, "geom_pts", ()) or ()) or _ar.box_points(
@@ -791,6 +543,54 @@ def _hangs(b: _t.Any, root: str, zero: float, surface: _t.Any, gap_m: float,
             q for q in (getattr(b, "plan_box", None),) if q))
     return _ar.hangs_over_water(
         tuple(getattr(b, "feet", ()) or ()), surface, zero, gap_m, pts)
+
+
+def _standing_feet(b: _t.Any, m: _t.Any, surface: _t.Any, bar_m: float,
+                   band_m: float) -> _t.Iterator[tuple[float, float]]:
+    """``(authored y, ground)`` of every lowest contact foot (within
+    ``band_m`` of its part's lowest) of every STANDING part of body ``b``
+    (its authored base within ``bar_m`` of its frame's ground) that reads
+    ground -- the feet the Q5 guard and the census judge."""
+    comps = set(getattr(b, "components", ()) or ())
+    pids = set(getattr(b, "pids", ()) or ())
+    for p in getattr(m, "parts", ()) or ():
+        feet = tuple(getattr(p, "feet", ()) or ())
+        mine = getattr(p, "comp", None) in comps if comps else p.pid in pids
+        if not mine or not feet or abs(float(p.base_y)) > bar_m:
+            continue
+        low = min(float(f[2]) for f in feet) + band_m
+        for la, lo, y in feet:
+            if float(y) > low:
+                continue
+            g = surface(float(la), float(lo))
+            if g is not None:
+                yield float(y), float(g)
+
+
+def _no_float_zero(bodies: _t.Sequence[_t.Any], m: _t.Any, surface: _t.Any,
+                   band_m: float, bar_m: float) -> "float | None":
+    """The highest zero at which no standing part of ``bodies`` floats:
+    the least ``ground - y - lift`` over their standing feet; ``None``
+    with none."""
+    zs = [g - y - float(getattr(b, "lift_m", 0.0) or 0.0) for b in bodies
+          for y, g in _standing_feet(b, m, surface, bar_m, band_m)]
+    return min(zs) if zs else None
+
+
+def _floats(b: _t.Any, m: _t.Any, zero: float, surface: _t.Any, bar_m: float,
+            band_m: float) -> bool:
+    """The Q5 guard (:func:`group_zero`, :func:`rigid_open`): would ``zero``
+    RAISE body ``b`` (of member ``m``) and leave a STANDING part of it (its
+    authored base within ``bar_m`` of its frame's ground) with one of its
+    lowest contact feet (within ``band_m`` of the part's lowest) more than
+    ``bar_m`` over the ground under it?  The body's parts are its
+    components' (the census's reading), its lift rides on the zero.  A foot
+    reading no ground is no witness."""
+    now = float(b.anchor.surface_z) - float(b.anchor.y_zero)
+    if zero <= now:
+        return False
+    zero += float(getattr(b, "lift_m", 0.0) or 0.0)
+    return any(zero + y - g > bar_m for y, g in _standing_feet(b, m, surface, bar_m, band_m))
 
 
 def _count(counts: dict, key: str, n: int) -> None:

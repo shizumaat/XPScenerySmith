@@ -8,17 +8,15 @@ connecting two far buildings at HECA we accept disconnecting it so the
 buildings can seat.  But if it's feasible, adapting the terrain to
 accommodate the canopy and building group would be preferred."*
 
-A GROUP is the set of BODIES that render as one object: a building and
-the elevated decks — a canopy on columns, a kerbside roof, a viaduct —
-abutting it in the authored frame.  §9/§17's membership law is NOT
-restated here: the gate is ``Member.elevated_deck``
-(``airport/deck_signature.elevated_deck``), the seniority is plan area,
-the hop count is one, and buildings never group with buildings (10i).
+A GROUP is the set of BODIES that render as one object: the bodies of
+one footprint-view group in one anchor plane (owner RULINGS 2026-12-02a,
+stage 4 -- it replaces §17's abutments and 10i's "buildings never group
+with buildings"); the seniority is plan area.
 
 **THE PARTITION IS THE INPUT** (owner RULINGS 2026-09-11j; spec §11a (3)).
 :func:`derive` reads a ``PackPartition`` — the pack read ONCE at LOAD by
 ``airport/pack_partition.partition_pack`` — or, for a fixture, any object
-carrying its ``units`` / ``contacts`` / ``abutments`` (a ``RebakePlan``
+carrying its ``units`` and footprint groups (a ``RebakePlan``
 does).  That is what breaks round 1's cycle: the groups exist before
 ``classify``, so ``classify/evidence._pads`` can mint a body's pad from
 its FEET.
@@ -382,15 +380,10 @@ def derive(plan: "RebakePlan | _t.Any", span_max_m: float = 0.0,
     ``span_max_m`` is ``law.tables.group_span_max_m``; ``0`` disarms the long-span verdict entirely, so
     no release is ever lawful and an infeasible group is always reported.
 
-    THE MEMBERSHIP LAW, unchanged from §17/11a and stated once:
-
-    * abutments are read inside ONE ANCHOR PLANE (a ``Unit``) only — the
-      plan's own ``abutments`` already carry that restriction;
-    * ACROSS PLACEMENTS one side must be an ELEVATED DECK
-      (``Member.elevated_deck``), and only THAT side may be the junior;
-    * the junior joins the LARGEST body it abuts, and only when that one
-      is strictly larger (a tie is two peers and no group);
-    * ONE HOP: a junior never founds a group of its own.
+    THE MEMBERSHIP LAW (owner RULINGS 2026-12-02a stage 4): the eligible
+    bodies of one FOOTPRINT-VIEW GROUP inside one anchor plane (a ``Unit``),
+    the largest body the senior.  §17's abutments and 11a/10i's "only a deck
+    may be a junior" are withdrawn: the view is what is one object.
 
     Every eligible body that joins nothing is STILL a group of one — it
     is one object, its feet are its own, and §11 (2)'s per-foot target is
@@ -408,9 +401,7 @@ def derive(plan: "RebakePlan | _t.Any", span_max_m: float = 0.0,
     # its parts -- MMUN asked 93,072 times over 1.9 G parts, 26 s of 26 s
     eligible = {k: _eligible(m) for k, m in members.items()}
 
-    counts = {"bodies": len(bodies), "abutment_pairs": len(plan.abutments),
-              "cross_pairs": 0, "refused_ineligible": 0, "refused_building": 0,
-              "refused_peer": 0, "groups": 0, "cross_groups": 0, "long_span": 0,
+    counts = {"bodies": len(bodies), "cross_pairs": 0, "groups": 0, "cross_groups": 0, "long_span": 0,
               "released_candidates": 0, "infeasible": 0, "released": 0,
               "infeasible_short": 0, "relief_bodies": 0, "mst_fallback": 0}
     # the neighbour graph's degenerate-input escapes (spec row 1 guards):
@@ -433,43 +424,25 @@ def derive(plan: "RebakePlan | _t.Any", span_max_m: float = 0.0,
             return slope, False, None, 0.0, 0.0
         return slope, not fit.feasible, fit.level, fit.residual_m, fit.limit_m
 
-    cross: set[tuple[BODY_KEY, BODY_KEY]] = set()
-    for a, b in plan.abutments:
-        ba, bb = of_pid.get(a), of_pid.get(b)
-        if ba is None or bb is None or ba[:2] == bb[:2]:
-            continue                     # same placement: already one file
-        ma, mb = members[ba[:2]], members[bb[:2]]
-        if not (eligible[ba[:2]] and eligible[bb[:2]]):
-            counts["refused_ineligible"] += 1
-            continue
-        if not (ma.elevated_deck or mb.elevated_deck):
-            # BUILDINGS NEVER GROUP WITH BUILDINGS (11a/10i): each seats
-            # on its own feet
-            counts["refused_building"] += 1
-            continue
-        cross.add((ba, bb) if ba <= bb else (bb, ba))
-    counts["cross_pairs"] = len(cross)
-
-    abuts: dict[BODY_KEY, set[BODY_KEY]] = {}
-    for ba, bb in cross:
-        abuts.setdefault(ba, set()).add(bb)
-        abuts.setdefault(bb, set()).add(ba)
-
-    senior_of: dict[BODY_KEY, BODY_KEY] = {}
-    for k in sorted(abuts):
-        if not members[k[:2]].elevated_deck:
-            continue                     # only a DECK may be a junior
-        best = max(sorted(abuts[k]), key=lambda n: (area[n], n))
-        if area[best] <= area[k]:
-            counts["refused_peer"] += 1
-            continue
-        senior_of[k] = best
-
+    # THE MEMBERSHIP IS THE FOOTPRINT VIEW'S (owner RULINGS 2026-12-02a,
+    # stage 4; it replaces §17's abutments and 11a/10i's deck-only junior):
+    # the eligible bodies of one view group inside ONE anchor plane (a
+    # ``Unit``: one authored frame, so their feet compare), the LARGEST the
+    # senior and every other one a junior
+    from ..airport.footprint_view import FREE, plan_groups
+    gid_of = plan_groups(plan)
+    by_group: dict[tuple[int, int], list[BODY_KEY]] = {}
+    for k in sorted(bodies):
+        g = gid_of.get(bodies[k][0], FREE)
+        if g != FREE and eligible[k[:2]]:
+            by_group.setdefault((k[0], g), []).append(k)
     by_senior: dict[BODY_KEY, list[BODY_KEY]] = {}
-    for k, s in sorted(senior_of.items()):
-        if s in senior_of:               # ONE HOP: a junior never founds
+    for ks in by_group.values():
+        if len(ks) < 2:
             continue
-        by_senior.setdefault(s, []).append(k)
+        s = max(ks, key=lambda n: (area[n], n))
+        by_senior[s] = [k for k in ks if k != s]
+    counts["cross_pairs"] = sum(len(v) for v in by_senior.values())
 
     groups: list[Group] = []
     seen: set[BODY_KEY] = set()

@@ -41,7 +41,7 @@ _Raw = _t.Tuple[list, str, _ar.Anchor, tuple, bool, tuple, tuple,
                 "float | None"]
 
 
-def _raw_bodies(m: Member, u: Unit, edges: _t.Sequence[tuple[int, int]],
+def _raw_bodies(m: Member, u: Unit, gid_of: _t.Mapping[int, int],
                 surface: _ar.Surface, pads: _t.Sequence[_ar.PadRing],
                 rims: _t.Sequence[_ar.RimRing], counts: dict[str, int],
                 *, split_tol_m: float, elevated_base_m: float,
@@ -75,11 +75,18 @@ def _raw_bodies(m: Member, u: Unit, edges: _t.Sequence[tuple[int, int]],
     pass elects as it would without them; the share's own raw is made
     beside (:func:`isolated_raws`).
 
+    STAGE 3 (RULINGS 2026-12-02a V6): A BODY IS THE PLACEMENT x GROUP --
+    the member's parts grouped by the footprint view's group id
+    (``gid_of``: part id -> group id, :func:`footprint_view.plan_groups`);
+    a free line, or a part the view left out, is a body of its own.  The
+    ε-contact union and the cluster union that formed bodies here before
+    are deleted; the terrain and basin cuts below are seat rules and stay.
+
     ``ride`` (#2086, ``deck_riders.frame_datum``): the datum of the deck
     this member rides (or is) in a frame of decks and the plateless family
     members riding them — one free-standing bridge (RULINGS 2026-10-22d /
     22m), so every member of it takes the one datum."""
-    groups = _bodies_of(m, edges)
+    groups = _view_bodies(m, gid_of)
     parts_of_member = m.parts
     if cutter is None:
         cutter = _LineCutter(m, line_segment_m, line_stations_max, foot_band_m,
@@ -106,36 +113,6 @@ def _raw_bodies(m: Member, u: Unit, edges: _t.Sequence[tuple[int, int]],
                 counts.get("datum_partless_members_bodied", 0) + 1
             groups = [[p.pid for p in parts_of_member]]
     pid_of = {p.pid: p for p in parts_of_member}
-    # §16c (6)/(7): THE CLUSTER IS THE ATOM, and that is a statement
-    # about the BODY and not only about the cut.  The ε-contact graph
-    # forms one body per component where it records no contact at all
-    # (LEMD `HANG3`: 7 parts, 7 bodies, ZERO intra-contacts), and the
-    # terrain cut can then only decline to divide them further — each
-    # still takes its own zero, and the hangar's vault stepped 1.37 m
-    # across its arcs.  So the groups themselves are unioned by cluster:
-    # one cluster, one body, one zero, one carrier.
-    cl = cutter.comp_cluster()
-    if cl:
-        by_cluster: dict[int, int] = {}
-        merged: list[list[int]] = []
-        for g in groups:
-            key = None
-            for q in g:
-                ci = pid_of[q].comp
-                if 0 <= ci < len(cl):
-                    key = cl[ci]
-                    break
-            if key is None or key not in by_cluster:
-                if key is not None:
-                    by_cluster[key] = len(merged)
-                merged.append(list(g))
-            else:
-                merged[by_cluster[key]].extend(g)
-        if len(merged) < len(groups):
-            counts["bodies_bound_by_cluster"] = \
-                counts.get("bodies_bound_by_cluster", 0) + (len(groups)
-                                                            - len(merged))
-        groups = merged
     # ONE cutter per member: it holds the parsed OBJ8 and its components,
     # and §16a (1)'s carrier cut (pass 3) reads the same geometry.  Two
     # cutters meant two parses — 618 of OTHH's members parsed twice, 42 s
@@ -299,13 +276,7 @@ def _raw_bodies(m: Member, u: Unit, edges: _t.Sequence[tuple[int, int]],
                 raw.append((list(parts), _ar.BASIN, aa, feet, False, tris,
                             apts, ag))
             continue
-        # §16c (6)/(7): A CLUSTER IS ONE RIGID BODY, so the PART cut may
-        # not divide it either — it reads one zero per part, and a
-        # hangar's vault arcs have one each.  Where the group's parts all
-        # belong to ONE cluster the body stands whole.
-        one_cluster = bool(cl) and len({cl[p.comp] for p in parts
-                                        if 0 <= p.comp < len(cl)}) == 1
-        pieces_p = ([list(parts)] if (is_basin or one_cluster)
+        pieces_p = ([list(parts)] if is_basin
                     else _cut_parts_by_terrain(parts, surface, split_tol_m,
                                                coarsen_reach_m))
         if len(pieces_p) > 1:
@@ -473,6 +444,17 @@ def isolated_raws(m: Member, isolated: _t.Mapping[int, _t.Any],
                                      cutter.all_tris() if whole else (), surface)
         out[sid] = (parts, s.anchor.body_class, s.anchor, feet, False, (), gpts, gg)
     return out
+
+
+def _view_bodies(member: Member, gid_of: _t.Mapping[int, int]) -> list[list[int]]:
+    """The member's parts grouped by view group (``_raw_bodies``' doc), in
+    the plan's own part order; a free line or an unviewed part alone."""
+    from .footprint_view import FREE
+    out: dict[_t.Any, list[int]] = {}
+    for p in member.parts:
+        g = gid_of.get(p.pid, FREE)
+        out.setdefault(("p", p.pid) if g == FREE else ("g", g), []).append(p.pid)
+    return list(out.values())
 
 
 def _declared_parts(m: Member, cutter: "_LineCutter") -> list[Part]:
@@ -879,7 +861,7 @@ def _plan_box_span_m(box: "tuple[float, float, float, float]") -> float:
 # module's names from ITS tail, so each side must have defined its own
 # before it asks the other — whichever is imported first.  Every name
 # below is read inside a function body only.
-from .placement_cut import (_basin_floor_member, _bodies_of,  # noqa: E402
+from .placement_cut import (_basin_floor_member,  # noqa: E402
                             _cut_parts_by_terrain, _floor_member,
                             _geom_ground, _geom_span, _LineCutter,
                             _part_zero, _plan_span_m, _rim_of,

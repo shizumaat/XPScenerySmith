@@ -40,6 +40,7 @@ from auto_patch_v2.law import Law
 from auto_patch_v2.airport.pack_partition import PackPartition
 from auto_patch_v2.model.rebake import Member, Part, Unit
 from auto_patch_v2.planar import group as G
+from test_v2canopy import view_of
 
 LAT, LON = 40.48, -3.56
 DLAT = 1.0 / 111_132.0
@@ -222,9 +223,9 @@ def _plan(members, abutments=((1, 2),)):
     counts = {"members": len(members),
               "parts": sum(len(m.parts) for m in members),
               "contacts": 0, "abutments": len(abutments)}
-    return PackPartition("ZZZZ", "pack", "/p", (unit,), (), counts, (),
-                         tuple(abutments),
-                         {(0, i): (m.id, m.resource) for i, m in enumerate(members)})
+    return PackPartition("ZZZZ", "pack", "/p", (unit,), (), counts, (), (),
+                         {(0, i): (m.id, m.resource) for i, m in enumerate(members)},
+                         footprint=view_of(members, abutments))
 
 
 def test_a_negative_offset_needs_a_cross_placement_group(law):

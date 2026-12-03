@@ -9,10 +9,8 @@ dropped by the owner, RULINGS 2026-10-14j):
   7.5 m up;
 * ``placement_body._atom_targets``: an atom made of components the plan
   holds no part for carries NO parts, never the whole group's;
-* ``placement_atom.unit_rigid``'s roof witness reads "stands over" on the
-  PART boxes and never binds across two §16g footprint units — KASE's
-  hangar south bay walls went 0.78 m down to the north bay's zero under
-  roof planes that stayed on their own unit.
+* (``placement_atom.unit_rigid``'s roof witness was deleted with the
+  contact bind by the grouping stage 3, RULINGS 2026-12-02a V6.)
 """
 from __future__ import annotations
 
@@ -20,10 +18,7 @@ import types
 
 from auto_patch_v2.airport import anchor_rule as _ar
 from auto_patch_v2.airport import footprint_unit as FU
-from auto_patch_v2.airport import placement_atom as ATOM
 from auto_patch_v2.airport import placement_body as PB
-from auto_patch_v2.airport import placement_carrier as _pc
-
 
 # ── cluster_zero_allowed: what the piece stands over decides ────────────
 
@@ -90,55 +85,6 @@ def test_an_orphan_only_atom_carries_no_parts(monkeypatch):
 
 _N = (40.0004, -3.0, 40.0009, -2.9995)             # north bay
 _S = (40.0, -3.0, 40.0004, -2.9995)                # south bay, touching
-
-
-def _footed(member, pid, box, zero, feet, unit="", parts=()):
-    return ATOM.RigidNode(member, frozenset([pid]), box, footprint_m2=100.0,
-                          footed=True, bindable=True, zero=zero, feet=feet,
-                          part_boxes=tuple(parts) or (box,), unit=unit)
-
-
-def _roof(pid, box, parts=()):
-    return ATOM.RigidNode(9, frozenset([pid]), box, footprint_m2=50.0,
-                          footed=False, bindable=True, zero=None,
-                          part_boxes=tuple(parts) or (box,))
-
-
-def test_the_roof_witness_never_binds_across_two_footprint_units():
-    north = _footed(0, 1, _N, 2355.71, 43, unit="fu:a")
-    south = _footed(1, 2, _S, 2356.49, 6, unit="fu:b")
-    roof = _roof(3, (40.0, -3.0, 40.0009, -2.9995))
-    cnt: dict = {}
-    senior, _c = ATOM.unit_rigid([north, south, roof], [(1, 2), (2, 3)],
-                                 bind_ground_m=0.5, counts=cnt, roof_bind_m=1.0)
-    assert senior[1] == -1, senior
-    assert cnt["roof_witness_other_unit"] == 1
-    # one unit (or a leaf in none): the #625 witness binds as before
-    south1 = _footed(1, 2, _S, 2356.49, 6, unit="fu:a")
-    senior1, _c1 = ATOM.unit_rigid([north, south1, roof], [(1, 2), (2, 3)],
-                                   bind_ground_m=0.5, roof_bind_m=1.0)
-    assert senior1[1] == 0, senior1
-    leaf = _footed(1, 2, _S, 2356.49, 6)
-    senior2, _c2 = ATOM.unit_rigid([north, leaf, roof], [(1, 2), (2, 3)],
-                                   bind_ground_m=0.5, roof_bind_m=1.0)
-    assert senior2[1] == 0, senior2
-
-
-def test_the_roof_witness_reads_part_boxes_not_the_hull():
-    """A roof whose hull spans both bays but whose plates cover only the
-    north one is not a roof over the south bay."""
-    north = _footed(0, 1, _N, 2355.71, 43)
-    south = _footed(1, 2, _S, 2356.49, 6)
-    roof = _roof(3, (40.0, -3.0, 40.0009, -2.9995),
-                 parts=((40.0005, -3.0, 40.0009, -2.9995),
-                        (40.0, -3.0, 40.00001, -2.99999)))   # a sliver, no overlap
-    roof = ATOM.RigidNode(9, frozenset([3]), (40.0, -3.0, 40.0009, -2.9995),
-                          footprint_m2=50.0, footed=False, bindable=True,
-                          zero=None,
-                          part_boxes=((40.0005, -3.0, 40.0009, -2.9995),))
-    senior, _c = ATOM.unit_rigid([north, south, roof], [(1, 2), (2, 3)],
-                                 bind_ground_m=0.5, roof_bind_m=1.0)
-    assert senior[1] == -1, senior
 
 
 # ── #1635: over the atom bound, the NEAREST atoms ask together ──────────

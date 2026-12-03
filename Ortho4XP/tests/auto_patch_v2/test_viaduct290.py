@@ -13,7 +13,6 @@ import types
 
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import bridge_family as BF
-from auto_patch_v2.airport import footprint_unit as FU
 from auto_patch_v2.airport import placement_carrier as PC
 
 U_ZERO = 99.29
@@ -102,64 +101,6 @@ def _body(mi, resource, cls, feet, anchor, bridge="", unit_seat=False):
                      len(feet), (feet[0][0], feet[0][1], feet[0][0], feet[0][1]),
                      group=0, body_class=cls)
     return st, c
-
-
-def test_every_viaduct_body_rides_the_unit_level_spread_zero():
-    deck_key = "T23/T3_road.obj"
-    v = BF.unit_viaducts([_ramp()], _plan(), _pw(), {})
-    staged, cands = [], []
-    # the DECK on its own landing ground (30g (3)): the low-side foot
-    st, c = _body(0, deck_key, AR.DECK,
-                  [(40.0, -2.9999, -0.2), (40.0002, -2.9999, 2.2)],
-                  ("low-side foot", -0.2))
-    staged.append(st); cands.append(c)
-    # a kerb segment on its own ground, inside the deck's footprint
-    st, c = _body(1, "T23/brick.obj", AR.LINE_SEGMENT,
-                  [(40.0003, -2.9999, 0.0)], ("line segment 1/6", 0.0),
-                  bridge=deck_key)
-    staged.append(st); cands.append(c)
-    # a pier the §16g unit already seated: untouched
-    st, c = _body(2, "T23/T3_2.obj", "building", [(40.0006, -2.9999, 0.0)],
-                  ("§16g unit", _surface(40.0006, -2.9999) - U_ZERO),
-                  bridge=deck_key, unit_seat=True)
-    staged.append(st); cands.append(c)
-    # a body of the terminal far from the deck: untouched
-    st, c = _body(3, "T23/floor.obj", "building", [(40.002, -2.999, 0.0)],
-                  ("surface at the body's zero", 0.0))
-    staged.append(st); cands.append(c)
-    before3 = cands[3].anchor
-    counts: dict = {}
-    fams = FU.seat_viaducts(cands, staged, _surface, counts, v,
-                            unit_index=0, visual_m=0.5)
-    zeros = [float(c.anchor.surface_z) - float(c.anchor.y_zero)
-             for c in cands[:3]]
-    assert max(zeros) - min(zeros) < 1e-9
-    assert abs(zeros[0] - U_ZERO) < 1e-9
-    assert cands[0].anchor.unit_seat and "RULINGS 2026-10-03e" in cands[0].anchor.reason
-    assert cands[2].anchor.reason.startswith("§16g unit") and "viaduct" not in cands[2].anchor.reason
-    assert cands[3].anchor is before3
-    assert counts["viaduct_bodies_seated"] == 2
-    assert len(fams) == 1 and fams[0].unit == UID
-    # the written staged anchor is the candidate's (one rewrite)
-    assert staged[0].raw[0][2] is cands[0].anchor
-
-
-def test_a_free_standing_deck_still_seats_on_its_landing_ground():
-    """30g (3) is untouched for a deck no unit claims: its own feet read
-    a zero far from the abutting building's and it seats on its ground."""
-    feet = [(40.0, -2.9999, -0.2), (40.0002, -2.9999, 2.2)]
-    geom = AR.BodyGeometry(((40.0, -2.9999, -0.2, tuple(feet)),),
-                           40.0005, -2.9999)
-    # the abutting building's origin reads 108.53; the landing ground 93
-    surf = lambda la, lo: _surface(la, lo) if la < 40.0004 else 108.53
-    a = AR.anchor_for(AR.DECK, geom, surf, deck_own_ground_m=0.5)
-    assert "kerb" not in a.reason
-    assert abs((a.surface_z - a.y_zero) - 93.3) < 2.0
-    # and seat_viaducts with no viaduct changes nothing
-    st, c = _body(0, "T23/T3_road.obj", AR.DECK, feet, ("low-side foot", -0.2))
-    cands = [c]
-    assert FU.seat_viaducts(cands, [st], _surface, {}, {}, unit_index=0) == []
-    assert cands[0] is c
 
 
 # ── task (2): the ramp landing (RULINGS 2026-10-03e) ─────────────────────
@@ -370,34 +311,6 @@ def test_each_piece_is_claimed_on_its_own():
     # the #290 viaduct: one connected deck, ONE rigid viaduct, whole
     h = BF.unit_viaducts([_ramp()], _plan(), _pw(), {})
     assert set(h) == {"T23/T3_road.obj"} and h["T23/T3_road.obj"].whole
-
-
-def test_only_bodies_of_the_claimed_piece_ride_the_unit():
-    import dataclasses as dc
-    v = BF.unit_viaducts([_two_pieces()], _tyre_plan(), _tyre_pw(), {})
-    # the deck member's two bodies: a tyre in the claimed piece, and the
-    # same resource's tyre 500 m away on open ground
-    st, c0 = _body(0, RES, AR.DECK, [(40.0001, -2.9999, 0.0)],
-                   ("low-side foot", 0.0))
-    st1, c1 = _body(0, RES, AR.DECK, [(40.0046, -2.9999, 0.0)],
-                    ("low-side foot", 0.0))
-    st.raw.append(st1.raw[0])
-    st.groups.append([1])
-    st.ground_off.append(0.0)
-    c1 = dc.replace(c1, group=1)
-    # a body §16e (3) names as the resource's, standing in piece 1
-    st2, c2 = _body(1, "LY/cart.obj", AR.LINE_SEGMENT,
-                    [(40.0046, -2.99985, 0.0)], ("line segment", 0.0),
-                    bridge=RES)
-    cands = [c0, c1, c2]
-    before = [c1.anchor, c2.anchor]
-    counts: dict = {}
-    FU.seat_viaducts(cands, [st, st2], _surface, counts, v, unit_index=0)
-    assert cands[0].anchor.unit_seat
-    assert abs(float(cands[0].anchor.surface_z)
-               - float(cands[0].anchor.y_zero) - U_ZERO) < 1e-9
-    assert [cands[1].anchor, cands[2].anchor] == before
-    assert counts["viaduct_bodies_seated"] == 1
 
 
 # ── owner RULINGS 2026-10-20av (#1179): a ground plate on real relief ──

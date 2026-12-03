@@ -18,6 +18,7 @@ import dataclasses as _dc
 from auto_patch_v2.airport import footprint_connector as FC
 from auto_patch_v2.airport import footprint_unit as FU
 from auto_patch_v2.airport.placement_family import plan_clusters
+from test_v2connector import ContactView, touching  # noqa: E402
 
 
 def _lat(m: float) -> float:
@@ -61,7 +62,7 @@ class _Unit:
 
 
 @_dc.dataclass
-class _Plan:
+class _Plan(ContactView):
     units: tuple
     contacts: tuple = ()
     connectors: "tuple | None" = None
@@ -88,7 +89,10 @@ def _plan(kind: str) -> _Plan:
                            "candidate": "candidate"}.get(kind, ""))
     if kind == "candidate":
         c.elevated_deck = True
-    return _Plan((_Unit([a, b, c]),), contacts)
+    # stage 4: the contacts ARE the footprint view's links -- the link
+    # touches A and B at its two ends
+    return _Plan((_Unit([a, b, c]),),
+                 tuple(sorted(set(contacts) | set(touching([a, b, c])))))
 
 
 def _ground(step: float):

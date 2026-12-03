@@ -1,40 +1,22 @@
 """THE PARTITION (RULINGS 2026-09-06g; v1 ``object_anchor.discover_object_pools``
-/ ``partition_structures`` and ``obj8_partition.contact_graph`` as v2 code —
-v2 never imports v1).
+as v2 code — v2 never imports v1).
 
 The pack's placed objects are pooled by placed-footprint overlap
-(``[rebake] pool_overlap_m``), every genuine solid component of every
-member is a welded PART placed in the airport frame with its rendered
-elevation (``DEM(anchor) + agl + y``), and two parts within
-``contact_epsilon_m`` of each other — surface to surface, in 3-D — are in
-CONTACT.  The connected components of the contact graph are the
-STRUCTURES; the seat cuts them into clusters after the mesh
-(``emit/clusters.py``).
+(``[rebake] pool_overlap_m``, a count for the record), and every genuine
+solid component of every member is a welded PART placed in the airport
+frame with its rendered elevation (``DEM(anchor) + agl + y``), its ground
+feet, its plan outline and its solid height.
 
-Pass 1, vertex to vertex: ONE k-d tree over every part's points answers
-every vertex pair within ε across the pack (welded and coincident
-geometry — the bulk of real contacts) and unions their parts.  Pass 2,
-the broad phase: a uniform grid on the plan (``contact_grid_cell_m``)
-over 3-D boxes expanded by ε (sound: a box gap never exceeds a surface
-gap); a pair still in different components is tested vertex-to-triangle
-in both directions under ``contact_narrow_budget`` point × triangle
-operations; a pair the budget cannot prove apart KEEPS its contact (v1
-invariant I-20: over-merging costs centimetres, tearing is
-unrecoverable).  Pairs already joined transitively are skipped, so the
-edges are a connectivity-equivalent SPANNING subset — the set v1's cut
-law was calibrated on (``object_clusters`` module doc).  Measured HECA
-(415 members, 55,569 parts): 28.7 s with the pairwise quick-accept,
-the global pass below cuts the triangle tests to the unwelded remainder.
-
-Pass 3, THE AUTHORED-FRAME ABUTMENT (owner RULINGS 2026-09-10ay; spec
-§17): inside ONE anchor plane (a unit — every placement of it carries
-the same ``anchor_z + agl``, so the authored relation between them is
-exact) two parts whose plan boxes come within the identity spacing on
-both axes, meet over ``abutment_extent_min_m`` of one of them, and whose
-authored z intervals lie within ``[rebake] plate_gap_max_m`` ABUT even
-though they carry no ε-contact edge — LEMD's T4 departures viaduct, authored 2.24 m
-under the terminal kerb it runs along.  An abutment binds NO body; it
-GROUPS the two bodies, which then take the senior body's delta.
+THE CONTACT PASSES ARE DELETED (owner RULINGS 2026-12-02a, spec
+``grouping-20261202/SPEC-grouping.md`` stage 4).  The 3-D ε-contact graph
+(vertex weld, broad and narrow phase) and the authored-frame abutments
+were the grouping before the FOOTPRINT VIEW; the parts' contact relation
+is now the view's own links (``airport/footprint_view``: no visible gap in
+plan joins two pieces, a gap up to ``open_frame_seat.TOUCH_M`` joins two
+solids), read over the units the caller builds from these parts.  What is
+left here is the SCATTER PIECE (§B.2 (4), issue #29): inside one member,
+scatter parts within ``[placement] footprint_touch_m`` in plan are one
+piece.
 
 Pure geometry over numpy; no I/O, no environment.
 """
@@ -49,11 +31,9 @@ import numpy as np
 from ..geom.place_matrix import place
 from ..model.frame import XY
 from . import obj8 as _obj8
-from . import pool as _pool
 
-__all__ = ["PlacedPart", "Partition", "partition", "BaseIndex", "Extension",
-           "base_index", "extend", "PartAttrs", "part_attrs", "member_attrs",
-           "narrow_outcomes", "narrow_ahead", "narrow_block", "component_feet"]
+__all__ = ["PlacedPart", "Partition", "partition", "extend", "PartAttrs", "part_attrs",
+           "member_attrs", "component_feet"]
 
 
 @_dc.dataclass(frozen=True)
@@ -611,7 +591,6 @@ def placed_parts(members: _t.Sequence[MemberGeometry], foot_band_m: float = 1.0,
                  line_members: _t.Collection[int] = (),
                  station_span_m: float = 0.0, stations_max: int = 0,
                  scatter_members: _t.Collection[int] = (),
-                 contact_only: bool = False,
                  attrs: "_t.Sequence[_t.Sequence[PartAttrs] | None] | None" = None
                  ) -> list[PlacedPart]:
     """Every genuine component of every member as a placed part, in
@@ -621,13 +600,6 @@ def placed_parts(members: _t.Sequence[MemberGeometry], foot_band_m: float = 1.0,
     per ``station_span_m`` of the part's plan length, capped at
     ``stations_max`` — so the segment seat reads the design surface
     along the whole fence and not at four points of a 5 km run.
-
-    ``contact_only`` (issue #362) places the part for the CONTACT passes
-    alone — points, triangles, boxes, area, centroid — and leaves the
-    feet, the footprint outline and the solid height unread (no feet, no
-    ring, ``solid_h`` NaN).  :func:`extend` re-places a base member's
-    components only to test them against an added plate; the outline is a
-    shapely union per component and was most of that re-placing.
 
     ``attrs`` (issue #362) is :func:`member_attrs` per member, derived
     AHEAD by a work pool (``None``, or ``None`` at a member, derives them
@@ -640,7 +612,7 @@ def placed_parts(members: _t.Sequence[MemberGeometry], foot_band_m: float = 1.0,
     for mi, (o, geom, comps) in enumerate(members):
         is_line = mi in lines
         is_scat = mi in scat and not is_line
-        ahead = None if attrs is None or contact_only else attrs[mi]
+        ahead = None if attrs is None else attrs[mi]
         for k, (ci, c) in enumerate(comps):
             pts, lt = _part_frame(geom, o, c)
             base_y = float(c.min_y) - o.zero_y   # the member's own zero (#1102)
@@ -653,14 +625,6 @@ def placed_parts(members: _t.Sequence[MemberGeometry], foot_band_m: float = 1.0,
                 cy = float((cen[:, 2] * areas).sum() / total)
             else:
                 cx, cy = float(pts[:, 0].mean()), float(pts[:, 2].mean())
-            if contact_only:
-                parts.append(PlacedPart(len(parts), mi, ci, pts, lt, base_y, total,
-                                        (cx, cy), pts.min(axis=0), pts.max(axis=0),
-                                        np.minimum(np.minimum(a, b), d),
-                                        np.maximum(np.maximum(a, b), d),
-                                        np.zeros((0, 3), dtype=float), is_line, (),
-                                        scatter=is_scat))
-                continue
             feet, rings, solid_h = ahead[k] if ahead is not None else part_attrs(
                 pts, lt, base_y, o, is_line, is_scat, foot_band_m,
                 foot_samples_max, station_span_m, stations_max)
@@ -781,7 +745,7 @@ class _UnionFind:
 def _pools(parts: _t.Sequence[PlacedPart], n_members: int, overlap_m: float) -> int:
     """Members whose placed solid boxes overlap within ``overlap_m``
     (transitively) are one pool — v1 ``discover_object_pools``; a count
-    for the record (the grid broad phase below already bounds the search)."""
+    for the record."""
     if n_members == 0:
         return 0
     lo = np.full((n_members, 2), np.inf)
@@ -801,83 +765,6 @@ def _pools(parts: _t.Sequence[PlacedPart], n_members: int, overlap_m: float) -> 
                 uf.union(int(i), int(j))
         active.append(int(i))
     return uf.groups()
-
-
-def _broad_pairs(parts: _t.Sequence[PlacedPart], eps: float) -> np.ndarray:
-    """Pass 2's candidates: every ``(pid, pid)`` whose 3-D boxes come within
-    ``eps`` on every axis — a sort-sweep on the east axis, the other two
-    axes filtered per slice in numpy (v1 used a grid; the sweep has no
-    cell parameter to tune and no bucket duplicates)."""
-    n = len(parts)
-    if n < 2:
-        return np.zeros((0, 2), dtype=int)
-    lo = np.array([p.box_min for p in parts])
-    hi = np.array([p.box_max for p in parts])
-    order = np.argsort(lo[:, 0], kind="stable")
-    smin = lo[order, 0]
-    out: list[np.ndarray] = []
-    for i in range(n):
-        k = int(order[i])
-        j = int(np.searchsorted(smin, hi[k, 0] + eps, side="right"))
-        if j <= i + 1:
-            continue
-        cand = order[i + 1:j]
-        m = ((lo[cand, 1] - eps <= hi[k, 1]) & (lo[k, 1] - eps <= hi[cand, 1])
-             & (lo[cand, 2] - eps <= hi[k, 2]) & (lo[k, 2] - eps <= hi[cand, 2]))
-        if m.any():
-            c = cand[m]
-            out.append(np.stack([np.full(c.shape[0], k), c], axis=1))
-    if not out:
-        return np.zeros((0, 2), dtype=int)
-    pairs = np.unique(np.sort(np.concatenate(out), axis=1), axis=0)
-    # touching / overlapping boxes first: their contacts union early and
-    # the box-gap pairs behind them mostly skip as already joined
-    gap = np.maximum(lo[pairs[:, 0]] - hi[pairs[:, 1]], lo[pairs[:, 1]] - hi[pairs[:, 0]]).max(axis=1)
-    return pairs[np.argsort(gap, kind="stable")]
-
-
-def _weld_pairs(parts: _t.Sequence[PlacedPart], mm: float) -> np.ndarray:
-    """Pass 1: parts sharing a vertex POSITION to ``mm`` (v1 ``weld_parts``
-    across the pool — exporters duplicate a position per seam, and
-    adjoining objects are authored to meet exactly): ``(pid, pid)`` pairs."""
-    if not parts:
-        return np.zeros((0, 2), dtype=int)
-    pts = np.concatenate([p.pts for p in parts])
-    owner = np.concatenate([np.full(p.pts.shape[0], p.pid, dtype=np.int64) for p in parts])
-    q = np.round(pts / mm).astype(np.int64)
-    q -= q.min(axis=0)
-    span = q.max(axis=0) + 1
-    key = (q[:, 0] * span[1] + q[:, 1]) * span[2] + q[:, 2]
-    order = np.argsort(key, kind="stable")
-    key, owner = key[order], owner[order]
-    same = key[1:] == key[:-1]
-    diff = owner[1:] != owner[:-1]
-    m = same & diff
-    if not m.any():
-        return np.zeros((0, 2), dtype=int)
-    pairs = np.stack([owner[:-1][m], owner[1:][m]], axis=1)
-    return np.unique(np.sort(pairs, axis=1), axis=0)
-
-
-def _inside(pts: np.ndarray, lo: np.ndarray, hi: np.ndarray, eps: float) -> np.ndarray:
-    """The points of ``pts`` inside the ``eps``-grown box.
-
-    AXIS BY AXIS, IN PLACE (lane ``v2cost2``, RULINGS 2026-09-14q item 2):
-    ``((pts >= lo - eps) & (pts <= hi + eps)).all(axis=1)`` builds two
-    ``(n, 3)`` boolean temporaries and then reduces them — at OTHH this
-    runs 2.78 M times and the ``ufunc.reduce`` behind ``.all`` was 58 s of
-    the partition.  Six ``(n,)`` comparisons anded in place give the
-    SAME booleans with no reduction and no ``(n, 3)`` temporary."""
-    x = pts[:, 0]
-    m = x >= lo[0] - eps
-    np.logical_and(m, x <= hi[0] + eps, out=m)
-    y = pts[:, 1]
-    np.logical_and(m, y >= lo[1] - eps, out=m)
-    np.logical_and(m, y <= hi[1] + eps, out=m)
-    z = pts[:, 2]
-    np.logical_and(m, z >= lo[2] - eps, out=m)
-    np.logical_and(m, z <= hi[2] + eps, out=m)
-    return pts[m]
 
 
 def _sum3(m: np.ndarray) -> np.ndarray:
@@ -925,659 +812,62 @@ def _point_tri_dist2_rows(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.nda
     return np.minimum(d, dv)
 
 
-def _narrow_rows(src: PlacedPart, dst: PlacedPart, eps: float, budget: int
-                 ) -> tuple[np.ndarray, np.ndarray] | None | bool:
-    """The ``(points, triangle indices)`` rows testing ``src``'s vertices
-    inside ``dst``'s box against the ``dst`` triangles whose own boxes
-    reach within ``eps`` of each point; ``True`` when the candidate ×
-    triangle screen would exceed ``budget`` (unproved), ``None`` when
-    nothing is left to test (proved apart in this direction)."""
-    cand = _inside(src.pts, dst.box_min, dst.box_max, eps)
-    if cand.shape[0] == 0:
-        return None
-    lo = cand.min(axis=0) - eps
-    hi = cand.max(axis=0) + eps
-    # the same axis-by-axis screen as :func:`_inside` (14q item 2): no
-    # (n, 3) temporary, no ``.all`` reduction, the same booleans
-    thi_all, tlo_all = dst.tri_hi, dst.tri_lo
-    kmask = thi_all[:, 0] >= lo[0]
-    np.logical_and(kmask, tlo_all[:, 0] <= hi[0], out=kmask)
-    np.logical_and(kmask, thi_all[:, 1] >= lo[1], out=kmask)
-    np.logical_and(kmask, tlo_all[:, 1] <= hi[1], out=kmask)
-    np.logical_and(kmask, thi_all[:, 2] >= lo[2], out=kmask)
-    np.logical_and(kmask, tlo_all[:, 2] <= hi[2], out=kmask)
-    keep = np.nonzero(kmask)[0]
-    if keep.shape[0] == 0:
-        return None
-    if cand.shape[0] * keep.shape[0] > budget:
-        return True
-    tlo = dst.tri_lo[keep] - eps
-    thi = dst.tri_hi[keep] + eps
-    # the point x triangle screen, likewise per axis: the (n, k, 3)
-    # pair of boolean temporaries and their ``.all(axis=2)`` were the
-    # heaviest reduction in the pass
-    c0 = cand[:, 0][:, None]
-    m = c0 >= tlo[None, :, 0]
-    np.logical_and(m, c0 <= thi[None, :, 0], out=m)
-    c1 = cand[:, 1][:, None]
-    np.logical_and(m, c1 >= tlo[None, :, 1], out=m)
-    np.logical_and(m, c1 <= thi[None, :, 1], out=m)
-    c2 = cand[:, 2][:, None]
-    np.logical_and(m, c2 >= tlo[None, :, 2], out=m)
-    np.logical_and(m, c2 <= thi[None, :, 2], out=m)
-    pi, ki = np.nonzero(m)
-    if pi.shape[0] == 0:
-        return None
-    return cand[pi], keep[ki]
-
-
-def _narrow_pass(parts: _t.Sequence[PlacedPart], pairs: _t.Sequence[tuple[int, int]],
-                 eps: float, budget: int, chunk_rows: int, uf: _UnionFind
-                 ) -> tuple[list[tuple[int, int]], int]:
-    """Vertex-to-triangle both ways for the ``pairs`` still apart in
-    ``uf``, BATCHED: the rows of many pairs are stacked and reduced in one
-    numpy call (the per-pair small-array overhead was the cost: HECA
-    152 k pairs); a batch's contacts are unioned before the next, so a
-    pair joined transitively by an earlier batch is skipped untested (v1
-    ``contact_graph``: the spanning subset).  Returns the contact edges
-    found and the number of pairs left unproved."""
-    e2 = eps * eps
-    edges: list[tuple[int, int]] = []
-    unproved = 0
-    buf: list[list[np.ndarray]] = [[], [], [], [], []]
-    batch: list[tuple[int, int]] = []
-    rows = 0
-
-    def flush() -> None:
-        nonlocal rows
-        if buf[0]:
-            d = _point_tri_dist2_rows(*(np.concatenate(x) for x in buf[:4]))
-            ids = np.concatenate(buf[4])
-            for i in np.unique(ids[d <= e2]).tolist():
-                a, b = batch[i]
-                if uf.union(a, b) or parts[a].member == parts[b].member:
-                    edges.append((a, b))
-        for x in buf:
-            x.clear()
-        batch.clear()
-        rows = 0
-
-    for x, y in pairs:
-        # RULINGS 2026-09-10i (1): a pair of ONE PLACEMENT is tested and
-        # RECORDED even when the two are already joined transitively — the
-        # spanning subset (v1's law) left the seat unable to see that two
-        # components of one file TOUCH, and the across-placement cut then
-        # ran along the path between them (LEMD ZNTWR c0/c4: 16 mm apart,
-        # no direct edge, 2.767 m apart after the seat).
-        if uf.find(x) == uf.find(y) and parts[x].member != parts[y].member:
-            continue
-        pa, pb = parts[x], parts[y]
-        doubt = False
-        idx = len(batch)
-        batch.append((x, y))
-        for src, dst in ((pa, pb), (pb, pa)):
-            r = _narrow_rows(src, dst, eps, budget)
-            if r is None:
-                continue
-            if r is True:
-                doubt = True
-                continue
-            pts, ti = r
-            t = dst.tris[ti]
-            buf[0].append(pts); buf[1].append(dst.pts[t[:, 0]])
-            buf[2].append(dst.pts[t[:, 1]]); buf[3].append(dst.pts[t[:, 2]])
-            buf[4].append(np.full(pts.shape[0], idx))
-            rows += pts.shape[0]
-        if doubt:
-            unproved += 1
-            if uf.union(x, y) or pa.member == pb.member:   # merge on doubt (I-20)
-                edges.append((x, y))
-        if rows >= chunk_rows:
-            flush()
-    flush()
-    return edges, unproved
-
-
-# ── THE NARROW PASS ON A WORK POOL (issue #362) ──────────────────────────
-#
-# A pair's verdict is a function of the two parts alone: the rows its two
-# directions stack, whether any of them comes within ε (TOUCH) and whether
-# a direction went over budget (DOUBT).  Only what the pass DOES with a
-# verdict is sequential — skip a pair already joined, merge on doubt at
-# once, union a batch's touches when ``chunk_rows`` rows have been stacked.
-# So the workers read the verdict of EVERY pending pair (the serial pass
-# skips the joined ones untested: measured 28 % at OTHH, 31 % at HECA,
-# ``docs/perf/measure362-pairs.md``) and :func:`_narrow_replay` walks
-# :func:`_narrow_pass`'s own loop over the recorded verdicts — the same
-# skips, the same flush points, the same unions in the same order.
-
-TOUCH, DOUBT = 1, 2
-
-#: fewer pending pairs than this are not worth a pool
-NARROW_POOL_MIN_PAIRS = 20_000
-
-
-def narrow_outcomes(parts: _t.Sequence, pairs: _t.Sequence[tuple[int, int]],
-                    eps: float, budget: int, chunk_rows: int
-                    ) -> tuple[np.ndarray, np.ndarray]:
-    """Per pair of ``pairs``: the rows its two directions stack (what
-    :func:`_narrow_pass` adds to its batch) and its flags (:data:`TOUCH`,
-    :data:`DOUBT`).  Order-free: a row's distance does not depend on the
-    rows stacked beside it, so any blocking of ``pairs`` gives these
-    arrays.  ``parts`` needs ``pts`` / ``tris`` / ``tri_lo`` / ``tri_hi`` /
-    ``box_min`` / ``box_max`` only."""
-    e2 = eps * eps
-    nrows = np.zeros(len(pairs), dtype=np.int64)
-    flags = np.zeros(len(pairs), dtype=np.uint8)
-    buf: list[list[np.ndarray]] = [[], [], [], [], []]
-    rows = 0
-
-    def flush() -> None:
-        nonlocal rows
-        if buf[0]:
-            d = _point_tri_dist2_rows(*(np.concatenate(x) for x in buf[:4]))
-            ids = np.concatenate(buf[4])
-            flags[np.unique(ids[d <= e2])] |= TOUCH
-        for x in buf:
-            x.clear()
-        rows = 0
-
-    for k, (x, y) in enumerate(pairs):
-        pa, pb = parts[x], parts[y]
-        for src, dst in ((pa, pb), (pb, pa)):
-            r = _narrow_rows(src, dst, eps, budget)
-            if r is None:
-                continue
-            if r is True:
-                flags[k] |= DOUBT
-                continue
-            pts, ti = r
-            t = dst.tris[ti]
-            buf[0].append(pts); buf[1].append(dst.pts[t[:, 0]])
-            buf[2].append(dst.pts[t[:, 1]]); buf[3].append(dst.pts[t[:, 2]])
-            buf[4].append(np.full(pts.shape[0], k))
-            nrows[k] += pts.shape[0]
-            rows += pts.shape[0]
-        if rows >= chunk_rows:
-            flush()
-    flush()
-    return nrows, flags
-
-
-def _narrow_replay(parts: _t.Sequence[PlacedPart], pairs: _t.Sequence[tuple[int, int]],
-                   nrows: np.ndarray, flags: np.ndarray, chunk_rows: int,
-                   uf: _UnionFind) -> tuple[list[tuple[int, int]], int]:
-    """:func:`_narrow_pass` over RECORDED verdicts (:func:`narrow_outcomes`
-    of every pair): its loop line for line, with the geometry replaced by
-    the record.  Same edges in the same order, same ``unproved``, same
-    union-find."""
-    edges: list[tuple[int, int]] = []
-    unproved = 0
-    batch: list[tuple[int, int]] = []        # the batch's TOUCHING pairs, in order
-    rows = 0
-    nrows, flags = nrows.tolist(), flags.tolist()
-
-    def flush() -> None:
-        nonlocal rows
-        for a, b in batch:
-            if uf.union(a, b) or parts[a].member == parts[b].member:
-                edges.append((a, b))
-        batch.clear()
-        rows = 0
-
-    for k, (x, y) in enumerate(pairs):
-        if uf.find(x) == uf.find(y) and parts[x].member != parts[y].member:
-            continue
-        if flags[k] & TOUCH:
-            batch.append((x, y))
-        rows += nrows[k]
-        if flags[k] & DOUBT:
-            unproved += 1
-            if uf.union(x, y) or parts[x].member == parts[y].member:
-                edges.append((x, y))
-        if rows >= chunk_rows:
-            flush()
-    flush()
-    return edges, unproved
-
-
-class _PartView:
-    """The six arrays the narrow pass reads of one part."""
-
-    __slots__ = ("pts", "tris", "tri_lo", "tri_hi", "box_min", "box_max")
-
-
-class _SharedParts:
-    """``parts[pid]`` over a :class:`pool.SharedArrays` of the placed parts
-    (:func:`_share_parts`): views into the shared pages, never a copy."""
-
-    def __init__(self, arrays: _t.Mapping[str, np.ndarray]) -> None:
-        self._a = arrays
-        self._seen: dict[int, _PartView] = {}
-
-    def __getitem__(self, pid: int) -> _PartView:
-        v = self._seen.get(pid)
-        if v is None:
-            a = self._a
-            p0, p1 = a["pts_off"][pid], a["pts_off"][pid + 1]
-            t0, t1 = a["tri_off"][pid], a["tri_off"][pid + 1]
-            v = _PartView()
-            v.pts, v.tris = a["pts"][p0:p1], a["tris"][t0:t1]
-            v.tri_lo, v.tri_hi = a["tri_lo"][t0:t1], a["tri_hi"][t0:t1]
-            v.box_min, v.box_max = a["box_min"][pid], a["box_max"][pid]
-            if len(self._seen) > 4096:
-                self._seen.clear()
-            self._seen[pid] = v
-        return v
-
-
-def _share_parts(parts: _t.Sequence[PlacedPart], pairs: np.ndarray) -> dict:
-    """The arrays of the parts ``pairs`` names, stacked (a part no pair
-    names takes no room), and the pairs themselves."""
-    used = np.zeros(len(parts), dtype=bool)
-    used[pairs.reshape(-1)] = True
-    ps = [p for p, u in zip(parts, used.tolist()) if u]
-    pn = np.array([p.pts.shape[0] if u else 0 for p, u in zip(parts, used.tolist())],
-                  dtype=np.int64)
-    tn = np.array([p.tris.shape[0] if u else 0 for p, u in zip(parts, used.tolist())],
-                  dtype=np.int64)
-    cat = lambda xs, w, dt: (np.concatenate(xs) if xs
-                             else np.zeros((0, w), dtype=dt))      # noqa: E731
-    return {"pts": cat([p.pts for p in ps], 3, float),
-            "tris": cat([np.asarray(p.tris, dtype=np.int64) for p in ps], 3, np.int64),
-            "tri_lo": cat([p.tri_lo for p in ps], 3, float),
-            "tri_hi": cat([p.tri_hi for p in ps], 3, float),
-            "pts_off": np.concatenate(([0], np.cumsum(pn))),
-            "tri_off": np.concatenate(([0], np.cumsum(tn))),
-            "box_min": np.array([p.box_min for p in parts], dtype=float).reshape(-1, 3),
-            "box_max": np.array([p.box_max for p in parts], dtype=float).reshape(-1, 3),
-            "pairs": pairs}
-
-
-def narrow_block(_state, task: tuple) -> tuple[np.ndarray, np.ndarray]:
-    """THE POOLED UNIT: :func:`narrow_outcomes` of pairs ``lo:hi`` of the
-    shared pair list, read off the shared parts."""
-    spec, lo, hi, eps, budget, chunk_rows = task
-    arrays = _pool.attach(spec)
-    return narrow_outcomes(_SharedParts(arrays), arrays["pairs"][lo:hi].tolist(),
-                           eps, budget, chunk_rows)
-
-
-def narrow_ahead(pool: "_pool.WorkPool | None", parts: _t.Sequence[PlacedPart],
-                 pairs: _t.Sequence[tuple[int, int]], eps: float, budget: int,
-                 chunk_rows: int) -> tuple[np.ndarray, np.ndarray] | None:
-    """:func:`narrow_outcomes` of every pair, from ``pool`` — or ``None``
-    (no pool, too few pairs, no shared memory): the serial pass runs."""
-    n = len(pairs)
-    if pool is None or not pool.parallel or n < NARROW_POOL_MIN_PAIRS:
-        return None
-    try:
-        shared = _pool.SharedArrays(
-            _share_parts(parts, np.asarray(pairs, dtype=np.int64).reshape(-1, 2)))
-    except OSError:
-        return None
-    with shared:
-        step = max(2_000, -(-n // (pool.workers * 16)))
-        tasks = [(shared.spec, lo, min(lo + step, n), eps, budget, chunk_rows)
-                 for lo in range(0, n, step)]
-        got = pool.try_map(narrow_block, tasks,
-                           what="pack partition: narrow contacts", unit="pair blocks")
-    if got is None:
-        return None
-    return (np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got]))
-
-
-def _abutment_pairs(parts: _t.Sequence[PlacedPart], anchor_of_member: _t.Sequence[int],
-                    gap_m: float, extent_min_m: float, spacing_m: float,
-                    uf: "_UnionFind") -> list[tuple[int, int]]:
-    """THE AUTHORED-FRAME ABUTMENT (owner RULINGS 2026-09-10ay; spec §17).
-
-    Two parts ABUT when their plan boxes come within ``spacing_m``
-    (``emit.identity.min_distinct_spacing_m`` — two points closer than it
-    are the same point to every emit law) on BOTH plan axes, they meet
-    along at least ``extent_min_m`` of one of them (so a corner graze is
-    not an abutment), and their authored z intervals lie within ``gap_m``
-    of each other — a viaduct deck's kerb edge meeting the terminal's
-    kerb 2.2 m above it, a pier standing under its own deck, the next
-    deck slab end-to-end with this one.
-
-    THE FRAME.  The test is the AUTHORED one, so it is confined to parts
-    whose members share ONE ANCHOR PLANE (``anchor_of_member``, the
-    plan's unit key): inside a unit every placement carries the same
-    ``anchor_z + agl``, so the placed y HERE differs from the authored y
-    by one constant and the authored relation is exact.  Across units the
-    anchor ground differs by the DEM — that is what separated LEMD's T4
-    viaduct from its terminal in the first place — and nothing about the
-    authored relation is known, so no pair is proposed.
-
-    A pair already in one contact component is skipped: it is one body
-    already, and grouping it would be a no-op.  The pairs bind no body —
-    ``emit/clusters.py`` groups the BODIES they fall in."""
-    if gap_m <= 0.0 or extent_min_m <= 0.0 or len(parts) < 2:
-        return []
-    cand = _broad_pairs(parts, gap_m)
-    if cand.shape[0] == 0:
-        return []
-    lo = np.array([p.box_min for p in parts])
-    hi = np.array([p.box_max for p in parts])
-    anc = np.array([anchor_of_member[p.member] for p in parts])
-    line = np.array([p.line for p in parts])
-    a, b = cand[:, 0], cand[:, 1]
-    # the signed plan OVERLAP on each axis (negative = a gap) and the
-    # authored z gap (negative = the intervals overlap)
-    ox = np.minimum(hi[a, 0], hi[b, 0]) - np.maximum(lo[a, 0], lo[b, 0])
-    oz = np.minimum(hi[a, 2], hi[b, 2]) - np.maximum(lo[a, 2], lo[b, 2])
-    gy = np.maximum(lo[a, 1] - hi[b, 1], lo[b, 1] - hi[a, 1])
-    m = ((anc[a] == anc[b]) & ~line[a] & ~line[b]
-         & (np.minimum(ox, oz) >= -spacing_m)
-         & (np.maximum(ox, oz) >= extent_min_m)
-         & (gy <= gap_m))
-    if not m.any():
-        return []
-    pid = np.array([p.pid for p in parts])
-    return [(int(pid[x]), int(pid[y])) for x, y in cand[m].tolist()
-            if uf.find(int(pid[x])) != uf.find(int(pid[y]))]
-
-
-def partition(members: _t.Sequence[MemberGeometry], eps: float, weld_mm: float, budget: int,
-              pool_overlap_m: float, chunk_rows: int, foot_band_m: float = 1.0,
-              foot_samples_max: int = 4, elevated_base_m: float | None = None,
+def partition(members: _t.Sequence[MemberGeometry], pool_overlap_m: float,
+              foot_band_m: float = 1.0, foot_samples_max: int = 4,
+              elevated_base_m: float | None = None,
               line_members: _t.Collection[int] = (),
               station_span_m: float = 0.0, stations_max: int = 0,
-              anchor_of_member: _t.Sequence[int] = (),
-              abutment_gap_m: float = 0.0,
-              abutment_extent_min_m: float = 0.0,
-              abutment_spacing_m: float = 0.0,
               scatter_members: _t.Collection[int] = (),
               piece_touch_m: float = 0.0,
-              attrs: "_t.Sequence[_t.Sequence[PartAttrs] | None] | None" = None,
-              pool: "_pool.WorkPool | None" = None) -> Partition:
-    """Parts, the spanning contact edges, and the pool / structure counts
-    (module doc).  With ``elevated_base_m`` given (RULINGS 2026-09-09s
-    (2)) an ELEVATED part's feet are dropped: only the GROUND parts carry
-    feet into the plan, and ``emit/clusters`` reads that verdict straight
-    off the plan."""
+              attrs: "_t.Sequence[_t.Sequence[PartAttrs] | None] | None" = None
+              ) -> Partition:
+    """The placed parts, the scatter PIECE edges and the pool count (module
+    doc).  The parts' contact relation is the FOOTPRINT VIEW's
+    (``airport/footprint_view``, RULINGS 2026-12-02a stage 4), read over the
+    units the caller builds from these parts.  With ``elevated_base_m``
+    given (RULINGS 2026-09-09s (2)) an ELEVATED part's feet are dropped:
+    only the GROUND parts carry feet into the plan."""
     parts = placed_parts(members, foot_band_m, foot_samples_max,
                          line_members, station_span_m, stations_max,
                          scatter_members, attrs=attrs)
-    uf = _UnionFind(len(parts))
-    edges: list[tuple[int, int]] = []
-    # §B.2 (4) (issue #29): SCATTER pieces never reach the weld, the
-    # broad / narrow ε-contact pass or the abutments — ``solid`` is the
-    # rest, pid-addressed exactly as before (with no scatter member it IS
-    # ``parts``, so every other airport partitions as it did)
-    solid = [p for p in parts if not p.scatter]
-    sid = np.array([p.pid for p in solid], dtype=np.int64)
-    for a, b in _weld_pairs(solid, weld_mm).tolist():
-        if uf.union(a, b) or parts[a].member == parts[b].member:
-            edges.append((a, b))
-    # 10i (1): an intra-PLACEMENT pair is never dropped for being joined
-    # transitively — the seat's "one placement, one body" test reads the
-    # edge list, and a spanning subset hides the touch.
-    bp = _broad_pairs(solid, eps)
-    if len(solid) != len(parts) and bp.shape[0]:
-        bp = sid[bp]
-    pend = [(int(a), int(b)) for a, b in bp.tolist()
-            if uf.find(int(a)) != uf.find(int(b))
-            or parts[int(a)].member == parts[int(b)].member]
-    # ``pool`` (issue #362): every pending pair's verdict from the workers,
-    # then this pass's own loop over the record (:func:`_narrow_replay`)
-    ahead = narrow_ahead(pool, parts, pend, eps, budget, chunk_rows)
-    if ahead is not None:
-        found, unproved = _narrow_replay(parts, pend, ahead[0], ahead[1], chunk_rows, uf)
-    else:
-        found, unproved = _narrow_pass(parts, pend, eps, budget, chunk_rows, uf)
-    edges.extend(found)
-    # THE PIECE EDGES (§B.2 (4)): the scatter pieces' only contacts
-    if len(solid) != len(parts):
-        for a, b in _piece_edges(parts, piece_touch_m):
-            uf.union(a, b)
-            edges.append((a, b))
-    # THE ABUTMENTS (owner RULINGS 2026-09-10ay; spec §17), read off the
-    # SETTLED contact union-find so a pair already in one body is skipped.
-    abut = _abutment_pairs(solid, anchor_of_member or [0] * len(members),
-                           abutment_gap_m, abutment_extent_min_m,
-                           abutment_spacing_m, uf) if anchor_of_member else []
-    if elevated_base_m is not None and parts:
-        # THE FEET travel in the plan for the GROUND parts only (RULINGS
-        # 2026-09-09s (2)): an ELEVATED part never votes and never founds
-        # a seat, so its feet would be dead weight in a 152 k-part plan
-        # a LINE part keeps its stations whatever its base_y: it drapes
-        # on its own ground, it never votes in a body (10bb, spec §16)
-        parts = [p if (p.line or p.base_y <= elevated_base_m)
-                 else _dc.replace(p, feet=np.zeros((0, 3), dtype=float))
-                 for p in parts]
-    return Partition(tuple(parts), tuple(sorted(set(edges))),
-                     _pools(parts, len(members), pool_overlap_m),
-                     uf.groups() if parts else 0, len(pend), unproved,
-                     tuple(sorted({(min(a, b), max(a, b)) for a, b in abut})))
+    edges = _piece_edges(parts, piece_touch_m) if any(p.scatter for p in parts) else []
+    return Partition(tuple(_grounded(parts, elevated_base_m)), tuple(sorted(set(edges))),
+                     _pools(parts, len(members), pool_overlap_m), 0, 0, 0, ())
+
+
+def _grounded(parts: _t.Sequence[PlacedPart], elevated_base_m: "float | None"
+              ) -> list[PlacedPart]:
+    """THE FEET travel in the plan for the GROUND parts only (RULINGS
+    2026-09-09s (2)): an ELEVATED part never votes and never founds a seat.
+    A LINE part keeps its stations whatever its base_y (10bb, spec §16)."""
+    if elevated_base_m is None:
+        return list(parts)
+    return [p if (p.line or p.base_y <= elevated_base_m)
+            else _dc.replace(p, feet=np.zeros((0, 3), dtype=float)) for p in parts]
 
 
 # ── THE INCREMENTAL EXTENSION (owner RULINGS 2026-09-11l (1); spec §11a) ──
 
 
-@_dc.dataclass(frozen=True)
-class BaseIndex:
-    """What :func:`extend` needs to know about a partition it did not
-    keep the geometry of: every part's 3-D box, which member and
-    component it is, its line verdict and which contact COMPONENT it
-    already belongs to.
-
-    The full ``PlacedPart`` set of a real pack is the whole OBJ geometry
-    placed (OTHH: 152 k parts), so it is NOT retained across a build.
-    The boxes are (152 k × 48 B × 2 ≈ 15 MB) and they are enough to find
-    the handful of neighbours an added member can touch; those
-    neighbours' geometry is re-placed on demand from the resource cache,
-    which is the same parse the load partition read."""
-
-    box_lo: np.ndarray          # (n_parts, 3)
-    box_hi: np.ndarray          # (n_parts, 3)
-    member: np.ndarray          # (n_parts,) member index
-    comp: np.ndarray            # (n_parts,) component index in the file
-    line: np.ndarray            # (n_parts,) bool
-    root: np.ndarray            # (n_parts,) contact-component id
-    #: (n_parts,) bool — a SCATTER piece is never an extension's
-    #: neighbour (§B.6 row 8); ``None`` on an index built before #29
-    scatter: _t.Any = None
-
-
-def base_index(part: Partition) -> BaseIndex:
-    """``part``'s :class:`BaseIndex` — built while its geometry is still
-    in hand, at the end of the LOAD partition."""
-    n = len(part.parts)
-    lo = np.zeros((n, 3)); hi = np.zeros((n, 3))
-    mem = np.zeros(n, dtype=np.int64); cmp_ = np.zeros(n, dtype=np.int64)
-    ln = np.zeros(n, dtype=bool)
-    sc = np.zeros(n, dtype=bool)
-    uf = _UnionFind(n)
-    for a, b in part.contacts:
-        uf.union(int(a), int(b))
-    for p in part.parts:
-        lo[p.pid] = p.box_min
-        hi[p.pid] = p.box_max
-        mem[p.pid] = p.member
-        cmp_[p.pid] = p.comp
-        ln[p.pid] = bool(p.line)
-        sc[p.pid] = bool(p.scatter)
-    root = np.array([uf.find(i) for i in range(n)], dtype=np.int64)
-    return BaseIndex(lo, hi, mem, cmp_, ln, root, sc)
-
-
-def _near_base(base: BaseIndex, flo: np.ndarray, fhi: np.ndarray, eps: float) -> set[int]:
-    """The base part ids whose 3-D box comes within ``eps`` of one of the
-    new boxes ``(flo, fhi)`` on every axis; a SCATTER base part is never
-    one (§B.6 row 8).
-
-    INDEXED (issue #362).  The test itself is the one :func:`extend`
-    always made — ``base.box_lo - eps <= fhi`` and ``flo - eps <=
-    base.box_hi`` on all three axes, the same floats compared the same way
-    — but it was made against EVERY base box for each new part (OTHH:
-    27,690 x 167,677 rows, 47 s).  A plan-box tree over the base hands each
-    new part its CANDIDATES first: queried with the new box grown by
-    ``2 eps + 1 mm``, so every box the test admits is a candidate (the
-    test's reach is ``eps``; the slack is far above rounding), and the
-    exact test then decides among them.  Same set, by construction."""
-    import shapely
-    tree = shapely.STRtree(shapely.box(base.box_lo[:, 0], base.box_lo[:, 2],
-                                       base.box_hi[:, 0], base.box_hi[:, 2]))
-    pad = 2.0 * abs(eps) + 1e-3
-    qi, bi = tree.query(shapely.box(flo[:, 0] - pad, flo[:, 2] - pad,
-                                    fhi[:, 0] + pad, fhi[:, 2] + pad))
-    if bi.size == 0:
-        return set()
-    m = ((base.box_lo[bi] - eps <= fhi[qi]) & (flo[qi] - eps <= base.box_hi[bi])).all(axis=1)
-    if getattr(base, "scatter", None) is not None:
-        m &= ~base.scatter[bi]
-    return set(np.unique(bi[m]).tolist())
-
-
-@_dc.dataclass(frozen=True)
-class Extension:
-    """What :func:`extend` adds: the new parts (global pids), the edges
-    and abutments they bring, and the recomputed structure count."""
-
-    parts: tuple[PlacedPart, ...]
-    contacts: tuple[tuple[int, int], ...]
-    abutments: tuple[tuple[int, int], ...]
-    structures: int
-    pairs_tested: int
-    pairs_unproved: int
-    neighbours: int
-
-
-def extend(base: BaseIndex, base_members: _t.Sequence[MemberGeometry],
+def extend(n_base_parts: int, n_base_members: int,
            new_members: _t.Sequence[MemberGeometry],
-           eps: float, weld_mm: float, budget: int, chunk_rows: int,
            foot_band_m: float = 1.0, foot_samples_max: int = 4,
            elevated_base_m: float | None = None,
            line_members: _t.Collection[int] = (),
-           station_span_m: float = 0.0, stations_max: int = 0,
-           anchor_of_member: _t.Sequence[int] = (),
-           abutment_gap_m: float = 0.0, abutment_extent_min_m: float = 0.0,
-           abutment_spacing_m: float = 0.0) -> Extension:
-    """Partition ``new_members`` INTO an existing reading (module doc).
-
-    The new members' parts and feet are computed exactly as
-    :func:`partition` computes them; their ε-contacts and abutments are
-    sought ONLY against the parts whose boxes come within ``eps`` of one
-    of them — a spatial query over ``base``'s boxes, not a repartition.
-    Every base–base edge already stands, so a pair of two base parts is
-    never re-tested; the union-find is seeded with ``base.root`` so a new
-    pair already joined THROUGH the base is skipped exactly as the whole
-    pass would skip it.
-
-    ``anchor_of_member`` covers base members first, then the new ones
-    (the caller's own numbering).  ``line_members`` indexes ``new_members``.
-    """
-    n_base_parts = int(base.box_lo.shape[0])
-    n_base_members = len(base_members)
+           station_span_m: float = 0.0, stations_max: int = 0
+           ) -> tuple[PlacedPart, ...]:
+    """``new_members``' parts and feet, placed exactly as :func:`partition`
+    places them and numbered after the base reading's (global pids and
+    member indices).  ``line_members`` indexes ``new_members``."""
     fresh = placed_parts(new_members, foot_band_m, foot_samples_max,
                          line_members, station_span_m, stations_max)
-    if not fresh:
-        return Extension((), (), (), int(np.unique(base.root).size) if n_base_parts else 0,
-                         0, 0, 0)
-    # ── the neighbourhood: base parts within ε of a new part's box ──────
-    flo = np.array([p.box_min for p in fresh])
-    fhi = np.array([p.box_max for p in fresh])
-    near = _near_base(base, flo, fhi, eps) if n_base_parts else set()
-    # ── re-place just those members' geometry from the resource cache ──
-    by_member: dict[int, list[int]] = {}
-    for pid in sorted(near):
-        by_member.setdefault(int(base.member[pid]), []).append(pid)
-    nb: list[PlacedPart] = []
-    nb_global: list[int] = []
-    nb_member: list[int] = []
-    for mi, pids in by_member.items():
-        # ONLY the components within reach, and for the contact passes
-        # alone (issue #362): a neighbour is a terminal of thousands of
-        # components of which a plate touches a handful, and re-placing
-        # the whole member with its feet and outlines — which nothing
-        # here reads (the feet are zeroed below, the rings never leave) —
-        # was the cost of the extension.  Each component is placed
-        # independently of its siblings, so these are the same parts.
-        o, geom, comps = base_members[mi]
-        want = {int(base.comp[pid]) for pid in pids}
-        got = {p.comp: p for p in placed_parts(
-            [(o, geom, [(ci, c) for ci, c in comps if ci in want])],
-            foot_band_m, 1, contact_only=True)}
-        for pid in pids:
-            p = got.get(int(base.comp[pid]))
-            if p is None:
-                continue
-            nb.append(_dc.replace(p, pid=len(nb), member=mi,
-                                  line=bool(base.line[pid]),
-                                  feet=np.zeros((0, 3), dtype=float)))
-            nb_global.append(pid)
-            nb_member.append(mi)
-    # local pids 0..L-1: the neighbours first, then the new parts
-    local: list[PlacedPart] = []
-    local_member: list[int] = []          # local member index per local part
-    member_ix: dict[int, int] = {}
-    for p, mi in zip(nb, nb_member):
-        li = member_ix.setdefault(mi, len(member_ix))
-        local.append(_dc.replace(p, pid=len(local), member=li))
-        local_member.append(li)
-    n_nb = len(local)
-    for p in fresh:
-        li = member_ix.setdefault(n_base_members + p.member, len(member_ix))
-        local.append(_dc.replace(p, pid=len(local), member=li))
-        local_member.append(li)
-    globals_of = list(nb_global) + [n_base_parts + p.pid for p in fresh]
-    is_new = np.array([i >= n_nb for i in range(len(local))])
-    # the union-find is seeded with the base's own components so a pair
-    # already joined THROUGH the base is skipped, as the whole pass skips it
-    uf = _UnionFind(len(local))
-    seed: dict[int, int] = {}
-    for li in range(n_nb):
-        r = int(base.root[globals_of[li]])
-        if r in seed:
-            uf.union(seed[r], li)
-        else:
-            seed[r] = li
-    edges: list[tuple[int, int]] = []
+    out = [_dc.replace(p, pid=n_base_parts + p.pid, member=n_base_members + p.member)
+           for p in fresh]
+    return tuple(_grounded(out, elevated_base_m))
 
-    def _keep(a: int, b: int) -> bool:
-        return bool(is_new[a] or is_new[b])
 
-    for a, b in _weld_pairs(local, weld_mm).tolist():
-        a, b = int(a), int(b)
-        if not _keep(a, b):
-            continue
-        if uf.union(a, b) or local[a].member == local[b].member:
-            edges.append((a, b))
-    pend = [(int(a), int(b)) for a, b in _broad_pairs(local, eps).tolist()
-            if _keep(int(a), int(b))
-            and (uf.find(int(a)) != uf.find(int(b))
-                 or local[int(a)].member == local[int(b)].member)]
-    found, unproved = _narrow_pass(local, pend, eps, budget, chunk_rows, uf)
-    edges.extend(found)
-    abut: list[tuple[int, int]] = []
-    if anchor_of_member:
-        anc_local = [0] * len(member_ix)
-        for gi, li in member_ix.items():
-            anc_local[li] = int(anchor_of_member[gi])
-        abut = [(a, b) for a, b in
-                _abutment_pairs(local, anc_local, abutment_gap_m,
-                                abutment_extent_min_m, abutment_spacing_m, uf)
-                if _keep(a, b)]
-    out_parts = [_dc.replace(p, pid=n_base_parts + p.pid,
-                             member=n_base_members + p.member) for p in fresh]
-    if elevated_base_m is not None:
-        out_parts = [p if (p.line or p.base_y <= elevated_base_m)
-                     else _dc.replace(p, feet=np.zeros((0, 3), dtype=float))
-                     for p in out_parts]
-    # the structure count over base ∪ new
-    total = n_base_parts + len(out_parts)
-    uf2 = _UnionFind(total)
-    for i in range(n_base_parts):
-        uf2.union(i, int(base.root[i]))
-    for a, b in edges:
-        uf2.union(globals_of[a], globals_of[b])
-    return Extension(tuple(out_parts),
-                     tuple(sorted({(min(globals_of[a], globals_of[b]),
-                                    max(globals_of[a], globals_of[b]))
-                                   for a, b in edges})),
-                     tuple(sorted({(min(globals_of[a], globals_of[b]),
-                                    max(globals_of[a], globals_of[b]))
-                                   for a, b in abut})),
-                     uf2.groups(), len(pend), unproved, n_nb)
+class BaseIndex:
+    """NAME ONLY (stage 4 deleted the contact passes that queried it): a
+    capture or frame pickled before stage 4 carries the base-part index in
+    its ``pack_partition._LoadGeom``, and unpickling needs the class by
+    name.  Nothing reads it; a capture taken today never writes one."""

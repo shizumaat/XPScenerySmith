@@ -389,18 +389,11 @@ def _structures_emit_checks(c: Checks, t) -> None:
     assert s.rebake.flat_site_anchor_datum is True and s.rebake.flat_site_ground_datum is True
     # RULINGS 2026-09-06g (lane v2seatclusters): THE CONTACT-CLUSTER LAW — v1's
     # pools / structures / clusters as data, every number cited to its v1 constant
-    from auto_patch import obj8_partition as v1_op
     from auto_patch import object_anchor as v1_oa
     rb = s.rebake
     assert rb.ground_datum == "cluster" and rb.one_anchor_one_seat is False
     c.eq("rebake.pool_overlap_m", v1.DSF_OBJECT_CONTACT_EPSILON_M, rb.pool_overlap_m)
     c.eq("rebake.contact_epsilon_m", v1.DSF_OBJECT_CONTACT_EPSILON_M, rb.contact_epsilon_m)
-    from auto_patch import obj8_reader as v1_or
-    c.eq("rebake.contact_weld_m (= 10^-VERTEX_WELD_DECIMALS)", 10.0 ** -v1_or.VERTEX_WELD_DECIMALS,
-         rb.contact_weld_m)
-    assert rb.contact_batch_rows > 0 and rb.contact_narrow_budget > 0
-    c.eq("rebake.contact_narrow_budget", v1_op.NARROW_PHASE_POINT_TRIANGLE_BUDGET,
-         rb.contact_narrow_budget)
     c.eq("rebake.elevated_base_m", v1.DSF_OBJECT_ELEVATED_BASE_M, rb.elevated_base_m)
     c.eq("rebake.cluster_seat_tolerance_m", v1.DSF_OBJECT_CLUSTER_SEAT_TOLERANCE_M,
          rb.cluster_seat_tolerance_m)

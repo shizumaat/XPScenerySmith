@@ -18,7 +18,6 @@ import types
 
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import bridge_family as BF
-from auto_patch_v2.airport import footprint_unit as FU
 from auto_patch_v2.airport import placement_plan as PP
 
 U_ZERO = 102.56
@@ -37,41 +36,6 @@ def _cand(name: str, zero: float, cls: str = "building",
           surface_z: float = 100.0):
     a = AR.Anchor(cls, 40.0, -3.0, surface_z - zero, "test", surface_z)
     return types.SimpleNamespace(anchor=a, resource=name, body_class=cls)
-
-
-def test_a_scattered_piece_of_short_parts_is_contents_not_a_railway():
-    """HECA T3 b1: ``360_room``/``T2_glass`` panes whose PIECE hull reads
-    240 m rode ``green_glass__b5`` on block b0, 2.64 m under their own
-    block; no one part is connector-length, so they take their unit."""
-    on_b0 = _cand("green_glass__b5.obj", 99.92)
-    over = [(on_b0, "§16c (7) bound by contact")]
-    out, uc = FU.contents_seat(over, frozenset({1, 2}), LONG, PW, INDEX,
-                               tol_m=TOL, span_max_m=200.0,
-                               piece_boxes=[BOX, BOX])
-    assert out == [] and uc is not None and uc.unit == "fu:0:0/b1"
-    # the pre-fix reading (the piece hull) kept the carrier on b0
-    out0, uc0 = FU.contents_seat(over, frozenset({1, 2}), LONG, PW, INDEX,
-                                 tol_m=TOL, span_max_m=200.0)
-    assert uc0 is None and out0 == over
-
-
-def test_a_long_part_of_the_units_own_is_not_the_carve_out():
-    """T3's 331 m roof slab (13,148 m2) is a member of the terminal's unit:
-    the plan names no connector, so its piece rides the unit."""
-    on_b4 = _cand("metal_titles__b4.obj", 99.29)
-    out, uc = FU.contents_seat([(on_b4, "rests on it")], frozenset({1}),
-                               LONG, PW, INDEX, tol_m=TOL, span_max_m=200.0,
-                               piece_boxes=[LONG])
-    assert out == [] and uc is not None
-
-
-def test_a_long_part_the_plan_calls_a_connector_keeps_the_carve_out():
-    rail = _cand("concrete_3__b1.obj", 90.0)
-    over = [(rail, "x")]
-    out, uc = FU.contents_seat(over, frozenset({7}), LONG, PW, INDEX,
-                               tol_m=TOL, span_max_m=200.0,
-                               piece_boxes=[LONG])
-    assert uc is None and out == over
 
 
 def _ramp() -> BF.DeckPrint:
@@ -111,33 +75,3 @@ def test_a_railing_on_the_deck_is_a_rider_and_facade_glass_is_not():
     assert not PP._deck_rider(p, slab, 1.0, 6.0)
     assert not PP._deck_rider(None, rail, 1.0, 6.0)
 
-
-def test_a_deck_rider_keeps_its_deck_whatever_its_zero():
-    """#290: T3_road's lamp posts were moved by #10 onto the terminal's
-    datum 6.17 m above the road they stand on."""
-    deck = _cand("T3_road__b1.obj", 93.12, cls="deck")
-    over = [(deck, "rests on it")]
-    counts: dict = {}
-    out, uc = FU.contents_seat(over, frozenset({1}), BOX, PW, INDEX,
-                               tol_m=TOL, span_max_m=200.0, counts=counts,
-                               deck_rider=lambda c: True)
-    assert uc is None and out == over
-    assert counts[FU.CONTENTS_SEAT + "_kept_deck_rider"] == 1
-    # the search also named the ramp's sidewalk (on its own ground, 2.3 m
-    # off the deck): the DECK alone carries the rider
-    walk = _cand("side_walk__b4.obj", 95.42)
-    out1, uc1 = FU.contents_seat([(walk, "rests on it"), (deck, "rests on it")],
-                                 frozenset({1}), BOX, PW, INDEX, tol_m=TOL,
-                                 span_max_m=200.0, deck_rider=lambda c: True)
-    assert uc1 is None and [c for c, *_ in out1] == [deck]
-    # not a rider (facade glass over the deck in plan): #10 still reroutes
-    out2, uc2 = FU.contents_seat(over, frozenset({1}), BOX, PW, INDEX,
-                                 tol_m=TOL, span_max_m=200.0,
-                                 deck_rider=lambda c: False)
-    assert out2 == [] and uc2 is not None
-    # a non-deck carrier is never asked
-    side = _cand("side_walk__b2.obj", 93.12)
-    out3, uc3 = FU.contents_seat([(side, "x")], frozenset({1}), BOX, PW,
-                                 INDEX, tol_m=TOL, span_max_m=200.0,
-                                 deck_rider=lambda c: True)
-    assert out3 == [] and uc3 is not None

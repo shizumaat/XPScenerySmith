@@ -22,7 +22,7 @@ __all__ = ["hull_of", "box_of", "overlap", "overlap_m2", "box_area_m2",
            "box_gap_m", "fill_of", "foot_boxes", "parts_overlap",
            "ground_at_box", "ground_samples", "ground_under", "contact_ground",
            "foot_box_index", "CONTACT_PTS_MAX",
-           "anchor_ground_off", "stands_over_rank", "FOOT_BOXES_MAX", "group_at_zero",
+           "anchor_ground_off", "stands_over_rank", "FOOT_BOXES_MAX", "group_at_zero", "senior_of",
            "any_gap_within",
            "GROUND_OFF_FEET_MAX",
            "GradedRoles", "graded_roles_from_doc"]
@@ -546,6 +546,39 @@ def graded_roles_from_doc(d: _t.Mapping[str, _t.Any], rank=None) -> GradedRoles:
 # 1,000-line law; re-exported there, so every caller and twin reads it
 # as that module's) ─────────────────────────────────────────────────────
 
+def senior_of(raw: _t.Sequence[_t.Any], grp: _t.Sequence[int]) -> int:
+    """The body whose ANCHOR a group takes (11e (1)): the one with the
+    most ground-contact feet among the group's GROUND bodies (§13 (3):
+    an elevated member's vertices are not feet), ties to the earliest —
+    except that a BASIN body's anchor always wins its group (§14 (2):
+    floor, walls and parapet share the rim's one zero)."""
+    return _senior_from(_senior_tiers(raw, grp))
+
+
+def _senior_tiers(raw: _t.Sequence[_t.Any], idxs: _t.Iterable[int],
+                  tiers: tuple = (None, None, None, None)) -> tuple:
+    """:func:`senior_of`'s four running bests -- ground basin, ground, any
+    basin, any -- as ``((feet, -index), index)``, folded over ``idxs`` onto
+    ``tiers``: a group that GROWS is read for its new bodies only."""
+    t = list(tiers)
+    for i in idxs:
+        k = (len(raw[i][3]), -i)
+        ground, basin = not raw[i][4], raw[i][1] == _ar.BASIN
+        for slot, ok in ((0, ground and basin), (1, ground), (2, basin), (3, True)):
+            if ok and (t[slot] is None or k > t[slot][0]):
+                t[slot] = (k, i)
+    return tuple(t)
+
+
+def _senior_from(t: tuple) -> int:
+    if t[1] is not None:
+        return (t[0] or t[1])[1]
+    return (t[2] or t[3])[1]
+
+
+_own_senior = senior_of
+
+
 def group_at_zero(groups: _t.Sequence[_t.Sequence[int]],
                   raw: _t.Sequence[_t.Any], zero: float | None, tol_m: float,
                   senior_of: _t.Callable[[_t.Any, _t.Sequence[int]], int],
@@ -579,26 +612,47 @@ def group_at_zero(groups: _t.Sequence[_t.Sequence[int]],
     if zero is None or tol_m <= 0.0:
         return -1
     best, best_d = -1, tol_m
-    for gi, g in enumerate(groups):
-        if allowed is not None and gi not in allowed:
-            continue
+    # only the allowed groups are read, in the member's own order (the
+    # tie-break below keeps the LAST nearest, so the order is the law's)
+    order = (range(len(groups)) if allowed is None
+             else sorted(gi for gi in allowed if 0 <= gi < len(groups)))
+    for gi in order:
+        g = groups[gi]
         # THE GROUP'S OWN READING, MEMOISED on its length: this is asked
         # once per carried piece over every group of the member, and
         # §16d (1) multiplies both (LEMD 29.6 M inner steps, 9 s of the
         # plan stage).  A group only ever GROWS, so its length is a
         # sufficient key, and the two readings below are the only ones
         # the loop takes.
+        # A group that grew since is read for its NEW bodies only (the
+        # running senior tiers and ground range), when the senior is this
+        # module's own rule -- the length key alone made a growing group
+        # quadratic (MMUN: 66 M reads over 8,191 asks)
         key = (gi, len(g))
         hit = None if memo is None else memo.get(key)
         if hit is None:
-            a = raw[senior_of(raw, g)][2]
+            run = (memo.get(("run", gi)) if memo is not None
+                   and senior_of is _own_senior else None)
+            n0, tiers, lo, hi = run if run is not None and run[0] <= len(g) else (
+                0, (None,) * 4, None, None)
+            new = g[n0:]
+            gs = [float(raw[i][7]) for i in new
+                  if len(raw[i]) > 7 and raw[i][7] is not None]
+            if gs:
+                lo = min(gs) if lo is None else min(lo, min(gs))
+                hi = max(gs) if hi is None else max(hi, max(gs))
+            if senior_of is _own_senior:
+                tiers = _senior_tiers(raw, new, tiers)
+                a = raw[_senior_from(tiers)][2]
+            else:
+                a = raw[senior_of(raw, g)][2]
             zs = (None if a.surface_z is None
                   else float(a.surface_z) - float(a.y_zero))
-            gs = [float(raw[i][7]) for i in g
-                  if len(raw[i]) > 7 and raw[i][7] is not None]
-            hit = (zs, min(gs) if gs else None, max(gs) if gs else None)
+            hit = (zs, lo, hi)
             if memo is not None:
                 memo[key] = hit
+                if senior_of is _own_senior:
+                    memo[("run", gi)] = (len(g), tiers, lo, hi)
         zs, gmin, gmax = hit
         if zs is None:
             continue

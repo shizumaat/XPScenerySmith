@@ -68,7 +68,11 @@ class _Plan:
         counts: dict = {}
         recs, shared = self.records, ()
         if touch:
-            recs, t = TS.seat_touching(recs, self.plan(), {}, counts, law=TOUCH,
+            # the groups are the footprint view's (RULINGS 2026-12-02a, stage 2)
+            from auto_patch_v2.airport import footprint_view as FV
+            from auto_patch_v2.law import Law
+            pw = FV.group_seats(FV.view(self.plan().units, Law.load()).group_of(), {})
+            recs, t = TS.seat_touching(recs, self.plan(), pw, counts, law=TOUCH,
                                        cut_log=self.log(), write=False)
             shared = t["shared_bodies"]
         out, table = SB.keep_whole(recs, self.plan(), counts, law=BAR, cut_log=self.log(),

@@ -25,15 +25,13 @@ from __future__ import annotations
 import hashlib
 import typing as _t
 
-import numpy as np
-
 from . import partition_cache as _pcache
 
 __all__ = ["SUFFIX", "LABEL", "base_digest", "added_digest", "load", "store"]
 
 #: Appended to the partition cache's own file name.  Bump the trailing
 #: number when the SHAPE of the record changes.
-SUFFIX = ".ext1"
+SUFFIX = ".ext2"
 
 #: The cache's name on its log line.
 LABEL = "extension"
@@ -48,29 +46,22 @@ def _placement(o: _t.Any) -> tuple:
 
 def base_digest(part: _t.Any) -> str | None:
     """sha256 of what the extension reads off the LOAD reading ``part``:
-    the part boxes, their member / component / line / scatter columns and
-    contact roots, every base member's placement and admitted components,
-    the anchor numbering, the deck families, the counts and the skips.
+    the base part count, every base member's placement and admitted
+    components, the member numbering, the deck families, the counts and
+    the skips (stage 4: the extension reads no base part box — the contact
+    passes are deleted).
     ``None`` for a reading with no load geometry (nothing to extend)."""
     geom = getattr(part, "geom", None)
     if geom is None:
         return None
-    ix = geom.index
     h = hashlib.sha256()
-    for name in ("box_lo", "box_hi", "member", "comp", "line", "root", "scatter"):
-        a = getattr(ix, name, None)
-        h.update(name.encode())
-        if a is not None:
-            a = np.ascontiguousarray(a)
-            h.update(f"{a.dtype.str}{a.shape}".encode()); h.update(a.tobytes())
-        h.update(b"\0")
     recipes = getattr(geom.members, "recipes", None)
     if recipes is None:
         return None
     for r in recipes:
         h.update(repr((_placement(r.obj), tuple(r.comps))).encode()); h.update(b"\n")
-    for piece in (tuple(geom.member_ref), tuple(geom.anchor_of_member),
-                  sorted(geom.anchor_ix.items()), sorted(geom.deck_family_ids),
+    for piece in (geom.n_parts, tuple(geom.member_ref),
+                  sorted(geom.deck_family_ids),
                   part.icao, part.pack_name, part.pack_root,
                   sorted(part.counts.items()), tuple(part.skipped)):
         h.update(repr(piece).encode()); h.update(b"\0")

@@ -20,9 +20,6 @@ class Rebake:
     # the partition (06g; v1 pools / structures / contact graph)
     pool_overlap_m: float
     contact_epsilon_m: float
-    contact_weld_m: float
-    contact_narrow_budget: int
-    contact_batch_rows: int
     elevated_base_m: float
     #: RULINGS 2026-09-09s (2): a GROUND part's seat target is read at
     #: its own FEET, at most this many.
@@ -33,11 +30,6 @@ class Rebake:
     #: than one measured foot per that span samples the design surface
     #: under every ground-contact part.  0 disables the sampling.
     body_feet_span_m: float
-    #: RULINGS 2026-09-10u (2): a free component with no carrier within
-    #: the identity spacing joins the wall it OVERLAPS IN PLAN whose top
-    #: is within this of its bottom (the eave / parapet gap), instead of
-    #: the nearest carrier in 3-D.  0 = the pre-10u pure-nearest rule.
-    plate_gap_max_m: float
     #: RULINGS 2026-09-10bb (spec §16): a LINE OBJECT — a resource every
     #: genuine component of which is a low plan RIBBON (plan-box diagonal
     #: over plan-area width above ``line_object_ratio``, height under
@@ -53,14 +45,6 @@ class Rebake:
     #: column as its height, not its y extent
     line_ribbon_min_panel_m: float
     line_object_stations_max: int
-    #: owner RULINGS 2026-09-10ay (spec §17): the minimum plan EXTENT
-    #: along which two parts of ONE anchor plane must meet to ABUT —
-    #: their plan boxes within ``emit.identity.min_distinct_spacing_m``
-    #: on both axes, meeting over at least this on one of them, their
-    #: authored z within ``plate_gap_max_m``, and no ε-contact edge.  It
-    #: binds no body; it GROUPS the two bodies, which take the SENIOR
-    #: body's delta.  0 disables the class (the pre-10ay reading).
-    abutment_extent_min_m: float
     min_delta_m: float
     cluster_span_pad_m: float
     cluster_residual_pad_m: float

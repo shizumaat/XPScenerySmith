@@ -67,7 +67,6 @@ from .placement_carrier import coarsen, is_elevated   # noqa: F401  (§9 / §13)
 # every caller and every twin reads them as this module's.
 from . import placement_atom as _atom
 from . import footprint_unit as _fu
-from . import placement_orphan as _orphan
 from .placement_record import Body, Kept, Split, SplitSet
 from .placement_record import Staged as _Staged   # noqa: F401
 # §16e (3): THE BRIDGE FAMILY (the deck's own model footprint), next door
@@ -92,6 +91,8 @@ from . import placement_deck as _deck                            # §49
 from . import free_column as _fcol                               # #1908
 from . import terrain_base as _tb                                # #1884 r2
 from . import isolated_seat as _iso_seat                         # §9a
+from . import footprint_view as _fview                           # RULINGS 2026-12-02a
+from . import group_anchor as _ganchor                           # stage 5 (V5)
 
 __all__ = ["Body", "Split", "Kept", "SplitSet", "read_plan", "plan_units_with", "build_splits", "coarsen",
            "is_elevated",
@@ -108,7 +109,7 @@ __all__ = ["Body", "Split", "Kept", "SplitSet", "read_plan", "plan_units_with", 
 from . import placement_seat_tilt as _pst  # noqa: E402
 from . import placement_leaves as _leaves  # noqa: E402
 from .placement_cut import (GEOM_CELL_M, GEOM_PTS_MAX,  # noqa: E402
-                            GROUND_CELL_M, _atom_targets, _bodies_of,
+                            GROUND_CELL_M, _atom_targets,
                             _carrier_pieces, _footless_targets,
                             _cut_parts_by_terrain, _LineCutter, _part_zero,
                             _plan_span_m, _Raw, _raw_bodies, _rim_of,
@@ -131,26 +132,23 @@ from . import drawn_anchor as _da  # noqa: E402
 from . import terrain_shaped as _tsh  # noqa: E402
 from .airside_deck_seat import (  # noqa: E402
     airside_deck as _airside_deck, airside_frame as _airside_frame,
-    deck_owns_its_datum as _deck_owns_its_datum, refused_bridge as _refused_bridge)
+    refused_bridge as _refused_bridge)
 from .open_frame_seat import (  # noqa: E402
     OPEN_KINDS as _OPEN_KINDS, body_root as _body_root,
     carried_lift as _carried_lift, frame_lifts as _frame_lifts,
-    frame_root_boxes as _frame_root_boxes, frame_zero as _frame_zero,
+    frame_zero as _frame_zero, group_key as _group_key,
     group_zero as _group_zero, open_zero as _open_zero, at_zero as _at_zero,
     plate_led as _plate_led,
-    merge_frame_roots as _merge_frame_roots, unchained_links as _unchained_links,
     rigid_open as _rigid_open, root_zeros as _root_zeros,
     unit_root as _ofs_unit_root)
 from .free_bridge_seat import (  # noqa: E402
     free_bridge_seat as _free_bridge_seat, free_bridge_zeros as _free_bridge_zeros,
     free_member as _free_member)
-from .pad_level_group import pad_level_links as _pad_level_links  # noqa: E402
 from .adapted_riders import member_zeros as _adapted_member_zeros  # noqa: E402
 from .placement_file import (  # noqa: E402,F401
     OWN_GROUND, authored_offset, _carried_file, _cut_and_file,
     _deck_rider, _geom_hull, _geom_pts, _group_bodies,
-    _note_tilted_kept_whole, _own_ground_file, _split_by_unit,
-    _unit_carried_file)
+    _note_tilted_kept_whole, _own_ground_file, _split_by_unit)
 
 
 
@@ -183,7 +181,8 @@ def _formed_bodies(st: _t.Any, u: _t.Any, decks: _t.Any, surface: _t.Any,
                    frame_seats: _t.Mapping[tuple, _t.Any], *,
                    deck_on_fraction: float, deck_edge_m: float,
                    deck_under_m: float, seat_tilt_max_deg: float,
-                   split_tol_m: float, foot_band_m: float) -> list:
+                   split_tol_m: float, foot_band_m: float,
+                   grouped: _t.Any = None) -> list:
     """A staged member's GROUP bodies — its carrier slots, in candidate
     order — formed: grouped, deck-seated (§49) and seat-tilted (10-01k Q1,
     14p (1)).  Pure; #2060 r3 (T1) forms every member's before any is cut."""
@@ -204,8 +203,23 @@ def _formed_bodies(st: _t.Any, u: _t.Any, decks: _t.Any, surface: _t.Any,
                            max_total_deg=seat_tilt_max_deg,
                            foot_tol_m=split_tol_m, band_m=foot_band_m,
                            counts=counts, shared=(st.mi, k) in tilt_shared,
-                           frame_seat=frame_seats.get(_pst.frame_key(b.anchor)))
+                           frame_seat=frame_seats.get(_pst.frame_key(b.anchor)),
+                           grouped=grouped)
             for k, b in enumerate(bodies)]
+
+
+def _in_group_share(gw: _t.Mapping[int, tuple], zeros: _t.Mapping[str, tuple],
+                    solo: _t.AbstractSet[str], frame: str, pids: _t.Iterable[int]) -> bool:
+    """Stage 4 R2 (RULINGS 2026-12-02a): are ``pids`` (a body's parts) in
+    a footprint-view group share of frame ``frame`` that holds two or more
+    objects -- a share with a rule zero (``zeros``, ``root_zeros``) that
+    is not ``solo``?  Such a body is never seat-tilted, alone or as a
+    frame."""
+    r = _body_root(_PidsOf(frozenset(pids)), gw)
+    if r is None:
+        return False
+    k = _group_key(r, frame)
+    return k in zeros and k not in solo
 
 
 
@@ -461,10 +475,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                               "footless_own_ground": 0}
     counts.update(_blk_counts)
     refused: dict[str, int] = {}
-    #: §16c (7): the plan extent of every rigid cluster of more than one
-    #: body, for the report (a cluster is ONE body no cut may divide)
-    cl_spans: list[tuple[float, int]] = []
-    fams: list = []                     # §16g units, census
     by_class: dict[str, int] = {}
 
     # §16e (3): ONE CUTTER PER MEMBER, and the DECK FOOTPRINTS derived
@@ -501,9 +511,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _pulse.tick("placement: deck footprints")             # issue #1213
     prints = _bf.deck_prints(plan, _cutter_for)
     counts["bridge_deck_footprints"] = len(prints)
-    # issue #290: the deck footprint of a (unit, member), for the
-    # deck-rider test ``footprint_unit.contents_seat`` asks
-    _deck_of = {(p.unit, p.member): p for p in prints}
     # #2086: a bridge authored as a deck and the structure riding it seats
     # as ONE free-standing bridge (``deck_riders``)
     _rides = _riders.riding_frames(plan, prints)
@@ -515,8 +522,11 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # §3.4: the election below is held WITH them present — every pass runs
     # on today's raws, the shares' raws wait beside, and ``vacate`` swaps
     # them in before the cut
+    # RULINGS 2026-12-02a stage 2: THE UNIT RELATION is the footprint view's
+    # groups (read at load, carried by the plan): every grouping below reads it
+    _groups = _fview.plan_groups(plan)
     _pulse.tick("placement: isolated shares")
-    _iso = _iso_seat.shares(plan, surface, pads, rims, decks,
+    _iso = _iso_seat.shares(plan, surface, pads, rims, decks, groups=_groups,
                             reach_m=rigid_reach_m, span_max_m=isolated_span_max_m,
                             split_tol_m=split_tol_m, step_m=motion_step_m,
                             foreign=isolated_foreign, counts=counts,
@@ -543,10 +553,33 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _gz_led: set[str] = set()      # #2060 r2: shares whose tilted frame kept its zero
     # #2060 r2 (R4): the units of the written files baking an applied seat,
     # and the units the unit-carried pieces ride -- what the counts read
-    _tilted_roots: set[str] = set()
-    _unit_riders: list[str] = []
-    _gz = _root_zeros(_pw or {}, plan, surface, counts, _gz_air,   # 22q: airside first
+    # stage 2: one zero per (group, frame) share by the rules in force
+    _gw = _fview.group_seats(_groups, _pw or {})
+    _gz = _root_zeros(_gw, plan, surface, counts, _gz_air,   # 22q: airside first
                       solo_out=_gz_solo)
+    # stage 5 (V5): one DSF point per (group, tile), elected once
+    _gpts = _ganchor.elect(plan, _gw, _gz, surface, exclusions,
+                           tol_m=authored_keep_tol_m, band_m=foot_band_m,
+                           contact_tol_m=split_tol_m)
+
+    def _reanchor(r, mm):
+        r2 = _ganchor.reanchor(r, mm, _gpts, _root_of, surface, exclusions, counts)
+        # a moved body's file is renamed: the Q5 / water holds its riders
+        # read by name (``merged_into``) follow it
+        _ganchor.carry_names(r, r2, mm, (_held, _afloat))
+        return r2
+    # Q5 (RULINGS 2026-12-02a): no group zero leaves a standing part afloat
+    _float_bar = ((float(split_bar.bar_m), float(split_tol_m))
+                  if split_bar is not None else None)
+
+    #: stage 3: the file key of every viewed part -- its group, a free
+    #: line its own (a free line is a body of its own, V1)
+    _bw = dict(_gw)
+    _bw.update((q, (f"{_fview.ROOT}line{q}",)) for q, g in _groups.items()
+               if g == _fview.FREE)
+
+    def _root_of(b: _t.Any) -> "str | None":
+        return _body_root(b, _gw, _file_root)
     # #1949 (RULINGS 2026-11-11f): a rail group meeting a walled pit stays
     # grouped with it; the more airside-visible of the two sets the frame
     _pit_join = _pit_joiner(plan, _gz, _gz_air, counts)
@@ -561,6 +594,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # #1896: the files group_zero kept off their group over water — their
     # riders (``merged_into``) stay with them
     _afloat: set[str] = set()
+    # Q5 (RULINGS 2026-12-02a): the files group_zero kept off their group
+    # because its zero would float them -- their riders stay with them
+    _held: set[str] = set()
     # owner RULINGS 2026-10-03e (#290): the decks that are a UNIT'S —
     # derived once per plan; their whole viaduct rides the unit's level
     _pulse.tick("placement: viaducts")
@@ -572,11 +608,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _deck_by_key.update({k: v.print for k, v in _viaducts.items()
                          if v.print is not None})
 
-    # issue #31: the §16g unit footprints a FOOTLESS piece with no footed
-    # carrier is asked against — built ONCE, and only if one asks, so a
-    # plan whose footless pieces all find a footed carrier pays nothing
-    # (``unit_carry_index`` walks every part of the plan).
-    _uix: list[dict] = []
     # #1908: every part of the plan by box, built only if a column asks
     _pix: list = []
     #: ``(unit, member, raw index) -> seat`` of each free-standing column
@@ -584,11 +615,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # #1884 r2 (A): a body nothing carries, walled on its author's terrain
     _terrain = _tb.law_of(surface, plan, chain_min_height_m, elevated_base_m,
                           split_tol_m)
-
-    def _unit_ix() -> dict:
-        if not _uix:
-            _uix.append(_fu.unit_carry_index(plan, _pw) if _pw else {})
-        return _uix[0]
 
     # RULINGS 2026-09-29q: the ONE verdict's cut connectors (their decks
     # carry what is authored on them)
@@ -611,7 +637,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             # (``_cutter_for``), which a DECK member already has open
             # from §16e (3)'s footprint pass — one parse per member
             cutter = _cutter_for(ui, mi, m)
-            raw = _raw_bodies(m, u, intra.get(id_of((ui, mi)), []), surface,
+            raw = _raw_bodies(m, u, _groups, surface,
                               pads, rims, counts, cutter=cutter,
                               split_tol_m=split_tol_m,
                               elevated_base_m=elevated_base_m,
@@ -702,23 +728,21 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 bound, keys, split_tol_m, classes, [r[7] for r in raw],
                 boxes, coarsen_reach_m)
             counts["groups_re_cut"] += n_recut
-            # S6 (#30 / #10): ONE FILE NEVER STRADDLES TWO FOOTPRINT UNITS.
-            # §9's coarsening joins bodies whose zeros agree and which lie
-            # within ``coarsen_reach_m``; two neighbouring buildings (or a
-            # building's contents and the next building) then shared one
-            # file and §16g seated the whole file by its MAJORITY unit —
-            # the minority's windows and doors went with the neighbour.
-            if _pw:
-                bound, n_split = _split_by_unit(bound, raw, _pw, _welded,
-                                                pads, counts, st.m.resource)
-                if n_split:
-                    counts["groups_split_by_unit"] = \
-                        counts.get("groups_split_by_unit", 0) + n_split
             # 14p (3) (#709): a building's small pieces ride its walls
             bound = _leaves.attach_leaves(bound, raw, part_boxes,
                                           reach_m=piece_reach_m,
                                           chain_min_height_m=chain_min_height_m,
                                           counts=counts)
+            # STAGE 3 (RULINGS 2026-12-02a V6): ONE FILE NEVER STRADDLES
+            # TWO GROUPS -- a body is the placement x group, so §9's
+            # coarsening, the plan-overlap bind and the leaves join only
+            # within one footprint-view group (S6's unit cut, keyed by group)
+            if _bw:
+                bound, n_split = _split_by_unit(bound, raw, _bw, _welded,
+                                                pads, counts, st.m.resource)
+                if n_split:
+                    counts["groups_split_by_group"] = \
+                        counts.get("groups_split_by_group", 0) + n_split
             st.groups = bound
             if len(bound) < len(raw) - len(st.elevated):
                 counts["placements_coarsened"] = \
@@ -774,30 +798,15 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                             else None)),
                     part_tops=_ft))
 
-        # ── §16d (1): EVERY WRITTEN TRIANGLE BELONGS TO A BODY ───────
-        # (owner RULINGS 2026-09-13h).  The candidates are made, so the
-        # PART HULLS the reach is measured against exist; a component
-        # within ``coarsen_reach_m`` of one joins that body's group and
-        # asks nothing, and a component beyond every one of them becomes
-        # a FOOTLESS BODY of this member — placed by §15's carrier search
-        # below like any other, and on its own ground where the search
-        # accepts nothing (§16 (3)).
-        for st in staged:
-            _orphan.place_orphans(st, coarsen_reach_m, surface, counts,
-                                  clear_m=touch_m)
-
-        # ── §16c (7): THE UNIT BINDS BY CONTACT ──────────────────────
-        # The bodies of the unit the plan's own ε-contact graph links —
-        # and every elevated body of a member with the footed body of
-        # its own member it stands over, or nearest within the coarsen
-        # reach — are ONE RIGID CLUSTER at ONE zero: the SENIOR FOOTED
-        # body's.  The law lives in ``placement_atom`` (12q, 12am (1)).
-        # §16g (2) AMENDED (owner RULINGS 2026-09-17x): the rigid cluster
-        # the airside floor lifts AS ONE — published by the bind, never
-        # re-derived here
-        _clus: dict[int, int] = {}
-        # #1908: the unit's FREE-STANDING COLUMNS, read before the bind
-        # (rule (a) never binds one to its member's NEAREST footed body)
+        # STAGE 3 (RULINGS 2026-12-02a V6): THE BODY IS THE PLACEMENT x
+        # GROUP, so nothing binds bodies here any more -- §16d (1)'s orphan
+        # bodies (the writer gives a triangle no body owns to the nearest
+        # one), §16c (7)'s contact bind and its senior-follow, §16f/§16g's
+        # unit family bind and 10-03e's viaduct seat are deleted; one group,
+        # one zero is ``open_frame_seat.group_zero``'s, last.
+        forced: dict = {}
+        # #1908: the unit's FREE-STANDING COLUMNS (a fallback alone never
+        # carries one)
         if free_column is not None:
             for st in staged:
                 if not st.elevated:
@@ -807,43 +816,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 _cols.update({(ui, st.mi, i): v for i, v in _fcol.free_columns(
                     st, ui, _pix[0], free_column, surface,
                     elevated_base_m).items()})
-        forced, cl_census = _atom.bind_unit(
-            cands, staged, surface, unit_pairs.get(ui, ()), counts,
-            near_m=coarsen_reach_m, bind_ground_m=bind_ground_m,
-            roof_bind_m=roof_bind_m,
-            cluster_out=_clus,
-            no_near=frozenset((mi, i) for (u_, mi, i) in _cols if u_ == ui),
-            # #610: the §16g unit of a footed body (the part-id join)
-            unit_of=((lambda pids: getattr(
-                _fu.unit_by_pid(pids, _pw, _unit_ix()), "unit", ""))
-                if _pw else None))
-        cl_spans.extend(cl_census[:5])
-
-        # §16f AN OBJECT FAMILY STAYS TOGETHER (RULINGS 2026-09-13af),
-        # in ``placement_family``: AFTER the contact bind, so the family
-        # plane is the last word on a FOOTED body's zero.
-        fams.extend(_fu.bind_footprint_units(
-            cands, staged, surface, pads, counts, unit_id=u.id,
-            touch_m=touch_m, visual_m=bind_ground_m,
-            cluster_min_m2=cluster_min_m2, connector_span_m=connector_span_m,
-            plan_wide=_pw, cluster_of=(_clus if airside_floor else None),
-            airside_floor=airside_floor, welded=_welded))
-        # owner RULINGS 2026-10-03e (#290): a unit's VIADUCT (deck, piers,
-        # sidewalks, railings, kerbs) is ONE rigid unit at the unit's
-        # level — after the unit bind, before anything searches a carrier
-        if _viaducts:
-            fams.extend(_fu.seat_viaducts(
-                cands, staged, surface, counts, _viaducts, unit_index=ui,
-                visual_m=bind_ground_m,
-                beside=lambda k, parts: _deck_rider(
-                    _deck_by_key.get(k), parts, foot_band_m, deck_edge_m)))
-        # owner RULINGS 2026-10-10n (1)/(3), 2026-09-11i (#625, #610): a
-        # body the §16c (7) bind put on its senior FOLLOWS the senior
-        # through the unit and viaduct seats above — the bind copied the
-        # senior's anchor BEFORE those seats moved it, and a bound leaf
-        # (a plate, a low wall, an awning's posts) is in no unit of its own
-        if _clus:
-            _atom.follow_seniors(cands, staged, surface, _clus, counts)
         # RULINGS 2026-09-29q (#98): a CUT connector's rail top and floor
         # ride the DECK — the authored unit's own body — never the station
         # unit the §16c (7) contact bind above handed them to
@@ -901,8 +873,25 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     refused.get("linear_connector", 0) + 1
             else:
                 _solid.append(c)
+        #: stage 3: each group's senior footed candidate in this unit (most
+        #: feet, then most parts) -- what an elevated piece of the group rides
+        _by_group: dict = {}
+        for c in _solid:
+            _r = _body_root(c, _gw) if c.feet else None
+            if _r is not None and (c.feet, len(c.pids)) > (
+                    (_by_group[_r].feet, len(_by_group[_r].pids))
+                    if _r in _by_group else (0, 0)):
+                _by_group[_r] = c
         _index = _pc.CandidateIndex(_solid, u.anchor[0]) if _solid else None
+        # stage 3: every footed candidate by plan box, asked by the contact
+        # ground (``placement_boxes.contact_ground``), in the unit's order
+        _all_ix = _pc.CandidateIndex(list(cands), u.anchor[0]) if cands else None
         _cand_ix = {id(c): k for k, c in enumerate(cands)}
+
+        def _near_all(bx) -> list:
+            if bx is None or _all_ix is None:
+                return list(cands)
+            return sorted(_all_ix.near(bx), key=lambda c: _cand_ix[id(c)])
 
         def _stands_over(bx, gboxes) -> set:
             """#610: the indices of the footed candidates a carried piece
@@ -922,6 +911,20 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         _no_carrier: list = []
         _rides_of: dict = {}
         _memo_of: dict = {}
+
+        _gof: dict = {}
+
+        def _groups_of(st) -> dict:
+            """stage 3: ``view group root -> this member's file groups`` --
+            read once per member after pass 2 (a file group only grows)."""
+            hit = _gof.get(st.mi)
+            if hit is None:
+                hit = _gof[st.mi] = {}
+                for gi, g in enumerate(st.groups):
+                    r = _body_root(_PidsOf(frozenset(
+                        p.pid for i in g for p in st.raw[i][0])), _gw)
+                    hit.setdefault(r, set()).add(gi)
+            return hit
 
         def _ride(st, grp, over):
             rides = _rides_of.setdefault(st.mi, {})
@@ -950,26 +953,19 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                       else float(c.anchor.surface_z) - float(c.anchor.y_zero))
                 # #2110: and only a group CONTIGUOUS IN PLAN with the body
                 # (§16b (1)'s coarsen reach, ``group_at_zero``) that MOVES
-                # WITH THE CARRIER — one holding a part of the carrier's
-                # connected unit (§16g root): the unit seat and 22o's group
-                # zero move each unit on its own later, and a group of
-                # another unit carried the body with it (LOWS 1.0.539:
-                # Terminal_LOWS_77's terminal pieces 1.38 m under their walls)
+                # WITH THE CARRIER: the group zero moves each group on its
+                # own later, and a group of another one carried the body
+                # with it (LOWS 1.0.539: Terminal_LOWS_77's terminal pieces
+                # 1.38 m under their walls)
+                # STAGE 3 (RULINGS 2026-12-02a V6): the group that MOVES WITH
+                # THE CARRIER is one of the carrier's own view group
                 same = _pc.group_at_zero(
                     st.groups, st.raw, cz, split_tol_m, _pc.senior_of,
                     next((st.raw[i][7] for i in bi
                           if st.raw[i][7] is not None), None),
                     memo=_gz_memo, near=[st.boxes[i] for i in bi if st.boxes[i]],
                     boxes=st.boxes, reach_m=coarsen_reach_m,
-                    allowed=(_with_carrier(st.groups, st.raw, c.pids, _pw, _gz_memo)
-                             if _pw else None))
-                if same < 0 and coarsen_reach_m > 0.0 and _pc.group_at_zero(
-                        st.groups, st.raw, cz, split_tol_m, _pc.senior_of,
-                        next((st.raw[i][7] for i in bi
-                              if st.raw[i][7] is not None), None),
-                        memo=_gz_memo) >= 0:
-                    counts["elevated_same_zero_apart"] = \
-                        counts.get("elevated_same_zero_apart", 0) + 1
+                    allowed=_groups_of(st).get(_body_root(c, _gw), ()))
                 if same >= 0:
                     counts["elevated_ride_own_file_same_zero"] = \
                         counts.get("elevated_ride_own_file_same_zero", 0) + 1
@@ -1036,53 +1032,67 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             for grp, gboxes, src in targets:
                 bx = _pc.hull_of(gboxes)
                 _pids = frozenset(p.pid for i in grp for p in st.raw[i][0])
-                # §16c (7): IS THIS BODY PART OF A RIGID CLUSTER?  Then
-                # its zero is the cluster's and no search is asked.
-                # §16g (4): no FOOTLESS member, no distant cluster.
-                _f = _fu.cluster_zero_allowed(
-                    sorted({forced[(st.mi, i)] for i in src
-                            if (st.mi, i) in forced}),
-                    st, bx, cands, coarsen_reach_m, counts,
-                    # #610: a piece with NO part of its own (an atom of
-                    # components the plan holds no part for) has no
-                    # contact of its own either — its cluster membership
-                    # is its source body's — so what it stands over is
-                    # asked first; never for a 29q deck rider or a
-                    # connector-length piece (a railway's rails ride the
-                    # deck, not the terminal under the viaduct)
-                    over=None if (_pids
-                                  or any((st.mi, i) in _rides29q for i in src)
-                                  or _fu.is_connector_length(bx, connector_span_m))
-                    else (lambda _b=bx, _g=gboxes: _stands_over(_b, _g)))
-                if _f:
-                    counts["bodies_bound_to_cluster_by_contact"] = \
-                        counts.get("bodies_bound_to_cluster_by_contact", 0) + 1
-                    over = [(cands[_f[0]],
-                             "RULINGS 2026-09-29q rides the cut connector's "
-                             "deck" if any((st.mi, i) in _rides29q
-                                           for i in src)
-                             else "§16c (7) bound by contact into "
-                             "the unit's rigid cluster")]
+                # STAGE 3 (RULINGS 2026-12-02a V6): A GROUP CARRIES ITS OWN
+                # -- an elevated piece rides its group's senior footed body
+                # (the group's zero is ``group_zero``'s, last); the search
+                # below is asked only for a piece no footed body of its
+                # group stands under (none in this unit, or no group)
+                _gc = (_by_group.get(_body_root(_PidsOf(_pids), _gw))
+                       if _pids and not any((st.mi, i) in _rides29q for i in src)
+                       else None)
+                if _gc is not None:
+                    counts["bodies_ride_their_group"] = \
+                        counts.get("bodies_ride_their_group", 0) + 1
+                    over = [(_gc, "rides its group's footed body "
+                             "(RULINGS 2026-12-02a V6)")]
                 else:
-                    over = _pc.carriers_for(
-                        _pids,
-                        bx, cands, adj, _pc.foot_boxes(gboxes),
-                        tol_m=split_tol_m,
-                        refusals=refused,
-                        # §16b (3): the ground under the CARRIED PIECE — read
-                        # only if the search falls back past "stands over"
-                        # §16c (2): THE CONTACT GROUND, not the footprint's
-                        # median (a 1 km deck slab's median ground is the
-                        # underpass floor 15 m below its piers, 12d)
-                        carried_ground=lambda _b=bx, _g=gboxes, _gr=grp: (
-                            _pc.contact_ground(surface, st.raw, _gr, _g, _b,
-                                               cands)),
-                        base_y=min((q[2] for i in grp for q in st.raw[i][6]),
-                                   default=None),
-                        # §16d (2): the NEAREST-footed fallback is capped
-                        solid_cands=_solid, index=_index,
-                        reach_m=coarsen_reach_m,
-                        not_carriers=_cut29q)            # 30m
+                    # §16c (7): IS THIS BODY PART OF A RIGID CLUSTER?  Then
+                    # its zero is the cluster's and no search is asked.
+                    # §16g (4): no FOOTLESS member, no distant cluster.
+                    _f = _fu.cluster_zero_allowed(
+                        sorted({forced[(st.mi, i)] for i in src
+                                if (st.mi, i) in forced}),
+                        st, bx, cands, coarsen_reach_m, counts,
+                        # #610: a piece with NO part of its own (an atom of
+                        # components the plan holds no part for) has no
+                        # contact of its own either — its cluster membership
+                        # is its source body's — so what it stands over is
+                        # asked first; never for a 29q deck rider or a
+                        # connector-length piece (a railway's rails ride the
+                        # deck, not the terminal under the viaduct)
+                        over=None if (_pids
+                                      or any((st.mi, i) in _rides29q for i in src)
+                                      or _fu.is_connector_length(bx, connector_span_m))
+                        else (lambda _b=bx, _g=gboxes: _stands_over(_b, _g)))
+                    if _f:
+                        counts["bodies_bound_to_cluster_by_contact"] = \
+                            counts.get("bodies_bound_to_cluster_by_contact", 0) + 1
+                        over = [(cands[_f[0]],
+                                 "RULINGS 2026-09-29q rides the cut connector's "
+                                 "deck" if any((st.mi, i) in _rides29q
+                                               for i in src)
+                                 else "§16c (7) bound by contact into "
+                                 "the unit's rigid cluster")]
+                    else:
+                        over = _pc.carriers_for(
+                            _pids,
+                            bx, cands, adj, _pc.foot_boxes(gboxes),
+                            tol_m=split_tol_m,
+                            refusals=refused,
+                            # §16b (3): the ground under the CARRIED PIECE — read
+                            # only if the search falls back past "stands over"
+                            # §16c (2): THE CONTACT GROUND, not the footprint's
+                            # median (a 1 km deck slab's median ground is the
+                            # underpass floor 15 m below its piers, 12d)
+                            carried_ground=lambda _b=bx, _g=gboxes, _gr=grp: (
+                                _pc.contact_ground(surface, st.raw, _gr, _g, _b,
+                                                   _near_all(_b))),
+                            base_y=min((q[2] for i in grp for q in st.raw[i][6]),
+                                       default=None),
+                            # §16d (2): the NEAREST-footed fallback is capped
+                            solid_cands=_solid, index=_index,
+                            reach_m=coarsen_reach_m,
+                            not_carriers=_cut29q)            # 30m
                 # #1908: a free column a fallback alone would carry has
                 # no carrier: nothing it stands on answered
                 if (over and len(grp) == 1 and (ui, st.mi, grp[0]) in _cols
@@ -1097,29 +1107,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     _vd = _viaduct_carrier(st, grp, ui, cands, staged)
                     if _vd is not None:
                         over = [_vd]
-                # issue #10 [HECA-5]: a UNIT'S CONTENTS RIDE THE UNIT — a
-                # piece whose parts are unit U's keeps a carrier only at
-                # U's zero (``footprint_unit.contents_seat``)
-                if over and _pw and not (_pids & _cut29q):
-                    over, _uc10 = _fu.contents_seat(
-                        over, _pids, bx, _pw, _unit_ix(),
-                        alternatives=[cands[q] for q in _f[1:]] if _f else (),
-                        tol_m=split_tol_m, span_max_m=connector_span_m,
-                        counts=counts,
-                        # #289: the carve-out per PART of the piece (a
-                        # raw body is a §16c (7) chain and spans 240-331 m
-                        # of scattered panes at HECA T3)
-                        piece_boxes=[tuple(p.box) for i in grp
-                                     for p in st.raw[i][0]
-                                     if getattr(p, "box", None)],
-                        # #290: a deck's own furniture stays on the deck
-                        deck_rider=(lambda c, _p=[q for i in grp
-                                                  for q in st.raw[i][0]]:
-                                    _deck_rider(_deck_of.get((ui, c.member)),
-                                                _p, foot_band_m, deck_edge_m)))
-                    if _uc10 is not None:
-                        st.unit_carried.append((grp, _uc10))
-                        continue
                 if not over:
                     # §16 (3): no carrier the law will accept — the body
                     # anchors on the ground under its OWN footprint with
@@ -1144,44 +1131,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     counts.get("footless_rides_weld", 0) + 1
                 _ride(st, grp, [_wc[ti]])
                 continue
-            # issue #31 (§16g (11), owner 2026-09-18s read on the object
-            # stage: "the flat terminal area should include the
-            # jetways"): THE UNIT ITSELF IS AN ADMISSIBLE CARRIER.  No
-            # footed body of the plan will carry this footless piece —
-            # a terminal on its pad is refused by §16a (2), and so is
-            # every fallback — but the piece's own §16g unit has ONE
-            # datum, and a jetway inside the terminal's footprint (or
-            # against its frontage) is a member of it by 09-18s.  It
-            # takes that datum and the unit's seat; §16 (3)'s own
-            # ground stays for a piece no unit of the plan admits.
-            # ... except a 29q CUT CONNECTOR's own geometry, which §2
-            # takes out of every unit chain and seats by its verdict
-            # (RULINGS 2026-09-30m: a linear elevated structure is no
-            # carrier, and nothing binds it to one datum)
-            uc = (_fu.unit_carry(_pids, _bx, _pw, _unit_ix(),
-                                 frontage_m=touch_m,
-                                 span_max_m=connector_span_m, counts=counts)
-                  if st.footless and _pw and not (_pids & _cut29q)
-                  # 10-22b (#1214): a pack hard deck, or a deck over an
-                  # emitted deck face, keeps its own datum (§16e / §49) —
-                  # never a unit's (LFPG's taxiway bridge H1 rode the T2
-                  # road unit 11-18 m over its taxiway)
-                  and not _deck_owns_its_datum(st.m) else None)
-            # issue #10: an ELEVATED piece of a footed member that no
-            # carrier takes still rides its own unit when its parts are
-            # that unit's (the part-id join only — the box join stays the
-            # footless placement's, #31)
-            if (uc is None and not st.footless and _pw
-                    and not (_pids & _cut29q)
-                    and not _fu.is_connector_length(_bx, connector_span_m)):
-                uc = _fu.unit_by_pid(_pids, _pw, _unit_ix())
-                if uc is not None:
-                    counts[_fu.CONTENTS_SEAT + "_no_carrier"] = \
-                        counts.get(_fu.CONTENTS_SEAT + "_no_carrier", 0) + 1
-            if uc is not None:
-                st.unit_carried.append((grp, uc))
-            else:
-                st.own_ground.append(grp)
+            st.own_ground.append(grp)
         for st in staged:
             st.carried = _pc.merge_rides(_rides_of.get(st.mi, {}), by_key,
                                          split_tol_m, st.boxes,
@@ -1293,30 +1243,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                  else "terrain_adapted" if any(x.id in _az for x in u.members) else "")
         if _gate:
             _gated[str(u.id)] = _gate
-        # R5: in a LIFTED frame (one anchor, one authored OBJECT_AGL lift:
-        # one object the author stood on his own ground) an unchained body
-        # joins the connected unit whose parts it comes within a metre of,
-        # and touching units move as one (22o).  Plan BOXES are the
-        # witness, so an unlifted shared-datum frame — whose rotated
-        # neighbours' boxes overlap 20 m apart — is not read this way
-        # #1214 round 5 (owner, KMCI 1.0.420): an unchained body of ANY
-        # frame — a bridge or a wall piece against its garage — joins the
-        # unit whose parts it comes within a metre of; only the MERGING of
-        # two units stays a lifted frame's (plan boxes of an unlifted
-        # shared-datum frame overlap 20 m apart)
-        _rboxes = _frame_root_boxes(u, _pw or {}) if _pw else {}
-        _rmerge = (_merge_frame_roots(_rboxes)
-                   if len(_rboxes) > 1 and float(u.agl_m or 0.0) > 0.0 else {})
-        # #1214 round 6 (22o, 23e): units an UNCHAINED part chain joins move
-        # as one group, in any frame, at the airside share's zero
-        if len(_rboxes) > 1:
-            _rmerge = _unchained_links(u, _pw or {}, _rmerge, _gz_air, counts)
-            # 28p (2) (#1572): a unit drawn higher than its pad's largest
-            # unit sinks to that group's level; never floats off the pad
-            _rmerge = _pad_level_links(u, _pw or {}, _rmerge, _gz, _gz_air,
-                                       counts)
-        if _pit_join is not None and _pw:
-            _pit_join(u, _pw, _rmerge, _pit_shifts)
+        if _pit_join is not None and _gw:
+            _pit_join(u, _gw, {}, _pit_shifts)
         written_of: dict[int, bool] = {}
         # 14at: the FILE a carrier group was actually written as.  A
         # candidate's own ``resource`` is a body SLOT's id — it is
@@ -1331,11 +1259,15 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         seat_of: dict[tuple[int, int], _t.Any] = {}
         # #708: the frames more than one body is written in, never tilted alone
         tilt_shared = _pst.shared_frames(staged)
+        # stage 4 R2: a body of a group share of two or more objects is
+        # never tilted, alone or as a frame
+        _grouped = _functools.partial(_in_group_share, _gw, _gz, _gz_solo, str(u.id))
         # 14p (1): ...but the whole frame tilts as one when gently enough
         frame_seats = _pst.frame_tilts(
             staged, u, surface, max_total_deg=seat_tilt_max_deg,
             frame_max_deg=frame_tilt_max_deg, foot_tol_m=split_tol_m,
-            band_m=foot_band_m, counts=counts, shared=tilt_shared)
+            band_m=foot_band_m, counts=counts, shared=tilt_shared,
+            grouped=_grouped)
         # #2060 r3 (T1): every carrier SLOT is formed -- grouped, deck-
         # seated, seat-tilted -- before any member is cut, so a rider cut
         # before its carrier (a member cycle, or downstream of one) reads
@@ -1348,7 +1280,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 frame_seats, deck_on_fraction=deck_on_fraction,
                 deck_edge_m=deck_edge_m, deck_under_m=deck_under_m,
                 seat_tilt_max_deg=seat_tilt_max_deg, split_tol_m=split_tol_m,
-                foot_band_m=foot_band_m)
+                foot_band_m=foot_band_m, grouped=_grouped)
             for _k, _b in enumerate(formed[st.mi]):
                 seat_of[(st.mi, _k)] = _applied(_b)
                 slot_anchor[(st.mi, _k)] = _b.anchor
@@ -1378,8 +1310,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         for mi in order:
             st = by_mi[mi]
             m = st.m
-            if (st.footless and not st.carried and not st.own_ground
-                    and not st.unit_carried):
+            if st.footless and not st.carried and not st.own_ground:
                 # §16 (3): no carrier the law accepts anywhere in this
                 # unit — the placement is written at the GROUND UNDER ITS
                 # OWN FOOTPRINT with its authored y kept, never left on
@@ -1400,15 +1331,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                m.heading_deg, (body,))
                 before = len(splits)
                 record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame)
+                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
+                                     counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _pw or {}, _gz, counts,
+                    record = _group_zero(record, m, _gw, _gz, counts,
                                          str(u.id), file_root=_file_root,
-                                         root_boxes=_rboxes, merged=_rmerge,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led)
+                                         led=_gz_led, float_bar=_float_bar,
+                                         held=_held)
                     record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 record, landed = _lifted(record, rows, reseated, surface,
@@ -1422,7 +1354,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                               landed=None if _v else landed,
                               always_write=True, tilted_whole=tilted_whole,
                               drape_comps=(drape or {}).get(m.id, frozenset()),
-                              drape_law=drape_law, cut_log=_cut_log)
+                              drape_law=drape_law, cut_log=_cut_log,
+                              reanchor=_reanchor)
                 written_of[mi] = len(splits) > before
                 continue
             bodies = list(formed[mi])                      # T1
@@ -1447,21 +1380,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                      terrain=_terrain_u),
                     u, m, decks, on_fraction=deck_on_fraction, edge_m=deck_edge_m,
                     surface=surface, under_m=deck_under_m, counts=counts))
-            # issue #31: the unit-carried pieces, BEFORE the §15 carries
-            # — their zero is the unit's datum and depends on no other
-            # member's file, so they need no place in ``cut_order``
-            # issue #10: the pieces of one member riding ONE unit share its
-            # one zero, so they are ONE file — the anchor moves but every
-            # vertex lands where it did (zero = the unit datum, authored y
-            # kept), and the file count does not grow with the targets
-            _by_unit: dict[str, tuple[list, _t.Any]] = {}
-            for grp, uc in st.unit_carried:
-                _by_unit.setdefault(uc.unit, ([], uc))[0].extend(grp)
-            for grp, uc in _by_unit.values():
-                _grp_of[len(bodies)] = grp
-                bodies.append(_unit_carried_file(
-                    st.raw, grp, m, u, surface, uc, len(bodies), counts,
-                    by_class, st.part_boxes, st.bridge, st.geom_boxes))
             for grp, c, why in st.carried:
                 cw = written_of.get(c.member, True)
                 _grp_of[len(bodies)] = grp
@@ -1489,7 +1407,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 # footless placement can be partly carried and partly on
                 # its own ground — it counts as carried only where a
                 # carrier was actually found
-                if st.carried or st.unit_carried:
+                if st.carried:
                     counts["footless_carried"] += 1
                 else:
                     counts["footless_no_carrier"] += 1
@@ -1497,15 +1415,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     counts["footless_carrier_kept_whole"] = \
                         counts.get("footless_carrier_kept_whole", 0) + 1
                 record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame)
+                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
+                                     counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _pw or {}, _gz, counts,
+                    record = _group_zero(record, m, _gw, _gz, counts,
                                          str(u.id), file_root=_file_root,
-                                         root_boxes=_rboxes, merged=_rmerge,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led)
+                                         led=_gz_led, float_bar=_float_bar,
+                                         held=_held)
                     record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 record, landed = _lifted(record, rows, reseated, surface,
@@ -1518,7 +1437,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                               landed=None if _v else landed,
                               always_write=True, tilted_whole=tilted_whole,
                               drape_comps=(drape or {}).get(m.id, frozenset()),
-                              drape_law=drape_law, cut_log=_cut_log)
+                              drape_law=drape_law, cut_log=_cut_log,
+                              reanchor=_reanchor)
             else:
                 # §14 (1)'s own sentence, read on the case §14 (3) creates.
                 # A ONE-BODY placement is KEPT — its row untouched — and on a
@@ -1544,15 +1464,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                         counts.get("one_body_carrier_written", 0) + 1
                 _pre = record
                 record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame)
+                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
+                                     counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _pw or {}, _gz, counts,
+                    record = _group_zero(record, m, _gw, _gz, counts,
                                          str(u.id), file_root=_file_root,
-                                         root_boxes=_rboxes, merged=_rmerge,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led)
+                                         led=_gz_led, float_bar=_float_bar,
+                                         held=_held)
                     record = _weld_own_ground(record, m, st.cutter, counts)  # #1146
                 record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
                 if record is not _pre:
@@ -1571,7 +1492,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                               landed=None if _v else landed,
                               always_write=off_row or _v, tilted_whole=tilted_whole,
                               drape_comps=(drape or {}).get(m.id, frozenset()),
-                              drape_law=drape_law, cut_log=_cut_log)
+                              drape_law=drape_law, cut_log=_cut_log,
+                              reanchor=_reanchor)
             written_of[mi] = len(splits) > before
             if written_of[mi]:
                 # R1: a rider names the file its carrier was WRITTEN as
@@ -1584,22 +1506,11 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     if _ride is not None:
                         unit_riders.append((_b, *_ride,
                                             slot_anchor.get(_ride[0])))
-                    _r = _body_root(_b, _pw or {}, _file_root)
+                    _r = _root_of(_b)
                     if _r:
                         _file_root[_b.new_resource] = _r
-                    if _applied(_b) is not None and _r:
-                        _tilted_roots.add(_r)
-                _unit_ids = {uc.unit for _g, uc in st.unit_carried}
-                _unit_riders.extend(_ofs_unit_root(_b.merged_into)
-                                    for _b in splits[-1].bodies
-                                    if _b.merged_into in _unit_ids)
         # T3: the rider census, read once the whole unit is cut
         _pst.rider_census(unit_riders, slot_written, counts)
-    # #2060 round 2, count only: a piece carried by a UNIT whose written
-    # bodies tilt stays level on the unit's datum
-    _n = sum(1 for r in _unit_riders if r in _tilted_roots)
-    if _n:
-        counts["seat_tilt_level_unit_rider"] = _n
     for k, v in sorted(by_class.items()):
         counts[f"class_{k}"] = v
     # §16 (3): why a candidate was refused the carry — reported, never
@@ -1612,7 +1523,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         # #2110 R3 §1.1: ONE pass over the FINAL bodies
         from . import touch_seat as _ts
         splits, _touch = _ts.seat_touching(
-            splits, plan, _pw or {}, counts, law=touch_seat,
+            splits, plan, _gw, counts, law=touch_seat,
             fixed=_ts.Fixed(_gated, frozenset(_afloat), frozenset(_gz_led)),
             cut_log=_cut_log, write=write, unit_seats=_unit_seats,
             surface=surface, band_m=foot_band_m)
@@ -1638,32 +1549,11 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             splits, plan, counts, law=split_bar, surface=surface, cut_log=_cut_log,
             write=write, shared=_touch.get("shared_bodies", ()), band_m=foot_band_m)
     return SplitSet(tuple(splits), tuple(kept), counts, tuple(whole),
-                    tuple(fams), tuple(_seats), tuple(tilted_whole),
+                    tuple(_seats), tuple(tilted_whole),
                     plan_wide=_pw or {}, pit_shifts=_pit_shifts,
                     touch_table=_touch)
 
 
-
-
-def _with_carrier(groups: _t.Sequence[_t.Sequence[int]], raw: _t.Sequence[_t.Any],
-                  carrier_pids: _t.Iterable[int], plan_wide: _t.Mapping[int, tuple],
-                  memo: "dict | None" = None) -> set[int]:
-    """#2110: the indices of a member's own ``groups`` holding a part of a
-    connected unit (§16g root) the carrier's parts hold — the groups the
-    unit seat and the group zero move WITH the carrier.  ``memo`` keeps
-    each group's roots by its length (a group only grows)."""
-    roots = _unit_roots(carrier_pids, plan_wide)
-    if not roots:
-        return set()
-    memo = {} if memo is None else memo
-    out = set()
-    for gi, g in enumerate(groups):
-        key = ("roots", gi, len(g))
-        if key not in memo:
-            memo[key] = _unit_roots((p.pid for i in g for p in raw[i][0]), plan_wide)
-        if roots & memo[key]:
-            out.add(gi)
-    return out
 
 
 def _unit_roots(pids: _t.Iterable[int], plan_wide: _t.Mapping[int, tuple]) -> set[str]:
@@ -1691,8 +1581,7 @@ def _own_ground_bodies(staged: _t.Sequence[_t.Any], u: _t.Any) -> list[tuple]:
     out = []
     for st in staged:
         grps = list(st.own_ground)
-        if (st.footless and not st.carried and not st.own_ground
-                and not st.unit_carried):
+        if st.footless and not st.carried and not st.own_ground:
             grps = [range(len(st.raw))]
         out.extend(([p for i in g for p in st.raw[i][0]], st.m, u.anchor,
                     getattr(u, "agl_m", 0.0)) for g in grps)
@@ -1728,6 +1617,12 @@ def _row_of(record: Split, rows: "_t.Sequence | None") -> _t.Any:
             def_path, record.resource, _pack_root_of(record)):
         return None
     return row
+
+
+class _PidsOf(_t.NamedTuple):
+    """A piece's part ids, asked of :func:`open_frame_seat.body_root`."""
+
+    pids: frozenset
 
 
 def _pack_root_of(record: Split) -> "str | None":
@@ -1811,6 +1706,17 @@ def _index_of(placement_id: str) -> int:
 
 # ── the join with lane ``v2dsfagl`` (§2's model) ─────────────────────────
 
+def _published_offset(b: Body) -> tuple[float, float, float]:
+    """The offset the cut SUBTRACTED, in the member's frame: the anchor's,
+    or for a stage-5 body whose file keeps the pristine ``y``
+    (``Body.keeps_y``) its ``x, z`` and ``-zero_y`` -- so a reader adding
+    it back to the written vertices reads the authored frame either way."""
+    ox, oy, oz = b.anchor.offset
+    if b.keeps_y():
+        return (float(ox), -float(b.unbaked_zero_y or 0.0), float(oz))
+    return (ox, oy, oz)
+
+
 def to_placement_records(ss: SplitSet) -> tuple[tuple, tuple]:
     """This lane's :class:`SplitSet` as §2's own ``Split`` / ``Kept``
     records — ``model/placement.py``'s dataclasses, which lane
@@ -1829,7 +1735,7 @@ def to_placement_records(ss: SplitSet) -> tuple[tuple, tuple]:
             components=tuple(b.components),
             anchor=_pm.Anchor(b.anchor.lon, b.anchor.lat, s.heading),
             anchor_reason=b.anchor.reason, new_resource=b.new_resource,
-            authored_offset=tuple(b.anchor.offset),
+            authored_offset=_published_offset(b),
             elevated_members=b.elevated_members, elevated=b.elevated,
             merged_into=b.merged_into, surface_z=b.anchor.surface_z,
             y_zero=b.anchor.y_zero, plan_box=b.plan_box,
@@ -1849,7 +1755,7 @@ def to_placement_records(ss: SplitSet) -> tuple[tuple, tuple]:
                      else ""),
             connector_of=b.anchor.connector_of,
             lift_m=b.lift_m, msl_z=b.msl_z,
-            isolated_of=b.anchor.isolated) for b in s.bodies))
+            isolated_of=b.anchor.isolated, row_agl=b.row_agl()) for b in s.bodies))
         for s in ss.splits)
     kept = tuple(_pm.Kept(k.index, k.resource, k.reason, k.units, k.lat, k.lon,
                           k.zero_m) for k in ss.kept)

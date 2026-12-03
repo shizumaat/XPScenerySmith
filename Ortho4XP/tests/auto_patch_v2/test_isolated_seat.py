@@ -8,12 +8,10 @@ Synthetic and hermetic: plans built by hand on a flat or sloping surface.
 from __future__ import annotations
 
 import dataclasses as dc
-import os
 
 import pytest
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import isolated_seat as I
-from auto_patch_v2.airport import placement_atom as ATOM
 from auto_patch_v2.airport import placement_motion as PM
 from auto_patch_v2.airport import placement_plan as PP
 from auto_patch_v2.model.rebake import Member, Part, RebakePlan, Unit
@@ -29,7 +27,9 @@ def _ll(x: float, n: float) -> tuple[float, float]:
 
 
 def _part(pid: int, x: float, n: float, side: float = 1.0, y: float = 0.0,
-          feet=None, comp=None, line: bool = False) -> Part:
+          feet=None, comp=None, line: bool = False, h: float = 2.0) -> Part:
+    """A ``side`` m square part ``h`` m tall: a thin piece, no ground sheet,
+    as the footprint view reads it (RULINGS 2026-12-02a)."""
     la0, lo0 = _ll(x, n)
     la1, lo1 = _ll(x + side, n + side)
     if feet is None:
@@ -37,7 +37,18 @@ def _part(pid: int, x: float, n: float, side: float = 1.0, y: float = 0.0,
     return Part(pid=pid, comp=pid if comp is None else comp,
                 lat=(la0 + la1) / 2, lon=(lo0 + lo1) / 2, base_y=y,
                 area_m2=side * side, box=(la0, lo0, la1, lo1),
-                feet=tuple(feet), line=line)
+                feet=tuple(feet), line=line, height_m=h)
+
+
+def _body(pid: int, x0: float, n0: float, x1: float, n1: float) -> Part:
+    """A footless fuselage over ``(x0, n0)``-``(x1, n1)`` metres, 1 m up: what
+    joins an aircraft's wheels into one footprint group seen from
+    underneath (RULINGS 2026-12-02a) and votes no foot."""
+    la0, lo0 = _ll(x0, n0)
+    la1, lo1 = _ll(x1, n1)
+    return Part(pid=pid, comp=pid, lat=(la0 + la1) / 2, lon=(lo0 + lo1) / 2, base_y=1.0,
+                area_m2=(x1 - x0) * (n1 - n0), box=(la0, lo0, la1, lo1), feet=(),
+                height_m=1.0)
 
 
 def _plan(*units: tuple[tuple[Member, ...], float]) -> RebakePlan:
@@ -122,8 +133,8 @@ def test_a_deck_candidate_plate_is_no_deck():
 
 
 def test_a_cluster_wider_than_the_span_refuses():
-    parts = [_part(i, 2.5 * i, 50.0, side=1.0) for i in range(2)]
-    chain = [_part(10 + i, 1.5 * i, 0.0, side=1.0) for i in range(110)]
+    parts = [_part(i, 1.0 * i, 50.0, side=1.0) for i in range(2)]
+    chain = [_part(10 + i, 1.5 * i, 0.0, side=1.0, h=3.0) for i in range(110)]
     plan = _plan(((_m("x", *chain),), 0.0), ((_m("y", *parts),), 0.0))
     c: dict = {}
     got = I.shares(plan, _flat(), counts=c, **LAW)
@@ -178,7 +189,7 @@ def _aircraft(fall_per_m: float = 0.0):
     wheels = [_part(i, 2.0 * i, 0.0, side=0.4) for i in range(3)]
     legs = [_part(10 + i, 2.0 * i + 0.4, 0.0, side=0.3, y=0.25) for i in range(3)]
     belly = [_part(20 + i, 1.0 + i, 0.5, side=0.5, y=0.27) for i in range(4)]
-    return wheels + legs + belly
+    return wheels + legs + belly + [_body(30, -0.1, -0.1, 5.1, 1.1)]
 
 
 def test_an_aircraft_stands_on_its_wheels_not_the_median_of_every_foot():
@@ -196,7 +207,8 @@ def test_a_fall_across_the_gear_buries_by_the_step_and_floats_the_rest():
     """0.2 m of fall under the wheels: the highest-ground wheel is buried
     exactly the motion step, the low side floats."""
     w = [_part(i, 0.0, 0.0, side=0.01) for i in range(1)] + \
-        [_part(1, 3.0, 0.0, side=0.01), _part(2, 1.0, 0.0, side=0.01)]
+        [_part(1, 3.0, 0.0, side=0.01), _part(2, 1.0, 0.0, side=0.01),
+         _body(3, -0.1, -0.1, 3.1, 0.1)]
     plan = _plan(((_m("ac", *w),), 0.0))
     surf = _slope(per_m=0.2 / 3.0)
     s = I.shares(plan, surf, counts={}, split_tol_m=0.3, step_m=0.05, reach_m=2.0,
@@ -215,7 +227,7 @@ def test_one_lowest_foot_is_enough():
 def test_a_tailwheel_above_the_mains_keeps_the_attitude():
     mains = [_part(0, 0.0, 0.0, side=0.3), _part(1, 1.5, 0.0, side=0.3)]
     tail = _part(2, 0.75, -1.8, side=0.2, y=0.2)
-    plan = _plan(((_m("cub", *mains, tail),), 0.0))
+    plan = _plan(((_m("cub", *mains, tail, _body(3, -0.1, -1.9, 1.9, 0.4)),), 0.0))
     a = I.shares(plan, _flat(), counts={}, **LAW)[0].anchor
     assert a.surface_z - a.y_zero == pytest.approx(100.0)   # mains on the ground
     assert len(PM.lowest_contact_feet([f for p in (*mains, tail) for f in p.feet],
@@ -251,18 +263,6 @@ def test_the_census_judges_an_isolated_body_at_its_lowest_feet():
 
 
 # ── the binds and the carrier search skip an isolated share ─────────────
-
-def test_an_isolated_candidate_never_binds():
-    c = type("C", (), {})()
-    c.member, c.group, c.pids, c.box, c.part_boxes, c.feet = 0, 0, frozenset({1}), \
-        (LAT, LON, LAT + 1e-5, LON + 1e-5), ((LAT, LON, LAT + 1e-5, LON + 1e-5),), 2
-    c.body_class = AR.OTHER
-    c.anchor = AR.Anchor(AR.OTHER, LAT, LON, 0.0, "", 100.0, isolated="iso:1@0")
-    d = type("C", (), dict(vars(c)))()
-    d.member, d.pids, d.anchor = 1, frozenset({2}), dc.replace(c.anchor, isolated="")
-    _f, census = ATOM.bind_unit([c, d], [], _flat(), [(1, 2)], {})
-    assert census == []                    # the contact edge bound nothing
-
 
 def test_an_isolated_anchor_is_never_elevated():
     from auto_patch_v2.airport.placement_carrier import is_elevated
@@ -432,7 +432,7 @@ def test_a_cluster_holding_a_building_files_piece_is_refused_whole():
     """A cart beside a building file's loose piece: one plan cluster, every
     share refused (the cart's too)."""
     cart = _m("cart", _part(0, 0.0, 0.0))
-    term = _m("terminal", _part(1, 1.5, 0.0), _wall(2, 60.0, 6.0))
+    term = _m("terminal", _part(1, 1.0, 0.0), _wall(2, 60.0, 6.0))
     c: dict = {}
     assert I.shares(_plan(((cart, term), 0.0)), _flat(), counts=c, **WALLS) == {}
     assert c["isolated_refused_building_file"] == 1   # the cart's one cluster
@@ -446,7 +446,7 @@ def test_either_wall_key_at_zero_disarms_both(kw):
 
 
 def test_a_plan_with_no_solid_heights_disarms_the_seat_and_says_so():
-    plan = _plan(((_m("x", _part(0, 0.0, 0.0)),), 0.0))     # height_m 0.0
+    plan = _plan(((_m("x", _part(0, 0.0, 0.0, h=0.0)),), 0.0))     # height_m 0.0
     c: dict = {}
     assert I.shares(plan, _flat(), counts=c, **WALLS) == {}
     assert c["isolated_disarmed_no_height"] == 1
@@ -475,42 +475,6 @@ def test_vacate_with_no_share_is_the_identity():
                     counts={}, by_class={}) == (rec, False)
 
 
-def test_the_election_is_held_with_the_isolated_present(tmp_path):
-    """The isolated group is today's coarsen SENIOR (most feet, largest
-    footprint) of a body it shares with a piece at a shed: the piece keeps
-    the anchor it was elected on without the share; the share is vacated
-    into its own body on its lowest feet."""
-    path = _write(tmp_path / "mix.obj", [_box(0, 0, 6.0, 1.0), _box(20.0, 0, 1.0, 1.0)])
-    big = _part(0, 0.0, -6.0, side=6.0, comp=0, feet=(
-        _ll(0.0, -6.0) + (0.0,), _ll(6.0, -6.0) + (0.0,), _ll(0.0, 0.0) + (0.0,),
-        _ll(6.0, 0.0) + (0.0,)))
-    piece = _obj_part(1, 1, 20.0, 0, 1.0)
-    mix = Member(id="dsf:obj1", resource="objects/mix.obj", authored_path=path,
-                 live_path=path, heading_deg=0.0, parts=(big, piece))
-    spath = _write(tmp_path / "shed.obj", [_box(21.5, 0, 1.0, 3.0)])
-    shed = Member(id="dsf:obj2", resource="objects/shed.obj", authored_path=spath,
-                  live_path=spath, heading_deg=0.0,
-                  parts=(_obj_part(2, 0, 21.5, 0, 1.0),),
-                  base_profile={"planes": [{"y": 0.0}]})
-    plan = RebakePlan(icao="TEST", pack_name="p", pack_root=str(tmp_path),
-                      units=(Unit("u0", (LAT, LON), 0.0, (mix, shed)),),
-                      skipped=(), counts={})
-    surf = _slope(per_m=0.005)
-    on = _splits(plan, surf)
-    off = PP.build_splits(plan, surf, write=False, split_tol_m=0.3,
-                          elevated_base_m=0.5, foot_band_m=1.0,
-                          coarsen_reach_m=100.0, rigid_reach_m=2.0, touch_m=0.5)
-    assert on.counts["isolated_shares"] == 1
-    base = {b.pids: b.anchor for s in off.splits + off.whole for b in s.bodies
-            if s.placement_id == "dsf:obj1"}
-    now = {b.pids: b.anchor for s in on.splits for b in s.bodies
-           if s.placement_id == "dsf:obj1"}
-    assert set(base) == {(0, 1)}                    # one body, senior `big`
-    assert set(now) == {(1,), (0,)}
-    assert now[(1,)] == base[(0, 1)]                # the remainder: frozen
-    assert now[(0,)].isolated == "iso:0@0"          # the share: its own frame
-
-
 # ── #2074 I9: the ground sheet keeps today's seat ────────────────────────
 
 SHEETS = dict(WALLS, sheet_max_aspect=0.05)
@@ -537,14 +501,16 @@ def test_a_thin_island_is_a_ground_sheet_and_keeps_todays_seat(h, sheet):
 
 def test_a_thing_standing_on_a_sheet_is_seated_on_the_sheet():
     """A pump on a fuel-island slab: the slab carries every lowest contact
-    foot, so the share is a sheet (the pump's base stands 0.3 m up)."""
+    foot, so the share is a sheet (the pump's base stands 0.3 m up).  Seen
+    from underneath the sheet joins nothing (RULINGS 2026-12-02a (1)): the
+    pump is a group of its own beside it, and neither is isolated."""
     slab = _island(0, 0.0, 0.3)
     pump = _tall(1, 1.0, 3.0, 1.0, 1.0, 1.8, [(0.5, 0.5)], y=0.3)
     assert I.ground_sheet([slab, pump], 0.05, 0.05, 2.5)
     c: dict = {}
     assert I.shares(_plan(((_m("fuel", slab, pump),), 0.0)), _flat(),
                     counts=c, **SHEETS) == {}
-    assert c["isolated_refused_sheet"] == 1
+    assert c["isolated_refused_not_isolated"] == 2
 
 
 def test_a_post_and_a_tall_share_are_no_sheet():

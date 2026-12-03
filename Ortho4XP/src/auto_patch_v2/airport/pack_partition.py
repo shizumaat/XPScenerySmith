@@ -3,7 +3,8 @@
 
 ``rebake_plan.plan()`` used to do two different jobs in one pass: it READ
 THE PACK — objects to members, members to welded parts and ground feet,
-parts to the ε-contact graph and the authored-frame abutments, plus the
+parts to the footprint view's groups and links (stage 4, RULINGS
+2026-12-02a: the ε-contact graph and the abutments are deleted), plus the
 deck / skirt / line verdicts — and it FILTERED that reading by what the
 planar pass and the solve had since decided (the basin facilities the
 terrain adapted to, the below-grade components, the tunnel-wall plates,
@@ -25,10 +26,10 @@ fields, and emit the ``RebakePlan``.
 **THE TWO ORDERS ARE NOT IDENTICAL, AND THE DIFFERENCE IS THE POINT.**
 Partition-then-filter is not filter-then-partition:
 
-* the ε-contact edge set is a CONNECTIVITY-EQUIVALENT SPANNING subset
-  (``contact.partition``: a pair already joined transitively is never
-  tested), so removing a screened part's edges afterwards can leave two
-  parts unjoined that the old order would have joined directly;
+* the contact links (the footprint view's) are a CONNECTIVITY-EQUIVALENT
+  SPANNING subset of each group, so removing a screened part's links
+  afterwards can leave two parts unjoined that the old order would have
+  joined directly;
 * a member the screen drops entirely (a basin facility, a stock resource
   at a second anchor) still contributes PARTS to the load partition, so
   ``pools`` / ``structures`` and the pid numbering differ;
@@ -358,16 +359,14 @@ class MemberGeometries(_t.Sequence):
 
 @_dc.dataclass(frozen=True)
 class _LoadGeom:
-    """What the incremental second phase queries (11l (1)): the load
-    partition's part boxes and component ids, the members it was read
-    from (:class:`MemberGeometries` — recipes, re-placed on demand), and
-    the anchor-plane numbering it must extend."""
+    """What the incremental second phase needs (11l (1)): the load
+    partition's part count (the next pid), the members it was read from
+    (:class:`MemberGeometries` — recipes, re-placed on demand) and their
+    rows."""
 
-    index: _contact.BaseIndex
+    n_parts: int
     members: tuple
     member_ref: tuple
-    anchor_of_member: tuple[int, ...]
-    anchor_ix: _t.Mapping[tuple[float, float, float], int]
     deck_family_ids: frozenset[str]
 
 
@@ -827,10 +826,6 @@ def partition_pack(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
         member_ref.append((key, o.path, o.id))
 
     cache.pre.clear()           # what the loop did not ask for is not kept
-    # THE ANCHOR PLANE per member (owner RULINGS 2026-09-10ay; spec §17)
-    anchor_ix: dict[tuple[float, float, float], int] = {}
-    anchor_of_member = [anchor_ix.setdefault(key, len(anchor_ix))
-                        for key, _path, _oid in member_ref]
     _basin_band = law.tables.structures.basin.contact_band_m
     # #2176: the parts' readings a previous build kept for these files
     # and placements (``part_readings``), served whole; the rest derived
@@ -842,21 +837,14 @@ def partition_pack(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
                                    *_params, held=held)
     part_attrs = [h if h is not None else (None if ahead is None else ahead[mi])
                   for mi, h in enumerate(held)]
-    part = _contact.partition(placed, rb.contact_epsilon_m, rb.contact_weld_m,
-                              rb.contact_narrow_budget, rb.pool_overlap_m,
-                              rb.contact_batch_rows,
-                              _basin_band,
-                              rb.foot_samples_max,
-                              rb.elevated_base_m,
+    part = _contact.partition(placed, rb.pool_overlap_m, _basin_band,
+                              rb.foot_samples_max, rb.elevated_base_m,
                               line_members, rb.body_feet_span_m,
                               rb.line_object_stations_max,
-                              anchor_of_member, rb.plate_gap_max_m,
-                              rb.abutment_extent_min_m,
-                              law.tables.emit.identity.min_distinct_spacing_m,
                               scatter_members=scatter_members,
                               piece_touch_m=float(
                                   law.tables.structures.placement.footprint_touch_m),
-                              attrs=part_attrs, pool=pool)
+                              attrs=part_attrs)
     book.take(placed, line_members, scatter_members, _params, part.parts, held)
     book.commit()
     counts["scatter_parts"] = sum(1 for q in part.parts if q.scatter)
@@ -884,24 +872,26 @@ def partition_pack(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
     units = _stamp_deck_shades(units, member_object, placed, member_ref, cache,
                                law, to_ll, counts)
     counts["units"] = len(units)
-    counts["contacts"] = len(part.contacts)
-    counts["abutments"] = len(part.abutments)
+    # THE CONTACT RELATION IS THE FOOTPRINT VIEW'S (RULINGS 2026-12-02a
+    # stage 4): its links, and the scatter pieces' own edges
+    view = _footprint(units, objects, cache, law)
+    contacts = tuple(sorted(set(part.contacts) | set(view.contacts())))
+    counts["contacts"] = len(contacts)
+    counts["abutments"] = 0
     counts["pools"] = part.pools
-    counts["structures"] = part.structures
-    counts["pairs_tested"] = part.pairs_tested
-    counts["pairs_unproved"] = part.pairs_unproved
-    geom = _LoadGeom(_contact.base_index(part), MemberGeometries(recipes, cache),
+    counts["structures"] = int(view.counts()["groups"])
+    counts["pairs_tested"] = 0
+    counts["pairs_unproved"] = 0
+    geom = _LoadGeom(len(part.parts), MemberGeometries(recipes, cache),
                      tuple(member_ref),
-                     tuple(anchor_of_member), dict(anchor_ix),
                      frozenset(deck_family_ids)) if sc.is_empty() else None
     return PackPartition(airport.icao, airport.pack.name, pack_root, tuple(units),
                          tuple(sorted(skipped.items())), counts,
-                         part.contacts, part.abutments, member_object,
+                         contacts, (), member_object,
                          frozenset(),
                          {r: len(ks) for r, ks in anchors_by_resource.items()},
                          deferred, geom,
-                         footprint=_footprint(units, objects, cache, law)
-                         if sc.is_empty() else None)
+                         footprint=view if sc.is_empty() else None)
 
 
 def _footprint(units: _t.Sequence[Unit], objects: _t.Sequence[_obj8.PlacedObject],
@@ -1013,8 +1003,8 @@ def _parts_by_member(part: _contact.Partition, to_ll_batch) -> dict[int, list[Pa
 def _extension(part: PackPartition, geom: "_LoadGeom", add: _t.Sequence[tuple],
                airport: Airport, cache: _obj8.ResourceCache, law: Law) -> dict:
     """What :func:`extend_partition` COMPUTES before it merges — the added
-    members with their plan rows, the contacts and abutments they bring,
-    and the counts and skips as the member builds left them.  Plain
+    members with their plan rows (no contact: an added plate stands alone in
+    the footprint view's relation, stage 4), and the counts and skips as the member builds left them.  Plain
     picklable values: this is the record ``extension_cache`` keeps.  An
     empty ``new_ref`` says nothing could be added."""
     rb = law.tables.structures.rebake
@@ -1047,33 +1037,18 @@ def _extension(part: PackPartition, geom: "_LoadGeom", add: _t.Sequence[tuple],
     if not new_members:
         return {"icao": part.icao, "new_ref": (), "counts": counts,
                 "skipped": skipped}
-    base_members = geom.members
-    if isinstance(base_members, MemberGeometries):
-        # a REVIVED partition carries recipes and no cache (14v)
-        base_members = base_members.bind(cache)
-    anchor_ix = dict(geom.anchor_ix)
-    anchor_of = list(geom.anchor_of_member) + \
-        [anchor_ix.setdefault(k, len(anchor_ix)) for k, _p, _o in new_ref]
-    ext = _contact.extend(geom.index, base_members, new_members,
-                          rb.contact_epsilon_m, rb.contact_weld_m,
-                          rb.contact_narrow_budget, rb.contact_batch_rows,
-                          law.tables.structures.basin.contact_band_m,
-                          rb.foot_samples_max, rb.elevated_base_m,
-                          line_members, rb.body_feet_span_m,
-                          rb.line_object_stations_max, anchor_of,
-                          rb.plate_gap_max_m, rb.abutment_extent_min_m,
-                          law.tables.emit.identity.min_distinct_spacing_m)
-    to_ll_batch = _batch_to_ll(airport.frame)
-    fake = _contact.Partition(ext.parts, (), 0, 0, 0, 0, ())
-    rows = _parts_by_member(fake, to_ll_batch)
-    base_n = len(base_members)
+    parts = _contact.extend(geom.n_parts, len(geom.members), new_members,
+                            law.tables.structures.basin.contact_band_m,
+                            rb.foot_samples_max, rb.elevated_base_m,
+                            line_members, rb.body_feet_span_m,
+                            rb.line_object_stations_max)
+    fake = _contact.Partition(parts, (), 0, 0, 0, 0, ())
+    rows = _parts_by_member(fake, _batch_to_ll(airport.frame))
+    base_n = len(geom.members)
     return {"icao": part.icao, "new_ref": tuple(new_ref),
             "members": tuple(_dc.replace(m, parts=tuple(rows.get(base_n + i, ())))
                              for i, m in enumerate(new_member_rows)),
-            "readded": tuple(sorted(readded)), "counts": counts, "skipped": skipped,
-            "contacts": ext.contacts, "abutments": ext.abutments,
-            "structures": ext.structures, "pairs_tested": ext.pairs_tested,
-            "pairs_unproved": ext.pairs_unproved, "neighbours": ext.neighbours}
+            "readded": tuple(sorted(readded)), "counts": counts, "skipped": skipped}
 
 
 def extend_partition(part: PackPartition, airport: Airport,
@@ -1092,9 +1067,8 @@ def extend_partition(part: PackPartition, airport: Airport,
     placements, whose exemption (09s (1)) is a PLANAR product and cannot
     be known at load.  This adds those back: their members are built by
     the same :func:`_build_member`, their parts and feet by the same
-    ``contact.placed_parts``, and their ε-contacts and abutments are
-    sought by SPATIAL QUERY against the existing part boxes
-    (``contact.extend``) — the whole pack is never repartitioned.
+    ``contact.placed_parts`` (``contact.extend``) — the whole pack is
+    never repartitioned, and an added plate links nothing (stage 4).
 
     Returns ``part`` unchanged when nothing is exempt, which is the usual
     case; the caller then filters exactly as before.
@@ -1144,17 +1118,8 @@ def extend_partition(part: PackPartition, airport: Airport,
     counts["members"] = sum(len(u.members) for u in units)
     counts["parts"] = sum(len(m.parts) for u in units for m in u.members)
     counts["multi_anchor"] = max(0, int(counts.get("multi_anchor", 0)) - len(readded))
-    contacts = tuple(sorted(set(part.contacts) | set(ext["contacts"])))
-    abutments = tuple(sorted(set(part.abutments) | set(ext["abutments"])))
-    counts["contacts"] = len(contacts)
-    counts["abutments"] = len(abutments)
-    counts["structures"] = ext["structures"]
-    counts["pairs_tested"] = int(counts.get("pairs_tested", 0)) + ext["pairs_tested"]
-    counts["pairs_unproved"] = int(counts.get("pairs_unproved", 0)) + ext["pairs_unproved"]
     counts["line_objects"] = sum(1 for u in units for m in u.members
                                  if m.parts and all(p.line for p in m.parts))
     counts["plate_readded"] = len(readded)
-    counts["plate_neighbours"] = ext["neighbours"]
     return _dc.replace(part, units=tuple(units), skipped=tuple(sorted(skipped.items())),
-                       counts=counts, contacts=contacts, abutments=abutments,
-                       member_object=member_object, deferred=(), geom=None)
+                       counts=counts, member_object=member_object, deferred=(), geom=None)

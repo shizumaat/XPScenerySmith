@@ -312,7 +312,14 @@ def test_the_class_table_read_on_a_real_map():
     # kerb ring `T23/door` comp 9 is not a plate — 10 -> 18
     # RE-RECORDED (batch 18, #2068 RULINGS 2026-11-13aa (2), lplate2068):
     # footless pack plates are base slabs too — 21 -> 26
-    assert n_slab == 26  # #712: the thin paved plates are slabs too (18 before)
+    # RE-RECORDED (lane lgroup2, stage 4, RULINGS 2026-12-02a): clusters are
+    # the footprint view's groups (one per group), so two more footless
+    # pack plates stand in no building's cluster -- 26 -> 28 -- and the pads
+    # the groups lay give back ground round them: gap:0 700,764 -> 694,443
+    # m2, gap:5 28,543 -> 28,028 m2, and two more pack pieces clear the area
+    # floor (846 / 482 m2 among gap:24 / gap:33-34), so the pack's pieces go
+    # 45 -> 47 and the refs after them move up (measured base 497b33ab6)
+    assert n_slab == 28  # #712: the thin paved plates are slabs too (18 before)
     # RE-RECORDED (lane regL3, RULINGS 2026-10-15l (1), audit row 3): the
     # taxiway strip is measured from the CENTRELINE, so the band envelope a
     # gap piece may not claim (``ribbon_extent``) narrows (code E 19.0 ->
@@ -350,9 +357,9 @@ def test_the_class_table_read_on_a_real_map():
     # numbered after the base slabs (gap:71)
     n_band = cl.stats["gap_band_pieces"]
     assert n_band == 1
-    assert len(pieces) + len(aprons) == 45 + n_slab + n_band == cl.stats["gap_pieces"]
+    assert len(pieces) + len(aprons) == 47 + n_slab + n_band == cl.stats["gap_pieces"]
     assert sorted(int(c.ref.split(":")[1]) for c in pieces
-                  if c.evidence.get("base_slab")) == list(range(45, 45 + n_slab))
+                  if c.evidence.get("base_slab")) == list(range(47, 47 + n_slab))
     road = sorted(int(c.ref.split(":")[1]) for c in pieces
                   if c.evidence.get("touches_apron") == 1.0)
     # RE-RECORDED (#1876, owner sim read on #1877: road-wide pavement is a
@@ -374,7 +381,7 @@ def test_the_class_table_read_on_a_real_map():
     # groundside, so gapapron:0 / 1 / 3 / 8 (gap:14 / 15 / 21 / 42; 3,792 /
     # 3,568 / 991 / 247 m2) touch no apron and are road pieces; gap refs from
     # 23 move up by one
-    assert road == [0, 2, 4, 7, 11, 12, 14, 15, 19, 21, 31, 33, 34, 38]   # 12-02b re-record
+    assert road == [0, 2, 4, 7, 12, 14, 15, 16, 19, 21, 31, 35, 36, 40]   # stage 4 re-record
     assert all(c.evidence["road_evidence"] == 1.0 for c in pieces
                if c.evidence.get("touches_apron") == 1.0)
     by = {False: [], True: []}
@@ -386,7 +393,7 @@ def test_the_class_table_read_on_a_real_map():
     # (#798: the gap refs after gap:36 move up by one — 38 -> 39, 39 -> 40)
     # no road evidence (#1900: 39 -> 40; 10m: 17 -> 16)
     # #2134: gap:16 touches no apron now; #2113 +71; 12-02b 41 -> 42
-    assert sorted(by[False]) == [42, 71]
+    assert sorted(by[False]) == [44, 75]   # stage 4: refs +2
     # (lane xplat399: the §43 opening read on ``cells.opening_grid_m`` cuts
     # different necks/arms at HECA, so the gap pieces between them move —
     # gap:35 -> gap:34 in the share, gap:33 grows; refs only here)
@@ -395,7 +402,7 @@ def test_the_class_table_read_on_a_real_map():
     # numbers, 24 -> 23; refs only)
     # (#808: gap:19 is gone; the refs after it move down by one)
     # §37 (2)'s share (#1900: >= 19 +1; 10m: 18 -> 17)
-    assert sorted(by[True]) == [17, 24, 35, 36]   # 12-02b re-record (lane lapron)
+    assert sorted(by[True]) == [18, 25, 37, 38]   # stage 4 re-record (refs only)
     # #2134: 12 -> 9; #2113: 10
     assert [c.ref for c in aprons] == [f"gapapron:{j}" for j in range(6)]   # 12-02b: 10 -> 6
     assert (cl.stats["gap_pieces_apron"], cl.stats["gap_pieces_road"]) == (6, 14)
