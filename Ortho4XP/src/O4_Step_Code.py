@@ -441,6 +441,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.airport.group_anchor",
     "auto_patch_v2.airport.hanging_objects",
     "auto_patch_v2.airport.hung_face",
+    "auto_patch_v2.airport.hung_rows",
     "auto_patch_v2.airport.hung_wall_seat",
     "auto_patch_v2.airport.image_edges_classic",
     "auto_patch_v2.airport.image_provider",
