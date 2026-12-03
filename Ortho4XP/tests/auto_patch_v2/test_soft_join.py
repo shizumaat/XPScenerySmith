@@ -46,3 +46,15 @@ def test_a_carrier_and_a_rider_stay_apart():
     p.records[r] = dc.replace(rec, bodies=(rec.bodies[0], rec.bodies[1], b2))
     out, counts = _run(p, {1, 2, 3})
     assert out[r] is p.records[r] and not counts
+
+
+def test_an_isolated_seat_is_not_joined():
+    """RULINGS 2026-11-13y (4)/(5): an isolated object seats individually."""
+    p = _Plan()
+    r = p.placement("aircraft", [((0, 0, 5, 5), 431.0), ((20, 0, 25, 5), 431.04)])
+    rec = p.records[r]
+    bs = tuple(dc.replace(b, anchor=dc.replace(b.anchor, isolated=f"iso:{k}@0"))
+               for k, b in enumerate(rec.bodies))
+    p.records[r] = dc.replace(rec, bodies=bs)
+    out, counts = _run(p, {1, 2})
+    assert out[r] is p.records[r] and not counts
