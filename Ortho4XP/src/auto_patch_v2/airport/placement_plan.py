@@ -529,6 +529,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # RULINGS 2026-12-02a stage 2: THE UNIT RELATION is the footprint view's
     # groups (read at load, carried by the plan): every grouping below reads it
     _groups = _fview.plan_groups(plan)
+    # V3 (#2381): a CUT connector parts its group here as in the patch half
+    # (``footprint_unit``, ``placement_family``); it takes no group zero
+    _groups, _decks = _cut_view(plan, _groups, connector_span_m, touch_m, counts)
     _pulse.tick("placement: isolated shares")
     _iso = _iso_seat.shares(plan, surface, pads, rims, decks, groups=_groups,
                             reach_m=rigid_reach_m, span_max_m=isolated_span_max_m,
@@ -1355,7 +1358,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                      counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
                     record = _group_zero(record, m, _gw, _gz, counts,
-                                         str(u.id), file_root=_file_root,
+                                         str(u.id), file_root=_file_root, decks=_decks,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
@@ -1442,7 +1445,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                      counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
                     record = _group_zero(record, m, _gw, _gz, counts,
-                                         str(u.id), file_root=_file_root,
+                                         str(u.id), file_root=_file_root, decks=_decks,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
@@ -1491,7 +1494,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                      counts)
                 if not (open_frame or airside or bridge or free) or _plate_led(m):
                     record = _group_zero(record, m, _gw, _gz, counts,
-                                         str(u.id), file_root=_file_root,
+                                         str(u.id), file_root=_file_root, decks=_decks,
                                          adapted_zero=_az.get(m.id),
                                          surface=surface, gap_m=bind_ground_m,
                                          afloat=_afloat, solo=_gz_solo,
@@ -1622,6 +1625,25 @@ def _own_ground_bodies(staged: _t.Sequence[_t.Any], u: _t.Any) -> list[tuple]:
         out.extend(([p for i in g for p in st.raw[i][0]], st.m, u.anchor,
                     getattr(u, "agl_m", 0.0)) for g in grps)
     return out
+
+
+def _cut_view(plan: RebakePlan, groups: dict, span_m: float, touch_m: float,
+              counts: dict) -> "tuple[dict, frozenset[str]]":
+    """The view's groups with each CUT connector (``footprint_connector``'s
+    stamped verdict, RULINGS 2026-12-02a V3) parted out as a group of its
+    own (``footprint_view.cut_groups``), and those groups' roots (they and
+    what their files carry take no group zero, ``open_frame_seat.group_zero``);
+    unchanged with none."""
+    from . import footprint_connector as _fcv
+    got = _fcv.verdicts_of(plan) if span_m > 0.0 else None
+    cut = [v for v in got or () if not v.solid]
+    if not cut or touch_m <= 0.0:
+        return groups, frozenset()
+    counts["view_connectors_cut"] = len(cut)
+    out = _fview.cut_groups(plan, groups, _fcv.cut_pids(cut), touch_m,
+                            own=[v.pids for v in cut])
+    return out, frozenset(_fview.group_root(out[p]) for v in cut for p in v.pids
+                          if p in out)
 
 
 def _pit_joiner(plan: RebakePlan, zeros: dict, airside: dict, counts: dict
