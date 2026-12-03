@@ -395,17 +395,6 @@ def bind_plan_overlaps(groups: _t.Sequence[_t.Sequence[int]],
     return [sorted(v) for _k, v in sorted(out.items(), key=lambda kv: min(kv[1]))]
 
 
-def senior_of(raw: _t.Sequence[_t.Any], grp: _t.Sequence[int]) -> int:
-    """The body whose ANCHOR a group takes (11e (1)): the one with the
-    most ground-contact feet among the group's GROUND bodies (§13 (3):
-    an elevated member's vertices are not feet), ties to the earliest —
-    except that a BASIN body's anchor always wins its group (§14 (2):
-    floor, walls and parapet share the rim's one zero)."""
-    cands = [i for i in grp if not raw[i][4]] or list(grp)
-    basins = [i for i in cands if raw[i][1] == _ar.BASIN]
-    return max(basins or cands, key=lambda i: (len(raw[i][3]), -i))
-
-
 # ── §15 (2): THE BINDING RE-CUT ──────────────────────────────────────────
 
 def re_cut_by_terrain(groups: _t.Sequence[_t.Sequence[int]],
@@ -1073,7 +1062,7 @@ def cut_order(deps: _t.Mapping[int, _t.AbstractSet[int]]) -> list[int]:
 
 # ── the instruments (``placement_census``) ───────────────────────────────
 
-from .placement_boxes import group_at_zero            # noqa: E402,F401
+from .placement_boxes import group_at_zero, senior_of  # noqa: E402,F401
 from .placement_census import (                          # noqa: E402
     CARRIED_GROUND_TOL_M, CARRIED_OWN_GROUND_TOL_M, FOOTLESS_KEPT,
     GEOM_GROUND_TOL_M, KEPT_FOOTLESS,

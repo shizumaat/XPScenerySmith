@@ -25,7 +25,6 @@ from ..geom.place_matrix import ll_authored
 from ..model.rebake import Member, Unit
 from . import anchor_rule as _ar
 from . import bridge_family as _bf
-from . import footprint_unit as _fu
 from . import obj8_split as _split
 from . import placement_carrier as _pc
 from . import terrain_base as _tb

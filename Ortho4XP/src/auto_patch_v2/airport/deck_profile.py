@@ -200,8 +200,15 @@ def _root(reason: str) -> str:
     return unit_root(head[len(GROUP_REASON) + 1:].split(" ", 1)[0])
 
 
+#: the last member's ``comp -> part`` map (``_parts`` is asked once per
+#: body, a member's bodies in a row: MMUN 48 k asks, 57 s rebuilding it)
+_BY_COMP: list = [None, {}]
+
+
 def _parts(m: _t.Any, b: _t.Any) -> list:
-    by = {p.comp: p for p in m.parts}
+    if _BY_COMP[0] is not m:
+        _BY_COMP[:] = [m, {p.comp: p for p in m.parts}]
+    by = _BY_COMP[1]
     return [by[c] for c in b.components if c in by]
 
 
