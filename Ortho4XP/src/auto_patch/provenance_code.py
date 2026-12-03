@@ -584,6 +584,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.open_frame_seat",
     "auto_patch_v2.airport.osm",
     "auto_patch_v2.airport.osm_content",
+    "auto_patch_v2.airport.own_ground_coarsen",
     "auto_patch_v2.airport.pack",
     "auto_patch_v2.airport.pack_access",
     "auto_patch_v2.airport.pack_art",
