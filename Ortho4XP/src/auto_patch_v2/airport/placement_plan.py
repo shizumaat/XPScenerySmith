@@ -1159,9 +1159,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             # file per canopy card hung X-Plane (``own_ground_coarsen``)
             _in = [all(q.pid in _all_free for i in g for q in st.raw[i][0])
                    for g in st.own_ground]
-            _sh = [g for g, k in zip(st.own_ground, _in) if k]
+            _sh = [g for g, k in zip(st.own_ground, _in, strict=True) if k]
             if len(_sh) > 1:
-                st.own_ground = [g for g, k in zip(st.own_ground, _in) if not k] + \
+                st.own_ground = [g for g, k in zip(st.own_ground, _in, strict=True) if not k] + \
                     _ogc.coarsen_own_ground(
                         _sh, lambda g, _s=st: _pc.ground_under(
                             surface, _pc.foot_boxes([b for i in g for b in _s.part_boxes[i]]),

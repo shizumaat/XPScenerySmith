@@ -44,7 +44,7 @@ def test_cards_are_double_sided_sheets_and_a_box_is_not():
     g = _join(_card(0.0), _box(5.0), _card(10.0))
     comps = solid_components(g)
     flags = card_components(g, comps)
-    got = {int(c.cx): bool(f) for c, f in zip(comps, flags)}
+    got = {int(c.cx): bool(f) for c, f in zip(comps, flags, strict=True)}
     assert got == {0: True, 5: False, 10: True}
 
 
