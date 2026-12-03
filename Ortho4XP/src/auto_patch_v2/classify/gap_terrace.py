@@ -146,6 +146,11 @@ def _voronoi_candidates(piece: Polygon, pts: np.ndarray, grp: np.ndarray,
         return [(int(grp[0]), piece)]
     env = piece.envelope.buffer(max(piece.length, 1.0))
     cells = list(shapely.voronoi_polygons(MultiPoint(uniq), extend_to=env).geoms)
+    # GEOS can return a self-intersecting cell for near-cocircular stations
+    # on the sample grid; its union then raises "unable to assign free
+    # hole to a shell" and the airport loses its patch (KMCI, 1.0.608).
+    # A valid cell is returned as it is.
+    cells = [c if c.is_valid else shapely.make_valid(c) for c in cells]
     tree = STRtree(cells)
     pi, ci = tree.query(shapely.points(uniq), predicate="intersects")
     of: dict[int, int] = {}
