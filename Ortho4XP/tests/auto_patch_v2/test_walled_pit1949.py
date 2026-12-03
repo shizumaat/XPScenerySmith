@@ -87,6 +87,29 @@ def test_a_floor_under_its_own_roof_is_a_building(tmp_path):
     assert floors == [] and any("a building, not a pit" in n for n in notes), notes
 
 
+def test_a_roofed_floor_at_the_ground_is_a_buildings_ground_floor(tmp_path):
+    """#2380 (CYYZ ``Terminal1_Parte29``: apron plates 0.33 m under the DEM,
+    the terminal's walls 9 m over them, roofed 65 %, the whole shell sunk
+    8.55 m): walls round a floor half under a roof at their rim, the floor
+    0.3 m under the ground -- a building's ground floor, no pit, no lift.
+    The same floor 0.3 m under the ground with no roof is still a walled pit
+    (OMDB ``duong_2``, 0.11 m under the DEM), and a roofed one a pit's depth
+    under it still reads."""
+    objs = _pit(tmp_path)
+    walls = [_box(-0.5, 0.0, 0.5, 40.0, 12.0), _box(60.0, 0.0, 0.5, 40.0, 12.0),
+             _box(0.0, -0.5, 60.0, 0.5, 12.0), _box(0.0, 40.0, 60.0, 0.5, 12.0),
+             _box(0.0, 0.0, 60.0, 20.0, 0.3, y0=12.0)]
+    roofed = [_at(_write(tmp_path / "roofed.obj", walls), "dsf:obj1"), objs[1]]
+    floors, notes = _read(roofed, 100.5)
+    assert floors == [] and any("a building's ground floor, not a pit" in n
+                                for n in notes), notes
+    deep, notes = _read(roofed, 105.0)
+    assert [f.object_id for f in deep] == ["dsf:obj2"], notes
+    open_, notes = _read(objs, 100.5)
+    assert [f.object_id for f in open_] == ["dsf:obj2"], notes
+    assert open_[0].lift < -11.0, notes
+
+
 def test_the_frames_placements_in_the_pit_move_with_it_and_the_rest_keep_their_seats(tmp_path):
     """The pit's lamps (a lights-only object over it) move with the frame;
     a co-placed building far from it keeps its own seat."""
