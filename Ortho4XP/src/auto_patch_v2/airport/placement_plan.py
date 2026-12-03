@@ -572,10 +572,14 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _float_bar = ((float(split_bar.bar_m), float(split_tol_m))
                   if split_bar is not None else None)
 
-    #: stage 3: the file key of every viewed part -- its group, a free
-    #: line its own (a free line is a body of its own, V1)
+    #: stage 3: the file key of every viewed part -- its group; the free
+    #: lines of a placement share ONE key (V1: in no group, so never in a
+    #: group's file), and §9's coarsening joins them where their zeros
+    #: agree, as before stage 3 -- one key per line made a file per hedge
+    #: piece and per vegetation card (MMUN 1.0.608: 41,317 line bodies,
+    #: 44,953 OBJECT_DEFs; X-Plane hung loading them)
     _bw = dict(_gw)
-    _bw.update((q, (f"{_fview.ROOT}line{q}",)) for q, g in _groups.items()
+    _bw.update((q, (f"{_fview.ROOT}line",)) for q, g in _groups.items()
                if g == _fview.FREE)
 
     def _root_of(b: _t.Any) -> "str | None":
