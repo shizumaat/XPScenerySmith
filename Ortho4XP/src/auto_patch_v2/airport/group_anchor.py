@@ -15,8 +15,9 @@ seat (``OBJECT_AGL``, ``placement_record.Body.row_agl``):
   exclusion box, ``drawn_anchor``'s test), off any walled cut's rise
   (``cut_rise``), where the seat is TRUE -- the surface within
   ``authored_keep_tol_m`` of the foot's height at its share's zero --
-  nearest the group's footed-area centroid; else the nearest foot that
-  reads ground;
+  and the ground is FLAT round it (:func:`_flat`), nearest the group's
+  footed-area centroid; else a true foot, else a flat one, else the
+  nearest foot that reads ground;
 * :func:`reanchor` -- inside ``placement_file._cut_and_file``, a WRITTEN
   record's eligible bodies re-anchored at that point: the authored
   ``x, z`` offset re-read there (``placement_file.authored_offset``),
@@ -38,6 +39,7 @@ import math
 import typing as _t
 
 from . import anchor_rule as _ar
+from .airside_group_seat import TOUCH_M
 from .exclusion import excluder_of
 from .open_frame_seat import group_key, unit_root
 from .placement_motion import ground_contact_feet
@@ -61,6 +63,29 @@ def _ground(surface: _t.Any, pts: _t.Sequence[tuple[float, float]]) -> list:
     if many is not None and pts:
         return list(many([p[0] for p in pts], [p[1] for p in pts]))
     return [surface(la, lo) for la, lo in pts]
+
+
+def _flat(surface: _t.Any, feet: _t.Sequence[tuple], tol_m: float) -> list[bool]:
+    """Per foot: the ground ``TOUCH_M`` (the reach a foot touches at,
+    22o) north, south, east and west of it reads within ``tol_m`` of the
+    ground at it.  THE ROW DRAPES ON THE DRAWN MESH AT ITS POINT (#2385):
+    the whole group hangs off that one height, so the point never sits on
+    a riser, where the drawn triangles and the plan's surface part by
+    decimetres over centimetres of plan.  MEASURED LDSP (43.53568,
+    16.29906): a ``p1#strip`` foot, the drawn mesh 18.67 / 16.70 / 12.96
+    across 6 m, the terminal group drawn 0.16 m over its zero."""
+    pts: list[tuple[float, float]] = []
+    for la, lo, _z in feet:
+        ml, mo = _ar._m_per_deg(la)
+        d_la, d_lo = TOUCH_M / ml, TOUCH_M / mo
+        pts.extend(((la, lo), (la + d_la, lo), (la - d_la, lo), (la, lo + d_lo),
+                    (la, lo - d_lo)))
+    g = _ground(surface, pts)
+    out = []
+    for i in range(len(feet)):
+        q = g[5 * i:5 * i + 5]
+        out.append(None not in q and max(q) - min(q) <= tol_m)
+    return out
 
 
 def _feet_of(plan: _t.Any, groups: _t.Mapping[int, tuple],
@@ -115,8 +140,12 @@ def elect(plan: _t.Any, groups: _t.Mapping[int, tuple],
         la0 = (sum(c[0] * c[2] for c in cen) / w) if cen else read[0][0][0]
         lo0 = (sum(c[1] * c[2] for c in cen) / w) if cen else read[0][0][1]
         cos = math.cos(math.radians(la0))
-        true = [f for f, q in read if abs(q - f[2]) <= tol_m] or [f for f, _q in read]
-        best = min(true, key=lambda f: ((f[0] - la0) ** 2 + ((f[1] - lo0) * cos) ** 2,
+        flat = dict(zip((f for f, _q in read), _flat(surface, [f for f, _q in read], tol_m),
+                        strict=True))
+        true = [f for f, q in read if abs(q - f[2]) <= tol_m]
+        pool = ([f for f in true if flat[f]] or true or [f for f, _q in read if flat[f]]
+                or [f for f, _q in read])
+        best = min(pool, key=lambda f: ((f[0] - la0) ** 2 + ((f[1] - lo0) * cos) ** 2,
                                         f[0], f[1]))
         out[key] = (best[0], best[1])
     return out
