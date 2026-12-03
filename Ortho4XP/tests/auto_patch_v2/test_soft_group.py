@@ -53,8 +53,10 @@ def test_a_single_sided_quad_is_no_card():
     assert not card_components(g, solid_components(g)).any()
 
 
-def _part(pid, comp, h):
-    return types.SimpleNamespace(pid=pid, comp=comp, height_m=h)
+def _part(pid, comp, h, at=None, feet=((0.0, 0.0, 0.0),)):
+    x = float(pid if at is None else at) * 1e-3
+    return types.SimpleNamespace(pid=pid, comp=comp, height_m=h, box=(x, 0.0, x + 1e-4, 1e-4),
+                                 feet=feet)
 
 
 def _plan(*members):
@@ -85,4 +87,32 @@ def test_a_group_of_a_card_and_a_wall_is_not_soft():
 def test_an_unreadable_member_keeps_its_solid_groups():
     m = types.SimpleNamespace(parts=(_part(1, 0, 9.0), _part(2, 1, 1.0)))
     got = soft_pids(_plan(m), {1: 1, 2: 2}, lambda p: p.height_m >= 2.5, lambda _m: None)
+    assert got == frozenset({2})
+
+
+def test_a_slab_a_solid_group_stands_on_stays_a_group():
+    # PHLI nss-fuel-8: a 5 m tank standing on nothing of its own (group 1,
+    # no ground feet) over a one-part soft slab (group 2) -- the slab keeps
+    # its group so the tank's carrier holds; a prop clear of it is soft
+    m = types.SimpleNamespace(parts=(_part(1, 0, 5.0, feet=()), _part(2, 1, 0.3, at=1),
+                                     _part(3, 2, 0.3)))
+    got = soft_pids(_plan(m), {1: 1, 2: 2, 3: 3}, lambda p: p.height_m >= 2.5,
+                    lambda _m: np.array([False, False, False]))
+    assert got == frozenset({3})
+
+
+def test_a_soft_group_in_contact_with_a_solid_group_stays_a_group():
+    m = types.SimpleNamespace(parts=(_part(1, 0, 5.0), _part(2, 1, 0.3), _part(3, 2, 0.3)))
+    plan = _plan(m)
+    plan.contacts = ((1, 2),)
+    got = soft_pids(plan, {1: 1, 2: 2, 3: 3}, lambda p: p.height_m >= 2.5,
+                    lambda _m: np.array([False, False, False]))
+    assert got == frozenset({3})
+
+
+def test_a_tree_beside_a_footed_building_stays_soft():
+    # the building (group 1) stands on its own feet over the tree's box
+    m = types.SimpleNamespace(parts=(_part(1, 0, 5.0), _part(2, 1, 9.0, at=1)))
+    got = soft_pids(_plan(m), {1: 1, 2: 2}, lambda p: p.height_m >= 2.5,
+                    lambda _m: np.array([False, True]))
     assert got == frozenset({2})

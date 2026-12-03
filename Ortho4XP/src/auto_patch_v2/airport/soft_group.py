@@ -101,5 +101,43 @@ def soft_pids(plan: _t.Any, groups: _t.Mapping[int, int],
                 f = flags[id(m)]
                 if f is None or not 0 <= p.comp < len(f) or not f[p.comp]:
                     hard.add(g)
-    soft = seen - hard
+    soft = (seen - hard) - _under_hard(plan, groups, seen - hard)
     return frozenset(q for q, g in groups.items() if g in soft)
+
+
+def _under_hard(plan: _t.Any, groups: _t.Mapping[int, int], soft: set[int]) -> set[int]:
+    """The soft groups an ELEVATED part of another group stands over (its
+    plan box meets theirs; elevated: the plan found it no ground feet,
+    ``Part.feet``), or any part of another group touches (the plan's
+    contact graph pairs them): a plinth, a slab or a prop such a part
+    rests on stays its own group, so no solid group's carrier or zero
+    moves (PHLI ``nss-fuel-8``: a 5 m tank on a one-part soft slab).  A
+    footed part stands on its own ground and carries nothing over: a tree
+    beside a hangar stays soft."""
+    from .footprint_view import FREE
+    if not soft:
+        return set()
+    import shapely
+    sb, sg, hb = [], [], []
+    for u in plan.units:
+        for m in u.members:
+            for p in m.parts:
+                g = groups.get(p.pid, FREE)
+                if g == FREE:
+                    continue
+                b = p.box
+                if g in soft:
+                    sb.append(shapely.box(b[1], b[0], b[3], b[2]))
+                    sg.append(g)
+                elif not p.feet:
+                    hb.append(shapely.box(b[1], b[0], b[3], b[2]))
+    out: set[int] = set()
+    if hb and sb:
+        i, _j = shapely.STRtree(hb).query(sb, predicate="intersects")
+        out |= {sg[k] for k in set(i.tolist())}
+    for a, b in getattr(plan, "contacts", ()) or ():
+        ga, gb = groups.get(a, FREE), groups.get(b, FREE)
+        if FREE in (ga, gb) or (ga in soft) == (gb in soft):
+            continue
+        out.add(ga if ga in soft else gb)
+    return out
