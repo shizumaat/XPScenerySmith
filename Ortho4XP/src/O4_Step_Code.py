@@ -228,6 +228,7 @@ _SHARED: tuple[str, ...] = (
     "O4_Land_Witness",
     "O4_Layer_Shore_Fill",
     "O4_Lidar_Shoreline",
+    "O4_Machine_Compressor",
     "O4_Machine_Memory",
     "O4_Machine_Shm",
     "O4_Machine_Slots",
