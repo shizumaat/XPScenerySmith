@@ -86,6 +86,7 @@ def read() -> Reading:
         return Reading()
     try:
         import ctypes
+
         import O4_Parallel_Utils as _PU
         used = _PU._darwin_sysctl_int(_SEGMENTS_USED, ctypes.c_uint64)
         limit = _PU._darwin_sysctl_int(_SEGMENTS_LIMIT, ctypes.c_uint64)
