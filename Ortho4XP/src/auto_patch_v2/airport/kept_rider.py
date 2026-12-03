@@ -33,8 +33,8 @@ __all__ = ["REASON", "keep_riders"]
 REASON = "rides_kept_carrier"
 
 
-def _at(rec: _t.Any) -> tuple[float, float]:
-    return round(float(rec.lat), 9), round(float(rec.lon), 9)
+#: one point = the DSF's own precision (shared with ``hung_rows``)
+from .hung_rows import _point as _at  # noqa: E402
 
 
 def keep_riders(splits: _t.Sequence[_t.Any], kept: list, whole: list,
