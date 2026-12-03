@@ -92,6 +92,7 @@ from . import free_column as _fcol                               # #1908
 from . import terrain_base as _tb                                # #1884 r2
 from . import isolated_seat as _iso_seat                         # §9a
 from . import footprint_view as _fview                           # RULINGS 2026-12-02a
+from . import group_anchor as _ganchor                           # stage 5 (V5)
 
 __all__ = ["Body", "Split", "Kept", "SplitSet", "read_plan", "plan_units_with", "build_splits", "coarsen",
            "is_elevated",
@@ -556,6 +557,13 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _gw = _fview.group_seats(_groups, _pw or {})
     _gz = _root_zeros(_gw, plan, surface, counts, _gz_air,   # 22q: airside first
                       solo_out=_gz_solo)
+    # stage 5 (V5): one DSF point per (group, tile), elected once
+    _gpts = _ganchor.elect(plan, _gw, _gz, surface, exclusions,
+                           tol_m=authored_keep_tol_m, band_m=foot_band_m,
+                           contact_tol_m=split_tol_m)
+
+    def _reanchor(r, mm):
+        return _ganchor.reanchor(r, mm, _gpts, _root_of, surface, exclusions, counts)
     # Q5 (RULINGS 2026-12-02a): no group zero leaves a standing part afloat
     _float_bar = ((float(split_bar.bar_m), float(split_tol_m))
                   if split_bar is not None else None)
@@ -1342,7 +1350,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                               landed=None if _v else landed,
                               always_write=True, tilted_whole=tilted_whole,
                               drape_comps=(drape or {}).get(m.id, frozenset()),
-                              drape_law=drape_law, cut_log=_cut_log)
+                              drape_law=drape_law, cut_log=_cut_log,
+                              reanchor=_reanchor)
                 written_of[mi] = len(splits) > before
                 continue
             bodies = list(formed[mi])                      # T1
@@ -1424,7 +1433,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                               landed=None if _v else landed,
                               always_write=True, tilted_whole=tilted_whole,
                               drape_comps=(drape or {}).get(m.id, frozenset()),
-                              drape_law=drape_law, cut_log=_cut_log)
+                              drape_law=drape_law, cut_log=_cut_log,
+                              reanchor=_reanchor)
             else:
                 # §14 (1)'s own sentence, read on the case §14 (3) creates.
                 # A ONE-BODY placement is KEPT — its row untouched — and on a
@@ -1478,7 +1488,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                               landed=None if _v else landed,
                               always_write=off_row or _v, tilted_whole=tilted_whole,
                               drape_comps=(drape or {}).get(m.id, frozenset()),
-                              drape_law=drape_law, cut_log=_cut_log)
+                              drape_law=drape_law, cut_log=_cut_log,
+                              reanchor=_reanchor)
             written_of[mi] = len(splits) > before
             if written_of[mi]:
                 # R1: a rider names the file its carrier was WRITTEN as
@@ -1691,6 +1702,17 @@ def _index_of(placement_id: str) -> int:
 
 # ── the join with lane ``v2dsfagl`` (§2's model) ─────────────────────────
 
+def _published_offset(b: Body) -> tuple[float, float, float]:
+    """The offset the cut SUBTRACTED, in the member's frame: the anchor's,
+    or for a stage-5 body whose file keeps the pristine ``y``
+    (``Body.keeps_y``) its ``x, z`` and ``-zero_y`` -- so a reader adding
+    it back to the written vertices reads the authored frame either way."""
+    ox, oy, oz = b.anchor.offset
+    if b.keeps_y():
+        return (float(ox), -float(b.unbaked_zero_y or 0.0), float(oz))
+    return (ox, oy, oz)
+
+
 def to_placement_records(ss: SplitSet) -> tuple[tuple, tuple]:
     """This lane's :class:`SplitSet` as §2's own ``Split`` / ``Kept``
     records — ``model/placement.py``'s dataclasses, which lane
@@ -1709,7 +1731,7 @@ def to_placement_records(ss: SplitSet) -> tuple[tuple, tuple]:
             components=tuple(b.components),
             anchor=_pm.Anchor(b.anchor.lon, b.anchor.lat, s.heading),
             anchor_reason=b.anchor.reason, new_resource=b.new_resource,
-            authored_offset=tuple(b.anchor.offset),
+            authored_offset=_published_offset(b),
             elevated_members=b.elevated_members, elevated=b.elevated,
             merged_into=b.merged_into, surface_z=b.anchor.surface_z,
             y_zero=b.anchor.y_zero, plan_box=b.plan_box,
@@ -1729,7 +1751,7 @@ def to_placement_records(ss: SplitSet) -> tuple[tuple, tuple]:
                      else ""),
             connector_of=b.anchor.connector_of,
             lift_m=b.lift_m, msl_z=b.msl_z,
-            isolated_of=b.anchor.isolated) for b in s.bodies))
+            isolated_of=b.anchor.isolated, row_agl=b.row_agl()) for b in s.bodies))
         for s in ss.splits)
     kept = tuple(_pm.Kept(k.index, k.resource, k.reason, k.units, k.lat, k.lon,
                           k.zero_m) for k in ss.kept)

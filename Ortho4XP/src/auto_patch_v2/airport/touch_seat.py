@@ -300,6 +300,12 @@ def _recut(splits: list, frames: _t.Sequence[str], before: list, changed: set[in
     names: dict[tuple[str, str], str] = {}
     for ri in sorted(changed):
         args = cut_log.get(ri)
+        if args is not None and _row_only(splits[ri], before[ri], args[0]):
+            # V5: only the rows of files that keep the pristine y moved --
+            # no name changes, nothing is cut again
+            counts["recut_row_only"] = counts.get("recut_row_only", 0) + 1
+            splits[ri] = _dc.replace(splits[ri], files=before[ri].files)
+            continue
         new = recut(splits[ri], args, write, counts) if args is not None else None
         if new is None:
             counts["touch_recut_refused"] = counts.get("touch_recut_refused", 0) + 1
@@ -311,6 +317,21 @@ def _recut(splits: list, frames: _t.Sequence[str], before: list, changed: set[in
             if now.get(b.body_id, b.new_resource) != b.new_resource:
                 names[(frames[ri], b.new_resource)] = now[b.body_id]
     return names
+
+
+def _row_only(rec: _t.Any, was: _t.Any, m: _t.Any) -> bool:
+    """Did only ZEROS move in ``rec`` since ``was``, every file keeping its
+    name (``placement_file.named_body``: a stage-5 body whose file keeps
+    the pristine y), its cut otherwise the same?"""
+    from .placement_file import named_body
+    if len(rec.bodies) != len(was.bodies):
+        return False
+    for b, w in zip(rec.bodies, was.bodies, strict=True):
+        if (b.body_id != w.body_id or named_body(m, b).new_resource != w.new_resource
+                or b.cut_components != w.cut_components or b.tris != w.tris
+                or b.seat != w.seat or b.warp != w.warp or b.band != w.band):
+            return False
+    return True
 
 
 def _renamed_riders(splits: list, frames: _t.Sequence[str],

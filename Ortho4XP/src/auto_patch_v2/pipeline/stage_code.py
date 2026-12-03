@@ -326,6 +326,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.topology_cache",
         "auto_patch_v2.airport.touch_graph",
         "auto_patch_v2.airport.touch_seat",
+        "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.unit_storey",
         "auto_patch_v2.airport.frontage_face",
         "auto_patch_v2.airport.user_roles",
@@ -666,6 +667,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.topology_cache",
         "auto_patch_v2.airport.touch_graph",
         "auto_patch_v2.airport.touch_seat",
+        "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.trench_objects",
         "auto_patch_v2.airport.tunnel_objects",
         "auto_patch_v2.airport.cover_rim",
@@ -1171,6 +1173,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.topology_cache",
         "auto_patch_v2.airport.touch_graph",
         "auto_patch_v2.airport.touch_seat",
+        "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.wall_class",
         "auto_patch_v2.airport.wall_geometry",
         "auto_patch_v2.airport.wall_sheets",
@@ -1411,6 +1414,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.topology_cache",
         "auto_patch_v2.airport.touch_graph",
         "auto_patch_v2.airport.touch_seat",
+        "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.wall_class",
         "auto_patch_v2.airport.wall_geometry",
         "auto_patch_v2.airport.wall_sheets",
@@ -1714,6 +1718,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.topology_cache",
         "auto_patch_v2.airport.touch_graph",
         "auto_patch_v2.airport.touch_seat",
+        "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.unit_storey",
         "auto_patch_v2.airport.frontage_face",
         "auto_patch_v2.airport.user_roles",
@@ -2729,7 +2734,8 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.bridge_frame airport.bridge_stack airport.deck_ends airport.deck_stack
     airport.agp_foot_pads airport.floor_deck_ends airport.stack_end_seat
     airport.dsf_heights airport.facade_seat airport.ground_route_ways airport.stack_walls
-    airport.touch_graph airport.touch_seat constraints.gap_follow law.deck_gen_schema
+    airport.touch_graph airport.touch_seat
+    airport.group_anchor constraints.gap_follow law.deck_gen_schema
     airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
     airport.deck_plates airport.obj8_band classify.apron_gate geom.plate_bands model.floor_ground
     constraints.road_bridge_ceiling model.road_clearance
@@ -2825,7 +2831,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.zero_level_seat
     constraints.taxi constraints.taxi_route_yield
     model.free_bridge
-    airport.apt_edit airport.touch_graph airport.touch_seat law.deck_gen_schema
+    airport.apt_edit airport.touch_graph airport.touch_seat airport.group_anchor law.deck_gen_schema
     airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
     airport.deck_plates airport.obj8_band geom.plate_bands model.floor_ground
 """)
@@ -3049,7 +3055,8 @@ CODE_MODULES["solve"] = _mods("""
     planar.wing_cut model.wing_cut airport.mouth_group airport.ramp_wing airport.wall_lines
     planar.mouth_behind
     airport.agp_gap_plates airport.agp_plan airport.apt_edit airport.touch_graph
-    airport.touch_seat law.deck_gen_schema planar.deck_generated planar.short_bore
+    airport.touch_seat
+    airport.group_anchor law.deck_gen_schema planar.deck_generated planar.short_bore
     airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
     planar.deck_pack_cover planar.deck_takeover
     airport.deck_plates airport.obj8_band classify.apron_gate constraints.public_road_release
@@ -3296,7 +3303,8 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.wall_lines airport.ramp_wing
     constraints.bridge_span_release planar.mouth_behind
     airport.agp_gap_plates airport.agp_plan airport.apt_edit airport.touch_graph
-    airport.touch_seat law.deck_gen_schema planar.deck_generated planar.short_bore
+    airport.touch_seat
+    airport.group_anchor law.deck_gen_schema planar.deck_generated planar.short_bore
     airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
     planar.deck_pack_cover planar.deck_takeover
     airport.deck_plates airport.obj8_band classify.apron_gate geom.plate_bands
@@ -3486,6 +3494,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.agp_foot_pads airport.floor_deck_ends airport.stack_end_seat
     airport.facade_seat airport.footed_portal airport.ground_route_ways
     airport.portal_objects airport.stack_walls airport.touch_graph airport.touch_seat
+    airport.group_anchor
     airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
     airport.tunnel_walls airport.wall_corridor_probe airport.wall_corridors
     airport.wall_mouth geom.ramp_profile law.approach_corridor law.deck_gen_schema
@@ -3658,7 +3667,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.bridge_frame airport.bridge_stack airport.deck_ends airport.deck_stack
     airport.agp_foot_pads airport.floor_deck_ends airport.stack_end_seat
     airport.dsf_heights airport.facade_seat airport.ground_route_ways airport.stack_walls
-    airport.touch_graph airport.touch_seat geom.end_line geom.plate_heights
+    airport.touch_graph airport.touch_seat airport.group_anchor geom.end_line geom.plate_heights
     airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
     geom.ramp_profile law.deck_gen_schema model.agp_plate model.deck_ends
     airport.deck_plates airport.obj8_band classify.apron_gate constraints.public_road_release

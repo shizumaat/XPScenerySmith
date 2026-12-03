@@ -117,6 +117,30 @@ class Body:
     #: #2144: the deck warp this body bakes -- its track and pier feet
     #: (``deck_profile``; ``obj8_split.BodyCut.warp``), () for none
     warp: tuple = ()
+    #: stage 5 (V5, RULINGS 2026-12-02a): the body stands at its GROUP's
+    #: one DSF point (``group_anchor``) and its file keeps the PRISTINE y
+    #: -- the row lifts it (:meth:`row_agl`).  The member's ``zero_y`` the
+    #: row takes off, or ``None`` for a file that bakes its y (the rest)
+    unbaked_zero_y: float | None = None
+
+    def keeps_y(self) -> bool:
+        """V5: is the file written with the pristine y, its seat on the
+        row?  Only while nothing later bakes into its vertices (a seat
+        tilt, a deck warp, a plate band) or seats it by ``msl_z``."""
+        s = self.seat
+        return (self.unbaked_zero_y is not None and self.msl_z is None
+                and not self.warp and self.band is None
+                and not (s is not None and getattr(s, "applied", False)))
+
+    def row_agl(self) -> float | None:
+        """V5: the ``OBJECT_AGL`` elevation of a :meth:`keeps_y` body's row
+        -- ``lift - y_zero - zero_y``, so the zero the plan decided stands
+        at ``surface_z - y_zero + lift`` over the anchor's ground; else
+        ``None`` (the row is as before)."""
+        if not self.keeps_y():
+            return None
+        return (float(self.lift_m or 0.0) - float(self.anchor.y_zero)
+                - float(self.unbaked_zero_y or 0.0))
 
     def to_dict(self) -> dict[str, _t.Any]:
         d = self._dict()
@@ -126,6 +150,8 @@ class Body:
             d["msl_z"] = self.msl_z
         if self.band is not None:
             d["band"] = list(self.band)
+        if self.keeps_y():
+            d["row_agl"] = self.row_agl()             # V5
         if self.warp:
             # #2144: the track's displacement range and the feet stretched
             # (the plan geometry stays in the file)

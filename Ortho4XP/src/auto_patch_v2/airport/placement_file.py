@@ -31,7 +31,8 @@ from . import terrain_base as _tb
 from .placement_cut import GEOM_PTS_MAX, _Raw, pristine_path, thin_points
 from .placement_record import Body, Kept, Split
 
-__all__ = ["OWN_GROUND", "authored_offset", "baked_name", "named_body", "recut"]
+__all__ = ["OWN_GROUND", "authored_offset", "baked_name", "baked_offset", "named_body",
+           "recut"]
 
 
 # ── THE FILE NAME IS WHAT THE FILE BAKES (#1214 round 3, R1) ─────────────
@@ -50,8 +51,7 @@ def baked_name(m: Member, body: Body, seat: _t.Any = None) -> str:
     tilt = (tuple(s.grad) if s is not None and getattr(s, "applied", False)
             else _split.NO_TILT)
     return _split.body_resource_name(
-        m.resource, body.body_id,
-        _pristine_offset(body.anchor.offset, getattr(m, "zero_y", 0.0)), tilt,
+        m.resource, body.body_id, baked_offset(m, body), tilt,
         () if tilt != _split.NO_TILT else tuple(getattr(body, "warp", ()) or ()))
 
 
@@ -386,10 +386,18 @@ def _note_tilted_kept_whole(m: Member, counts: dict[str, int],
         refs.append((index, m.resource, found))
 
 
-def _pristine_offset(offset: _t.Sequence[float], zero_y: float) -> tuple[float, float, float]:
-    """A body's anchor offset in the PRISTINE file's frame: the partition
-    read the member against ``zero_y`` (``Member.zero_y``, #1102)."""
-    ox, oy, oz = offset
+def baked_offset(m: _t.Any, b: Body) -> tuple[float, float, float]:
+    """THE OFFSET THE CUT SUBTRACTS from ``b``'s vertices, in the PRISTINE
+    file's frame (the partition read member ``m`` against ``zero_y``,
+    ``Member.zero_y``, #1102).  A body whose file keeps the pristine y
+    (stage 5 V5, ``Body.keeps_y``: its row lifts it) bakes its ``x, z``
+    only -- so its file and its name do not change when its zero moves;
+    every other body bakes its anchor offset, ``y`` restored."""
+    ox, oy, oz = b.anchor.offset
+    keeps = getattr(b, "keeps_y", None)          # a record Body (duck-typed elsewhere)
+    if keeps is not None and keeps():
+        return (float(ox), 0.0, float(oz))
+    zero_y = float(getattr(m, "zero_y", 0.0) or 0.0)
     return (ox, oy + zero_y, oz) if zero_y else (ox, oy, oz)
 
 
@@ -400,7 +408,8 @@ def _cut_and_file(record: Split, m: Member, write: bool, counts: dict[str, int],
                   landed: "bool | None" = None,
                   drape_comps: "frozenset[int]" = frozenset(),
                   drape_law: _t.Any = None,
-                  cut_log: "dict[int, tuple] | None" = None) -> None:
+                  cut_log: "dict[int, tuple] | None" = None,
+                  reanchor: "_t.Callable[[Split, Member], Split] | None" = None) -> None:
     """The OBJ8 cut for one member's bodies, and where the record lands.
 
     ``always_write`` is §14 (1)'s change: a CARRIED footless placement is
@@ -416,7 +425,10 @@ def _cut_and_file(record: Split, m: Member, write: bool, counts: dict[str, int],
     one body, its slab's up faces re-emitted as draped geometry
     (``obj8_split``'s drape cut, ``drape_law``).  ``cut_log``, when given,
     keeps each WRITTEN record's cut args by its index in ``splits`` — what
-    :func:`recut` reads (#2110 R3 §1.1)."""
+    :func:`recut` reads (#2110 R3 §1.1).  ``reanchor`` (stage 5 V5,
+    ``group_anchor.reanchor``) re-anchors a WRITTEN record's group bodies
+    at their group's one DSF point; a kept-whole or draped placement is
+    never asked."""
     bodies = record.bodies
     drape_comps = frozenset(drape_comps) if drape_law is not None else frozenset()
     if drape_comps or m.zero_y:
@@ -456,9 +468,11 @@ def _cut_and_file(record: Split, m: Member, write: bool, counts: dict[str, int],
         _note_tilted_kept_whole(m, counts, tilted_whole, index)
         whole.append(record)
         return
+    if reanchor is not None and not drape_comps:
+        record = reanchor(record, m)            # V5: one DSF point per group
     # R1 (#1214 round 3): every body is named for what its file bakes,
     # whatever pass moved its anchor last
-    record = _dc.replace(record, bodies=tuple(named_body(m, b) for b in bodies))
+    record = _dc.replace(record, bodies=tuple(named_body(m, b) for b in record.bodies))
     bodies = record.bodies
     files: tuple[_split.SplitFile, ...] = ()
     err = ""
@@ -498,8 +512,7 @@ def _cut_files(record: Split, m: Member, *, always_write: bool,
     was made.  The one cut :func:`_cut_and_file` and :func:`recut` share."""
     # the pristine frame restored (#1102): the offset was read against
     # the member's own zero
-    cuts = [_split.BodyCut(b.body_id, b.cut_components,
-                           _pristine_offset(b.anchor.offset, m.zero_y),
+    cuts = [_split.BodyCut(b.body_id, b.cut_components, baked_offset(m, b),
                            b.tris,
                            # 10-01k Q1: the seat tilt the writer bakes
                            (b.seat.grad if b.seat is not None
