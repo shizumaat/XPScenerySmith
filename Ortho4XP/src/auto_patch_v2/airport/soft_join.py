@@ -16,7 +16,11 @@ senior or zero changes: a body that holds a solid part, carries a rider
 (in its own placement or another), rides a carrier, shares a zero with
 another placement (``split_bar._Links``: a family, the touch pass's shared
 bodies) or whose seat is more than a zero (tilt, warp, band, MSL row,
-bridge, a lift of its own) stays as it is.
+bridge, a lift of its own) stays as it is.  So does a body the ISOLATED
+seat placed (§9a, ``anchor.isolated``; owner RULINGS 2026-11-13y (4)/(5):
+an isolated object "should seat individually" on its own lowest contact
+feet, its shares merged only by that rule's own step) -- 12-03d narrows
+12-02a's split by disconnection, not that seat.
 """
 from __future__ import annotations
 
@@ -39,6 +43,7 @@ def _free(b: _t.Any, soft: _t.AbstractSet[int]) -> bool:
     return (bool(pids) and all(p in soft for p in pids)
             and _zero(b) is not None and b.plan_box is not None
             and not b.merged_into and not b.bridge_of
+            and not getattr(b.anchor, "isolated", "")
             and not getattr(getattr(b, "seat", None), "applied", False)
             and not getattr(b, "warp", ()) and getattr(b, "band", None) is None
             and getattr(b, "msl_z", None) is None)
