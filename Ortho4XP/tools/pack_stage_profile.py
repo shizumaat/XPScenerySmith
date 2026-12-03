@@ -430,8 +430,14 @@ def main(argv: list[str] | None = None) -> int:
     if a.one:
         st = tuple(float(v) for v in a.site.split(",")) if a.site else None
         mode = "files" if a.cache == "files" else a.cache == "on"
-        print("RECORD " + json.dumps(run_once(a.icao, mode, a.out_dir, st,
-                                              a.pickle, a.workers)), flush=True)
+        # #2375: each run is a heavy job — it takes its memory on the
+        # machine ledger before it loads the airport (O4_Machine_Jobs)
+        if str(ROOT / "src") not in sys.path:
+            sys.path.insert(0, str(ROOT / "src"))
+        import O4_Machine_Jobs as JOBS
+        with JOBS.admit("airport", a.icao):
+            rec = run_once(a.icao, mode, a.out_dir, st, a.pickle, a.workers)
+        print("RECORD " + json.dumps(rec), flush=True)
         return 0
     runs: list[dict] = []
     for k in range(a.runs):

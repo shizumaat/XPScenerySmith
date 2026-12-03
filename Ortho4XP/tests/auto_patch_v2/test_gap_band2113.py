@@ -52,10 +52,15 @@ def test_band_ground_behind_an_apron_corridor_is_apron():
 def test_a_road_across_the_page_leaves_the_far_band_ground_apron():
     """KBNA site 8: a groundside road crosses the page inside the taxi band;
     the band ground it cut off from the page's apron piece is apron — the
-    road stays a road."""
+    road stays a road.  The gates' apron is REACHED by aircraft (RULINGS
+    2026-12-02b: apron is decided by access): at KBNA by the concourse
+    taxilanes, here by a lane ``pav2`` from the taxiway's end.  Without
+    it the road cuts the only path, the page is reached by no aircraft and
+    stays groundside -- 12-02b's law, not this twin's subject."""
     apron = _cell(1, "apron", "pav1", box(0, 120, 200, 220))
     road = _cell(2, "service_road", "route34", box(0, 40, 200, 48))
-    out, _s, _ = _mint(_airport(box(0, 30, 200, 120)), [TAXI, apron, road])
+    lane = _cell(3, "apron", "pav2", box(200, 0, 240, 220))
+    out, _s, _ = _mint(_airport(box(0, 30, 200, 120)), [TAXI, apron, road, lane])
     assert _apron_at(out, 100, 60)                  # the page is apron
     assert _apron_at(out, 100, 34)
     for _r, _f, poly, *_ in out:
