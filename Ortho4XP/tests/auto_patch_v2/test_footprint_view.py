@@ -160,3 +160,19 @@ def test_the_plan_carries_the_groups_and_the_line_names_them():
         (a.pid, a.pid), (b.pid, a.pid))
     assert FV.log_line("ZZZZ", v).startswith("[groups] ZZZZ: 1 group(s) (1 of 2+ parts")
     assert "no footprint view" in FV.log_line("ZZZZ", None)
+
+
+def test_a_cut_connector_parts_its_group_and_may_be_a_group_of_its_own():
+    """V3 (#2381): the object stage parts a group at a CUT connector as the
+    patch half does; ``own`` keeps the connector as its own group (the 17t
+    deck between the two it parted) instead of dropping it."""
+    a, b = _rect(0, 0, 10, 10), _rect(200, 0, 210, 10)
+    rail = _rect(10, 4, 200, 6, h=2.0)
+    plan = RebakePlan("ZZZZ", "pack", "/p", tuple(_units(a, b, rail)), (), {})
+    one = {a.pid: 7, b.pid: 7, rail.pid: 7}
+    got = FV.cut_groups(plan, one, {rail.pid}, 1.0)
+    assert got[a.pid] != got[b.pid] and rail.pid not in got
+    got = FV.cut_groups(plan, one, {rail.pid}, 1.0, own=[{rail.pid}])
+    assert len({got[a.pid], got[b.pid], got[rail.pid]}) == 3
+    assert FV.cut_groups(plan, {a.pid: 7, b.pid: 7}, {rail.pid}, 1.0,
+                         own=[{rail.pid}]) == {a.pid: 7, b.pid: 7}

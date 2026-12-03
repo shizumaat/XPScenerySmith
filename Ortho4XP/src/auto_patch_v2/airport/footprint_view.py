@@ -433,7 +433,8 @@ def plan_groups(plan: _t.Any, law: _t.Any = None) -> dict[int, int]:
 
 
 def cut_groups(plan: _t.Any, groups: _t.Mapping[int, int],
-               cut: _t.Collection[int], touch_m: float) -> dict[int, int]:
+               cut: _t.Collection[int], touch_m: float,
+               own: _t.Sequence[_t.Collection[int]] = ()) -> dict[int, int]:
     """V3 (owner RULINGS 2026-12-02a): a ``footprint_connector`` CUT verdict
     parts its group AT the connector.  Each group holding a cut part is
     re-read without it: its other parts' components over the plan's contacts
@@ -441,7 +442,10 @@ def cut_groups(plan: _t.Any, groups: _t.Mapping[int, int],
     -- the links are a spanning subset, so a pair joined only through the
     connector is read again by its boxes.  The cut parts leave the map (the
     connector seats at its own low end); a group with no cut part is
-    unchanged."""
+    unchanged.  ``own`` (the object stage, #2381): each listed connector's
+    cut parts are instead a group of their OWN, named so what rides the
+    deck is known; the object stage gives that group no zero
+    (``open_frame_seat.group_zero``)."""
     cut = set(cut)
     hit = {g for p, g in groups.items() if p in cut and g != FREE}
     out = {p: g for p, g in groups.items() if p not in cut and g not in hit}
@@ -466,6 +470,9 @@ def cut_groups(plan: _t.Any, groups: _t.Mapping[int, int],
     base = max(groups.values(), default=0) + 1
     for p, r in zip(rest, root.tolist()):
         out[p] = base + int(r)
+    base = max(out.values(), default=base) + 1
+    for k, pids in enumerate(own):
+        out.update((p, base + k) for p in pids if p in cut and groups.get(p, FREE) != FREE)
     return out
 
 

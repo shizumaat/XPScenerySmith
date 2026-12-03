@@ -34,7 +34,7 @@ from . import anchor_rule as _ar
 
 __all__ = ["is_elevated", "coarsen", "bind_plan_overlaps", "Candidate",
            "box_gap_m", "CandidateIndex", "CANDIDATE_CELL_M",
-           "carrier_for", "unit_edges", "box_of", "overlap", "overlap_m2",
+           "carrier_for", "group_carrier", "unit_edges", "box_of", "overlap", "overlap_m2",
            "re_cut_by_terrain", "hull_of", "stands_over_rank", "foot_boxes",
            "fill_of", "parts_overlap", "ground_at_box", "ground_under", "contact_ground",
            "foot_box_index", "CONTACT_PTS_MAX",
@@ -974,6 +974,25 @@ def carrier_for(pids: _t.AbstractSet[int],
     ``(None, "")`` when the unit offers the law no carrier at all."""
     out = carriers_for(pids, box, cands, adj, part_boxes, **kw)
     return out[0] if out else (None, "")
+
+
+def group_carrier(senior: "Candidate | None", index: "CandidateIndex | None",
+                  root: str, box: "tuple[float, float, float, float] | None",
+                  part_boxes: _t.Sequence[tuple[float, float, float, float]],
+                  root_of: _t.Callable[[Candidate], "str | None"]
+                  ) -> "Candidate | None":
+    """RULINGS 2026-12-02a V6, A GROUP CARRIES ITS OWN (#2381): the footed
+    body of group ``root`` a piece STANDS OVER (:func:`stands_over_rank`,
+    best first) carries it; ``senior`` (the group's most-footed body) only
+    where none of the group's stands under it.  ``None`` with no senior."""
+    if senior is None:
+        return None
+    if box is None or index is None:
+        return senior
+    under = [(stands_over_rank(box, c.box, part_boxes, c.part_boxes), c)
+             for c in index.near(box) if c.feet and root_of(c) == root]
+    under = [(k, c) for k, c in under if k > (0.0, 0.0)]
+    return max(under, key=lambda kc: kc[0])[1] if under else senior
 
 
 def merge_rides(rides: _t.Mapping[tuple[int, int], tuple[list[int], str]],

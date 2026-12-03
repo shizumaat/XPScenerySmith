@@ -367,6 +367,19 @@ def body_root(b: _t.Any, seats: _t.Mapping[int, tuple],
     return None
 
 
+def _group_of(b: _t.Any, seats: _t.Mapping[int, tuple],
+              file_root: "_t.Mapping[str, str] | None",
+              decks: _t.AbstractSet[str]) -> "str | None":
+    """:func:`body_root`, but ``None`` for a body of a cut connector's own
+    group (``decks``) or carried by one of its files (``merged_into``
+    through ``file_root``): neither takes a group zero (#2381)."""
+    c = getattr(b, "merged_into", "") or ""
+    if decks and c and (file_root or {}).get(c) in decks:
+        return None
+    r = body_root(b, seats, file_root)
+    return None if r in decks else r
+
+
 def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
                zeros: _t.Mapping[str, tuple[float, float]], counts: dict,
                frame: str = "", tol_m: float = 0.05,
@@ -377,7 +390,8 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
                solo: _t.AbstractSet[str] = frozenset(),
                led: "set[str] | None" = None,
                float_bar: "tuple[float, float] | None" = None,
-               held: "set[str] | None" = None) -> _t.Any:
+               held: "set[str] | None" = None,
+               decks: _t.AbstractSet[str] = frozenset()) -> _t.Any:
     """R5 / 22o: every body of ``record`` (a placement of frame ``frame``,
     the plan unit id) whose parts belong to a GROUP takes the ONE zero of
     that frame's share of it (:func:`root_zeros`), whatever pass seated it.
@@ -423,7 +437,15 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     those riders keep it too.  ``led`` (the plan's, filled here) holds the
     :func:`group_key` of every share whose tilted frame kept its zero; a
     carried body (``merged_into``) of such a share in a LATER record —
-    ``cut_order`` writes carriers first — is not moved either."""
+    ``cut_order`` writes carriers first — is not moved either.
+
+    #2381 (RULINGS 2026-12-02a V3 "the cut parts leave the map", with
+    09-29q): a CUT connector's own group (``decks``, its roots) takes no
+    group zero -- its bodies keep their own seats (the terrain cut steps
+    and tilts a long deck) -- and a body carried by one of its files rides
+    it, whatever group its own parts name (HECA's 1.66 km rail sat 32 m
+    under its terminal end at its own low end's zero, its rail-top riders
+    16-21 m over the ground at the terminal's)."""
     if adapted_zero is not None:
         record = _loose_to(record, m, adapted_zero, tol_m, counts)
     lead = walled_lead(record, m, surface)
@@ -444,7 +466,7 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
         return record
     if not plan_wide or not zeros:
         return record
-    roots = {id(b): body_root(b, plan_wide, file_root) for b in record.bodies}
+    roots = {id(b): _group_of(b, plan_wide, file_root, decks) for b in record.bodies}
 
     def target(r: str) -> "float | None":
         z = zeros.get(group_key(r, frame))
