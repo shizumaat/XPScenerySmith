@@ -587,11 +587,9 @@ def deck_riders_of_pack(dump: _t.Any, pack_root: str, splits: _t.Sequence,
 def landed_keeps(ss: _t.Any) -> frozenset[int]:
     """The DSF row indices the placement stage kept whole because every
     body would land on its authored seat (``placement_file._cut_and_file``,
-    owner RULINGS 2026-10-14g (3), reason ``authored_seat_lands``), or
-    because it rides a carrier kept so (#2377, ``kept_rider``)."""
-    from .kept_rider import REASON
+    owner RULINGS 2026-10-14g (3), reason ``authored_seat_lands``)."""
     return frozenset(k.index for k in (getattr(ss, "kept", ()) or ())
-                     if getattr(k, "reason", "") in ("authored_seat_lands", REASON))
+                     if getattr(k, "reason", "") == "authored_seat_lands")
 
 
 def _agl_rows_kept(dump: _t.Any, msl: tuple, surface: _t.Callable,

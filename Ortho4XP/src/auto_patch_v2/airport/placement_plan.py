@@ -93,6 +93,7 @@ from . import terrain_base as _tb                                # #1884 r2
 from . import isolated_seat as _iso_seat                         # §9a
 from . import footprint_view as _fview                           # RULINGS 2026-12-02a
 from . import group_anchor as _ganchor                           # stage 5 (V5)
+from . import written_group as _wgroup                           # RULINGS 2026-12-03b
 
 __all__ = ["Body", "Split", "Kept", "SplitSet", "read_plan", "plan_units_with", "build_splits", "coarsen",
            "is_elevated",
@@ -411,6 +412,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     #: directive — reported for the owner's rule, never changed
     tilted_whole: list[tuple[int, str, tuple[str, ...]]] = []
     whole: list[Split] = []
+    #: 12-03b: (rider placement, body) -> (kept carrier placement, its slot)
+    _kept_slots: dict[tuple[str, int], tuple[str, int]] = {}
     # 14g (1): a §18 RE-SEATED row is the law's seat, never the author's lift
     from . import authored_seat as _aseat
     reseated = _aseat.reseated_rows(getattr(plan, "authored_seats", ()) or ())
@@ -1391,6 +1394,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 rides[(st.mi, len(bodies))] = (
                     (c.member, c.group), _att,
                     c.member != st.mi and c.member not in written_of)
+                if not cw:
+                    # 12-03b: the slot a rider of a kept carrier names
+                    _kept_slots[(m.id, len(bodies))] = (by_mi[c.member].m.id, c.group)
                 bodies.append(_pst.rider_seat(_carried_file(
                     st.raw, grp, m, u, c, why,
                     (file_of.get((c.member, c.group), c.resource) if cw
@@ -1518,6 +1524,19 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # ground for a reason no report names)
     for k, v in sorted(refused.items()):
         counts[f"carrier_refused_{k}"] = v
+    # RULINGS 2026-12-03b: a group partly kept is written whole -- every
+    # kept piece of a written group cut and filed as written, before the
+    # passes over the final bodies
+    _forced = _wgroup.kept_in_written_groups(splits, whole, _root_of)
+    if _forced:
+        _ms = {m.id: m for u in plan.units for m in u.members}
+        _n0 = len(splits)
+        for rec in _wgroup.release(_forced, kept, whole, tilted_whole, counts):
+            _cut_and_file(rec, _ms[rec.placement_id], write, counts, splits, kept,
+                          whole, landed=False, always_write=True,
+                          tilted_whole=tilted_whole, cut_log=_cut_log,
+                          reanchor=_reanchor)
+        splits = _wgroup.follow_carriers(splits, _n0, _kept_slots, counts)
     _touch: dict = {}
     if touch_seat is not None and splits:
         # #2110 R3 §1.1: ONE pass over the FINAL bodies
@@ -1548,10 +1567,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         splits, _touch["split_bar"] = _sb.keep_whole(
             splits, plan, counts, law=split_bar, surface=surface, cut_log=_cut_log,
             write=write, shared=_touch.get("shared_bodies", ()), band_m=foot_band_m)
-    if splits:
-        # #2377: a rider of a carrier kept on its authored row stays with it
-        from .kept_rider import keep_riders
-        splits = keep_riders(splits, kept, whole, plan, counts, tilted_whole)
     return SplitSet(tuple(splits), tuple(kept), counts, tuple(whole),
                     tuple(_seats), tuple(tilted_whole),
                     plan_wide=_pw or {}, pit_shifts=_pit_shifts,

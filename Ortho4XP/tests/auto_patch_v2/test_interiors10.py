@@ -19,7 +19,7 @@ from auto_patch_v2.airport import placement_plan as PP
 import test_v2jetways31 as J
 
 
-def test_the_contents_census_reads_the_stages_own_unit_map(tmp_path, monkeypatch):
+def test_the_contents_census_reads_the_stages_own_unit_map(tmp_path):
     """``contents_census`` reads ``SplitSet.plan_wide`` — the map the stage
     seated by — and the records' own anchors: the jetway and the terminal
     of the #31 twin are one unit at the pad, nobody is apart; a body moved
@@ -33,10 +33,8 @@ def test_the_contents_census_reads_the_stages_own_unit_map(tmp_path, monkeypatch
     # stage 4: the terminal and its jetway are ONE footprint-view group (the
     # fixture's parts carry no height or ring for the view to read)
     plan = dc.replace(J._plan(tmp_path), footprint_groups=((0, 0), (1, 0), (2, 0)))
-    # the census reads WRITTEN bodies: the jetway, riding the terminal kept
-    # on the same point, would be kept with it (#2377 ``kept_rider``)
-    from auto_patch_v2.airport import kept_rider
-    monkeypatch.setattr(kept_rider, "keep_riders", lambda splits, *a, **k: splits)
+    # the census reads WRITTEN bodies: the terminal the jetway rides is
+    # written with it (RULINGS 2026-12-03b ``written_group``)
     ss = PP.build_splits(plan, J._terrain(), (J._pad(),),
                          write=False, **J._args())
     assert ss.plan_wide
