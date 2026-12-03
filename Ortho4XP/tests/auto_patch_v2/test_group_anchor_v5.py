@@ -194,6 +194,31 @@ def test_t14_an_excluded_point_falls_to_the_next_candidate():
     assert not (w <= pt2[1] <= e and s <= pt2[0] <= n)
 
 
+
+def test_the_point_never_sits_on_a_riser():
+    """#2385 (LDSP 43.53568, 16.29906): a true foot at the top of a riser
+    -- the ground falls 6 m within a metre of it -- loses to a true foot on
+    flat ground, though it stands nearer the group's centroid; a group
+    whose only true foot stands at a riser keeps it."""
+    edge = 2.0                                   # the riser runs along x = 2 m
+
+    def stepped(la, lo):
+        return ZERO - (6.0 if (lo - LO0) * MO > edge else 0.0)
+
+    def one_foot(pid, x, area):
+        la, lo = _xy(x, 0)
+        return Part(pid, pid, la, lo, 0.0, area, (la, lo, la, lo), feet=((la, lo, 0.0),))
+
+    rim, flat = one_foot(1, 1.6, 1000.0), one_foot(2, -20.0, 1.0)
+    parts = {"u1": [rim, flat]}
+    (_k, pt), = GA.elect(_plan(parts), _groups(parts), _zeros(parts), stepped, (),
+                         **LAW).items()
+    assert pt == (flat.lat, flat.lon)
+    only = {"u1": [rim]}
+    (_k, pt), = GA.elect(_plan(only), _groups(only), _zeros(only), stepped, (),
+                         **LAW).items()
+    assert pt == (rim.lat, rim.lon)
+
 def _pm(b, rec):
     return PM.Body(body_id="b0", body_class=b.body_class, components=b.components,
                    anchor=PM.Anchor(b.anchor.lon, b.anchor.lat, rec.heading),
