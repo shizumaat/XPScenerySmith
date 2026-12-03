@@ -17,9 +17,9 @@ own footprint), read again on the joined file: a member it would move by
 more than the tolerance leaves and keeps its own file.
 
 Only a placement made wholly of FREE LINES is read (``placement_plan``):
-no group's file and no group's zero is touched.  The walk is senior-first (the piece with the most raws,
-then plan order) and "agree" is the span of the whole file's zeros, never a
-chain of steps.
+no group's file and no group's zero is touched.  The walk is senior-first
+(the piece with the most raws, then plan order) and "agree" is the span of
+the whole file's zeros, never a chain of steps.
 """
 from __future__ import annotations
 

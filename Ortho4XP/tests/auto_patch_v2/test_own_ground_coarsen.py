@@ -49,8 +49,8 @@ def test_unread_ground_or_box_keeps_its_file():
     boxes = [_box(0, 0), None, _box(2, 0)]
     out = coarsen_own_ground(pieces, _z(grounds), boxes, 0.05, 2.0)
     assert sorted(out) == [[0], [1], [2]]
-    assert coarsen_own_ground(pieces, _z([5.0] * 3), [_box(0, 0), _box(1, 0), _box(2, 0)], 0.0, 2.0) \
-        == [[0], [1], [2]]
+    near = [_box(0, 0), _box(1, 0), _box(2, 0)]
+    assert coarsen_own_ground(pieces, _z([5.0] * 3), near, 0.0, 2.0) == [[0], [1], [2]]
 
 
 def test_a_member_the_joined_zero_would_move_keeps_its_file():
