@@ -1749,13 +1749,14 @@ def test_a_roof_resource_rides_the_walls_of_ANOTHER_resource(tmp_path):
     tej = [s for s in ss.all if s.resource == "objects/tej.obj"][0]
     carried = [b for b in tej.bodies if b.merged_into]
     assert len(carried) == 1, "the roof did not leave its own placement"
-    # the hangar is a one-body placement KEPT on its own (correct) row,
-    # so the carried file names the resource itself and says so
-    assert carried[0].merged_into == "objects/hangar.obj"
-    assert carried[0].merged_into_written is False
+    # the hangar, a one-body placement that would land on its own row, is
+    # WRITTEN with the roof it carries (owner RULINGS 2026-12-03b: a group
+    # partly written is written whole), so the carried file names its file
+    assert carried[0].merged_into.startswith("objects/hangar__b0_")
+    assert carried[0].merged_into_written is True
     assert ("stands over" in carried[0].anchor.reason
             or "rides its group" in carried[0].anchor.reason)   # stage 3
-    assert "carrier kept whole" in carried[0].anchor.reason
+    assert ss.counts["written_group_placements"] == 1
     # ONE zero plane for the two of them: the hangar's, not its own
     # resource's ground body 250 m north
     assert carried[0].anchor.surface_z == 595.8

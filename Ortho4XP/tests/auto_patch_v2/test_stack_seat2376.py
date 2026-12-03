@@ -4,10 +4,10 @@ hermetic twins (hand-built parts and records, no file, no network).
 * ``stand_floor`` -- a unit's walls' base never stands above the lowest
   foot of a shorter part standing under a wall (a helicopter's skids under
   its body: the body's feet read the belly, +1.2 m, and buried the skids);
-* ``kept_rider`` -- a written placement every body of which rides a carrier
-  kept on its authored row of the same point is kept there too (the walls
-  of a building whose roof kept its TILTED authored row stood at another
-  point, level: the roof tipped off them);
+* ``written_group`` -- a kept placement sharing a group with a written
+  one, or carrying a written rider at its point, is written too (owner
+  RULINGS 2026-12-03b: the roof kept its TILTED authored row while its
+  walls were written level at the group's zero, and tipped off them);
 * ``stacked_contact`` -- a free line in stacked contact (a roof on its top)
   joins that piece's footprint group, and links nothing else."""
 from __future__ import annotations
@@ -17,7 +17,8 @@ from types import SimpleNamespace as NS
 
 from auto_patch_v2.airport import footprint_unit as FU
 from auto_patch_v2.airport import footprint_view as FV
-from auto_patch_v2.airport.kept_rider import REASON, keep_riders
+from auto_patch_v2.airport.written_group import (follow_carriers, kept_in_written_groups,
+                                                  release)
 from auto_patch_v2.airport.stand_floor import floor_under_walls
 from auto_patch_v2.geom.deg_metres import m_per_deg_exact
 from auto_patch_v2.law import Law
@@ -65,10 +66,11 @@ def test_the_walls_own_feet_keep_their_median():
     assert FU._wall_base(un, [un], parts, 2.5, {}) == 0.5
 
 
-# ── kept_rider ───────────────────────────────────────────────────────────
+# ── written_group ────────────────────────────────────────────────────────
 
-def _body(i, into, res=None):
-    return NS(body_id=i, merged_into=into, new_resource=res or f"x__b{i}.obj")
+def _body(i, into="", res=None, root=None):
+    return NS(body_id=i, merged_into=into, new_resource=res or f"x__b{i}.obj",
+              root=root)
 
 
 def _rec(pid, res, bodies, at=(LAT0, LON0)):
@@ -76,27 +78,98 @@ def _rec(pid, res, bodies, at=(LAT0, LON0)):
               lat=at[0], lon=at[1], bodies=tuple(bodies), files=())
 
 
-def _plan(*ids):
-    return NS(units=[NS(members=[NS(id=i) for i in ids])])
+def _root(b):
+    return b.root
 
 
-def test_a_rider_of_a_carrier_kept_on_its_row_is_kept_with_it():
-    roof = _rec("d:1", "roof.obj", [_body(0, "")])
-    walls = _rec("d:2", "walls.obj", [_body(7, "roof.obj", "walls__b7.obj")])
-    sill = _rec("d:3", "sill.obj", [_body(0, "walls__b7.obj")])   # rides the walls
-    own = _rec("d:4", "glass.obj", [_body(0, "roof.obj"), _body(1, "")])
-    far = _rec("d:5", "sign.obj", [_body(0, "roof.obj")], at=(LAT0 + 1, LON0))
-    kept, whole, counts = [], [roof], {"kept": 1, "split": 4, "files": 5}
-    out = keep_riders([walls, sill, own, far], kept, whole,
-                      _plan("d:1", "d:2", "d:3", "d:4", "d:5"), counts)
-    assert [r.placement_id for r in out] == ["d:4", "d:5"]
-    assert [(k.placement_id, k.reason) for k in kept] == [("d:2", REASON), ("d:3", REASON)]
-    assert counts[REASON] == 2 and counts["kept"] == 3 and counts["split"] == 2
+def test_a_kept_piece_of_a_written_group_is_written():
+    walls = _rec("d:2", "walls.obj", [_body(7, root="g1")])
+    roof = _rec("d:1", "roof.obj", [_body(0, root="g1")])       # same group, kept
+    shed = _rec("d:3", "shed.obj", [_body(0, root="g2")])       # its own group
+    loose = _rec("d:4", "lamp.obj", [_body(0)])                 # in no group
+    assert kept_in_written_groups([walls], [roof, shed, loose], _root) == {"d:1"}
 
 
-def test_a_rider_of_a_written_carrier_stays_written():
-    walls = _rec("d:2", "walls.obj", [_body(7, "roof__b0.obj")])
-    assert keep_riders([walls], [], [], _plan("d:2"), {}) == [walls]
+def test_a_carrier_of_a_written_rider_at_its_point_is_written():
+    rider = _rec("d:2", "glass.obj", [_body(0, into="roof.obj")])
+    roof = _rec("d:1", "roof.obj", [_body(0)])
+    far = _rec("d:5", "roof.obj", [_body(0)], at=(LAT0 + 1, LON0))  # same OBJ, elsewhere
+    assert kept_in_written_groups([rider], [roof, far], _root) == {"d:1"}
+
+
+def test_a_kept_piece_written_writes_its_other_groups_and_carriers():
+    walls = _rec("d:2", "walls.obj", [_body(7, root="g1")])
+    # kept, in g1 and g2: written, so g2's kept piece and the file its own
+    # rider body rides at its point are written too
+    roof = _rec("d:1", "roof.obj", [_body(0, root="g1"), _body(1, root="g2"),
+                                     _body(2, into="mast.obj")])
+    annex = _rec("d:3", "annex.obj", [_body(0, root="g2")])
+    mast = _rec("d:4", "mast.obj", [_body(0)])
+    alone = _rec("d:5", "kiosk.obj", [_body(0, root="g3")])
+    assert kept_in_written_groups([walls], [annex, mast, alone, roof], _root) == \
+        {"d:1", "d:3", "d:4"}
+
+
+def test_a_released_carrier_is_out_of_the_kept_lists_and_its_riders_follow_it():
+    import dataclasses as dc
+
+    @dc.dataclass(frozen=True)
+    class A:
+        reason: str
+
+    @dc.dataclass(frozen=True)
+    class B:
+        body_id: int
+        new_resource: str
+        merged_into: str = ""
+        merged_into_written: bool = False
+        anchor: A = A("own ground")
+
+    @dc.dataclass(frozen=True)
+    class R:
+        placement_id: str
+        resource: str
+        bodies: tuple
+        lat: float = LAT0
+        lon: float = LON0
+
+    roof = _rec("d:1", "roof.obj", [B(0, "roof.obj")])
+    keep = _rec("d:9", "kiosk.obj", [B(0, "kiosk.obj")])
+    kept = [NS(placement_id="d:1", reason="authored_seat_lands"),
+            NS(placement_id="d:9", reason="authored_seat_lands")]
+    whole, tilted = [roof, keep], [(1, "roof.obj", ("TILTED",))]
+    counts = {"kept": 2, "authored_seat_lands": 2, "tilted_kept_whole": 1}
+    assert release(frozenset({"d:1"}), kept, whole, tilted, counts) == [roof]
+    assert [k.placement_id for k in kept] == ["d:9"] and whole == [keep] and tilted == []
+    assert counts == {"kept": 1, "authored_seat_lands": 1, "tilted_kept_whole": 0,
+                      "written_group_placements": 1}
+    note = " [carrier kept whole on its authored row]"
+    wall = R("d:2", "walls.obj", (B(3, "walls__b3.obj", "roof.obj", False,
+                                     A("carried by roof.obj (rests on it)" + note)),))
+    written = R("d:1", "roof.obj", (B(0, "roof__b0_ab.obj"),))
+    out = follow_carriers([wall, written], 1, {("d:2", 3): ("d:1", 0)}, counts)
+    b = out[0].bodies[0]
+    assert (b.merged_into, b.merged_into_written) == ("roof__b0_ab.obj", True)
+    assert b.anchor.reason == "carried by roof.obj (rests on it)"
+    assert out[1] is written and counts["written_group_riders"] == 1
+
+
+def test_a_kept_rider_of_a_written_carrier_is_written():
+    # the glass rides the walls; the walls ride the roof a written door
+    # shares a group with: all of the building is written (#2377)
+    door = _rec("d:4", "doors.obj", [_body(0, root="g1")])
+    roof = _rec("d:1", "roof.obj", [_body(0, root="g1")])
+    walls = _rec("d:2", "walls.obj", [_body(0, into="roof.obj")])
+    glass = _rec("d:3", "glass.obj", [_body(0, into="walls.obj")])
+    far = _rec("d:5", "glass.obj", [_body(0, into="walls.obj")], at=(LAT0 + 1, LON0))
+    assert kept_in_written_groups([door], [glass, walls, roof, far], _root) == \
+        {"d:1", "d:2", "d:3"}
+
+
+def test_a_group_kept_whole_stays_kept():
+    a = _rec("d:1", "a.obj", [_body(0, root="g1")])
+    b = _rec("d:2", "b.obj", [_body(0, root="g1")])
+    assert kept_in_written_groups([], [a, b], _root) == frozenset()
 
 
 # ── stacked_contact ──────────────────────────────────────────────────────
