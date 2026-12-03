@@ -17,8 +17,14 @@ groups are the footprint view's (``touch_graph.groups_of``; owner RULINGS
 2026-12-02a, stage 2).  Per group, over its BUILDINGS' zeros (the
 votes), S = max - min:
 
+* ONE VIEW GROUP'S SHARE (every member's ``Node.unit`` the same group,
+  owner RULINGS 2026-12-02a stage 4 R1): nothing, whatever S -- its zero
+  is the rule zero ``open_frame_seat.root_zeros`` gave it (airside floor,
+  pad datum, own ground); a member the Q5 guard held keeps its own seat
+  and no longer drags the share (MMUN g208 sank 0.53 m to a held 5.63).
+  Its class is still listed (``touch_shares_<class>``);
 * S <= ``tol_m``: nothing;
-* S <= :data:`SEAT_MAX_M`: the group takes the LOWEST vote — no building
+* S <= :data:`SEAT_MAX_M`: a group of more than one share takes the LOWEST vote — no building
   rises; a member under it keeps its seat (2.2, I1), and a follower
   more than :data:`SEAT_MAX_M` over it too (16v's "less than a meter"),
   with what rides it — a piece riding a group member with evidence moves
@@ -176,11 +182,13 @@ def _seat(nodes: list, g: list[int], pairs: _t.Mapping, law: _TouchLaw,
         return {"frame": nodes[g[0]].frame, "root": _root(nodes, sorted(g), g), "S": 0.0,
                 "Z": round(min(nodes[i].zero for i in g), 3), "bodies": len(g),
                 "buildings": 0, "small_low": [], "step": 0.0, "moves": {},
-                "kept_low": 0, "kept_high": 0, "class": "flat"}
+                "kept_low": 0, "kept_high": 0, "class": "flat", "share": False}
+    # stage 4 R1: ONE view group's share has its rule zero; nobody votes
+    share = bool(nodes[g[0]].unit) and len({nodes[i].unit for i in g}) == 1
     low = min(nodes[i].zero for i in blds)
     near = [i for i in blds if nodes[i].zero <= low + LOW_BAND_M]
     total = sum(nodes[i].area for i in blds)
-    small = [near[0]] if (len(near) == 1 and len(blds) > 1 and total > 0.0
+    small = [near[0]] if (not share and len(near) == 1 and len(blds) > 1 and total > 0.0
                           and nodes[near[0]].area < law.min_share * total) else []
     votes = [nodes[i].zero for i in blds if i not in small]
     z, s = min(votes), max(votes) - min(votes)
@@ -190,12 +198,12 @@ def _seat(nodes: list, g: list[int], pairs: _t.Mapping, law: _TouchLaw,
     out = {"frame": nodes[g[0]].frame, "root": root, "S": round(s, 3), "Z": round(z, 3),
            "bodies": len(g), "buildings": len(blds), "small_low": [nodes[i].name for i in small],
            "step": round(max(steps, default=0.0), 3), "moves": {}, "kept_low": 0,
-           "kept_high": 0}
+           "kept_high": 0, "share": share}
     out["class"] = ("flat" if s <= law.tol_m else "seat" if s <= SEAT_MAX_M
                     else "judge" if s <= PADS_MIN_M else "pads")
     if out["class"] == "pads":
         out["pads"] = [(nodes[i].name, round(z + nodes[i].bottom(), 3)) for i in blds]
-    if out["class"] != "seat":
+    if out["class"] != "seat" or share:
         return out
     by_name = {(nodes[i].frame, nodes[i].name): i for i in g}
     keep = set(small) | (set(ride) & set(g))
@@ -503,7 +511,8 @@ def _count(counts: dict, nodes: list, rows: list, moves: dict, riders: dict,
         if v:
             counts[k] = counts.get(k, 0) + v
     for c in ("flat", "seat", "judge", "pads"):
-        add(f"touch_groups_{c}", sum(1 for r in rows if r["class"] == c))
+        add(f"touch_groups_{c}", sum(1 for r in rows if r["class"] == c and not r["share"]))
+        add(f"touch_shares_{c}", sum(1 for r in rows if r["class"] == c and r["share"]))
     add("touch_bodies_moved", len(moves))
     add("touch_riders_moved", len(riders))
     add("touch_small_low", sum(len(r["small_low"]) for r in rows))

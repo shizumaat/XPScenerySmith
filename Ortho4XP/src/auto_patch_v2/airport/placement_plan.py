@@ -135,7 +135,7 @@ from .airside_deck_seat import (  # noqa: E402
 from .open_frame_seat import (  # noqa: E402
     OPEN_KINDS as _OPEN_KINDS, body_root as _body_root,
     carried_lift as _carried_lift, frame_lifts as _frame_lifts,
-    frame_zero as _frame_zero,
+    frame_zero as _frame_zero, group_key as _group_key,
     group_zero as _group_zero, open_zero as _open_zero, at_zero as _at_zero,
     plate_led as _plate_led,
     rigid_open as _rigid_open, root_zeros as _root_zeros,
@@ -180,7 +180,8 @@ def _formed_bodies(st: _t.Any, u: _t.Any, decks: _t.Any, surface: _t.Any,
                    frame_seats: _t.Mapping[tuple, _t.Any], *,
                    deck_on_fraction: float, deck_edge_m: float,
                    deck_under_m: float, seat_tilt_max_deg: float,
-                   split_tol_m: float, foot_band_m: float) -> list:
+                   split_tol_m: float, foot_band_m: float,
+                   grouped: _t.Any = None) -> list:
     """A staged member's GROUP bodies — its carrier slots, in candidate
     order — formed: grouped, deck-seated (§49) and seat-tilted (10-01k Q1,
     14p (1)).  Pure; #2060 r3 (T1) forms every member's before any is cut."""
@@ -201,8 +202,23 @@ def _formed_bodies(st: _t.Any, u: _t.Any, decks: _t.Any, surface: _t.Any,
                            max_total_deg=seat_tilt_max_deg,
                            foot_tol_m=split_tol_m, band_m=foot_band_m,
                            counts=counts, shared=(st.mi, k) in tilt_shared,
-                           frame_seat=frame_seats.get(_pst.frame_key(b.anchor)))
+                           frame_seat=frame_seats.get(_pst.frame_key(b.anchor)),
+                           grouped=grouped)
             for k, b in enumerate(bodies)]
+
+
+def _in_group_share(gw: _t.Mapping[int, tuple], zeros: _t.Mapping[str, tuple],
+                    solo: _t.AbstractSet[str], frame: str, pids: _t.Iterable[int]) -> bool:
+    """Stage 4 R2 (RULINGS 2026-12-02a): are ``pids`` (a body's parts) in
+    a footprint-view group share of frame ``frame`` that holds two or more
+    objects -- a share with a rule zero (``zeros``, ``root_zeros``) that
+    is not ``solo``?  Such a body is never seat-tilted, alone or as a
+    frame."""
+    r = _body_root(_PidsOf(frozenset(pids)), gw)
+    if r is None:
+        return False
+    k = _group_key(r, frame)
+    return k in zeros and k not in solo
 
 
 
@@ -1231,11 +1247,15 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         seat_of: dict[tuple[int, int], _t.Any] = {}
         # #708: the frames more than one body is written in, never tilted alone
         tilt_shared = _pst.shared_frames(staged)
+        # stage 4 R2: a body of a group share of two or more objects is
+        # never tilted, alone or as a frame
+        _grouped = _functools.partial(_in_group_share, _gw, _gz, _gz_solo, str(u.id))
         # 14p (1): ...but the whole frame tilts as one when gently enough
         frame_seats = _pst.frame_tilts(
             staged, u, surface, max_total_deg=seat_tilt_max_deg,
             frame_max_deg=frame_tilt_max_deg, foot_tol_m=split_tol_m,
-            band_m=foot_band_m, counts=counts, shared=tilt_shared)
+            band_m=foot_band_m, counts=counts, shared=tilt_shared,
+            grouped=_grouped)
         # #2060 r3 (T1): every carrier SLOT is formed -- grouped, deck-
         # seated, seat-tilted -- before any member is cut, so a rider cut
         # before its carrier (a member cycle, or downstream of one) reads
@@ -1248,7 +1268,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 frame_seats, deck_on_fraction=deck_on_fraction,
                 deck_edge_m=deck_edge_m, deck_under_m=deck_under_m,
                 seat_tilt_max_deg=seat_tilt_max_deg, split_tol_m=split_tol_m,
-                foot_band_m=foot_band_m)
+                foot_band_m=foot_band_m, grouped=_grouped)
             for _k, _b in enumerate(formed[st.mi]):
                 seat_of[(st.mi, _k)] = _applied(_b)
                 slot_anchor[(st.mi, _k)] = _b.anchor

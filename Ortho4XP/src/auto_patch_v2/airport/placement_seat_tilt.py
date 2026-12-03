@@ -406,10 +406,22 @@ def _foot_rows(feet: _t.Iterable, a: _t.Any, offset: _t.Sequence[float],
     return pts, rise, off
 
 
+#: ``pids -> bool``: is a body of these parts in a footprint-view group
+#: share of two or more objects (owner RULINGS 2026-12-02a, stage 4 R2)?
+_Grouped = _t.Callable[[_t.Iterable[int]], bool]
+
+
+def _slot_pids(st: _t.Any, grp: _t.Iterable[int]) -> frozenset:
+    """The part ids of staged slot ``grp`` of ``st`` (its raws' parts)."""
+    return frozenset(q for i in grp for p in st.raw[i][0]
+                     if (q := getattr(p, "pid", None)) is not None)
+
+
 def frame_tilts(staged: _t.Sequence[_t.Any], u: _t.Any, surface: _t.Any, *,
                 max_total_deg: float, frame_max_deg: float, foot_tol_m: float,
                 band_m: float, counts: dict[str, int],
-                shared: "frozenset[tuple[int, int]] | None" = None
+                shared: "frozenset[tuple[int, int]] | None" = None,
+                grouped: "_Grouped | None" = None
                 ) -> dict[tuple, SeatTilt]:
     """THE SHARED FRAME TILTS AS ONE (owner RULINGS 2026-10-14p (1), #708):
     for every frame :func:`shared_frames` names, ONE plane fitted to the
@@ -421,7 +433,13 @@ def frame_tilts(staged: _t.Sequence[_t.Any], u: _t.Any, surface: _t.Any, *,
     gradient pair only in one authored frame), and the fitted total tilt
     is within ``frame_max_deg`` (``[placement] frame_tilt_max_deg``) and
     the seat cap.  Otherwise it stays level and rigid, counted.  Returns
-    ``{frame key: the applied seat}``; a frame absent is level."""
+    ``{frame key: the applied seat}``; a frame absent is level.
+
+    Stage 4 R2 (RULINGS 2026-12-02a): a frame holding a body of a view
+    group share of two or more objects (``grouped``) never tilts -- the
+    group's zero is its rule zero, and a tilt pinned at one member's
+    origin would carry the whole share off it (MMUN g208, 0.53 m);
+    counted ``frame_tilt_grouped``."""
     cap = min(float(max_total_deg), float(frame_max_deg))
     if surface is None or cap <= 0.0:
         return {}
@@ -429,6 +447,7 @@ def frame_tilts(staged: _t.Sequence[_t.Any], u: _t.Any, surface: _t.Any, *,
     from .placement_plan import authored_offset  # circular at import time
     groups: dict[tuple, list] = {}
     slot_key: dict[tuple[int, int], tuple] = {}
+    refused: set[tuple] = set()
     for st in staged:
         for k, grp in enumerate(st.groups):
             if not grp or (st.mi, k) not in shared:
@@ -439,6 +458,8 @@ def frame_tilts(staged: _t.Sequence[_t.Any], u: _t.Any, surface: _t.Any, *,
                 continue
             feet = tuple(f for i in grp if not st.raw[i][4] for f in st.raw[i][3])
             elevated = all(st.raw[i][4] for i in grp)
+            if grouped is not None and grouped(_slot_pids(st, grp)):
+                refused.add(key)
             groups.setdefault(key, []).append((st, a, feet, elevated))
             slot_key[(st.mi, k)] = key
     # #2060 round 2: a rider carried on a frame's slot bakes the frame's
@@ -454,6 +475,9 @@ def frame_tilts(staged: _t.Sequence[_t.Any], u: _t.Any, surface: _t.Any, *,
     out: dict[tuple, SeatTilt] = {}
     for key, slots in groups.items():
         if any(_excluded(a.body_class, a, False, False) for _st, a, _f, _e in slots):
+            continue
+        if key in refused:
+            counts["frame_tilt_grouped"] = counts.get("frame_tilt_grouped", 0) + 1
             continue
         if not any(_verdict(st.m) == _og.FEET and not el and feet
                    for st, _a, feet, el in slots):
@@ -592,7 +616,8 @@ def seat_tilt(body: _t.Any, u: _t.Any, m: _t.Any, *,
               surface: "_ar.Surface | None",
               max_total_deg: float, foot_tol_m: float, band_m: float,
               counts: dict[str, int], shared: bool = False,
-              frame_seat: "SeatTilt | None" = None) -> _t.Any:
+              frame_seat: "SeatTilt | None" = None,
+              grouped: "_Grouped | None" = None) -> _t.Any:
     """The body with its :class:`SeatTilt` decided, or the body unchanged.
 
     ``u`` / ``m`` are the plan's Unit / Member — the authored frame the
@@ -603,6 +628,9 @@ def seat_tilt(body: _t.Any, u: _t.Any, m: _t.Any, *,
     frame is another body's too (:func:`shared_frames`) — it is never
     rotated alone (issue #708): it takes ``frame_seat``, the one tilt
     :func:`frame_tilts` decided for its whole frame, or stays level.
+    Stage 4 R2: a body of a view group share of two or more objects
+    (``grouped``) stays level on the group's zero (``seat_tilt_grouped``);
+    a solo share keeps #2060's tilt.
     """
     if shared:
         counts["seat_tilt_shared_frame"] = \
@@ -612,6 +640,9 @@ def seat_tilt(body: _t.Any, u: _t.Any, m: _t.Any, *,
         return body
     a = body.anchor
     if _excluded(body.body_class, a, bool(body.merged_into), body.elevated):
+        return body
+    if grouped is not None and grouped(getattr(body, "pids", ()) or ()):
+        counts["seat_tilt_grouped"] = counts.get("seat_tilt_grouped", 0) + 1
         return body
     verdict = _verdict(m)
     if verdict in _FLOOR_VERDICTS:

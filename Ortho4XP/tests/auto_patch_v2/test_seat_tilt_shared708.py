@@ -132,3 +132,42 @@ def test_every_body_of_the_frame_takes_the_one_seat():
                         shared=True, frame_seat=seat)
     assert out.seat is seat and out.new_resource != b.new_resource
     assert PST.with_frame_seat(b, _M(), None) is b
+
+
+# ── RULINGS 2026-12-02a stage 4 R2: a group share's body is never tilted ──
+
+def test_a_feet_body_of_a_two_object_share_stays_level_a_solo_one_tilts():
+    """T-b: the post-feet body the #162 twin tilts stays level when it is
+    in a view group share of two or more objects (``grouped``); the same
+    body alone in its share (#2060) keeps its tilt."""
+    from test_objtilt162 import BAND_M, CAP_DEG, TOL_M, _M, _U, _surface
+    asked: list = []
+
+    def tilt(in_share: bool):
+        counts: dict[str, int] = {}
+        out = PST.seat_tilt(_body(_feet()), _U(), _M(), surface=_surface(),
+                            max_total_deg=CAP_DEG, foot_tol_m=TOL_M, band_m=BAND_M,
+                            counts=counts,
+                            grouped=lambda pids: asked.append(pids) or in_share)
+        return out, counts
+    level, counts = tilt(True)
+    assert level.seat is None and counts == {"seat_tilt_grouped": 1}
+    solo, _c = tilt(False)
+    assert solo.seat is not None and solo.seat.applied
+    assert len(asked) == 2
+
+
+def test_a_shared_frame_holding_a_group_share_body_never_tilts():
+    """T-b, the frame: a gentle shared frame tilts as one (14p (1)) only
+    when none of its bodies is in a two-object group share."""
+    from test_objtilt162 import APRON_GRADE, BAND_M, CAP_DEG, TOL_M, _U, _feet, _surface
+    feet = _feet()
+    half = len(feet) // 2
+    sts = _frame_staged([feet[:half], feet[half:]])
+    for in_share, n in ((True, 0), (False, 1)):
+        counts: dict[str, int] = {}
+        seats = PST.frame_tilts(sts, _U(), _surface(APRON_GRADE), max_total_deg=CAP_DEG,
+                                frame_max_deg=1.0, foot_tol_m=TOL_M, band_m=BAND_M,
+                                counts=counts, grouped=lambda pids, s=in_share: s)
+        assert len(seats) == n
+        assert counts.get("frame_tilt_grouped", 0) == 1 - n
