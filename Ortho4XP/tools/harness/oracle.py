@@ -781,8 +781,13 @@ def main(argv=None) -> int:
         # and the same armed shared-repo write guard.  (The env/frame
         # snapshots live in ``build_airport.main``, which this path does not
         # go through — ``_frame_stamp`` above writes them for this run.)
-        result = HB.build_patch(args.icao, root, out, tag, prog, const_dem=w,
-                                allow_degraded=args.allow_degraded_dem)
+        # #2375: the solve runs in this process — it takes its memory on
+        # the machine ledger first, as build_airport's patch build does
+        import O4_Machine_Jobs as JOBS
+        with JOBS.admit("airport", args.icao):
+            result = HB.build_patch(args.icao, root, out, tag, prog,
+                                    const_dem=w,
+                                    allow_degraded=args.allow_degraded_dem)
         osm = Path(result["patch"])
         rep = HC.census_one(osm, cg, top=10)
         censuses[w] = rep
