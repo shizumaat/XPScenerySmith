@@ -112,6 +112,10 @@ class PadRing:
     #: for a single-face or hand-built ring, where ``ring`` is the whole
     #: pad.
     rings: tuple[tuple[tuple[float, float], ...], ...] = ()
+    #: #2385: ``((partition unit id, air_y), ...)`` -- the airside floor the
+    #: patch held a split-level terminal on this block at
+    #: (``airport/terminal_floor``); empty for every other pad
+    floors: tuple[tuple[str, float], ...] = ()
 
 
 @_dc.dataclass(frozen=True)
@@ -488,7 +492,8 @@ def fold_pad_ref(pads: _t.Sequence[PadRing], ref: str) -> "PadRing | None":
     big = max(faces, key=lambda p: (len(p.ring), p.ring))
     return PadRing(ref, big.ring,
                    tuple(v for p in faces for v in p.z),
-                   tuple(p.ring for p in faces))
+                   tuple(p.ring for p in faces),
+                   tuple(sorted({f for p in faces for f in p.floors})))
 
 
 def pad_contains(pad: "PadRing | None", lat: float, lon: float) -> bool:

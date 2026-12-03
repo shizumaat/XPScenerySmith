@@ -136,6 +136,12 @@ def pads_rims_from_graded_doc(d: _t.Mapping[str, _t.Any]
                  # 14n D2 (#709): an apron-edge shelf is GROUND here
                  and not is_shelf_ref(f["ref"]))
     pads = pads + _banks_as_platform(d, by_id, z_id, pads)
+    # #2385: the airside floor the patch held a terminal on its block at
+    from .terminal_floor import floors_by_block
+    held = floors_by_block(d)
+    if held:
+        pads = tuple(_dc.replace(p, floors=held[p.ref]) if p.ref in held else p
+                     for p in pads)
     return pads, _rims(d, by_id, z_id)
 
 

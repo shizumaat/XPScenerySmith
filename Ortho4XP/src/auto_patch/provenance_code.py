@@ -701,6 +701,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.sunk_frame",
     "auto_patch_v2.airport.sunken_ramp",
     "auto_patch_v2.airport.sunken_roads",
+    "auto_patch_v2.airport.terminal_floor",
     "auto_patch_v2.airport.terrain_base",
     "auto_patch_v2.airport.terrain_cut",
     "auto_patch_v2.airport.terrain_feature",

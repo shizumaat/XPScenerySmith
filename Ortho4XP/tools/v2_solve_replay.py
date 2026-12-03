@@ -1168,6 +1168,15 @@ def _why_hump(icao, pm, law, airport, cs, z, runway: str, s0: float, s1: float,
                          for k, r in fam.items()}, "trace": trace}
 
 
+def _terminal_floors(pm, law, airport, sol) -> dict:
+    """#2385: the graded provenance's ``terminal_floor.KEY`` record, read as
+    the build reads it (``pipeline/emit_stage``); empty without a held one."""
+    from auto_patch_v2.airport import terminal_floor as _tfl
+    from auto_patch_v2.pipeline.frontage_publication import terminal_frontage_records
+    rows = _tfl.records(terminal_frontage_records(pm, law, airport, z=sol.z))
+    return {_tfl.KEY: rows} if rows else {}
+
+
 def _generated(pm, law, airport, sol, tops) -> dict:
     """The build's ``generated`` provenance (``pipeline/generated_publication``);
     ``{}`` on a tree that predates it."""
@@ -1218,7 +1227,10 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                                getattr(pm, "agp_groups", ()) or (), agp_report),
                            # spec 2123 / RULINGS 2026-11-19s: the generated decks
                            # as the build publishes them (``pipeline/emit_stage``)
-                           "generated": _generated(pm, law, airport, sol, generated_tops)})
+                           "generated": _generated(pm, law, airport, sol, generated_tops),
+                           # #2385: the held terminals' airside floors, as
+                           # ``pipeline/emit_stage`` publishes them
+                           **_terminal_floors(pm, law, airport, sol)})
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE SHORE WELD + §39 (iii) THE SUB-SPACING MERGE — the build's
     # last two passes before ``write_patch`` (``pipeline/build.py``).  They

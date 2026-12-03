@@ -434,6 +434,16 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     from ..constraints.agp_level import published_groups as _agp_published
     _agp_records = _agp_published(getattr(pm, "agp_groups", ()) or (),
                                   (design_rep.reach_seed or {}).get(_AGP_KEY))
+    pub = publication(pm, law, airport, sol.z, cs, strips=strips,
+                      strip_rep=design_rep.jetway_strip,
+                      hard_conflict=hard_conflict,
+                      runway_flex=design_rep.runway_flex,
+                      agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY))
+    # #2385: the airside floor the patch held each split-level terminal at,
+    # for the object stage's seat (``airport/terminal_floor``); a surface
+    # with none publishes no key
+    from ..airport import terminal_floor as _tfl
+    _floors = _tfl.records(pub.get("terminal_frontages") or ())
     surf = graded_surface(pm, law, sol, airport.frame.origin, airport.frame.crs,
                           {"law_ruleset": law.ruleset_key,
                            "pack": airport.pack.name,
@@ -453,12 +463,8 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
                            "generated": generated_records(
                                pm, law, airport, sol.z,
                                getattr(lrep, "generated_offers", ()),
-                               (design_rep.reach_seed or {}).get("generated_tops"))})
-    pub = publication(pm, law, airport, sol.z, cs, strips=strips,
-                      strip_rep=design_rep.jetway_strip,
-                      hard_conflict=hard_conflict,
-                      runway_flex=design_rep.runway_flex,
-                      agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY))
+                               (design_rep.reach_seed or {}).get("generated_tops")),
+                           **({_tfl.KEY: _floors} if _floors else {})})
     # THE DESIGN SURFACE's own publication (RULINGS 2026-09-08t/v): the
     # residual per family (``design``, replacing ``law_tiers``) and the
     # rows the surface missed (``design_target``), which the census

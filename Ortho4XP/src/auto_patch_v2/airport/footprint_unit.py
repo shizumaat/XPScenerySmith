@@ -46,6 +46,7 @@ from .placement_family import (FAMILY_CONTACTS_MAX, Family, _all_on_pavement,
                                union_area_m2)
 from .hung_wall_seat import WALL_TOP_PLATE
 from .open_frame_seat import UNIT_FREE_PLATES, WALLED_SRC, walled_unit_zero
+from .terminal_floor import floor_base
 # §16g (3)/(11) THE UNIT CARRY AND THE UNIT'S CONTENTS live in
 # ``footprint_carry`` (issue #303: this file passed the 1,500-line split
 # point again); re-exported here, the names every caller and test reads.
@@ -566,6 +567,12 @@ def plan_unit_datums(units: _t.Sequence[PlanUnit], plan: _t.Any,
                 # datum below never took the low side (17s).  The MEDIAN,
                 # over EVERY face of the ref (fix C, :func:`pad_plurality`
                 # folds them), is now the one rule both seats take.
+                # #2385: a held split-level terminal stands at the airside
+                # floor the patch held it at on this block, not at its walls'
+                # feet on the block's lower level (``terminal_floor``)
+                held_y = floor_base(un, plan, p)
+                if held_y is not None:
+                    base = held_y
                 zero, where, src = _median(list(p.z)) - base, p.ref, "pad"
                 if cluster_min_m2 > 0.0 and un.area_m2 >= cluster_min_m2:
                     src = "cluster_pad"
