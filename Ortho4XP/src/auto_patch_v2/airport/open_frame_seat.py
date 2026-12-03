@@ -98,6 +98,17 @@ def rigid_open(record: _t.Any, m: _t.Any, open_frame: bool,
             continue
         target = _set_zero(group)
         ids = {id(b) for b in group}
+        if float_bar is not None and surface is not None and target is not None \
+                and not any(b.anchor.datum for b in group):
+            # 10-22c "so no pillars are floating": the lowest own zero still
+            # floats a standing part over a dip of the relief it spans (PHLI
+            # phli-storage +2.96 m at 19.39) -- the set takes the zero that
+            # floats none (stage 4 R4)
+            nf = _no_float_zero(group, m, surface, float_bar[1], float_bar[0])
+            if nf is not None and target - nf > float_bar[0]:
+                target = nf
+                if counts is not None:
+                    _count(counts, "rigid_open_no_float", 1)
         if float_bar is not None and surface is not None and target is not None:
             held = {id(b) for b in group if b.anchor.surface_z is not None
                     and _floats(b, m, target, surface, *float_bar)}
@@ -534,6 +545,38 @@ def _hangs(b: _t.Any, zero: float, surface: _t.Any, gap_m: float,
         tuple(getattr(b, "feet", ()) or ()), surface, zero, gap_m, pts)
 
 
+def _standing_feet(b: _t.Any, m: _t.Any, surface: _t.Any, bar_m: float,
+                   band_m: float) -> _t.Iterator[tuple[float, float]]:
+    """``(authored y, ground)`` of every lowest contact foot (within
+    ``band_m`` of its part's lowest) of every STANDING part of body ``b``
+    (its authored base within ``bar_m`` of its frame's ground) that reads
+    ground -- the feet the Q5 guard and the census judge."""
+    comps = set(getattr(b, "components", ()) or ())
+    pids = set(getattr(b, "pids", ()) or ())
+    for p in getattr(m, "parts", ()) or ():
+        feet = tuple(getattr(p, "feet", ()) or ())
+        mine = getattr(p, "comp", None) in comps if comps else p.pid in pids
+        if not mine or not feet or abs(float(p.base_y)) > bar_m:
+            continue
+        low = min(float(f[2]) for f in feet) + band_m
+        for la, lo, y in feet:
+            if float(y) > low:
+                continue
+            g = surface(float(la), float(lo))
+            if g is not None:
+                yield float(y), float(g)
+
+
+def _no_float_zero(bodies: _t.Sequence[_t.Any], m: _t.Any, surface: _t.Any,
+                   band_m: float, bar_m: float) -> "float | None":
+    """The highest zero at which no standing part of ``bodies`` floats:
+    the least ``ground - y - lift`` over their standing feet; ``None``
+    with none."""
+    zs = [g - y - float(getattr(b, "lift_m", 0.0) or 0.0) for b in bodies
+          for y, g in _standing_feet(b, m, surface, bar_m, band_m)]
+    return min(zs) if zs else None
+
+
 def _floats(b: _t.Any, m: _t.Any, zero: float, surface: _t.Any, bar_m: float,
             band_m: float) -> bool:
     """The Q5 guard (:func:`group_zero`, :func:`rigid_open`): would ``zero``
@@ -547,21 +590,7 @@ def _floats(b: _t.Any, m: _t.Any, zero: float, surface: _t.Any, bar_m: float,
     if zero <= now:
         return False
     zero += float(getattr(b, "lift_m", 0.0) or 0.0)
-    comps = set(getattr(b, "components", ()) or ())
-    pids = set(getattr(b, "pids", ()) or ())
-    for p in getattr(m, "parts", ()) or ():
-        feet = tuple(getattr(p, "feet", ()) or ())
-        mine = getattr(p, "comp", None) in comps if comps else p.pid in pids
-        if not mine or not feet or abs(float(p.base_y)) > bar_m:
-            continue
-        low = min(float(f[2]) for f in feet) + band_m
-        for la, lo, y in feet:
-            if float(y) > low:
-                continue
-            g = surface(float(la), float(lo))
-            if g is not None and zero + float(y) - float(g) > bar_m:
-                return True
-    return False
+    return any(zero + y - g > bar_m for y, g in _standing_feet(b, m, surface, bar_m, band_m))
 
 
 def _count(counts: dict, key: str, n: int) -> None:
