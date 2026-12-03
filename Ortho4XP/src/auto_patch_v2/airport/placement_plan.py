@@ -63,6 +63,7 @@ from . import line_object as _lo
 from . import obj8_split as _split
 from . import placement_carrier as _pc
 from .placement_carrier import coarsen, is_elevated   # noqa: F401  (§9 / §13)
+from . import own_ground_coarsen as _ogc
 # §2's RECORDS live next door (the 1,000-line law) and are re-exported:
 # every caller and every twin reads them as this module's.
 from . import placement_atom as _atom
@@ -1136,7 +1137,17 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 _ride(st, grp, [_wc[ti]])
                 continue
             st.own_ground.append(grp)
+        _line_key = (f"{_fview.ROOT}line",)
         for st in staged:
+            # §9 on the own-ground free lines: one file per card hung X-Plane
+            if len(st.own_ground) > 1:
+                st.own_ground = _ogc.coarsen_own_ground(
+                    st.own_ground, lambda g, _s=st: _pc.ground_under(
+                        surface, _pc.foot_boxes([b for i in g for b in _s.part_boxes[i]]),
+                        _pc.hull_of(b for i in g for b in _s.part_boxes[i])),
+                    st.boxes, lambda g, _r=st.raw: all(_bw.get(q.pid) == _line_key
+                                                       for i in g for q in _r[i][0]),
+                    split_tol_m, coarsen_reach_m)
             st.carried = _pc.merge_rides(_rides_of.get(st.mi, {}), by_key,
                                          split_tol_m, st.boxes,
                                          coarsen_reach_m,
