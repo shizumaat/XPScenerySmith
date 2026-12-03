@@ -32,6 +32,9 @@ own RIM:
    under its rim stands under that ground — a road ramp that dips under
    its datum at one end and climbs to a viaduct between its parapets is
    no pit (#2091, OTHH TerminalRoads_03_002).
+   And a floor with a roof over it (rule 7's share) is sunken by at least
+   ``floor_sunken_min_m``: a roofed floor at the ground is a building's
+   ground floor (#2380, CYYZ Terminal1); only an open trench reads shallow.
    And it is the GROUP'S LOWEST FLOOR (#2302, :func:`_storey_over`): a
    floor standing over the ground its row is drawn on (its zero less its
    AGL lift) whose outline stands on walls of the frame hanging under it
@@ -368,6 +371,19 @@ def read_walled_pit(o, g, mates, cache, law, msl, ag, ground, walls: Walls,
                      f"stands {zero + floor_y - r.z:+.2f} m over the ground around it ("
                      + ("its plates" if r.source == "plates" else "NO PLATES: the DEM")
                      + f" {r.z:.2f}): a roof or deck in its frame, not a pit")
+        return None
+    # ... by a pit's depth where a roof stands over it (#2380): a ROOFED
+    # floor (rule 7's share) at the ground around it is a building's ground
+    # floor and its walls the building's -- CYYZ ``Terminal1_Parte29``, 0.33 m
+    # under the DEM with the terminal's walls 9 m over it, was sunk 8.55 m
+    # with the whole terminal shell.  An open trench at a shared datum keeps
+    # the shallow read (OMDB ``duong_2``, 0.11 m under the DEM).
+    depth = r.z - (zero + floor_y)
+    if roofed >= float(ob.trench_roof_max_share) and depth < float(ob.floor_sunken_min_m):
+        notes.append(f"{what}: walls round its floor, but {100 * roofed:.0f} % of it lies "
+                     f"under the frame's solids at its rim and it stands only {depth:.2f} m "
+                     f"under the ground around it (< {ob.floor_sunken_min_m:g}): a "
+                     f"building's ground floor, not a pit")
         return None
     # ... and AS A WHOLE (#2091)
     sunk = _sunken_share(F, r.z)
