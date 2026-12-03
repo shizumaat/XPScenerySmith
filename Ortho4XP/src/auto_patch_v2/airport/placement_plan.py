@@ -64,6 +64,7 @@ from . import obj8_split as _split
 from . import placement_carrier as _pc
 from .placement_carrier import coarsen, is_elevated   # noqa: F401  (§9 / §13)
 from . import own_ground_coarsen as _ogc
+from . import soft_group as _soft
 # §2's RECORDS live next door (the 1,000-line law) and are re-exported:
 # every caller and every twin reads them as this module's.
 from . import placement_atom as _atom
@@ -557,8 +558,16 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _gz_led: set[str] = set()      # #2060 r2: shares whose tilted frame kept its zero
     # #2060 r2 (R4): the units of the written files baking an applied seat,
     # and the units the unit-carried pieces ride -- what the counts read
+    # RULINGS 2026-12-03d: a group of plants or of parts with no solid part
+    # is written whole -- in no group, under the shared free-line key
+    # (``soft_group``); the view's groups stay the raws' (``_raw_bodies``)
+    from .free_line import free_law as _free_law
+    _soft_ids = _soft.soft_pids(plan, _groups, _free_law().solid)
+    counts["soft_group_parts"] = len(_soft_ids)
+    _gview = ({q: (_fview.FREE if q in _soft_ids else g) for q, g in _groups.items()}
+              if _soft_ids else _groups)
     # stage 2: one zero per (group, frame) share by the rules in force
-    _gw = _fview.group_seats(_groups, _pw or {})
+    _gw = _fview.group_seats(_gview, _pw or {})
     _gz = _root_zeros(_gw, plan, surface, counts, _gz_air,   # 22q: airside first
                       solo_out=_gz_solo)
     # stage 5 (V5): one DSF point per (group, tile), elected once
@@ -585,10 +594,10 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     #: X-Plane hung loading the pack.
     _bw = dict(_gw)
     _all_free = {p.pid for u in plan.units for m in u.members
-                 if m.parts and all(_groups.get(q.pid) == _fview.FREE for q in m.parts)
-                 for p in m.parts}
+                 if m.parts and all(_gview.get(q.pid) == _fview.FREE for q in m.parts)
+                 for p in m.parts} | _soft_ids
     _bw.update((q, (f"{_fview.ROOT}line" if q in _all_free else f"{_fview.ROOT}line{q}",))
-               for q, g in _groups.items() if g == _fview.FREE)
+               for q, g in _gview.items() if g == _fview.FREE)
 
     def _root_of(b: _t.Any) -> "str | None":
         return _body_root(b, _gw, _file_root)
@@ -1145,14 +1154,19 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 continue
             st.own_ground.append(grp)
         for st in staged:
-            # §9 on the own-ground pieces of a placement of free lines only:
-            # one file per canopy card hung X-Plane (``own_ground_coarsen``)
-            if len(st.own_ground) > 1 and st.m.parts and st.m.parts[0].pid in _all_free:
-                st.own_ground = _ogc.coarsen_own_ground(
-                    st.own_ground, lambda g, _s=st: _pc.ground_under(
-                        surface, _pc.foot_boxes([b for i in g for b in _s.part_boxes[i]]),
-                        _pc.hull_of(b for i in g for b in _s.part_boxes[i])),
-                    st.boxes, split_tol_m, coarsen_reach_m)
+            # §9 on the own-ground pieces of a placement's free lines (a
+            # placement made wholly of them) and soft groups (12-03d): one
+            # file per canopy card hung X-Plane (``own_ground_coarsen``)
+            _in = [all(q.pid in _all_free for i in g for q in st.raw[i][0])
+                   for g in st.own_ground]
+            _sh = [g for g, k in zip(st.own_ground, _in) if k]
+            if len(_sh) > 1:
+                st.own_ground = [g for g, k in zip(st.own_ground, _in) if not k] + \
+                    _ogc.coarsen_own_ground(
+                        _sh, lambda g, _s=st: _pc.ground_under(
+                            surface, _pc.foot_boxes([b for i in g for b in _s.part_boxes[i]]),
+                            _pc.hull_of(b for i in g for b in _s.part_boxes[i])),
+                        st.boxes, split_tol_m, coarsen_reach_m)
             st.carried = _pc.merge_rides(_rides_of.get(st.mi, {}), by_key,
                                          split_tol_m, st.boxes,
                                          coarsen_reach_m,
