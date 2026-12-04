@@ -358,7 +358,8 @@ def test_a_held_blocks_datum_column_is_never_a_slice_vertex():
     from auto_patch_v2.model.platform import datum_vertices
     xy = {0: (0, 0), 1: (10, 0), 2: (10, 20), 3: (0, 20),
           4: (6, 8), 5: (9, 8), 6: (9, 12), 7: (6, 12)}
-    F = lambda ref, ring, holes=(): SimpleNamespace(ref=ref, ring=ring, holes=holes, role="building")
+    def F(ref, ring, holes=()):
+        return SimpleNamespace(ref=ref, ring=ring, holes=holes, role="building")
     reg = SimpleNamespace(held={"building1"}, landings={})
     planar = SimpleNamespace(
         registries=reg, ring_vertices=lambda ring: list(ring),
