@@ -42,7 +42,7 @@ __all__ = ["PlanConnector", "CONNECTOR_BOXES_MAX", "_span_m",
            "_is_connector", "_connector_ends", "authored_units",
            "authored_unit_census", "ConnectorVerdict", "connector_verdict",
            "solid_connectors", "cut_pids", "verdicts_of", "deck_riders",
-           "linear_pids"]
+           "linear_pids", "free_linear_pids"]
 
 
 def _span_m(boxes: _t.Sequence[tuple[float, float, float, float]]) -> float:
@@ -903,6 +903,69 @@ def linear_pids(verdicts: _t.Iterable[ConnectorVerdict]) -> frozenset[int]:
     `building272` 12,957 -> 12,164 m2 and moved 1,609 airside vertices."""
     return frozenset(q for v in verdicts if not v.solid and not v.walled
                      for q in v.pids)
+
+
+def free_linear_pids(plan: _t.Any, span_m: float, solid_gap_m: float,
+                     chain_min_height_m: float,
+                     outline_law: "tuple[float, float, float] | None" = None
+                     ) -> frozenset[int]:
+    """29q/29v (1) for a deck that JOINS NOTHING (#2383): the part ids of
+    every body that is one long deck on piers alone in its unit -- a
+    LINEAR ELEVATED STRUCTURE, which forms no cluster.  The connector
+    verdict never judges such a body (it has no unit neighbour, so the
+    topology names no connector), yet its piers make it walled and the
+    footprint view joins it to whatever it touches (KATL
+    ``katl414_road_bridge1_001``: plate, caps and piers in ONE body since
+    12-02a V6, joined to its portal, minted a 3,982 m2 building pad).
+
+    All of: the member is an elevated plate (``Member.elevated_deck``)
+    and not a deck by verdict (:func:`placement_family.member_is_deck`,
+    whose bodies leave their group anyway); the body is the ONLY body of
+    its unit with a live part (no line, no scatter piece); its plan span
+    (:func:`_span_m`) reaches ``span_m``; none of its footed parts draws
+    an outline (``placement_family.draws_outline``: piers are posts); and
+    S1 fails -- a plate-only run over ``solid_gap_m``
+    (:func:`_plate_gap_m`).  Not stamped on the connector verdicts."""
+    if span_m <= 0.0 or not getattr(plan, "units", ()):
+        return frozenset()
+    from .placement_family import (
+        FLAT_LINE_MAX_WIDTH_M,
+        POST_MAX_AREA_M2,
+        POST_MAX_EXTENT_M,
+        bodies_of_plan,
+        draws_outline,
+        member_is_deck,
+    )
+    olaw = tuple(outline_law) if outline_law is not None else (
+        POST_MAX_AREA_M2, POST_MAX_EXTENT_M, FLAT_LINE_MAX_WIDTH_M)
+    bodies, _of = bodies_of_plan(plan)
+    live: dict[int, list[tuple[int, int, list]]] = {}
+    for (ui, mi, _gi), pids in bodies.items():
+        m = plan.units[ui].members[mi]
+        want = set(pids)
+        ps = [q for q in m.parts if q.pid in want and not q.line
+              and not getattr(q, "scatter", False)]
+        if ps:
+            live.setdefault(ui, []).append((mi, pids, ps))
+    out: set[int] = set()
+    for ui, rows in live.items():
+        if len(rows) != 1:
+            continue
+        mi, pids, ps = rows[0]
+        m = plan.units[ui].members[mi]
+        if not getattr(m, "elevated_deck", False) or member_is_deck(m):
+            continue
+        if _span_m([q.box for q in ps]) < span_m:
+            continue
+        b0 = ps[0].box
+        ml, mo = m_per_deg_exact(0.5 * (float(b0[0]) + float(b0[2])))
+        if any(draws_outline(q, chain_min_height_m, ml, mo, *olaw)
+               for q in ps if q.feet):
+            continue
+        if _plate_gap_m(ps, chain_min_height_m)[0] <= solid_gap_m:
+            continue
+        out.update(pids)
+    return frozenset(out)
 
 
 # ── §16g (6) (3) PROVENANCE IS A WITNESS ─────────────────────────────────

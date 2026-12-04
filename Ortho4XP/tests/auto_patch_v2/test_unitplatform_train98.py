@@ -220,3 +220,71 @@ def test_riders_by_the_contact_rule_and_the_station_floor_case():
     # no linear connector, no rider
     assert FC.deck_riders(plan, 0, staged, [station, deck], frozenset(),
                           contacts=((10, 40),)) == {}
+
+
+# ── #2383 R2: A LONG DECK ON PIERS ALONE IN ITS UNIT FORMS NO CLUSTER ───
+
+class _U:
+    def __init__(self, uid, members):
+        self.id = uid
+        self.anchor = (41.0, -3.0)
+        self.members = tuple(members)
+
+
+def _pier(pid, m0, size=1.5, height=5.0):
+    """A pier ``size`` metres square at ``m0`` metres north: a POST."""
+    lo0 = -2.99950
+    p = _ringed(_Part(pid, m0, m0 + size, height, lo0,
+                      lo0 + size / 84_000.0))
+    return p
+
+
+def _free_deck(*, span=300.0, every=60.0, second=False, big_pier=False,
+               elevated=True):
+    """A 300 m plate on 1.5 m piers every 60 m, ALONE in its unit (KATL
+    ``katl414_road_bridge1_001``), its far end touching a portal building
+    in another unit -- the view joins the two."""
+    plate = _ringed(_Part(10, 0, span, 0.0, -2.99960, -2.99940), 6.0)
+    plate.feet = ()
+    piers = [_pier(11 + i, every * i) for i in range(int(span // every))]
+    if big_pier:
+        piers[0] = _ringed(_Part(11, 0, 10, 5.0, -2.99960, -2.99950))
+    deck = _Member("objects/road_bridge.obj", [plate] + piers)
+    deck.elevated_deck = elevated
+    portal = _Member("objects/portal.obj",
+                     [_ringed(_Part(2, span, span + 60, 12.0))])
+    units = [_U("unit:0", [deck]), _U("unit:1", [portal])]
+    if second:
+        units[0] = _U("unit:0", [deck, _Member(
+            "objects/booth.obj", [_ringed(_Part(3, -40, -30, 4.0))])])
+    contacts = [(10, q.pid) for q in piers] + [(10, 2)]
+    return _Plan(tuple(units), tuple(contacts))
+
+
+def _free(plan):
+    return FC.free_linear_pids(plan, 200.0, 20.0, 2.5)
+
+
+def test_r2_a_long_deck_on_piers_alone_in_its_unit_forms_no_cluster():
+    """#2383 R2 (29q/29v (1)): no connector verdict judges this body (it
+    has no unit neighbour), yet it is a linear elevated structure: no
+    cluster, so no pad over its portal's cut; the portal keeps its own."""
+    plan = _free_deck()
+    free = _free(plan)
+    assert free == frozenset(range(10, 16))
+    joined = plan_clusters(plan, 0.5, chain_min_height_m=2.5)
+    assert len(joined) == 1 and len(joined[0].members) == 2
+    cl = plan_clusters(plan, 0.5, chain_min_height_m=2.5, cut=free, linear=free)
+    assert [c.members for c in cl] == [("objects/portal.obj",)]
+
+
+def test_r2_twins_each_condition_decides():
+    """Each condition alone keeps the body: a 150 m span; a second solid
+    body in its unit (the NARROW form); a footed part that draws the
+    outline (a pier no post); ``elevated_deck`` False; piers every 15 m
+    (no plate-only run over 20 m, S1 holds)."""
+    assert _free(_free_deck(span=150.0)) == frozenset()
+    assert _free(_free_deck(second=True)) == frozenset()
+    assert _free(_free_deck(big_pier=True)) == frozenset()
+    assert _free(_free_deck(elevated=False)) == frozenset()
+    assert _free(_free_deck(every=15.0)) == frozenset()

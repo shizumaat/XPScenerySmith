@@ -583,7 +583,19 @@ def _same_pads(a: list, b: list) -> bool:
 
 def _cluster_pads(airport: Airport, law, airside=None,
                   slope: bool = True) -> list[Polygon]:
-    """§16g (10) (2): ONE pad polygon per CLUSTER — the union of its
+    """The pad polygons of :func:`cluster_pad_pieces`, in its order."""
+    return [g for _i, _c, g in cluster_pad_pieces(airport, law, airside, slope)]
+
+
+def cluster_pad_pieces(airport: Airport, law, airside=None, slope: bool = True,
+                       bridge_m: "float | None" = None) -> list[tuple]:
+    """THE MINT's own pieces ``(piece id, cluster, polygon)``
+    (``geom.cluster_outlines``), its counters in :data:`CLUSTER_PADS`;
+    ``bridge_m`` overrides ``[placement] post_bridge_gap_m`` for the dry
+    rule-2a arm (``tools/pad_gap_diff.py``, which reads the pad population
+    through this one call).
+
+    §16g (10) (2): ONE pad polygon per CLUSTER — the union of its
     member bodies' footprint rings (``PlanCluster.rings``, the §16g (7)
     (1) outlines), in the planar frame's metres.
 
@@ -671,7 +683,8 @@ def _cluster_pads(airport: Airport, law, airside=None,
                                    shades=shades,
                                    # issue #73 rule 2a: a post that
                                    # still chains closes the outline
-                                   bridge_m=float(getattr(st, "post_bridge_gap_m", 0.0)),
+                                   bridge_m=float(getattr(st, "post_bridge_gap_m", 0.0)
+                                                  if bridge_m is None else bridge_m),
                                    admission=pad_admission(law),
                                    osm_evidence=cluster_building_evidence(
                                        getattr(airport, "buildings", ()) or ()),
@@ -699,7 +712,7 @@ def _cluster_pads(airport: Airport, law, airside=None,
     _sunk = getattr(airport, "sunken_ramps", None)
     CLUSTER_PADS["sunken_ramp_m2"] = round(_sunk.area, 1) if _sunk is not None else 0.0
     CLUSTER_PADS["area_m2"] = round(sum(g.area for _i, _c, g in got), 1)
-    return [g for _i, _c, g in got]
+    return got
 
 
 

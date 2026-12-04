@@ -375,10 +375,10 @@ def test_the_mint_and_the_census_read_one_admission():
 
     from auto_patch_v2.classify import evidence as mint
     from auto_patch_v2.constraints import cluster_pad as census
-    for src in (inspect.getsource(mint._cluster_pads),
+    for src in (inspect.getsource(mint.cluster_pad_pieces),
                 inspect.getsource(census.cluster_polys)):
         assert "osm_evidence=cluster_building_evidence(" in src
-    assert "pad_admission(law)" in inspect.getsource(mint._cluster_pads)
+    assert "pad_admission(law)" in inspect.getsource(mint.cluster_pad_pieces)
     assert "pad_admission(law)" in inspect.getsource(census._face_map)
 
 

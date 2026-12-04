@@ -16,7 +16,18 @@ changed, and per merge the pieces joined and their pairwise PLAN GAPS (the
 key is PER SIDE: it bridges plan gaps up to twice its value), a piece that
 only grew, and a piece that is new (thin-dropped / under-min before).
 Solves nothing, prices no law, counts no defects (defect counts come from
-``harness/census.py``).  Twin: ``tests/auto_patch_v2/test_lacepad.py``
+``harness/census.py``).
+
+    venv/bin/python tools/pad_gap_diff.py CAPTURE.pkl --pieces OUT.json \
+        [--against BASE.json] [--min-m2 500]
+
+THE CROSS-TREE ARM (#2383, lane ``lkatl3``): mint once at the shipped law
+and write every pad piece (its cluster, m2, members, a site and its
+outline) to ``OUT.json``; with ``--against`` a dump the SAME capture
+gave under another tree (head), print the pieces of at least
+``--min-m2`` each side has alone, matched by outline (the cluster ids are
+the trees' own and need not agree), and the count / m2 delta.
+Twin: ``tests/auto_patch_v2/test_lacepad.py``
 (``test_73b_*`` and ``test_pad_gap_diff_*``)."""
 from __future__ import annotations
 
@@ -41,25 +52,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def mint(cl, ap, law, bridge_m: float):
-    """The mint's own call (``classify/evidence._pads``) at one bridge value."""
-    from auto_patch_v2.classify.evidence import deck_shades
-    from auto_patch_v2.geom import cluster_outlines, cluster_building_evidence
-    from auto_patch_v2.law.tables import pad_admission
-    st = law.tables.structures.placement
-    to_xy = ap.frame.entry()
-    airside = None  # pad_airside_clip: the outline is not pre-cut (evidence._pads)
-    return cluster_outlines(cl, to_xy, float(st.footprint_touch_m), airside=airside,
-                            walled_only=True, min_m2=float(st.cluster_pad_min_m2),
-                            shades=deck_shades(getattr(ap, "partition", None), to_xy),
-                            bridge_m=float(bridge_m),
-                            # §16g (10) (12), issue #101: the two
-                            # pad-admission gates are the MINT's, so this
-                            # tool reads them too — without them it would
-                            # report a pre-gate population the build does
-                            # not have (the census-wrapper defect)
-                            admission=pad_admission(law),
-                            osm_evidence=cluster_building_evidence(
-                                getattr(ap, "buildings", ()) or ()))
+    """The mint's own call (``classify/evidence.cluster_pad_pieces``) at
+    one bridge value: ``(pieces, counters)``."""
+    import dataclasses as _dc
+
+    from auto_patch_v2.classify.evidence import CLUSTER_PADS, cluster_pad_pieces
+    got = cluster_pad_pieces(_dc.replace(ap, clusters=tuple(cl)), law,
+                             bridge_m=float(bridge_m))
+    return got, dict(CLUSTER_PADS)
 
 
 def diff(got_a, got_b, to_ll) -> dict:
@@ -103,6 +103,78 @@ def diff(got_a, got_b, to_ll) -> dict:
     return {"changed": changed, "events": events}
 
 
+def pieces(got, cl, to_ll) -> list[dict]:
+    """Every minted piece as a row: cluster, m2, members, site, outline."""
+    by = {str(c.id): c for c in cl}
+    out = []
+    for pid, _c, poly in got:
+        k = str(pid).split("/")[0]
+        p = poly.representative_point()
+        lat, lon = to_ll(p.x, p.y)
+        out.append({"cluster": k, "m2": round(poly.area, 1),
+                    "members": len(getattr(by.get(k), "members", ()) or ()),
+                    "site": [round(lat, 7), round(lon, 7)], "wkt": poly.wkt})
+    return out
+
+
+def pieces_diff(base: list[dict], cur: list[dict], min_m2: float) -> dict:
+    """The pieces of at least ``min_m2`` only one side has, matched by
+    outline (equal area within 1 m2 over an overlapping outline)."""
+    from shapely import wkt as _wkt
+    a = [r for r in base if r["m2"] >= min_m2]
+    b = [r for r in cur if r["m2"] >= min_m2]
+    ga = [_wkt.loads(r["wkt"]) for r in a]
+    gb = [_wkt.loads(r["wkt"]) for r in b]
+    used: set[int] = set()
+    gone = []
+    for i, g in enumerate(ga):
+        j = next((j for j, h in enumerate(gb) if j not in used
+                  and abs(a[i]["m2"] - b[j]["m2"]) <= 1.0 and g.intersects(h)), None)
+        if j is None:
+            gone.append(a[i])
+        else:
+            used.add(j)
+    new = [r for j, r in enumerate(b) if j not in used]
+    strip = lambda rs: [{k: v for k, v in r.items() if k != "wkt"} for r in rs]  # noqa: E731
+    return {"min_m2": min_m2, "base": [len(a), round(sum(r["m2"] for r in a), 1)],
+            "cur": [len(b), round(sum(r["m2"] for r in b), 1)],
+            "gone": strip(gone), "new": strip(new)}
+
+
+def run_pieces(pkl: Path, out: Path, against: "Path | None", min_m2: float) -> int:
+    """``--pieces``: one mint at the shipped law, dumped; diffed ``--against``."""
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.cluster import WHY, clusters
+    with open(pkl, "rb") as fh:
+        d = pickle.load(fh)
+    ap, icao = d["airport"], d["icao"]
+    law = Law.for_airport(icao)
+    cl = clusters(ap, law)
+    got, counts = mint(cl, ap, law, float(law.tables.structures.placement.post_bridge_gap_m))
+    rows = pieces(got, cl, ap.frame.transformers()[1])
+    why = {k: v for k, v in WHY.items() if isinstance(v, (int, float, str, bool))}
+    out.write_text(json.dumps({"icao": icao, "capture": str(pkl), "why": why,
+                               "counts": counts, "pieces": rows}, default=str))
+    print(f"[{icao}] clusters {len(cl)} pads {len(rows)} area "
+          f"{sum(r['m2'] for r in rows):,.0f} m2 leaf_dropped {counts.get('leaf_dropped')} "
+          f"decks_cut {WHY.get('decks_cut_out', 0)} free_linear {WHY.get('free_linear_pids', 0)} "
+          f"floor_splits {WHY.get('floor_splits', 0)}")
+    if against is not None:
+        base = json.loads(against.read_text())["pieces"]
+        r = pieces_diff(base, rows, min_m2)
+        print(f"[{icao}] pieces >= {min_m2:,.0f} m2: base {r['base'][0]} / "
+              f"{r['base'][1]:,.0f} m2 -> {r['cur'][0]} / {r['cur'][1]:,.0f} m2 "
+              f"(delta {r['cur'][0] - r['base'][0]:+d} / "
+              f"{r['cur'][1] - r['base'][1]:+,.0f} m2)")
+        for k in ("gone", "new"):
+            for q in sorted(r[k], key=lambda q: -q["m2"]):
+                print(f"  {k.upper():4s} {q['cluster']}: {q['m2']:,.0f} m2 "
+                      f"({q['members']} member(s)) at {q['site'][0]},{q['site'][1]}")
+    return 0
+
+
 def run(pkl: Path, a: float, b: float | None) -> dict:
     if str(ROOT / "src") not in sys.path:
         sys.path.insert(0, str(ROOT / "src"))
@@ -136,7 +208,15 @@ def main(argv=None) -> int:
     ap.add_argument("--a", type=float, default=1.0, help="first post_bridge_gap_m (default 1.0)")
     ap.add_argument("--b", type=float, default=None, help="second (default: the shipped law)")
     ap.add_argument("--json", type=Path)
+    ap.add_argument("--pieces", type=Path,
+                    help="mint once at the shipped law and dump every piece here")
+    ap.add_argument("--against", type=Path,
+                    help="with --pieces: diff against another tree's dump")
+    ap.add_argument("--min-m2", type=float, default=500.0,
+                    help="with --against: the smallest piece compared (default 500)")
     a = ap.parse_args(argv)
+    if a.pieces is not None:
+        return run_pieces(a.capture, a.pieces, a.against, a.min_m2)
     r = run(a.capture, a.a, a.b)
     ic = r["icao"]
     for arm in ("a", "b"):

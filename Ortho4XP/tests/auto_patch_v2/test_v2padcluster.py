@@ -424,3 +424,77 @@ def test_16g_10_11_a_cluster_piece_is_one_pad_ref_and_the_census_joins_on_it():
     assert refs == ["building1", "building1#1"], refs
     assert {_base_ref(r) for r in refs} == {"building1"}
     assert _base_ref("building38") == _base_ref("building38#1") == "building38"
+
+
+# ── #2383 R1: A DECK LEAVES ITS GROUP FOR THE PAD ──────────────────────
+
+def _deck_joined(kind):
+    """Two buildings in two units joined by a deck member in a third: the
+    deck touches both, so the footprint view reads ONE group."""
+    from test_v2connector import _PUnit as _U
+    a = _PMember("objects/a.obj", [_part(1, _lat(0), _lat(40))])
+    d = _PMember("objects/deck.obj", [_part(2, _lat(40), _lat(80), base_y=6.0)])
+    d.deck_kind = kind
+    b = _PMember("objects/b.obj", [_part(3, _lat(80), _lat(120))])
+    return _PPlan([_U("unit:0", [a]), _U("unit:1", [d]), _U("unit:2", [b])],
+                  [(1, 2), (2, 3)])
+
+
+def test_r1_a_deck_by_verdict_leaves_its_group_a_leaf_of_its_own():
+    """#2383 R1 (14ah §16g (10) (4), 14aj (7) under 12-02a): a body whose
+    member is a deck by the object stage's verdict joins no two units'
+    pads.  KATL Terminal F: signature decks joined units 304/312/323 into
+    one 70,358 m2 cluster.  The deck is a single-body cluster, never
+    walled -- the pad mint drops it as a leaf -- and the two buildings
+    are two clusters."""
+    counts: dict = {}
+    got = plan_clusters(_deck_joined("signature"), TOUCH,
+                        chain_min_height_m=2.5, counts=counts)
+    assert len(got) == 3, [q.members for q in got]
+    assert counts["cluster_decks_cut_out"] == 1
+    assert "cluster_connectors_cut_out" not in counts
+    deck = [q for q in got if q.members == ("objects/deck.obj",)]
+    assert len(deck) == 1 and deck[0].walled == 0 and deck[0].bodies == 1
+    assert all(q.walled == 1 for q in got if q is not deck[0])
+
+
+def test_r1_a_deck_candidate_is_no_verdict_and_stays_in_its_group():
+    """The twin: ``deck_kind == 'candidate'`` is the signature pass saying
+    the member HAS a plate, not a verdict (spjcpads) -- one cluster."""
+    counts: dict = {}
+    got = plan_clusters(_deck_joined("candidate"), TOUCH,
+                        chain_min_height_m=2.5, counts=counts)
+    assert len(got) == 1 and got[0].bodies == 3
+    assert "cluster_decks_cut_out" not in counts
+
+
+def test_r1_a_roof_stays_in_its_buildings_group_a_deck_roof_is_a_leaf():
+    """12-03a twin: a roof sitting on its building's top is that
+    building's (one cluster, two bodies); the same roof by DECK verdict
+    leaves the pad's group and the building keeps its own cluster."""
+    wall = _PMember("objects/wall.obj",
+                    [_part(1, _lat(0), _lat(40), base_y=0.0, footed=True)])
+    roof = _PMember("objects/roof.obj",
+                    [_part(2, _lat(0), _lat(40), base_y=9.0, footed=False)])
+    got = plan_clusters(_plan([wall, roof], [(1, 2)]), TOUCH,
+                        chain_min_height_m=2.5)
+    assert len(got) == 1 and got[0].bodies == 2
+    roof.deck_kind = "signature"
+    counts: dict = {}
+    got = plan_clusters(_plan([wall, roof], [(1, 2)]), TOUCH,
+                        chain_min_height_m=2.5, counts=counts)
+    assert sorted((q.members, q.walled) for q in got) == [
+        (("objects/roof.obj",), 0), (("objects/wall.obj",), 1)]
+    assert counts["cluster_decks_cut_out"] == 1
+
+
+def test_r1_the_pad_mint_drops_the_deck_as_a_leaf():
+    """The deck's single-body cluster mints no pad: ``cluster_outlines``
+    counts it ``leaf_dropped`` and pads the two buildings apart."""
+    from auto_patch_v2.geom import cluster_outlines
+    got = plan_clusters(_deck_joined("signature"), TOUCH,
+                        chain_min_height_m=2.5)
+    pads, n = cluster_outlines(got, lambda lo, la: ((lo + 3.0) * 84_000.0,
+                                                   (la - 41.0) * 111_132.0),
+                               TOUCH, walled_only=True)
+    assert n["leaf_dropped"] == 1 and len(pads) == 2

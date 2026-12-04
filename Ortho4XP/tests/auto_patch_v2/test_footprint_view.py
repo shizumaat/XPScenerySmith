@@ -176,3 +176,28 @@ def test_a_cut_connector_parts_its_group_and_may_be_a_group_of_its_own():
     assert len({got[a.pid], got[b.pid], got[rail.pid]}) == 3
     assert FV.cut_groups(plan, {a.pid: 7, b.pid: 7}, {rail.pid}, 1.0,
                          own=[{rail.pid}]) == {a.pid: 7, b.pid: 7}
+
+
+def test_a_deck_by_verdict_parts_the_pad_group_and_keeps_the_view():
+    """#2383 R1: ``plan_clusters`` hands ``cut_groups`` the DECK bodies'
+    parts with the connectors' -- the two halls a deck joins are two pad
+    clusters -- while the view's own groups (the object stage's) are
+    unchanged."""
+    import dataclasses as dc
+
+    from auto_patch_v2.airport.placement_family import plan_clusters
+    a, b = _rect(0, 0, 40, 40, h=9.0), _rect(70, 0, 110, 40, h=9.0)
+    deck = _rect(39, 10, 71, 30, h=1.0, base=6.0)
+    us = _units(a, deck, b)
+    ms = list(us[0].members)
+    ms[1] = dc.replace(ms[1], deck_kind="signature")
+    plan = RebakePlan("ZZZZ", "pack", "/p", (dc.replace(us[0], members=tuple(ms)),),
+                      (), {})
+    g = FV.plan_groups(plan, LAW)
+    assert g[a.pid] == g[b.pid] == g[deck.pid]
+    counts: dict = {}
+    cl = plan_clusters(plan, 0.5, chain_min_height_m=2.5, counts=counts)
+    assert counts["cluster_decks_cut_out"] == 1
+    assert sorted(len(c.pids) for c in cl) == [1, 1, 1]
+    assert FV.cut_groups(plan, g, {deck.pid}, 0.5)[a.pid] != \
+        FV.cut_groups(plan, g, {deck.pid}, 0.5)[b.pid]
