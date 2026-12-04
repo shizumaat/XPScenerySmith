@@ -86,16 +86,40 @@ def test_16g_9_touching_bodies_at_one_floor_are_ONE_cluster():
 
 # ── (10) (1) A CLUSTER IS ONE BUILDING ──────────────────────────────────
 
-def test_stage4_one_view_group_is_one_cluster_whatever_its_floors():
-    """Stage 4 (owner RULINGS 2026-12-02a): ONE cluster per footprint-view
-    group -- §16g (10) (1)'s floor split is withdrawn; two bodies the view
-    joins are one building even 3 m apart in floor, and pad levels come
-    from the group's underside.  Two the view does not join stay two."""
+def test_r3_one_view_group_is_one_cluster_per_ground_floor():
+    """#2383 R3 (the 607 floor split inside a footprint-view group): two
+    touching FOOTED bodies whose ground floors differ by more than
+    ``floor_split_m`` are two clusters even in one group -- the pad
+    consumers read one floor per cluster (KMCI: the new terminal and its
+    garage).  Within the split they are one; 0 disarms; two the view does
+    not join stay two."""
     a = _PMember("objects/a.obj", [_part(1, _lat(0), _lat(40), base_y=0.0)])
     b = _PMember("objects/b.obj", [_part(2, _lat(40), _lat(80), base_y=3.0)])
-    one = plan_clusters(_plan([a, b], [(1, 2)]), TOUCH, floor_split_m=0.5)
+    counts: dict = {}
+    two = plan_clusters(_plan([a, b], [(1, 2)]), TOUCH, floor_split_m=0.5,
+                        counts=counts)
+    assert sorted(q.floors for q in two) == [(0.0,), (3.0,)]
+    assert counts["cluster_floor_splits"] == 1
+    assert len({q.id for q in two}) == 2
+    one = plan_clusters(_plan([a, b], [(1, 2)]), TOUCH, floor_split_m=0.0)
     assert len(one) == 1 and sorted(one[0].floors) == [0.0, 3.0]
+    b.parts[0].base_y = 0.4
+    b.parts[0].feet = ((b.parts[0].lat, b.parts[0].lon, 0.4),)
+    assert len(plan_clusters(_plan([a, b], [(1, 2)]), TOUCH, floor_split_m=0.5)) == 1
     assert len(plan_clusters(_plan([a, b]), TOUCH, floor_split_m=0.5)) == 2
+
+
+def test_r3_touch_by_boxes_joins_what_the_contacts_left_out():
+    """The plan's contacts are a SPANNING subset of the view's links: a
+    third body at the first one's floor that touches it only in plan (no
+    contact row) stays with it, and the one at another floor parts."""
+    a = _PMember("objects/a.obj", [_part(1, _lat(0), _lat(40), base_y=0.0)])
+    b = _PMember("objects/b.obj", [_part(2, _lat(40), _lat(80), base_y=3.0)])
+    c = _PMember("objects/c.obj", [_part(3, _lat(-40), _lat(0), base_y=0.2)])
+    got = plan_clusters(_plan([a, b, c], [(1, 2), (2, 3)]), TOUCH,
+                        floor_split_m=0.5)
+    assert sorted(sorted(q.members) for q in got) == [
+        ["objects/a.obj", "objects/c.obj"], ["objects/b.obj"]]
 
 
 def test_16g_10_1_an_ELEVATED_body_never_splits_a_tall_building():
@@ -498,3 +522,20 @@ def test_r1_the_pad_mint_drops_the_deck_as_a_leaf():
                                                    (la - 41.0) * 111_132.0),
                                TOUCH, walled_only=True)
     assert n["leaf_dropped"] == 1 and len(pads) == 2
+
+
+def test_r3_a_run_of_post_feet_at_one_level_is_one_cluster_not_one_per_foot():
+    """RULINGS 2026-12-03e: "a series of posts feet would be on one pad not
+    dozens".  A hall on the ground and a canopy's six post bodies 4 m up,
+    each touching the next: two clusters -- the hall, and the posts
+    together -- never one per foot."""
+    hall = _PMember("objects/hall.obj", [_part(1, _lat(0), _lat(40), base_y=0.0)])
+    posts = [_PMember(f"objects/post{i}.obj",
+                      [_part(10 + i, _lat(40 + 5 * i), _lat(45 + 5 * i), base_y=4.0,
+                             height=3.0)]) for i in range(6)]
+    links = [(1, 10)] + [(10 + i, 11 + i) for i in range(5)]
+    counts: dict = {}
+    got = plan_clusters(_plan([hall] + posts, links), TOUCH, floor_split_m=0.5,
+                        counts=counts)
+    assert sorted(q.bodies for q in got) == [1, 6]
+    assert counts["cluster_floor_splits"] == 1

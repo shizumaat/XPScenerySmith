@@ -260,6 +260,7 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
                               pool=pool))
     WHY["connectors_cut_out"] = counts.get("cluster_connectors_cut_out", 0)
     WHY["decks_cut_out"] = counts.get("cluster_decks_cut_out", 0)
+    WHY["floor_splits"] = counts.get("cluster_floor_splits", 0)
     WHY["clusters"] = len(got)
     WHY["with_rings"] = sum(1 for c in got if c.rings)
     WHY["leaf_bodies"] = counts.get("cluster_leaf_bodies", 0)
