@@ -855,12 +855,21 @@ def reach_lines(meas: list[dict], top: int) -> None:
 # spread is read per group and per (group, placement unit).
 
 #: declared classes whose spread may be lawful today, counted apart (§6 A0)
-_DECLARED = ("connector", "bridge", "pit", "soft", "shell", "MSL")
+_DECLARED = ("long_connector", "connector", "pit", "soft", "shell", "MSL")
+
+#: RULINGS 2026-12-04c: the long thin connector (deck warp, line bend,
+#: bridge family) is the one declared exception to a rigid group — it is
+#: counted, never read as spread
+_NOT_RIGID = ("long_connector",)
 
 
-def declared_class(body: dict) -> str:
-    """The declared class a written body carries, or '' (§6 A0)."""
+def declared_class(body: dict, warped: bool = False) -> str:
+    """The declared class a written body carries, or '' (§6 A0).  ``warped``:
+    its member carries a ``deck_profile`` (12-04c)."""
     why = body.get("anchor_reason") or ""
+    if (warped or body.get("family_of") is not None or body.get("bridge_of") is not None
+            or "line segment" in why or "line bend" in why):
+        return "long_connector"
     if body.get("connector_of") is not None:
         return "connector"
     if body.get("bridge_of") is not None:
@@ -886,13 +895,13 @@ def rigidity_shares(placement: dict, rebake: dict) -> dict:
                 byc = collections.defaultdict(list)
                 for p in m["parts"]:
                     byc[int(p[1])].append(int(p[0]))
-                mem[int(mm.group(1))] = (u["id"], byc)
+                mem[int(mm.group(1))] = (u["id"], byc, bool(m.get("deck_profile")))
     shares = collections.defaultdict(list)
     for rec in placement["splits"]:
         hit = mem.get(rec["placement"].get("index"))
         if hit is None:
             continue
-        uid, byc = hit
+        uid, byc, warped = hit
         for b in rec["bodies"]:
             if b.get("surface_z") is None or b.get("y_zero") is None:
                 continue
@@ -901,15 +910,19 @@ def rigidity_shares(placement: dict, rebake: dict) -> dict:
             if not votes or votes.most_common(1)[0][0] < 0:
                 continue
             zero = float(b["surface_z"]) - float(b["y_zero"])
-            shares[(votes.most_common(1)[0][0], uid)].append((zero, declared_class(b)))
+            shares[(votes.most_common(1)[0][0], uid)].append((zero, declared_class(b, warped)))
     return shares
 
 
 def rigidity_summary(shares: dict) -> dict:
     """The §8 table row: bodies, shares, multi-body shares, spread bars."""
+    def rigid(v):
+        return [(z, c) for z, c in v if c not in _NOT_RIGID]
+
     def spread(v):
-        return max(z for z, _ in v) - min(z for z, _ in v)
-    multi = [k for k, v in shares.items() if len(v) > 1]
+        v = rigid(v)
+        return max(z for z, _ in v) - min(z for z, _ in v) if v else 0.0
+    multi = [k for k, v in shares.items() if len(rigid(v)) > 1]
     over = {t: [k for k in multi if spread(shares[k]) > t] for t in (0.05, 0.5, 2.0)}
     groups = collections.defaultdict(set)
     for g, u in shares:
@@ -922,14 +935,15 @@ def rigidity_summary(shares: dict) -> dict:
     worst = sorted(over[0.5], key=lambda k: -spread(shares[k]))[:5]
     return {"bodies": sum(len(v) for v in shares.values()), "shares": len(shares),
             "multi": len(multi), "over_005": len(over[0.05]), "over_05": len(over[0.5]),
-            "over_05_bodies": sum(len(shares[k]) for k in over[0.5]),
+            "over_05_bodies": sum(len(rigid(shares[k])) for k in over[0.5]),
             "over_2": len(over[2.0]),
             "groups_multi_unit": sum(1 for us in groups.values() if len(us) > 1),
             "groups_over_05": sum(1 for v in by_group.values()
-                                  if len(v) > 1 and spread(v) > 0.5),
+                                  if len(rigid(v)) > 1 and spread(v) > 0.5),
             "declared": dict(declared), "declared_over_05": dict(declared_05),
-            "worst": [(g, u, len(shares[(g, u)]), min(z for z, _ in shares[(g, u)]),
-                       max(z for z, _ in shares[(g, u)])) for g, u in worst]}
+            "worst": [(g, u, len(rigid(shares[(g, u)])),
+                       min(z for z, _ in rigid(shares[(g, u)])),
+                       max(z for z, _ in rigid(shares[(g, u)]))) for g, u in worst]}
 
 
 def print_rigidity(label: str, s: dict) -> None:
@@ -938,7 +952,8 @@ def print_rigidity(label: str, s: dict) -> None:
           f"> 0.5 m {s['over_05']} ({s['over_05_bodies']} bodies); > 2 m {s['over_2']}; "
           f"groups over > 1 unit {s['groups_multi_unit']}; groups spread > 0.5 m "
           f"{s['groups_over_05']}")
-    print("  declared (all / in > 0.5 m shares): " + ", ".join(
+    print("  declared (all / in > 0.5 m shares; long_connector is out of "
+          "the spread, RULINGS 2026-12-04c): " + ", ".join(
         f"{c} {s['declared'].get(c, 0)}/{s['declared_over_05'].get(c, 0)}"
         for c in _DECLARED))
     for g, u, n, lo, hi in s["worst"]:

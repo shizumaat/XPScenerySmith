@@ -18,11 +18,12 @@ def test_spread_per_group_and_unit():
               "units": [{"id": "unit:0", "members": [
                   {"id": "m0", "parts": [[1, 0], [2, 1], [3, 2]]}]}]}
     placement = {"splits": [{"placement": {"index": 0}, "bodies": [
-        _body(10.0, [0]), _body(11.0, [1], bridge_of=3), _body(5.0, [2]),
+        _body(10.0, [0]), _body(11.0, [1], anchor_reason="soft joined"), _body(40.0, [1], bridge_of=3), _body(5.0, [2]),
         _body(4.0, [5])]}]}
     shares = S.rigidity_shares(placement, rebake)
     assert sorted(shares) == [(7, "unit:0"), (9, "unit:0")]
     s = S.rigidity_summary(shares)
-    assert (s["bodies"], s["multi"], s["over_05"], s["over_05_bodies"]) == (3, 1, 1, 2)
-    assert s["over_2"] == 0 and s["declared_over_05"] == {"bridge": 1}
+    assert (s["bodies"], s["multi"], s["over_05"], s["over_05_bodies"]) == (4, 1, 1, 2)
+    assert s["over_2"] == 0 and s["declared_over_05"] == {"soft": 1, "long_connector": 1}
+    assert s["declared"]["long_connector"] == 1
     assert s["worst"] == [(7, "unit:0", 2, 10.0, 11.0)]
