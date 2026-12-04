@@ -59,8 +59,12 @@ heads (the pad tier of ``[design] hard_conflict_ranks`` and
 (R3: the step between two pads of one group is lawful, 12-04b (1)).
 
 THE PUBLICATION (R5): ``group_seats`` carries only the seats the patch
-enforced -- a pad pinned or tied, or a held pad; the others are reported
-(``unenforced``) and the object stage seats them itself.
+enforced -- at least one pad face pinned or tied here; the others are
+reported (``unenforced``) and the object stage seats them itself.  A seat
+whose only pads are held ones enforces nothing here (today's rows hold the
+datum column D), so its ``D - y_k`` would only override the object stage's
+own reading of the feet (lane lb1b bar 4: every published zero the object
+stage read differently, 0.15-0.73 m, was such a seat).
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -73,7 +77,7 @@ import numpy as np
 from ..law import Law
 from ..model.constraints import Linear, Source
 from ..model.planar import PlanarMap
-from .group_pads import FEET_M, LEVEL_CELLS_MIN, LEVEL_DZ
+from .group_pads import FEET_M, LEVEL_DZ
 
 __all__ = ["TOUCH_M", "LEVEL_DZ", "REPORT_KEY", "GroupSeat", "seat_groups",
            "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published", "warnings_of"]
@@ -118,11 +122,6 @@ class GroupSeat:
     #: ``(face id, why)`` of its pads left to today's rows (``landing``: a
     #: registered level of its held block)
     kept: tuple[tuple[int, str], ...] = ()
-    #: ``(face id, ref)`` of its held pads WITNESSED at their own level
-    #: (R2: ``LEVEL_CELLS_MIN`` cells): they enforce the seat.  An
-    #: unwitnessed held pad's ``D - y_k`` is a fallback guess the object stage
-    #: reads better off the feet (one-seat bar 4), so it does not publish
-    held: tuple[tuple[int, str], ...] = ()
 
 
 def _groups(airport: _t.Any, law: Law) -> "tuple[dict[int, int], frozenset[int]]":
@@ -436,18 +435,8 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                          and not (p.how == "registered" and p.block in hp)
                          for f, r in p.faces)),
             tuple((int(c), round(float(z), 3)) for c, z in multi), int(nst),
-            _feet(own), kept,
-            _held_witnessed(own, hp)))
+            _feet(own), kept))
     return out
-
-
-def _held_witnessed(own: _t.Sequence[_t.Any], hp: _t.Collection[str]
-                    ) -> tuple[tuple[int, str], ...]:
-    """``(face, ref)`` of the held pads (keys ``hp``) WITNESSED at their own
-    level (R2: ``LEVEL_CELLS_MIN`` cells within ``LEVEL_DZ``) -- the held
-    pads that enforce their group's seat (:class:`GroupSeat` ``held``)."""
-    return tuple(sorted((f, r) for p in own if p.key in hp
-                        and p.evidence >= LEVEL_CELLS_MIN for f, r in p.faces))
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:
@@ -484,8 +473,8 @@ def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[
           held: _t.Container[int], levels: _t.Mapping[int, float],
           soft: _t.Mapping[int, str] = _t.cast(_t.Mapping[int, str], {}),
           runout: _t.Container[str] = (),
-          welds: _t.Mapping[int, list] = _t.cast(_t.Mapping[int, list], {})
-          ) -> tuple[dict, int, list[float], dict]:
+          welds: _t.Mapping[int, list] = _t.cast(_t.Mapping[int, list], {}),
+          held_v: _t.Container[int] = ()) -> tuple[dict, int, list[float], dict]:
     """``(vertex -> (its seat, y_k, ref), riser vertices, |constant - z0 -
     y_k|, gid -> [(face, why)] left unpinned)``.  A face is left to stage 2
     whole when it welds a stage-2 airside or a structure vertex (``soft``,
@@ -495,11 +484,14 @@ def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[
     23a).  A vertex two pads ask different levels of (pads of two groups:
     one group's are one level, ``group_pads``) is a RISER no pad here can
     stand on: both faces are left to today's rows (``"riser"``; B2 mints
-    the riser strip) -- the count is of those vertices."""
+    the riser strip) -- the count is of those vertices; so is a face meeting
+    a level today's rows hold (:func:`_meets_today`)."""
     from ..model.planar import face_vertex_set
     dev: list[float] = []
     back: dict[int, list[tuple[int, str]]] = {}
     cand: list[tuple[GroupSeat, int, str, float, set]] = []
+    kept = {v for s in seats for f, _w in s.kept
+            for v in face_vertex_set(planar, planar.faces[f])}
     for s in seats:
         if s.kept:
             back.setdefault(s.gid, []).extend(s.kept)
@@ -508,7 +500,8 @@ def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[
             apron, off = _apron_held(s, yk, vs, const, levels, welds)
             dev.extend(off)
             why = ("runout" if ref in runout else
-                   next((soft[v] for v in vs if v in soft), "apron" if apron else None))
+                   next((soft[v] for v in vs if v in soft), "apron" if apron else
+                        "riser" if _meets_today(s, vs, kept, held_v) else None))
             if why:
                 back.setdefault(s.gid, []).append((fid, why))
             else:
@@ -528,6 +521,16 @@ def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[
         for v in vs:
             out.setdefault(v, (s, yk, ref))
     return out, len(risers), dev, back
+
+
+def _meets_today(s: GroupSeat, vs: _t.Collection[int], kept: _t.Container[int],
+                 held_v: _t.Container[int]) -> bool:
+    """A pad face meeting a level today's rows hold: a kept landing (its
+    held block's datum column) or a held pad's face, unless its own seat is
+    that held pad's zero (a group's pads sharing a vertex are one level,
+    ``group_pads``).  Pinned, it would stand a riser against them (HECA:
+    an airside-seated pad 0.8 m off its held block's landing)."""
+    return any(v in kept or (v in held_v and s.source != "held") for v in vs)
 
 
 def _welds(cs: _t.Any, const: _t.Container[int]) -> dict[int, list[tuple[int, float]]]:
@@ -607,8 +610,11 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     # (``platform.landing_rows``), so the seat pins it even where a road runs out
     from ..model.slice_levels import levels_of
     runout = _runout_pads(planar) - set(levels_of(planar))
+    held_v = ({v for f in _held(planar, law, levels)
+               for v in face_vertex_set(planar, planar.faces[f])}
+              if getattr(planar.registries, "held", None) else set())
     at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft, runout,
-                                 _welds(cs, const))
+                                 _welds(cs, const), held_v)
     pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}
     heads = _pad_heads(law)
 
@@ -643,8 +649,7 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
                      for k in ("apron", "plateau", "structure", "runout", "landing",
                                "riser")},
         "datums": datums, "back": back,
-        "enforced": frozenset(s.gid for s, _y, _r in at.values())
-        | frozenset(s.gid for s in seats if s.held)}
+        "enforced": frozenset(s.gid for s, _y, _r in at.values())}
 
 
 def _pad_heads(law: Law) -> frozenset[str]:
