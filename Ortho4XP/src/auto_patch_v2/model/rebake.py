@@ -460,6 +460,11 @@ class RebakePlan:
     #: read, a free line's group id -1.  Stage 1: carried, read by nothing.
     #: Empty in an older plan.
     footprint_groups: tuple[tuple[int, int], ...] = ()
+    #: THE GROUP SEATS (owner RULINGS 2026-12-04a/b; ``constraints/
+    #: group_seat.published``): one record per seated object group --
+    #: ``gid``, ``z0`` (MSL of every member's authored y = 0), ``source``,
+    #: ``pids``, the pads pinned at z0 + y_k.  Empty in an older plan.
+    group_seats: tuple[_t.Mapping[str, _t.Any], ...] = ()
 
     def bounds(self) -> tuple[float, float, float, float]:
         """``(min_lon, min_lat, max_lon, max_lat)`` over every witness."""
@@ -499,6 +504,8 @@ class RebakePlan:
                if self.perimeters else {}),
             **({"footprint_groups": [[p, g] for p, g in self.footprint_groups]}
                if self.footprint_groups else {}),
+            **({"group_seats": [dict(r) for r in self.group_seats]}
+               if self.group_seats else {}),
             "units": [{
                 "id": u.id, "anchor": [u.anchor[0], u.anchor[1]], "agl_m": u.agl_m,
                 "members": [{
@@ -684,7 +691,8 @@ class RebakePlan:
                                       int(d["origin_tile"][1]))),
                    perimeters=tuple(dict(r) for r in d.get("perimeters", ()) or ()),
                    footprint_groups=tuple((int(p), int(g)) for p, g in
-                                          d.get("footprint_groups", ()) or ()))
+                                          d.get("footprint_groups", ()) or ()),
+                   group_seats=tuple(dict(r) for r in d.get("group_seats", ()) or ()))
 
     @classmethod
     def from_json(cls, text: str) -> "RebakePlan":

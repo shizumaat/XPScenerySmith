@@ -134,6 +134,8 @@ class RebakeScreen:
     #: RULINGS 2026-11-25m (2): the perimeters the tile raster is graded to
     #: (``RebakePlan.perimeters``); the cut stage reads them off this file
     perimeters: tuple[_t.Mapping[str, _t.Any], ...] = ()
+    #: RULINGS 2026-12-04a/b: the group seats (``RebakePlan.group_seats``)
+    group_seats: tuple[_t.Mapping[str, _t.Any], ...] = ()
 
     def to_json(self) -> str:
         fr = self.frame
@@ -150,6 +152,8 @@ class RebakeScreen:
             "free_decks": {k: dict(v) for k, v in self.free_decks.items()},
             **({"perimeters": [dict(r) for r in self.perimeters]}
                if self.perimeters else {}),
+            **({"group_seats": [dict(r) for r in self.group_seats]}
+               if self.group_seats else {}),
             "below_grade": [[w, list(ids)] for w, ids in self.below_grade],
             "deck_datum": [[[list(p) for p in ring], z]
                            for ring, z in self.deck_datum],
@@ -202,7 +206,8 @@ class RebakeScreen:
             str(k["code_digest"]), int(k["plan_version"]),
             tuple(dict(r) for r in d.get("authored_seats", ())),
             {str(k): dict(v) for k, v in (d.get("free_decks") or {}).items()},
-            tuple(dict(r) for r in d.get("perimeters", ()) or ()))
+            tuple(dict(r) for r in d.get("perimeters", ()) or ()),
+            tuple(dict(r) for r in d.get("group_seats", ()) or ()))
 
 
 def _plain(v: _t.Any) -> _t.Any:
@@ -236,6 +241,7 @@ def take(airport: _t.Any, objects: _t.Sequence, law: Law, *,
          authored_seats: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
          free_decks: _t.Mapping[str, _t.Mapping[str, _t.Any]] | None = None,
          perimeters: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
+         group_seats: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
          patch_bodies: _t.Iterable[str] | None = None,
          cache: _t.Any = None) -> RebakeScreen | None:
     """The record of THIS patch build — its keywords are ``rebake_plan.
@@ -267,7 +273,8 @@ def take(airport: _t.Any, objects: _t.Sequence, law: Law, *,
         kept[0], kept[1], _extcache.base_digest(part), law_sha, ruleset,
         _pcache.code_digest(), authored_seats=tuple(dict(r) for r in authored_seats),
         free_decks={k: dict(v) for k, v in (free_decks or {}).items()},
-        perimeters=tuple(dict(r) for r in perimeters))
+        perimeters=tuple(dict(r) for r in perimeters),
+        group_seats=tuple(dict(r) for r in group_seats))
 
 
 def read(path: str | os.PathLike) -> RebakeScreen:
@@ -398,7 +405,8 @@ def build_plan(screen: RebakeScreen, law: Law, *,
         below_grade=[(_from_wkb(w), ids) for w, ids in screen.below_grade],
         partition=part, keep_extension=keep_extension,
         authored_seats=screen.authored_seats, free_decks=screen.free_decks)
-    return _dc.replace(rplan, connectors=screen.connectors, perimeters=screen.perimeters)
+    return _dc.replace(rplan, connectors=screen.connectors, perimeters=screen.perimeters,
+                       group_seats=screen.group_seats)
 
 
 def plan_line(icao: str, rplan: RebakePlan, seconds: float) -> str:

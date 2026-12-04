@@ -696,7 +696,8 @@ def _perimeters(airport, law, pads, seats, taken, seated, storey_m: float) -> li
     return [p.to_dict(to_ll) for p in pers]
 
 
-def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None) -> dict[str, _t.Any]:
+def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None,
+                   group_seats=None) -> dict[str, _t.Any]:
     """THE PLANAR AND SOLVED FACTS the rebake plan reads beyond the pack
     partition — ``tunnel_objects`` (the plate seats) / ``exclude`` /
     ``below_grade`` / ``deck_datum``, the keywords ``rebake_screen.take``
@@ -815,8 +816,12 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None) -> dict[
     # ... written WHOLE at it, like a floor's frame: a plan split hands the
     # row to its bodies and drops the seat (``terrain_shaped.row_seats``)
     excluded |= {str(r["id"]) for r in authored if r.get("seat") == _ts.PORTAL_SEAT}
+    from ..constraints.group_seat import published as _group_seats
     return {
         "free_decks": free_decks,
+        # RULINGS 2026-12-04a/b: each object group's one seat, chosen
+        # between the stages (``constraints/group_seat``)
+        "group_seats": _group_seats(group_seats, airport, law),
         # RULINGS 2026-11-25m (2): the tile raster's half of the grade
         "perimeters": [] if pads is None else _perimeters(
             airport, law, pads, under_seats, taken,
