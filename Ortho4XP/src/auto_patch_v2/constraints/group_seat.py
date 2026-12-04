@@ -59,8 +59,12 @@ heads (the pad tier of ``[design] hard_conflict_ranks`` and
 (R3: the step between two pads of one group is lawful, 12-04b (1)).
 
 THE PUBLICATION (R5): ``group_seats`` carries only the seats the patch
-enforced -- a pad pinned or tied, or a held pad; the others are reported
-(``unenforced``) and the object stage seats them itself.
+enforced -- at least one pad face pinned or tied here; the others are
+reported (``unenforced``) and the object stage seats them itself.  A seat
+whose only pads are held ones enforces nothing here (today's rows hold the
+datum column D), so its ``D - y_k`` would only override the object stage's
+own reading of the feet (lane lb1b bar 4: every published zero the object
+stage read differently, 0.15-0.73 m, was such a seat).
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -73,7 +77,7 @@ import numpy as np
 from ..law import Law
 from ..model.constraints import Linear, Source
 from ..model.planar import PlanarMap
-from .group_pads import FEET_M, LEVEL_CELLS_MIN, LEVEL_DZ
+from .group_pads import FEET_M, LEVEL_DZ
 
 __all__ = ["TOUCH_M", "LEVEL_DZ", "REPORT_KEY", "GroupSeat", "seat_groups",
            "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published", "warnings_of"]
@@ -118,11 +122,6 @@ class GroupSeat:
     #: ``(face id, why)`` of its pads left to today's rows (``landing``: a
     #: registered level of its held block)
     kept: tuple[tuple[int, str], ...] = ()
-    #: ``(face id, ref)`` of its held pads WITNESSED at their own level
-    #: (R2: ``LEVEL_CELLS_MIN`` cells): they enforce the seat.  An
-    #: unwitnessed held pad's ``D - y_k`` is a fallback guess the object stage
-    #: reads better off the feet (one-seat bar 4), so it does not publish
-    held: tuple[tuple[int, str], ...] = ()
 
 
 def _groups(airport: _t.Any, law: Law) -> "tuple[dict[int, int], frozenset[int]]":
@@ -436,18 +435,8 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                          and not (p.how == "registered" and p.block in hp)
                          for f, r in p.faces)),
             tuple((int(c), round(float(z), 3)) for c, z in multi), int(nst),
-            _feet(own), kept,
-            _held_witnessed(own, hp)))
+            _feet(own), kept))
     return out
-
-
-def _held_witnessed(own: _t.Sequence[_t.Any], hp: _t.Collection[str]
-                    ) -> tuple[tuple[int, str], ...]:
-    """``(face, ref)`` of the held pads (keys ``hp``) WITNESSED at their own
-    level (R2: ``LEVEL_CELLS_MIN`` cells within ``LEVEL_DZ``) -- the held
-    pads that enforce their group's seat (:class:`GroupSeat` ``held``)."""
-    return tuple(sorted((f, r) for p in own if p.key in hp
-                        and p.evidence >= LEVEL_CELLS_MIN for f, r in p.faces))
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:
@@ -657,8 +646,7 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
                      for k in ("apron", "plateau", "structure", "runout", "landing",
                                "riser")},
         "datums": datums, "back": back,
-        "enforced": frozenset(s.gid for s, _y, _r in at.values())
-        | frozenset(s.gid for s in seats if s.held)}
+        "enforced": frozenset(s.gid for s, _y, _r in at.values())}
 
 
 def _pad_heads(law: Law) -> frozenset[str]:
