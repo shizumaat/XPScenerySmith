@@ -1198,6 +1198,9 @@ def terrace_joints_ll(planar: PlanarMap, law: Law,
     # 19i (#951): the band's riser against a road below it
     from .band_road_wall import band_road_wall_joints
     out.extend(band_road_wall_joints(planar, law, z))
+    # B2 (RULINGS 2026-12-04f): a pad slice's riser is the object's step
+    from .slice_riser_joints import slice_riser_joints
+    out.extend(slice_riser_joints(planar, law, z))
     return out
 
 

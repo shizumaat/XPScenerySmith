@@ -603,7 +603,10 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     keep_out = {int(p.v) for p in cs.pins}.union(*(
         face_vertex_set(planar, f) for f in planar.faces.values() if f.role in air))
     soft = _welded(planar, law, cs, const)
-    runout = _runout_pads(planar)
+    # B2 (RULINGS 2026-12-04f): a level the slicer cut lost its landing row
+    # (``platform.landing_rows``), so the seat pins it even where a road runs out
+    from ..model.slice_levels import levels_of
+    runout = _runout_pads(planar) - set(levels_of(planar))
     at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft, runout,
                                  _welds(cs, const))
     pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}

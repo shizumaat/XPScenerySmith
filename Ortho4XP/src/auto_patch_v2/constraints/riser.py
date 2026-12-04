@@ -54,8 +54,9 @@ __all__ = ["riser_sets", "riser_exempt", "upper_arm_sets", "LANDING_INPUT_PREFIX
 STATS: dict[str, _t.Any] = {}
 
 #: the input ids a level's own landing rows carry
-#: (``constraints/platform.landing_rows``) -- the one row that spans it
-LANDING_INPUT_PREFIX = ("low_level:", "landing:")
+#: (``constraints/platform.landing_rows``) -- the one row that spans it (a
+#: pad slice's too, B2: it stands at its held block's datum + its level)
+LANDING_INPUT_PREFIX = ("low_level:", "landing:", "underside_level:")
 
 
 def riser_sets(planar: PlanarMap) -> "tuple[frozenset[int], frozenset[int], dict[int, str]]":

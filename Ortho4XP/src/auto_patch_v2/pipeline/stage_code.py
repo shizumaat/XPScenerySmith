@@ -4385,9 +4385,11 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
         ("constraints.platform", "model.slice_levels"),
         ("constraints.frontage_ramp", "model.slice_levels"),
         ("constraints.group_pads", "model.slice_levels"),
+        ("constraints.group_seat", "model.slice_levels"),
         ("constraints.group_level", "model.slice_levels"),
         ("planar.overlay", "airport.underside_levels geom.underside_map model.slice_levels "
                            "planar.underside_slices"),
+        ("pipeline.publication", "model.slice_levels pipeline.slice_riser_joints"),
     ) if "auto_patch_v2." + _reader in _mods_of]
     if _more:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))
