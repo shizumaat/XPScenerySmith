@@ -31,7 +31,7 @@ import typing as _t
 # package (``constraints/group_level``, #1214 round 7)
 from ..geom.foot_planes import PLANE_BAND_M, PLANE_MIN_FEET, PLANE_SHARE, floor_plane, ground_plane
 
-__all__ = ["airside_zeros", "airside_pavement", "floor_plane", "ground_plane", "stands_of", "storey_m",
+__all__ = ["airside_zeros", "airside_pavement", "floor_plane", "ground_plane", "storey_m",
            "stands_in",
            "STAND_M",
            "TOUCH_M",
