@@ -631,11 +631,16 @@ def landing_rows(planar: PlanarMap, law: Law,
     rows: list[Row] = []
     n = n_none = n_group = 0
     table = None
-    from ..model.slice_levels import UNDERSIDE_KIND
+    from ..model.slice_levels import UNDERSIDE_KIND, levels_of
+    sliced = levels_of(planar)
+    n_cut = 0
     for ref, vs in sorted(landing_vertices(planar).items()):
         rec = planar.registries.landings[ref]
-        if rec.get("kind") == UNDERSIDE_KIND:
-            continue        # B2 (RULINGS 2026-12-04f): a slice's level is the seat's pin
+        if ref in sliced and rec.get("kind") != UNDERSIDE_KIND:
+            # B2 (RULINGS 2026-12-04f): a level the slicer cut stands at its
+            # underside level -- the seat's pin, never this level's old y
+            n_cut += 1
+            continue
         if rec.get("kind") == "low_level" and rec.get("air_xy"):
             # THE GROUP'S LOWER LEVEL (``planar/group_low``, #1214 round 7):
             # held at the group's zero read on the airside, never at its
@@ -668,6 +673,13 @@ def landing_rows(planar: PlanarMap, law: Law,
             src = Source(GEN, PLANE_RULING + " (RULINGS 2026-10-19ai the lower "
                          "level held at its block's level + the object's lower floor)",
                          (f"low_level:{ref}", ref, f"platform:{rec['block']}"))
+        elif rec.get("kind") == UNDERSIDE_KIND:
+            # A PAD'S UNDERSIDE SLICE (B2, RULINGS 2026-12-04f): its held
+            # block's level + its floor's height over the block's
+            y = float(rec["y"])
+            src = Source(GEN, PLANE_RULING + " (RULINGS 2026-12-04f the slice held at "
+                         "its block's level + its underside level)",
+                         (f"underside_level:{ref}", ref, f"platform:{rec['block']}"))
         else:
             y = float(rec["y"])
             src = Source(GEN, PLANE_RULING + " (RULINGS 2026-10-03e the ramp "
@@ -679,7 +691,8 @@ def landing_rows(planar: PlanarMap, law: Law,
             rows.append(Linear(((v, 1.0), (dv, -1.0)), None, y, src))
             rows.append(Linear(((v, -1.0), (dv, 1.0)), None, -y, src))
     STATS["landing_rows"] = {"landings": n, "landings_no_datum": n_none,
-                             "group_levels": n_group, "rows": len(rows)}
+                             "group_levels": n_group, "rows": len(rows),
+                             "cut_by_slices": n_cut}
     return rows
 
 

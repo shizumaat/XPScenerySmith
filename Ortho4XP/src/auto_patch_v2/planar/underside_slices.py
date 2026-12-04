@@ -41,9 +41,14 @@ cell (``grid``, 0.5 m) wide, ``<slice>#strip`` -- the riser grammar of
 ``planar/low_level`` (a strip is skipped by every pad reader, takes no bank
 row, and two rigid shapes either side of it are exempt from the step law,
 ``step_exemption_pad_to_pad``): the step is near-vertical, inside the object,
-never graded as pavement.  The slices never share a vertex, no row spans two
-(``constraints/riser``), and no landing row or frontage ramp reads one
-(``constraints/platform``, ``constraints/frontage_ramp``).
+never graded as pavement.  The strip also takes the pad's part cells within
+one cell of the slice (where the pad's outline cuts the lattice), so no other
+piece of the pad touches a slice, even at a corner; no row spans two
+(``constraints/riser``) and no frontage ramp reads one
+(``constraints/frontage_ramp``).  A slice of a HELD pad is held at the pad's
+datum + its level over the pad's (``constraints/platform.landing_rows``), as
+the seat pins it (``z0 + y``); a registered level the slicer cut loses its
+old landing row.
 
 THE RECORDS.  The slice at the pad's own level keeps the pad's ref; every
 other is ``<unit>/p<k>`` (``model.planar.plane_ref``, the
@@ -296,7 +301,40 @@ def _slice_one(P: _t.Any, c: Contacts, at: np.ndarray, levels: list, g: float,
         rg = sg.polygon(riser & (name == q))
         if rg is not None:
             strips.append((q, valid_area(rg.intersection(P))))
+    if not slices:
+        return None
+    slices, strips = _sealed(P, slices, strips, g, ys)
     return (base, slices, strips, out_m2) if slices else None
+
+
+def _sealed(P: _t.Any, slices: list, strips: list, g: float, ys: np.ndarray
+            ) -> tuple[list, list]:
+    """``(slices, strips)`` with no other piece of the pad within one cell
+    (``g``) of a slice, even at a corner where the pad's outline cuts the
+    lattice (a shared vertex is a riser vertex, and the seat leaves both
+    faces unpinned): a lower slice gives up what lies that close to a
+    higher one, the rest of the pad what lies that close to any, each to
+    the strip of the slice it gives way to."""
+    out: dict[int, list] = {}
+    for q, geo in strips:
+        out.setdefault(q, []).append(geo)
+    got = dict(slices)
+    for q in sorted(got, key=lambda k: -ys[k]):
+        grown = got[q].buffer(g, join_style=2)
+        for p in [p for p in got if ys[p] < ys[q]]:
+            cut = valid_area(got[p].intersection(grown))
+            if cut.area > 0.0:
+                got[p] = valid_area(got[p].difference(grown))
+                out.setdefault(q, []).append(cut)
+    sliced = [(q, got[q]) for q, _geo in slices if got[q].area >= LEVEL_MIN_M2]
+    taken = unary_union([geo for _q, geo in sliced] + [g_ for gs in out.values() for g_ in gs])
+    for q, S in sliced:
+        band = valid_area(S.buffer(g, join_style=2).intersection(P).difference(taken))
+        if not band.is_empty:
+            out.setdefault(q, []).append(band)
+            taken = taken.union(band)
+    keep = {q for q, _geo in sliced}
+    return sliced, [(q, valid_area(unary_union(gs))) for q, gs in out.items() if q in keep]
 
 
 def _keys(pad_regions: _t.Sequence, law: _t.Any) -> dict[str, list[int]]:
@@ -349,8 +387,12 @@ def slice_pads(pad_regions: list, base_regions: _t.Sequence, airport: _t.Any, la
         for q, _geo in slices:
             names[q] = plane_ref(unit, _next_plane(unit, taken))
             taken.add(names[q])
-        rest = [geo for _q, geo in slices] + [geo for _q, geo in strips]
-        whole = valid_area(P.difference(unary_union(rest))) if rest else P
+        # the pad's own piece stands a cell clear of every slice (``_sealed``:
+        # cut off the slices' own grown outline, never one recomputed from
+        # the strips, whose float edges would leave a spike at a corner)
+        rest = [geo for _q, geo in slices] + [geo for _q, geo in strips] + [
+            geo.buffer(float(grid), join_style=2) for _q, geo in slices]
+        whole = valid_area(P.difference(unary_union(rest)))
         drop.update(ix)
         add += [_dc.replace(tmpl, ref=key, polygon=q) for q in nonempty_polygon_parts(whole)]
         reg.underside_levels[key] = levels[base].y

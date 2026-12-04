@@ -216,9 +216,23 @@ def test_the_seat_reads_each_slice_at_the_level_the_slicer_read():
     hs = np.array([0.0] * 60 + [0.4] * 80)
     assert gp._level(hs)[0] == 0.4                          # today: the plurality floor
     assert gp._level(hs, -0.02) == (-0.02, 60)              # sliced: the slicer's level
-    rec = {"block": "a", "kind": sl.UNDERSIDE_KIND, "y": 1.0, "y_feet": 1.25}
-    assert gp._registered({}, rec, 7.0) == 1.25 and gp._registered({}, rec, None) == 1.25
     assert gp._registered({}, {"block": "a", "y": 1.0}, 7.0) == 8.0
+
+
+def test_no_other_piece_of_the_pad_touches_a_slice():
+    """A shared vertex is a riser vertex (the seat leaves both faces
+    unpinned): the strip takes the part cells a slanted outline cuts."""
+    from shapely.geometry import Polygon
+    P = Polygon([(0, 0), (40, 0), (40, 20.3), (0, 19.1)])
+    c = _contacts(_cells(0, 20, 0, 20, 0.0), _cells(20, 40, 0, 20, -2.0))
+    lv = ul.read_levels(c.h, c.floored, c.area)
+    base, slices, strips, _out = us._slice_one(P, c, np.ones(len(c.e), bool), lv, G, None)
+    (q, S), = slices
+    R = strips[0][1]
+    # the pad's own piece as slice_pads cuts it: clear of the slice's grown outline
+    rest = P.difference(S.buffer(G, join_style=2)).difference(R)
+    assert abs(rest.area + S.area + R.area - P.area) < 1e-6
+    assert rest.distance(S) >= G - 1e-6
 
 
 def test_no_row_spans_two_slices_and_a_slice_of_a_lower_level_keeps_its_riser():
@@ -261,3 +275,16 @@ def test_a_floor_reaches_behind_m_and_a_wall_anchors_nothing():
     assert lv[base].y == 0.0 and lv[q].y == -2.0
     reach = us.BEHIND_M
     assert S.bounds[0] >= 60.0 - reach - 1e-9 and S.bounds[2] <= 70.0 + reach + 1e-9
+
+
+def test_two_slices_never_touch_at_the_outline():
+    """Two slices side by side under a slanted outline: the lower gives up
+    what lies within a cell of the higher (its partial cells too)."""
+    from shapely.geometry import Polygon
+    P = Polygon([(0, 0), (60, 0), (60, 20.3), (0, 19.1)])
+    c = _contacts(_cells(0, 30, 0, 20, 0.0), _cells(30, 45, 0, 20, -2.0),
+                  _cells(45, 60, 0, 20, 1.5))
+    lv = ul.read_levels(c.h, c.floored, c.area)
+    _base, slices, _strips, _out = us._slice_one(P, c, np.ones(len(c.e), bool), lv, G, None)
+    (_q1, S1), (_q2, S2) = slices
+    assert S1.distance(S2) >= G - 1e-6

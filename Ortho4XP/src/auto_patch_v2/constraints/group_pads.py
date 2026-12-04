@@ -21,7 +21,8 @@ them is B2's.  A registered level reads its ``y`` as
 ``y_feet``; another lower level its block's ``y_k`` + ``y_lo``; a ramp
 landing its block's ``y_k`` + ``y``.  A pad cut at its group's underside
 levels (B2, ``planar/underside_slices``) is at the level the slicer read
-(``model.slice_levels``): the pad keeps its own, each slice its ``y_feet``."""
+(``model.slice_levels``): the pad, a registered level the slicer cut, and
+each slice -- whatever its record says."""
 from __future__ import annotations
 
 import dataclasses as _dc
@@ -31,7 +32,7 @@ from collections import Counter
 import numpy as np
 
 from ..model.planar import level_pad_ref
-from ..model.slice_levels import UNDERSIDE_KIND, levels_of
+from ..model.slice_levels import levels_of
 
 __all__ = ["LEVEL_DZ", "LEVEL_CELLS_MIN", "FEET_M", "owned_pads"]
 
@@ -51,9 +52,9 @@ class _Pad:
     contact cells over it and those within LEVEL_DZ of ``yk``, how the level
     was read (``own`` | ``nearest`` | ``group`` | ``no_riser`` |
     ``registered`` | ``slice``) and, for a registered level or a slice, its
-    block's key.  A slice (B2) is no landing of its block: a held block's
-    slice is pinned at its own level like any pad, never kept to the
-    landing rows (which leave slices alone)."""
+    block's key.  A slice (B2; or a registered level the slicer cut) is no
+    landing of its block: a held block's slice is pinned at its own level
+    like any pad, never kept to the landing rows."""
 
     key: str
     faces: tuple[tuple[int, str], ...]
@@ -167,7 +168,7 @@ def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, 
 def _registered(lands: _t.Mapping[str, dict], rec: dict, block_yk: "float | None"
                 ) -> "float | None":
     """A registered level's ``y_k`` (module doc), ``None`` unread."""
-    if (rec.get("air_xy") or rec.get("kind") == UNDERSIDE_KIND) and rec.get("y_feet") is not None:
+    if rec.get("air_xy") and rec.get("y_feet") is not None:
         return round(float(rec["y_feet"]), 3)
     if block_yk is None:
         return None
@@ -229,14 +230,14 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
                 for k, (y, c, how) in sorted(lv.items())]
         for k in sorted(set(ks) - set(plain)):
             blk = str(_pad_key(lands[k].get("block")) or "")
-            yk = _registered(lands, lands[k], lv[blk][0] if blk in lv else None)
-            if yk is None:
-                continue
             hs = over.get(k, {}).get(g, np.zeros(0))
-            if lands[k].get("kind") == UNDERSIDE_KIND:      # a slice: pinned at its own level
+            if k in sliced:     # a slice, or a level the slicer cut: pinned at its level
+                yk = round(sliced[k], 3)
                 pads.append(_Pad(k, tuple(faces[k]), yk, len(hs), _level(hs, yk)[1], "slice",
                                  blk, int(np.sum(np.abs(hs - yk) <= FEET_M))))
-            else:
+                continue
+            yk = _registered(lands, lands[k], lv[blk][0] if blk in lv else None)
+            if yk is not None:
                 pads.append(_Pad(k, tuple(faces[k]), yk, len(hs), 0, "registered", blk))
         if pads:
             out[g] = pads
