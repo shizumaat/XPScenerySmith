@@ -10,11 +10,14 @@ two different units, (3) it is carried on repeated discrete supports -- a
 plate-only run over ``connector_solid_gap_m`` (S1 fails: no continuous
 wall) and three or more separate supports along it -- and (4) it is not
 enclosed (no floor with a roof a storey over it: an enclosed skybridge
-stays rigid, 17t (2)).  (5) THE SLOPE NEEDS IT: it is CUT only when its
-end-ground step exceeds ``connector_step_max_m`` -- the step a rigid group
-absorbs within grade (S4's own bound); otherwise it is SOLID, rigid in its
-group, whatever S1 says.  A connector that is not long thin keeps §2's
-S1/S3/S4.
+stays rigid, 17t (2)).  (5) THE SLOPE NEEDS IT (12-04c: "its piers touch
+the sloping ground"): it is CUT when, held rigid, it would leave a support
+or an end off the ground by more than the visual ground bar ``visual_m``
+-- the larger of the ground's spread under its supports and its two ends,
+and the difference between its two end clusters' own seats (the median
+ground over each end component's boxes), both read on the airport DEM
+(:func:`_rigid_drop_m`); otherwise it is SOLID, rigid in its group,
+whatever S1 says.  A connector that is not long thin keeps §2's S1/S3/S4.
 
 A cut long thin connector parts out WITH ITS SUPPORTS (:func:`track_parts`,
 12-04c (1)): every other stretch of its member, each still the body the
@@ -36,12 +39,11 @@ SUPPORTS_MIN = 3
 
 @_dc.dataclass(frozen=True)
 class LongThinLaw:
-    """The numbers 12-04g reads, each where it lives (module doc)."""
+    """The numbers 12-04g (1)-(4) read, each where it lives (module doc)."""
 
     thin_ratio: float
     chain_min_height_m: float
     gap_max_m: float
-    step_max_m: float
 
 
 def long_thin(cn: _t.Any, parts: _t.Sequence[_t.Any], law: LongThinLaw) -> bool:
@@ -107,16 +109,48 @@ def _enclosed(parts: _t.Sequence[_t.Any], storey_m: float) -> bool:
     return False
 
 
+def _rigid_drop_m(cn: _t.Any, parts: _t.Sequence[_t.Any], ground,
+                 chain_min_height_m: float) -> "float | None":
+    """12-04g (5): how far the long thin connector ``cn`` (its non-line
+    ``parts``), held rigid and level, leaves the ground -- the larger of
+    the ``ground(lat, lon)`` spread under its supports (each part
+    ``chain_min_height_m`` tall, at its box centre) and its two ends, and
+    the difference between the median ground over its two end
+    components' boxes (``cn.boxes_a`` / ``boxes_b``: each end cluster's
+    own seat).  ``None`` where the ground reads nothing."""
+    import numpy as np
+    pts = [(0.5 * (p.box[0] + p.box[2]), 0.5 * (p.box[1] + p.box[3])) for p in parts
+           if float(getattr(p, "height_m", 0.0)) >= chain_min_height_m]
+    _r, _L, along_lat = tall_runs(parts, chain_min_height_m)
+    k = 0 if along_lat else 1
+    lo = min(p.box[k] for p in parts)
+    hi = max(p.box[k + 2] for p in parts)
+    mid = 0.5 * (min(p.box[1 - k] for p in parts) + max(p.box[3 - k] for p in parts))
+    pts += [(lo, mid), (hi, mid)] if along_lat else [(mid, lo), (mid, hi)]
+    z = [v for v in (ground(la, lo_) for la, lo_ in pts) if v is not None]
+    drop = max(z) - min(z) if len(z) >= 2 else None
+
+    def seat(boxes) -> "float | None":
+        got = [v for b in boxes for v in (ground(0.5 * (b[0] + b[2]), 0.5 * (b[1] + b[3])),)
+               if v is not None]
+        return float(np.median(got)) if got else None
+    sa, sb = seat(getattr(cn, "boxes_a", ())), seat(getattr(cn, "boxes_b", ()))
+    if sa is not None and sb is not None:
+        drop = max(drop or 0.0, abs(sa - sb))
+    return drop
+
+
 def judge(conns: _t.Iterable[_t.Any], parts: _t.Mapping[int, tuple], ground,
           *, visual_m: float, chain_min_height_m: float,
           gap_max_m: float, step_max_m: float, thin_ratio: float = 0.0,
           counts: "dict | None" = None) -> list:
     """The verdicts of the topology connectors in ``conns``; ``parts``:
     part id -> (part, member).  A LONG THIN connector (:func:`long_thin`)
-    is CUT when its end step exceeds ``step_max_m`` and SOLID otherwise
-    (12-04g (5)); any other keeps §16g (6) / §2: ends that do not step by
-    ``visual_m`` make a member (no verdict)."""
-    law = LongThinLaw(thin_ratio, chain_min_height_m, gap_max_m, step_max_m)
+    is CUT when, held rigid, it leaves the ground by more than ``visual_m``
+    (:func:`_rigid_drop_m`) and SOLID otherwise (12-04g (5)); any other
+    keeps §16g (6) / §2: ends that do not step by ``visual_m`` make a
+    member (no verdict)."""
+    law = LongThinLaw(thin_ratio, chain_min_height_m, gap_max_m)
     tally = _cl.Counter()
     out = []
     for cn in conns:
@@ -127,8 +161,10 @@ def judge(conns: _t.Iterable[_t.Any], parts: _t.Mapping[int, tuple], ground,
         step, v = connector_verdict(cn, ps, m, ground,
                                     chain_min_height_m=chain_min_height_m,
                                     gap_max_m=gap_max_m, step_max_m=step_max_m)
-        if long_thin(cn, [p for p in ps if not p.line], law):
-            cut = step is not None and step > step_max_m
+        body = [p for p in ps if not p.line]
+        if long_thin(cn, body, law):
+            drop = _rigid_drop_m(cn, body, ground, chain_min_height_m)
+            cut = drop is not None and drop > visual_m
             tally["connectors_long_thin_" + ("cut" if cut else "rigid")] += 1
             out.append(_dc.replace(v, solid=not cut, thin=True))
             continue

@@ -1,7 +1,7 @@
-"""Owner RULINGS 2026-12-04c/d/g, round A1 r2: a long thin connector (12-04g
-(1)-(4)) is cut only when its end step exceeds what a rigid group absorbs
-(5), and parts out with its supports; a line lower than a wall stands free
-beside a building unless a roof is over it."""
+"""Owner RULINGS 2026-12-04c/g, round A1 r3: a long thin connector (12-04g
+(1)-(4)) is cut only when, held rigid, it would leave a support or an end
+off the ground by more than the visual bar, or its two end clusters' own
+seats differ by more (5); it parts out with its supports."""
 from __future__ import annotations
 
 import types
@@ -29,12 +29,13 @@ def _bar(pid, lat0, lat1, h, base=0.0, lon1=4.0):
                                  rings=(), feet=((0, 0, 0),))
 
 
-def _conn(parts, a="u/c0", b="u/c1"):
+def _conn(parts, a="u/c0", b="u/c1", boxes_a=(), boxes_b=()):
     return types.SimpleNamespace(pids=frozenset(p.pid for p in parts), resource="r.obj",
-                                 span_m=400.0, end_a=a, end_b=b, own_a=(), own_b=())
+                                 span_m=400.0, end_a=a, end_b=b, own_a=(), own_b=(),
+                                 boxes_a=boxes_a, boxes_b=boxes_b)
 
 
-LAW = CT.LongThinLaw(8.0, 2.5, 20.0, 4.95)
+LAW = CT.LongThinLaw(8.0, 2.5, 20.0)
 JUDGE = dict(visual_m=0.5, chain_min_height_m=2.5, gap_max_m=20.0, step_max_m=4.95,
              thin_ratio=8.0)
 
@@ -65,6 +66,15 @@ def test_the_slope_decides_cut_or_rigid():
     assert len(flat) == 1 and flat[0].solid and flat[0].thin            # (5) no need: rigid
     slope = CT.judge([_conn(t)], parts, lambda la, lo: la / D * 0.05, **JUDGE)
     assert len(slope) == 1 and not slope[0].solid and slope[0].thin     # 20 m drop: cut
+    gentle = CT.judge([_conn(t)], parts, lambda la, lo: la / D * 0.001, **JUDGE)
+    assert gentle[0].solid                                   # 0.4 m: within the visual bar
+    steep = CT.judge([_conn(t)], parts, lambda la, lo: la / D * 0.002, **JUDGE)
+    assert not steep[0].solid                                # 0.8 m off the ground: cut
+    # the two end clusters' own seats 3 m apart over level ground under the track
+    ends = _conn(t, boxes_a=((-50 * D, 0.0, -10 * D, 4 * D),),
+                 boxes_b=((410 * D, 0.0, 450 * D, 4 * D),))
+    seats = CT.judge([ends], parts, lambda la, lo: 3.0 if la > 405 * D else 0.0, **JUDGE)
+    assert not seats[0].solid
 
 
 def test_a_cut_long_thin_connector_parts_out_with_each_stretch_of_its_member():

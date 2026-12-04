@@ -1470,8 +1470,10 @@ connector_step_max_m = 4.95
 # owner RULINGS 2026-12-04g (1): a LONG THIN CONNECTOR is at least this many
 # times as long as it is wide (its long axis over its plan area per metre of
 # that axis); with (2) two ends in different units, (3) discrete supports,
-# (4) no floor and roof, and (5) an end step over connector_step_max_m it is
-# parted from its group (airport/connector_track.py).  0 disarms the class.
+# (4) no floor and roof, and (5) held rigid it would leave a support or an end
+# off the ground (or its end clusters' own seats differ) by more than
+# [cockpit] visual_m, it is parted from its group (airport/connector_track.py).
+# 0 disarms the class.
 connector_thin_ratio = 8.0
 
 # ── §16g (10) (12) THE TWO PAD-ADMISSION GATES, PORTED FROM v1 ──────────

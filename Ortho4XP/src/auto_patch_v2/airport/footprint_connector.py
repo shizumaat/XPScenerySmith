@@ -733,8 +733,9 @@ def solid_connectors(plan: _t.Any, ground, *, touch_m: float, span_m: float,
     length (no plate-only run over ``gap_max_m``), S3 not a deck, S4 the
     step within ``step_max_m`` (``[placement] connector_step_max_m``).
     A LONG THIN connector (``thin_ratio``, ``[placement]
-    connector_thin_ratio``) is cut only when its end step exceeds
-    ``step_max_m`` (owner RULINGS 2026-12-04c/g, ``connector_track``).
+    connector_thin_ratio``) is cut only when, held rigid, it leaves the
+    ground by more than ``visual_m`` (owner RULINGS 2026-12-04c/g,
+    ``connector_track._rigid_drop_m``).
     ``()`` where the law is disarmed or the plan carries no unit."""
     if touch_m <= 0.0 or span_m <= 0.0 or not getattr(plan, "units", ()):
         return ()
