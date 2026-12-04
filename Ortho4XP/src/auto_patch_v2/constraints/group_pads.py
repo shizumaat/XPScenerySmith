@@ -50,7 +50,10 @@ class _Pad:
     """One pad of a group: its key, faces ``(face id, ref)``, level ``yk``,
     contact cells over it and those within LEVEL_DZ of ``yk``, how the level
     was read (``own`` | ``nearest`` | ``group`` | ``no_riser`` |
-    ``registered``) and, for a registered level, its block's key."""
+    ``registered`` | ``slice``) and, for a registered level or a slice, its
+    block's key.  A slice (B2) is no landing of its block: a held block's
+    slice is pinned at its own level like any pad, never kept to the
+    landing rows (which leave slices alone)."""
 
     key: str
     faces: tuple[tuple[int, str], ...]
@@ -227,9 +230,14 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
         for k in sorted(set(ks) - set(plain)):
             blk = str(_pad_key(lands[k].get("block")) or "")
             yk = _registered(lands, lands[k], lv[blk][0] if blk in lv else None)
-            if yk is not None:
-                pads.append(_Pad(k, tuple(faces[k]), yk, len(over.get(k, {}).get(g, ())),
-                                0, "registered", blk))
+            if yk is None:
+                continue
+            hs = over.get(k, {}).get(g, np.zeros(0))
+            if lands[k].get("kind") == UNDERSIDE_KIND:      # a slice: pinned at its own level
+                pads.append(_Pad(k, tuple(faces[k]), yk, len(hs), _level(hs, yk)[1], "slice",
+                                 blk, int(np.sum(np.abs(hs - yk) <= FEET_M))))
+            else:
+                pads.append(_Pad(k, tuple(faces[k]), yk, len(hs), 0, "registered", blk))
         if pads:
             out[g] = pads
     return out
