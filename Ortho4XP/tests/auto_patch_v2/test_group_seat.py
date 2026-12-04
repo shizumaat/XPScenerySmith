@@ -5,7 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
-
 from auto_patch_v2.constraints import group_seat as gs
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.constraints import ConstraintSet, Diff, Linear, Pin, Source
@@ -62,10 +61,11 @@ def test_pins_are_hard_and_dead_rows_leave():
         pins=(Pin(3, 50.0, SRC),),                          # a hard pin is kept
         diffs=(Diff(2, 9, 0.05, 5.0, SRC),),                # reaches ground: live
         linears=(Linear(((1, 1.0), (8, -1.0)), None, 0.0, SRC),))   # 8 a constant: dead
-    out, rep = gs.pin_pads(pm, Law.load(), [seat], cs, levels={8: 97.0})
+    out, rep = gs.pin_pads(pm, Law.load(), [seat], cs, levels={8: 97.0, 4: 98.0, 5: 98.0})
     # 3 is a hard pin's, 4 an apron's: neither is pinned
     assert rep == {"pinned": 2, "rigid": 0, "riser_vertices": 0, "dead_rows": 1,
-                   "constant_off": 0, "datums": {}}
+                   "constant_off": 0, "unpinned": {"apron": 0, "plateau": 0},
+                   "datums": {}, "back": {}}
     assert [(d.a, d.b) for d in out.diffs] == [(2, 9)]
     pins = {r.terms[0][0]: r.hi for r in out.linears if r.terms[0][1] > 0}
     assert pins == {1: 98.0, 2: 98.0}
@@ -112,3 +112,16 @@ def test_a_groundside_seat_is_rigid_and_stage_two_places_it():
     got = gs.published([{"gid": 6, "z0": 10.0, "source": "groundside", "datum": [1, 0.0]}],
                        airport, None, surf)
     assert got == ({"gid": 6, "z0": 42.5, "source": "groundside", "pids": [10]},)
+
+
+def test_a_pad_the_apron_holds_off_its_level_is_left_unpinned():
+    pm = _PM({1: ("building", [1, 2, 3]), 2: ("building", [4, 5, 6]), 3: ("apron", [6, 7])})
+    seat = gs.GroupSeat(5, 10.0, "airside", (), ((1, "a", 0.0), (2, "b", 0.0)))
+    # face 1's vertex 3 is an apron constant 0.3 m off the seat: apron-held
+    _cs, rep = gs.pin_pads(pm, Law.load(), [seat], ConstraintSet(),
+                           levels={3: 10.3, 6: 10.0, 7: 10.0})
+    assert rep["back"] == {5: [(1, "apron")]} and rep["pinned"] == 2
+    # face 2 welds a stage-2 apron vertex (7 is no constant): a plateau
+    cs = ConstraintSet(diffs=(Diff(5, 7, 0.0, 0.0, SRC),))
+    _cs, rep = gs.pin_pads(pm, Law.load(), [seat], cs, levels={3: 10.0, 6: 10.0})
+    assert rep["back"] == {5: [(2, "plateau")]} and rep["pinned"] == 2

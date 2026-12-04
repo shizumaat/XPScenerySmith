@@ -49,7 +49,10 @@ today's map drew for a storey (``registries.landings``) keeps that storey's
 a stage-2 unknown is pinned (``Linear`` both sides, as
 ``group_level._pin_rigid`` does); a vertex stage 1 levelled, a vertex a hard
 ``Pin`` holds, or a vertex two faces ask different levels of is not -- it is
-counted.  Every row whose vertices are then all pinned or constant is dead
+counted.  A face whose apron edge stage 1 levelled off ``z0 + y_k`` (by
+more than :data:`FEET_M`), or that welds a stage-2 apron plateau, is not
+pinned at all: the airside holds it (23a); the seat lists it ``unpinned``.
+Every row whose vertices are then all pinned or constant is dead
 and leaves the set (a pad datum, a flat plate, a cap within the pad): the
 pins name those values.
 
@@ -327,8 +330,8 @@ def _held(planar: PlanarMap, law: Law, levels: _t.Mapping[int, float]) -> dict[i
     """``face id -> D``: every pad face holding a held block's datum column
     (``model.platform.datum_vertices``), at stage 1's level of it -- the
     pavement solve's weld of that pad to the airside (09-30f), kept."""
-    from ..model.platform import datum_vertices
     from ..model.planar import face_vertex_set
+    from ..model.platform import datum_vertices
     col = {int(v) for v in datum_vertices(planar, law).values() if int(v) in levels}
     out: dict[int, float] = {}
     for fid, f in (getattr(planar, "faces", None) or {}).items():
@@ -413,20 +416,31 @@ def _row_vertices(row: _t.Any) -> tuple[int, ...]:
 
 
 def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[int],
-          held: _t.Container[int], levels: _t.Mapping[int, float]
-          ) -> tuple[dict[int, tuple[GroupSeat, float, str]], int, list[float]]:
+          held: _t.Container[int], levels: _t.Mapping[int, float],
+          soft: _t.Container[int] = ()) -> tuple[dict, int, list[float], dict]:
     """``(vertex -> (its seat, y_k, ref), riser vertices, |constant - z0 -
-    y_k|)``: a vertex two pads (or two groups) ask different levels of is a
-    riser and is left out."""
+    y_k|, gid -> [(face, why)] left unpinned)``: a vertex two pads (or two
+    groups) ask different levels of is a riser and is left out.  A face is
+    left to stage 2 whole when it welds a stage-2 airside vertex (``soft``:
+    ``"plateau"``) or a stage-1 constant on it stands more than
+    :data:`FEET_M` off ``z0 + y_k`` (``"apron"``): the airside holds that
+    edge, and a pinned interior would fold the pad against it (23a)."""
     from ..model.planar import face_vertex_set
     want: dict[int, list[tuple[GroupSeat, float, str]]] = {}
     dev: list[float] = []
+    back: dict[int, list[tuple[int, str]]] = {}
     for s in seats:
         for fid, ref, yk in s.faces:
-            for v in face_vertex_set(planar, planar.faces[fid]):
-                if v in const:
-                    dev.append(abs(float(levels[v]) - s.z0 - yk))
-                elif v not in held:
+            vs = face_vertex_set(planar, planar.faces[fid])
+            off = [abs(float(levels[v]) - s.z0 - yk) for v in vs if v in const]
+            dev.extend(off)
+            why = ("plateau" if any(v in soft for v in vs)
+                   else "apron" if off and max(off) > FEET_M else None)
+            if why:
+                back.setdefault(s.gid, []).append((fid, why))
+                continue
+            for v in vs:
+                if v not in const and v not in held:
                     want.setdefault(v, []).append((s, yk, ref))
     out: dict[int, tuple[GroupSeat, float, str]] = {}
     riser = 0
@@ -436,7 +450,7 @@ def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[
             riser += 1
         else:
             out[v] = ts[0]
-    return out, riser, dev
+    return out, riser, dev, back
 
 
 def _two_sided(terms: tuple, rhs: float, src: Source) -> tuple[Linear, Linear]:
@@ -461,7 +475,15 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     air = airside_stage_roles(law)
     keep_out = {int(p.v) for p in cs.pins}.union(*(
         face_vertex_set(planar, f) for f in planar.faces.values() if f.role in air))
-    at, riser, dev = _pins(planar, seats, const, keep_out, levels)
+    stage2_air = set().union(*(face_vertex_set(planar, f) for f in planar.faces.values()
+                               if f.role in air)) - const
+    soft = set(stage2_air)
+    for f in ("diffs", "flats", "bands", "offsets", "linears"):
+        for r in getattr(cs, f):
+            vs = _row_vertices(r)
+            if any(v in stage2_air for v in vs):
+                soft.update(vs)
+    at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft)
     pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}
     fixed = const | set(pins)
 
@@ -485,7 +507,9 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     return _dc.replace(cs, **kept), {
         "pinned": len(pins), "rigid": len(at) - len(pins), "riser_vertices": riser,
         "dead_rows": dead, "constant_off": sum(1 for d in dev if d > SAME_M),
-        "datums": datums}
+        "unpinned": {k: sum(1 for b in back.values() for _f, w in b if w == k)
+                     for k in ("apron", "plateau")},
+        "datums": datums, "back": back}
 
 
 def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
@@ -500,9 +524,11 @@ def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
     if not seats:
         return cs, rep
     cs, counts = pin_pads(planar, law, seats, cs, levels, free)
-    datums = counts.pop("datums")
-    rep["seats"] = tuple({**r, "datum": list(datums[r["gid"]])} if r["gid"] in datums else r
-                         for r in rep["seats"])
+    datums, back = counts.pop("datums"), counts.pop("back")
+    rep["seats"] = tuple(
+        {**r, **({"datum": list(datums[r["gid"]])} if r["gid"] in datums else {}),
+         **({"unpinned": [[f, w] for f, w in back[r["gid"]]]} if r["gid"] in back else {})}
+        for r in rep["seats"])
     rep.update(counts,
                by_source={k: sum(1 for s in seats if s.source == k)
                           for k in ("held", "airside", "groundside", "ground")},
