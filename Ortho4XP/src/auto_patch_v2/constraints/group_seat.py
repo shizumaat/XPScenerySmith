@@ -50,7 +50,8 @@ a stage-2 unknown is pinned (``Linear`` both sides, as
 ``group_level._pin_rigid`` does); a vertex stage 1 levelled, a vertex a hard
 ``Pin`` holds, or a vertex two faces ask different levels of is not -- it is
 counted.  A face whose apron edge stage 1 levelled off ``z0 + y_k`` (by
-more than :data:`FEET_M`), or that welds a stage-2 apron plateau, is not
+more than :data:`FEET_M`), or that welds a stage-2 apron plateau or a
+structure (a tunnel ramp, a wall), is not
 pinned at all: the airside holds it (23a); the seat lists it ``unpinned``.
 Every row whose vertices are then all pinned or constant is dead
 and leaves the set (a pad datum, a flat plate, a cap within the pad): the
@@ -417,12 +418,13 @@ def _row_vertices(row: _t.Any) -> tuple[int, ...]:
 
 def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[int],
           held: _t.Container[int], levels: _t.Mapping[int, float],
-          soft: _t.Container[int] = ()) -> tuple[dict, int, list[float], dict]:
+          soft: _t.Mapping[int, str] = _t.cast(_t.Mapping[int, str], {})
+          ) -> tuple[dict, int, list[float], dict]:
     """``(vertex -> (its seat, y_k, ref), riser vertices, |constant - z0 -
     y_k|, gid -> [(face, why)] left unpinned)``: a vertex two pads (or two
     groups) ask different levels of is a riser and is left out.  A face is
-    left to stage 2 whole when it welds a stage-2 airside vertex (``soft``:
-    ``"plateau"``) or a stage-1 constant on it stands more than
+    left to stage 2 whole when it welds a stage-2 airside or a structure
+    vertex (``soft``, :func:`_welded`) or a stage-1 constant on it stands more than
     :data:`FEET_M` off ``z0 + y_k`` (``"apron"``): the airside holds that
     edge, and a pinned interior would fold the pad against it (23a)."""
     from ..model.planar import face_vertex_set
@@ -434,8 +436,8 @@ def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[
             vs = face_vertex_set(planar, planar.faces[fid])
             off = [abs(float(levels[v]) - s.z0 - yk) for v in vs if v in const]
             dev.extend(off)
-            why = ("plateau" if any(v in soft for v in vs)
-                   else "apron" if off and max(off) > FEET_M else None)
+            why = next((soft[v] for v in vs if v in soft),
+                       "apron" if off and max(off) > FEET_M else None)
             if why:
                 back.setdefault(s.gid, []).append((fid, why))
                 continue
@@ -458,6 +460,34 @@ def _two_sided(terms: tuple, rhs: float, src: Source) -> tuple[Linear, Linear]:
             Linear(tuple((v, -c) for v, c in terms), None, -rhs, src))
 
 
+def _welded(planar: PlanarMap, law: Law, cs: _t.Any, const: _t.Container[int]
+            ) -> dict[int, str]:
+    """``vertex -> why`` a pad face carrying it is left to stage 2: a stage-2
+    airside vertex (``"plateau"``: an apron plateau stage 2 places from its
+    building) or a structure's (``"structure"``: a tunnel ramp or wall the
+    structure code shapes), and every vertex a row ties to one."""
+    from ..law.tables import airside_stage_roles, is_structure_role
+    from ..model.planar import face_vertex_set
+    air = airside_stage_roles(law)
+    out: dict[int, str] = {}
+    for f in planar.faces.values():
+        why = ("structure" if is_structure_role(law, f.role)
+               else "plateau" if f.role in air else None)
+        if why:
+            for v in face_vertex_set(planar, f):
+                if why == "structure" or v not in const:
+                    out.setdefault(v, why)
+    seed = dict(out)
+    for name in ("diffs", "flats", "bands", "offsets", "linears"):
+        for r in getattr(cs, name):
+            vs = _row_vertices(r)
+            why = next((seed[v] for v in vs if v in seed), None)
+            if why:
+                for v in vs:
+                    out.setdefault(v, why)
+    return out
+
+
 def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.Any,
              levels: _t.Mapping[int, float], free: _t.Collection[int] = ()
              ) -> "tuple[_t.Any, dict]":
@@ -475,14 +505,7 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     air = airside_stage_roles(law)
     keep_out = {int(p.v) for p in cs.pins}.union(*(
         face_vertex_set(planar, f) for f in planar.faces.values() if f.role in air))
-    stage2_air = set().union(*(face_vertex_set(planar, f) for f in planar.faces.values()
-                               if f.role in air)) - const
-    soft = set(stage2_air)
-    for f in ("diffs", "flats", "bands", "offsets", "linears"):
-        for r in getattr(cs, f):
-            vs = _row_vertices(r)
-            if any(v in stage2_air for v in vs):
-                soft.update(vs)
+    soft = _welded(planar, law, cs, const)
     at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft)
     pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}
     fixed = const | set(pins)
@@ -508,7 +531,7 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
         "pinned": len(pins), "rigid": len(at) - len(pins), "riser_vertices": riser,
         "dead_rows": dead, "constant_off": sum(1 for d in dev if d > SAME_M),
         "unpinned": {k: sum(1 for b in back.values() for _f, w in b if w == k)
-                     for k in ("apron", "plateau")},
+                     for k in ("apron", "plateau", "structure")},
         "datums": datums, "back": back}
 
 
