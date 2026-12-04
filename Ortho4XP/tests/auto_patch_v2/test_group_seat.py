@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from auto_patch_v2.constraints import group_pads as gp
-from auto_patch_v2.constraints import group_routing as gr
+from auto_patch_v2.airport import group_routing as gr
 from auto_patch_v2.constraints import group_seat as gs
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.constraints import ConstraintSet, Diff, Linear, Pin, Source
@@ -309,10 +309,10 @@ def test_groups_are_the_object_stages_cut_view(monkeypatch):
     from auto_patch_v2.airport import footprint_connector as fc
     monkeypatch.setattr(fv, "cut_view", _cut_view)
     monkeypatch.setattr(fc, "verdicts_of", lambda plan: plan.connectors)
-    groups, conn = gs._groups(SimpleNamespace(partition=part), Law.load())
+    groups, conn = gr.seat_groups(SimpleNamespace(partition=part), Law.load())
     assert seen == {"groups": {1: 7, 2: 7, 3: 7, 4: fv.FREE}, "span": True, "touch": True}
     assert groups == {1: 7, 2: 7, 3: 9} and conn == frozenset({9})
     # no cut verdict: the view's groups as they are
     part.connectors = (SimpleNamespace(solid=True, pids=(3,)),)
-    got = gs._groups(SimpleNamespace(partition=part), Law.load())
+    got = gr.seat_groups(SimpleNamespace(partition=part), Law.load())
     assert got == ({1: 7, 2: 7, 3: 7}, frozenset())

@@ -14,7 +14,7 @@ THE GROUPS (12-04b (1)): the footprint view's groups with every CUT
 connector parted out as a group of its own (``footprint_view.cut_groups``,
 the object stage's ``placement_plan._cut_view``; 12-04c).  A free line is in
 no group (12-04d).  A group holding a cut connector or a part of a frame
-another rule seats whole takes no seat (``constraints/group_routing``, R5).
+another rule seats whole takes no seat (``airport/group_routing``, R5).
 A group is read through the underside maps of its clusters: each map
 belongs to the group most of its cluster's parts are in.
 
@@ -122,26 +122,6 @@ class GroupSeat:
     #: ``(face id, why)`` of its pads left to today's rows (``landing``: a
     #: registered level of its held block)
     kept: tuple[tuple[int, str], ...] = ()
-
-
-def _groups(airport: _t.Any, law: Law) -> "tuple[dict[int, int], frozenset[int]]":
-    """``(pid -> gid, connector gids)``: THE OBJECT STAGE'S GROUPS
-    (``footprint_view.cut_view``, so A1 and this seat name the same groups):
-    each CUT connector, a long thin one with its supports
-    (``connector_track``, 12-04c/g), parted out as its own group; free lines
-    left out (12-04d)."""
-    from ..airport import footprint_connector as _fcv
-    from ..airport import footprint_view as _fv
-    from ..law.tables import footprint_touch_m
-    part = getattr(airport, "partition", None)
-    if getattr(part, "footprint", None) is None:
-        return {}, frozenset()
-    groups, decks = _fv.plan_groups(part), frozenset()
-    if any(not v.solid for v in _fcv.verdicts_of(part) or ()):
-        span = float(law.tables.structures.placement.connector_span_m)
-        groups, decks = _fv.cut_view(part, groups, span, footprint_touch_m(law))
-    groups = {p: g for p, g in groups.items() if g != _fv.FREE}
-    return groups, frozenset(g for g in set(groups.values()) if _fv.group_root(g) in decks)
 
 
 def _map_groups(airport: _t.Any, groups: _t.Mapping[int, int],
@@ -370,7 +350,8 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     from ..model.planar import face_vertex_set
     from .group_floor import group_floors, share_floors
     from .group_pads import owned_pads
-    from .group_routing import routed_groups
+    from ..airport.group_routing import routed_groups
+    from ..airport.group_routing import seat_groups as _groups
     from .precedence import view
     rep = out_rep if out_rep is not None else {}
     groups, conn = _groups(airport, law)
@@ -718,6 +699,7 @@ def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], airport: _t.Any,
     recs = tuple(records or ())
     if not recs:
         return ()
+    from ..airport.group_routing import seat_groups as _groups
     groups, _conn = _groups(airport, law)
     pids_of: dict[int, list[int]] = {}
     for p, g in groups.items():
