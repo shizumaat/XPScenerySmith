@@ -45,6 +45,7 @@ from shapely.strtree import STRtree
 from ..geom.parts import nonempty_polygon_parts
 from ..geom.valid_area import valid_area
 from ..model.planar import STRIP_SUFFIX, plane_of, plane_ref
+from ..model.planar import level_pad_ref as _root
 from ..model.registries import Registries
 
 __all__ = ["OVERLAP_SHARE", "slice_pads"]
@@ -54,13 +55,6 @@ __all__ = ["OVERLAP_SHARE", "slice_pads"]
 OVERLAP_SHARE = 0.1
 #: the least contact cells that give a pad an owner (``group_pads.OWN_CELLS_MIN``)
 OWN_CELLS_MIN = 4
-
-
-def _root(ref: str) -> "str | None":
-    """The pad key a region is (``group_pads._pad_key``), ``None`` for a
-    strip, collar, bank or kerb."""
-    head, _sep, tail = str(ref).partition("#")
-    return head if not tail or tail.isdigit() else None
 
 
 def _cells_over(polys: list, contacts: _t.Mapping[int, _t.Any]
@@ -116,8 +110,13 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     underside levels (module doc); each slice registered in
     ``reg.landings``."""
     from ..airport.airside_group_seat import storey_m
-    from ..airport.underside_levels import (LEVEL_MIN_M2, SOURCE, flat_levels,
-                                            group_contacts, map_groups)
+    from ..airport.underside_levels import (
+        LEVEL_MIN_M2,
+        SOURCE,
+        flat_levels,
+        group_contacts,
+        map_groups,
+    )
     from .low_level import LOW_KIND, level_cut
     if seat is None or not getattr(airport, "undersides", None) or not out:
         return out

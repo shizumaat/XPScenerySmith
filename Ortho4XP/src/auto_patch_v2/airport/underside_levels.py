@@ -11,7 +11,7 @@ pins each slice at its block's level + ``y``.
 THE MAPS' GROUPS (:func:`map_groups`): every underside map
 (``Airport.undersides``, ``airport/unit_underside``) belongs to the seat's
 group (``airport/group_routing.seat_groups``) most of its cluster's parts are
-in.  A map whose parts are mostly ADAPTED (``group_routing.adapted_pids``,
+in.  A map whose parts are mostly ADAPTED (``group_routing._adapted_pids``,
 12-04k (1): they adapt per part) is no group's, and a group that takes no
 seat (``skip``) owns no map.
 
@@ -47,7 +47,7 @@ from collections import Counter
 
 import numpy as np
 
-__all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2", "Contacts", "Level",
+__all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2",
            "flat_levels", "ground_line", "group_contacts", "map_groups"]
 
 #: the ``source`` of a low level the slicer registers (``planar/low_slices``)
@@ -64,7 +64,7 @@ MANY_MIN_M2 = 250.0
 
 
 @_dc.dataclass(frozen=True, eq=False)
-class Contacts:
+class _Contacts:
     """One group's ground-contact cells: centres ``e``/``n`` (frame metres),
     contact height ``h`` (authored ``y``), ``floored`` and cell side
     ``step`` (m)."""
@@ -75,14 +75,14 @@ class Contacts:
     floored: np.ndarray
     step: np.ndarray
 
-    def take(self, mask: np.ndarray) -> "Contacts":
+    def take(self, mask: np.ndarray) -> "_Contacts":
         """The cells under ``mask``."""
-        return Contacts(self.e[mask], self.n[mask], self.h[mask], self.floored[mask],
+        return _Contacts(self.e[mask], self.n[mask], self.h[mask], self.floored[mask],
                         self.step[mask])
 
 
 @_dc.dataclass(frozen=True, eq=False)
-class Level:
+class _Level:
     """One flat level: its ``y`` (median), area (m2) and the indices of its
     cells into the cells it was read from (its pieces and the small or
     sloped pieces that joined it)."""
@@ -128,7 +128,7 @@ def _map_cells(m: _t.Any) -> "tuple[np.ndarray, ...] | None":
             tread[ii, jj], np.full(len(ii), float(g.step)))
 
 
-def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, Contacts]:
+def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Contacts]:
     """``gid -> its contact cells`` over the maps ``by_map`` assigns
     (:func:`map_groups`)."""
     maps = getattr(airport, "undersides", None) or {}
@@ -137,7 +137,7 @@ def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int,
         cells = _map_cells(maps[key])
         if cells is not None:
             got.setdefault(gid, []).append(cells)
-    return {g: Contacts(*(np.concatenate(a) for a in zip(*cs, strict=True)))
+    return {g: _Contacts(*(np.concatenate(a) for a in zip(*cs, strict=True)))
             for g, cs in got.items()}
 
 
@@ -182,7 +182,8 @@ def _touch(ka: set, b: np.ndarray, e: np.ndarray, n: np.ndarray, step: float) ->
     return False
 
 
-def _read(c: Contacts, slope_max: float, step: float) -> list[tuple[float, float, np.ndarray, bool]]:
+def _read(c: _Contacts, slope_max: float, step: float
+          ) -> list[tuple[float, float, np.ndarray, bool]]:
     """``(y, area, cells, flat)`` of every piece (module doc, THE LEVELS)."""
     h, a = c.h, c.step ** 2
     rest = np.ones(len(h), dtype=bool)
@@ -221,8 +222,8 @@ def _merge(levels: list[tuple[float, float, np.ndarray]], split_m: float
     return [(y, ar, ix) for y, ar, ix in out]
 
 
-def flat_levels(c: Contacts, *, slope_max: float, split_m: float,
-                min_m2: float = LEVEL_MIN_M2, log: "list | None" = None) -> list[Level]:
+def flat_levels(c: _Contacts, *, slope_max: float, split_m: float,
+                min_m2: float = LEVEL_MIN_M2, log: "list | None" = None) -> list[_Level]:
     """The flat levels of the FLOORED cells ``c`` (module doc, THE LEVELS),
     lowest first; every cell index is into ``c``."""
     fl = np.asarray(c.floored, dtype=bool)
@@ -257,6 +258,6 @@ def flat_levels(c: Contacts, *, slope_max: float, split_m: float,
     for k, (y, ar, ix) in enumerate(lv):
         extra = joined.get(k, [])
         cells = np.concatenate([ix, *extra]) if extra else ix
-        out.append(Level(round(float(y), 3), round(float((c.step[cells] ** 2).sum()), 1),
+        out.append(_Level(round(float(y), 3), round(float((c.step[cells] ** 2).sum()), 1),
                          keep[np.sort(cells)]))
     return sorted(out, key=lambda lv_: lv_.y)

@@ -40,7 +40,7 @@ from .registries import Registries
 from .structures import Basin, Channel, Tunnel
 
 __all__ = ["BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
-           "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier",
+           "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier", "level_pad_ref",
            "COLLAR_SUFFIX", "is_collar_ref", "platform_ref_of", "plane_origin_ref", "BLOCK_SEP",
            "STRIP_SUFFIX", "is_strip_ref", "is_bank_ref", "pad_base_ref",
            "KERB_SUFFIX", "kerb_ref",
@@ -202,6 +202,15 @@ def platform_ref_of(ref: object) -> str:
         if r.endswith(suf):
             return r[:-len(suf)]
     return r
+
+
+def level_pad_ref(ref: object) -> "str | None":
+    """THE PAD A FLAT LEVEL IS: its base ref, a surplus piece ``ref#k``
+    with it; a strip, collar, bank or kerb is no flat level (a riser
+    between levels): ``None``.  Read by the seat (``constraints/
+    group_pads``) and the slicer (``planar/low_slices``) alike."""
+    head, _sep, tail = str(ref).partition("#")
+    return head if not tail or tail.isdigit() else None
 
 
 def pad_base_ref(ref: object) -> str:

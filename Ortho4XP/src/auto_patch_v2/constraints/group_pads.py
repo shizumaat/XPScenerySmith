@@ -34,6 +34,8 @@ from collections import Counter
 
 import numpy as np
 
+from ..model.planar import level_pad_ref
+
 __all__ = ["LEVEL_DZ", "LEVEL_CELLS_MIN", "FEET_M", "owned_pads"]
 
 #: contact cells this close to a level stand on it (m)
@@ -64,12 +66,10 @@ class _Pad:
     feet: int = 0
 
 
-def _pad_key(ref: str) -> "str | None":
-    """THE PAD IS ITS BASE REF (``model.planar.pad_base_ref``): a surplus
-    piece ``ref#k`` is its pad; a strip, collar, bank or kerb is no flat
-    level (a riser between levels) and is never pinned (``None``)."""
-    head, _sep, tail = str(ref).partition("#")
-    return head if not tail or tail.isdigit() else None
+#: THE PAD IS ITS BASE REF (``model.planar.level_pad_ref``): a surplus piece
+#: ``ref#k`` is its pad; a strip, collar, bank or kerb is no flat level (a
+#: riser between levels) and is never pinned (``None``)
+_pad_key = level_pad_ref
 
 
 def _provenance(planar, law, airport, groups: _t.Mapping[int, int],
@@ -183,11 +183,10 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
                cells: _t.Mapping[int, list]) -> dict[int, list[_Pad]]:
     """``gid -> its pads`` with their levels (module doc)."""
     from shapely.ops import unary_union
+    from shapely.strtree import STRtree
 
     from ..airport.airside_group_seat import storey_m
     from ..airport.underside_levels import SOURCE
-    from shapely.strtree import STRtree
-
     from ..model.planar import face_vertex_set
     from .cluster_pad import _base_ref
     from .pads import _pad_polys

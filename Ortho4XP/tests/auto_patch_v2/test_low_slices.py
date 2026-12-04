@@ -7,16 +7,16 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from shapely.geometry import box
-
-from auto_patch_v2.airport.group_routing import SeatPlan
-from auto_patch_v2.airport.underside_levels import Contacts, flat_levels, ground_line
+from auto_patch_v2.airport.group_routing import _SeatPlan as SeatPlan
+from auto_patch_v2.airport.underside_levels import _Contacts as Contacts
+from auto_patch_v2.airport.underside_levels import flat_levels, ground_line
 from auto_patch_v2.constraints.group_pads import _level
 from auto_patch_v2.geom.underside_map import Layers
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.registries import Registries
 from auto_patch_v2.planar.low_slices import slice_pads
 from auto_patch_v2.planar.overlay import Region
+from shapely.geometry import box
 
 W, H = 80, 60
 

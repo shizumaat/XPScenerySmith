@@ -227,11 +227,11 @@ def test_padless_and_adapted_groups_are_not_published(monkeypatch):
     airport = SimpleNamespace(partition=part, terrain_decks=())
     from auto_patch_v2.airport import soft_group
     monkeypatch.setattr(soft_group, "soft_pids", lambda plan, groups, solid: frozenset())
-    assert gr.routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {}
-    assert gr.adapted_pids(planar, airport) == frozenset({1, 2})
+    assert gr._routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {}
+    assert gr._adapted_pids(planar, airport) == frozenset({1, 2})
     # a SOFT group keeps its own ground (12-04a (6)): routed as the object stage reads it
     monkeypatch.setattr(soft_group, "soft_pids", lambda plan, groups, solid: frozenset({3}))
-    assert gr.routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {10: "soft"}
+    assert gr._routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {10: "soft"}
 
 
 def test_adapted_parts_leave_their_maps_and_the_seat_pids():
