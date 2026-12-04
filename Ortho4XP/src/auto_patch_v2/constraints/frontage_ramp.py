@@ -106,7 +106,10 @@ def level_vertices(planar: PlanarMap) -> dict[int, tuple[str, float]]:
     reg = getattr(planar, "registries", None)
     floors = _ground_floors(planar)
     refs: dict[str, tuple[str, float]] = {}
+    from ..model.slice_levels import UNDERSIDE_KIND
     for k, lv in sorted((getattr(reg, "landings", None) or {}).items()):
+        if lv.get("kind") == UNDERSIDE_KIND:
+            continue        # B2: a pad slice is no storey floor's landing
         for b, y in floors:
             if b == str(lv.get("block")) and lv.get("deck") is None \
                     and lv.get("y") is not None and abs(float(lv["y"]) - y) < 0.01:

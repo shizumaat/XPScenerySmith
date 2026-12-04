@@ -67,6 +67,11 @@ def riser_sets(planar: PlanarMap) -> "tuple[frozenset[int], frozenset[int], dict
     lows = {ref: rec["block"] for ref, rec in lands.items()
             if rec.get("kind") == "low_level" or rec.get("shell")
             or rec.get("witness") == GROUP_UP or _at_wall(rec)}
+    # B2 (RULINGS 2026-12-04f): a slice of a lower level is a lower level
+    # of the same block, across the same riser
+    from ..model.slice_levels import UNDERSIDE_KIND
+    lows.update({ref: lows[rec["block"]] for ref, rec in lands.items()
+                 if rec.get("kind") == UNDERSIDE_KIND and rec.get("block") in lows})
     if not lows:
         return frozenset(), frozenset(), {}
     blocks = set(lows.values())
@@ -96,9 +101,9 @@ def riser_exempt(rows: list[Row], planar: PlanarMap, counts: dict) -> list[Row]:
     """``rows`` less every row spanning a lower level's riser (module
     docstring); the count and the road crossings go into ``counts``."""
     low, high, road = riser_sets(planar)
-    if not low or not high:
-        return rows
     floor = _level_floors(planar)
+    if not (low and high) and not floor:
+        return rows
     out: list[Row] = []
     n = 0
     sites: set[str] = set()
@@ -160,18 +165,28 @@ def _is_arm(ref: str, arms: tuple[str, ...]) -> bool:
     return any(ref == a or ref.startswith(a + "#") for a in arms)
 
 
-def _level_floors(planar: PlanarMap) -> dict[int, float]:
-    """``vertex -> its lower level's floor`` (``y_lo``) for the vertices of
+def _level_floors(planar: PlanarMap) -> dict[int, tuple[str, float]]:
+    """``vertex -> its lower level's floor`` (``y_lo``; a pad slice's
+    underside level, ``registries.underside_levels``) for the vertices of
     ONE floor only: a vertex two levels at different floors share (the
     riser's foot) is neither's."""
     lands = getattr(planar.registries, "landings", {}) or {}
-    ys = {ref: round(float(rec["y_lo"]), 1) for ref, rec in lands.items()
-          if rec.get("kind") == "low_level" and rec.get("y_lo") is not None}
+    ys: dict[str, tuple[str, float]] = {
+        ref: ("low", round(float(rec["y_lo"]), 1)) for ref, rec in lands.items()
+        if rec.get("kind") == "low_level" and rec.get("y_lo") is not None}
+    # B2 (RULINGS 2026-12-04f): every slice of a pad cut at its group's
+    # underside levels is a floor of its own; the step between two is the
+    # object's, never a pavement slope
+    sliced = getattr(planar.registries, "underside_levels", None) or {}
+    ys.update((ref, ("slice", round(float(y), 2))) for ref, y in sliced.items())
     if len(set(ys.values())) < 2:
         return {}
     seen: dict[int, set] = {}
     for f in planar.faces.values():
         y = ys.get(str(f.ref))
+        head, _s, tail = str(f.ref).rpartition("#")
+        if y is None and tail.isdigit() and head in sliced:
+            y = ys[head]                                   # a slice's surplus piece
         if y is None:
             continue
         for v in face_vertex_set(planar, f):

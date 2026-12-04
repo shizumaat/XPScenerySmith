@@ -248,6 +248,9 @@ RETIRED: dict[tuple[str, str], str] = {
     (_P + "model.pad_terrace", "TERRACES"): "terraces",
     (_P + "planar.overlay", "PAD_AIRSIDE"): "pad_airside",
 }
+#: registries BORN on the record (never a module global), in field order
+#: after the retired ones: ``planar/underside_slices`` (one-seat B2)
+BORN_ON_RECORD: tuple[str, ...] = ("underside_levels",)
 
 
 def _module_level_names(tree: ast.Module) -> set[str]:
@@ -289,7 +292,7 @@ def test_no_registry_is_a_module_global_any_more():
     back = sorted(f"{m}.{n}" for m, (_p, tree) in _modules().items()
                   for n in _module_level_names(tree) & names)
     assert not back, f"a retired registry is a module global again: {back}"
-    assert tuple(RETIRED.values()) == FIELDS
+    assert tuple(RETIRED.values()) + BORN_ON_RECORD == FIELDS
     assert tuple(r.field for r in CS.REGISTRIES) == FIELDS
 
 

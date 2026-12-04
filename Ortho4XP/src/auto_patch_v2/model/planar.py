@@ -213,6 +213,14 @@ def pad_base_ref(ref: object) -> str:
     return str(ref).split("#", 1)[0]
 
 
+def level_pad_ref(ref: object) -> "str | None":
+    """THE FLAT PAD A PIECE IS (one level): its base ref (:func:`pad_base_ref`)
+    for the pad and a surplus piece ``ref#k``; ``None`` for a strip, collar,
+    bank or kerb -- a riser between levels, never pinned at one."""
+    head, _sep, tail = str(ref).partition("#")
+    return head if not tail or tail.isdigit() else None
+
+
 #: flat-pad spec §2 as ruled 2026-09-30r (Q-111b option (1)): a unit
 #: platform CUT into flat blocks carries one ref per block,
 #: ``<unit ref>/b<k>`` (its collar ``<unit ref>/b<k>#collar``).  THE

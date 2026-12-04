@@ -4374,3 +4374,20 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
     "constraints.group_seat constraints.group_pads constraints.group_floor "
     "constraints.group_routing")}))
+
+# lb2 (2026-12-04, RULINGS 12-04f B2): the pad sliced at its group's flat
+# underside levels (planar/underside_slices, read off airport/underside_levels)
+# and the slice levels the seat, the landing rows and the riser read
+# (model/slice_levels)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    _more = [_name for _reader, _name in (
+        ("constraints.riser", "model.slice_levels"),
+        ("constraints.platform", "model.slice_levels"),
+        ("constraints.frontage_ramp", "model.slice_levels"),
+        ("constraints.group_pads", "model.slice_levels"),
+        ("constraints.group_level", "model.slice_levels"),
+        ("planar.overlay", "airport.underside_levels geom.underside_map model.slice_levels "
+                           "planar.underside_slices"),
+    ) if "auto_patch_v2." + _reader in _mods_of]
+    if _more:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))

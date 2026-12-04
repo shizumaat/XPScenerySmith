@@ -74,6 +74,10 @@ class Registries:
     terraces: list = _dc.field(default_factory=list)
     #: the arrangement's pad/airside publication (RULINGS 2026-09-14ax)
     pad_airside: dict[str, object] = _dc.field(default_factory=dict)
+    #: pad key -> the authored ``y`` of its group's flat underside level, for
+    #: every slice of a pad cut at its levels (``planar/underside_slices``,
+    #: RULINGS 2026-12-04f): the level the seat pins it at, ``z0 + y``
+    underside_levels: dict[str, float] = _dc.field(default_factory=dict)
 
     def yard_pads(self) -> frozenset[str]:
         """The pads a yard has a LEVEL on (spec 2068 A4 F1'): an upper

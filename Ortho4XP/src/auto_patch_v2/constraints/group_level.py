@@ -137,8 +137,10 @@ def group_level_rewrite(planar: PlanarMap, law: Law, cs: _t.Any,
     report is ``{"levels": {ref: (zero, witnesses read)}}``."""
     import dataclasses as _dc
     lands = getattr(getattr(planar, "registries", None), "landings", None) or {}
+    from ..model.slice_levels import levels_of
+    sliced = levels_of(planar)       # B2: a pad cut at its underside levels has its own
     recs = {r: v for r, v in lands.items()
-            if v.get("kind") == "low_level" and v.get("air_xy")}
+            if v.get("kind") == "low_level" and v.get("air_xy") and r not in sliced}
     if not recs or not cs.linears:
         return cs, {"levels": {}}
     free = stage_two_vertices(planar, recs)

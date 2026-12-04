@@ -604,6 +604,12 @@ def build_arrangement(airport: Airport, classification: Classification,
         from .foot_kerb import foot_kerbs
         base_regions, pad_regions = foot_kerbs(base_regions, pad_regions, airport, law,
                                                float(grid), reg, _pad_clip)
+        # RULINGS 2026-12-04f (B2): the final pad outlines sliced at their
+        # group's flat underside levels, a riser inside the object between
+        # (``planar/underside_slices``)
+        from .underside_slices import slice_pads
+        pad_regions = slice_pads(pad_regions, base_regions, airport, law, float(grid), reg,
+                                 _pad_clip)
 
     # #1971 v2 §3.4: a road's ribbon carries a vertex every sample step
     # where it comes off a deck stack's end (``planar/stack_ground``)

@@ -61,6 +61,9 @@ registry                             written by (stage)             read by     
                                      ``planar/ribbons``                                                 carried alone,
                                                                                                         RULINGS
                                                                                                         2026-09-16b)
+``registries.underside_levels``     ``planar/underside_slices``    ``constraints/group_seat``,
+                                                                    ``constraints/group_level``
+                                                                    (CARRIED)
 ``planar.pad_blocks.BLOCK_PLANS``    ``planar/platform``            ``tools/v2_solve_replay.pad_read``   NOT CARRIED: its one
                                                                                                         reader REFUSES on a
                                                                                                         late resume already
@@ -168,6 +171,10 @@ REGISTRIES: tuple[Registry, ...] = (
     Registry("pad_airside",
              "planar/overlay.py + planar/ribbons.py (the arrangement, the planar stage)",
              ("pipeline/publication.py (the sidecar's pad_airside_renode)",)),
+    Registry("underside_levels",
+             "planar/underside_slices.py (the arrangement, the planar stage)",
+             ("constraints/group_seat.py (each slice pinned at z0 + y, RULINGS 2026-12-04f)",
+              "constraints/group_level.py (a sliced pad's old level pin is off)")),
 )
 
 _BY_FIELD = {r.field: r for r in REGISTRIES}

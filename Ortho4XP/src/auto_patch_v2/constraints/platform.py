@@ -631,8 +631,11 @@ def landing_rows(planar: PlanarMap, law: Law,
     rows: list[Row] = []
     n = n_none = n_group = 0
     table = None
+    from ..model.slice_levels import UNDERSIDE_KIND
     for ref, vs in sorted(landing_vertices(planar).items()):
         rec = planar.registries.landings[ref]
+        if rec.get("kind") == UNDERSIDE_KIND:
+            continue        # B2 (RULINGS 2026-12-04f): a slice's level is the seat's pin
         if rec.get("kind") == "low_level" and rec.get("air_xy"):
             # THE GROUP'S LOWER LEVEL (``planar/group_low``, #1214 round 7):
             # held at the group's zero read on the airside, never at its

@@ -19,7 +19,9 @@ level (the one with more evidence; listed ``no_riser``): a riser between
 them is B2's.  A registered level reads its ``y`` as
 ``platform.landing_rows`` holds it: a group level (``air_xy``) its
 ``y_feet``; another lower level its block's ``y_k`` + ``y_lo``; a ramp
-landing its block's ``y_k`` + ``y``."""
+landing its block's ``y_k`` + ``y``.  A pad cut at its group's underside
+levels (B2, ``planar/underside_slices``) is at the level the slicer read
+(``model.slice_levels``): the pad keeps its own, each slice its ``y_feet``."""
 from __future__ import annotations
 
 import dataclasses as _dc
@@ -27,6 +29,9 @@ import typing as _t
 from collections import Counter
 
 import numpy as np
+
+from ..model.planar import level_pad_ref
+from ..model.slice_levels import UNDERSIDE_KIND, levels_of
 
 __all__ = ["LEVEL_DZ", "LEVEL_CELLS_MIN", "FEET_M", "owned_pads"]
 
@@ -58,12 +63,10 @@ class _Pad:
     feet: int = 0
 
 
-def _pad_key(ref: str) -> "str | None":
-    """THE PAD IS ITS BASE REF (``model.planar.pad_base_ref``): a surplus
-    piece ``ref#k`` is its pad; a strip, collar, bank or kerb is no flat
-    level (a riser between levels) and is never pinned (``None``)."""
-    head, _sep, tail = str(ref).partition("#")
-    return head if not tail or tail.isdigit() else None
+#: THE PAD IS ITS BASE REF (``model.planar.pad_base_ref``): a surplus piece
+#: ``ref#k`` is its pad; a strip, collar, bank or kerb is no flat level (a
+#: riser between levels) and is never pinned (``None``)
+_pad_key = level_pad_ref
 
 
 def _provenance(planar, law, airport, groups: _t.Mapping[int, int],
@@ -98,9 +101,9 @@ def _cells_over(tree, keys: list, cells: _t.Mapping[int, list]
     return {k: {g: np.concatenate(v) for g, v in by.items()} for k, by in out.items()}
 
 
-def _level(hs: np.ndarray) -> tuple[float, int]:
+def _level(hs: np.ndarray, sliced: "float | None" = None) -> tuple[float, int]:
     from ..geom.underside_map import _floor_plane
-    yk = round(_floor_plane(hs, 0.0), 3)
+    yk = round(_floor_plane(hs, 0.0) if sliced is None else sliced, 3)
     return yk, int(np.sum(np.abs(hs - yk) <= LEVEL_DZ))
 
 
@@ -161,7 +164,7 @@ def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, 
 def _registered(lands: _t.Mapping[str, dict], rec: dict, block_yk: "float | None"
                 ) -> "float | None":
     """A registered level's ``y_k`` (module doc), ``None`` unread."""
-    if rec.get("air_xy") and rec.get("y_feet") is not None:
+    if (rec.get("air_xy") or rec.get("kind") == UNDERSIDE_KIND) and rec.get("y_feet") is not None:
         return round(float(rec["y_feet"]), 3)
     if block_yk is None:
         return None
@@ -185,6 +188,7 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     over = _cells_over(STRtree([p[3] for p in polys]), keys, cells)
     prov = _provenance(planar, law, airport, groups, skip)
     lands = getattr(getattr(planar, "registries", None), "landings", None) or {}
+    sliced = levels_of(planar)
     owner: dict[str, int] = {}
     for p, k in zip(polys, keys, strict=True):
         if k in owner or k in lands:
@@ -214,7 +218,7 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     for g, ks in sorted(by_gid.items()):
         plain = [k for k in ks if k not in lands]
         mine = {k: over[k][g] for k in plain if g in over.get(k, {})}
-        own = {k: _level(hs) for k, hs in mine.items()}
+        own = {k: _level(hs, sliced.get(k)) for k, hs in mine.items()}
         lv = _no_riser(_levels(own, {k: unary_union(shapes[k]) for k in plain}, mine),
                        {k: verts[k] for k in plain})
         pads = [_Pad(k, tuple(faces[k]), y, len(mine.get(k, ())), c, how, None,
