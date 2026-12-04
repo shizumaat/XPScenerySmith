@@ -30,10 +30,9 @@ WHICH ONE MOVES -- "the one most visible from airside areas" (:func:`join_frame`
   ground around it (the band the pit read itself keeps an authored rim in,
   object-placement spec §18 (3)) and its floor rises, never sinks under its
   own cut.  Otherwise the two stay apart ("if possible");
-* any other share rides the pit; where its feet stand in several pits of
-  different seats, the pit nearest an aircraft stand or jetway
-  (``airside_group_seat.stands_of``) sets its zero, then the one holding
-  the most of its feet.
+* any other share takes its group's one zero (spec one-seat A1/A2,
+  RULINGS 2026-12-04a/k: ``one_zero``); the pit keeps its own seat
+  (12-04a (6)).
 
 The pit's records (patch half, :func:`stamp`) carry its frame's id, and the
 floor's own record the authored zeros of its co-placed placements, its rim
@@ -42,7 +41,6 @@ a pack or an airport.
 """
 from __future__ import annotations
 
-import math
 import typing as _t
 
 __all__ = ["PIT_OF", "PIT_RING", "PIT_AUTHORED", "stamp", "pits_of", "join_frame", "shifted"]
@@ -55,7 +53,6 @@ PIT_RING = "pit_ring"
 PIT_AUTHORED = "pit_authored"
 #: the ring is written to this many metres (plan simplification)
 _RING_TOL_M = 0.5
-_M_PER_DEG = 111_320.0
 
 
 class _Pit(_t.NamedTuple):
@@ -104,15 +101,6 @@ def pits_of(records: _t.Iterable[_t.Mapping[str, _t.Any]]) -> list[_Pit]:
     return out
 
 
-def _stand_m(p: _Pit, stands: _t.Sequence[tuple[float, float]]) -> float:
-    """Metres (roughly) from the pit's footprint to the nearest stand."""
-    if not stands:
-        return math.inf
-    from shapely.geometry import Point
-    mo = _M_PER_DEG * math.cos(math.radians(p.ring.centroid.x))
-    return min(p.ring.distance(Point(la, lo)) for la, lo in stands) * mo
-
-
 def _shares_in(u: _t.Any, plan_wide: _t.Mapping[int, tuple], merged: _t.Mapping[str, str],
                pits: _t.Sequence[_Pit]) -> dict[str, dict[tuple[int, float], int]]:
     """``group key -> {(pit index, rigid zero): feet}``: frame ``u``'s
@@ -147,37 +135,27 @@ def _shares_in(u: _t.Any, plan_wide: _t.Mapping[int, tuple], merged: _t.Mapping[
 
 def join_frame(u: _t.Any, plan_wide: _t.Mapping[int, tuple], merged: _t.Mapping[str, str],
                zeros: dict, airside: _t.Mapping[str, tuple[float, int]],
-               pits: _t.Sequence[_Pit], crest_max_m: float, shifts: dict, counts: dict,
-               stands: _t.Sequence[tuple[float, float]] = ()) -> None:
-    """Frame ``u``'s shares meeting a walled pit, grouped with it (module
-    doc): a share riding a pit takes its zero in ``zeros`` (``root_zeros``'
-    ``group key -> (zero, lift)``); a pit frame moving to an AIRSIDE share
-    (``airside``: the keys ``root_zeros`` seated on the airside floor) gets
+               pits: _t.Sequence[_Pit], crest_max_m: float, shifts: dict, counts: dict
+               ) -> None:
+    """Frame ``u``'s AIRSIDE shares meeting a walled pit (module doc): a pit
+    frame moving to one (``airside``: the keys ``root_zeros`` seated on the
+    airside floor; ``zeros`` its ``group key -> (zero, lift)``) gets
     ``shifts[pit id]`` = the metres it is raised.  ``counts`` gets
-    ``pit_frame_shares`` / ``pit_frame_moved`` / ``pit_frame_apart``."""
+    ``pit_frame_moved`` / ``pit_frame_apart``."""
     hits = _shares_in(u, plan_wide, merged, pits)
     for k in sorted(hits):
-        if k not in zeros:
+        if k not in zeros or k not in airside:
             continue
-        zero, lift = zeros[k]
+        zero = zeros[k][0]
         # the pit (and the rigid zero) most of the share's feet in it read
-        ranked = sorted(hits[k].items(), key=lambda kv: (-kv[1], kv[0]))
-        if k in airside:
-            for (i, rigid), _n in ranked:
-                p = pits[i]
-                d = zero - rigid
-                ok = (p.id not in shifts and d >= 0.0
-                      and p.proud_m + d <= crest_max_m)
-                key = "pit_frame_moved" if ok else "pit_frame_apart"
-                counts[key] = counts.get(key, 0) + 1
-                if ok:
-                    shifts[p.id] = d
-            continue
-        several = len({z for _i, z in hits[k]}) > 1
-        (_i, rigid), _n = min(ranked, key=lambda kv: (
-            _stand_m(pits[kv[0][0]], stands) if several else 0.0, -kv[1], kv[0]))
-        zeros[k] = (rigid, lift)
-        counts["pit_frame_shares"] = counts.get("pit_frame_shares", 0) + 1
+        for (i, rigid), _n in sorted(hits[k].items(), key=lambda kv: (-kv[1], kv[0])):
+            p = pits[i]
+            d = zero - rigid
+            ok = p.id not in shifts and d >= 0.0 and p.proud_m + d <= crest_max_m
+            key = "pit_frame_moved" if ok else "pit_frame_apart"
+            counts[key] = counts.get(key, 0) + 1
+            if ok:
+                shifts[p.id] = d
 
 
 def shifted(records: _t.Sequence[_t.Mapping[str, _t.Any]], shifts: _t.Mapping[str, float]

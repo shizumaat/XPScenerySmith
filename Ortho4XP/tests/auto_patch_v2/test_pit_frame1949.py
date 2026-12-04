@@ -1,6 +1,6 @@
-"""#1949 (owner RULINGS 2026-11-11f, OMDB ``duong_ray``): a rail group meeting
-a station in a walled pit stays grouped with it; the more airside-visible of
-the two sets the shared frame (``airport/pit_frame``)."""
+"""#1949 (owner RULINGS 2026-11-11f, OMDB ``duong_ray``): a walled pit's
+frame rises to an airside share standing in it (``airport/pit_frame``); any
+other share takes its group's one zero (spec one-seat A2)."""
 from __future__ import annotations
 
 import types
@@ -41,12 +41,6 @@ def _join(u, zeros, airside=None, recs=None, crest=3.0):
                   airside or {}, pits, crest, shifts, counts)
     return shifts, counts
 
-
-def test_a_share_on_no_airside_rides_the_pit_rigidly():
-    zeros = {KEY: (2.2, 13.7)}
-    shifts, counts = _join(_frame(IN_PIT), zeros)
-    assert shifts == {} and counts == {"pit_frame_shares": 1}
-    assert abs(zeros[KEY][0] - (-12.4 + 13.469 + 0.219)) < 1e-9
 
 
 def test_an_airside_share_raises_the_pit_frame_to_it_within_the_crest_band():

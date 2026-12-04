@@ -632,8 +632,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     def _follow_own(m: _t.Any) -> frozenset:
         """12-03d: the member's components ``own_ground_coarsen`` joins."""
         return frozenset(p.comp for p in m.parts if p.pid in _all_free)
-    # #1949 (RULINGS 2026-11-11f): a rail group meeting a walled pit stays
-    # grouped with it; the more airside-visible of the two sets the frame
+    # #1949 (RULINGS 2026-11-11f): a walled pit's frame rises to an airside
+    # share standing in it (``pit_frame``); any other share takes its group zero
     _pit_join = _pit_joiner(plan, _gz, _gz_air, counts)
     _pit_shifts: dict[str, float] = {}
     # #1726: member id -> the zero of the terrain-adapted member it touches
@@ -1711,14 +1711,12 @@ def _pit_joiner(plan: RebakePlan, zeros: dict, airside: dict, counts: dict
     band; ``None`` for a plan with no walled pit."""
     from ..law import Law
     from . import pit_frame as _pf
-    from .airside_group_seat import stands_of
     pits = _pf.pits_of(getattr(plan, "authored_seats", ()) or ())
     if not pits:
         return None
     crest = float(Law.load().tables.structures.tunnel.object.authored_crest_max_m)
-    stands = stands_of(plan)
     return lambda u, pw, merged, shifts: _pf.join_frame(
-        u, pw, merged, zeros, airside, pits, crest, shifts, counts, stands)
+        u, pw, merged, zeros, airside, pits, crest, shifts, counts)
 
 
 def _row_of(record: Split, rows: "_t.Sequence | None") -> _t.Any:
