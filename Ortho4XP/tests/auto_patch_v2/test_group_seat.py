@@ -50,6 +50,8 @@ class _PM:
         self.faces = {k: SimpleNamespace(ring=tuple(v), holes=(), role=role, ref=f"r{k}")
                       for k, (role, v) in faces.items()}
 
+        self.registries = SimpleNamespace(landing_runouts={})
+
     def ring_vertices(self, cycle):
         return tuple(cycle)
 
@@ -64,7 +66,8 @@ def test_pins_are_hard_and_dead_rows_leave():
     out, rep = gs.pin_pads(pm, Law.load(), [seat], cs, levels={8: 97.0, 4: 98.0, 5: 98.0})
     # 3 is a hard pin's, 4 an apron's: neither is pinned
     assert rep == {"pinned": 2, "rigid": 0, "riser_vertices": 0, "dead_rows": 1,
-                   "constant_off": 0, "unpinned": {"apron": 0, "plateau": 0, "structure": 0},
+                   "constant_off": 0, "unpinned": {"apron": 0, "plateau": 0, "structure": 0,
+                                "runout": 0},
                    "datums": {}, "back": {}}
     assert [(d.a, d.b) for d in out.diffs] == [(2, 9)]
     pins = {r.terms[0][0]: r.hi for r in out.linears if r.terms[0][1] > 0}
@@ -132,3 +135,11 @@ def test_a_pad_welding_a_structure_is_left_to_it():
     seat = gs.GroupSeat(5, 10.0, "ground", (), ((1, "a", 0.0),))
     _cs, rep = gs.pin_pads(pm, Law.load(), [seat], ConstraintSet(), levels={})
     assert rep["back"] == {5: [(1, "structure")]} and rep["pinned"] == 0
+
+
+def test_a_landing_a_road_runs_out_to_is_left_to_the_landing_code():
+    pm = _PM({1: ("building", [1, 2, 3])})
+    pm.registries = SimpleNamespace(landing_runouts={"r#run": {"landing": "b/landing1"}})
+    seat = gs.GroupSeat(5, 10.0, "held", (), ((1, "b/landing1", 0.0),))
+    _cs, rep = gs.pin_pads(pm, Law.load(), [seat], ConstraintSet(), levels={})
+    assert rep["back"] == {5: [(1, "runout")]} and rep["pinned"] == 0

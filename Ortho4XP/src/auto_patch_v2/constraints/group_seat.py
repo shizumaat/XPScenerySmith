@@ -34,8 +34,9 @@ THE SEAT, in the owner's order (12-04b (2)):
    Every other level is a contact the airside must reach (12-04a (4)): it is
    REPORTED with its zero (``multi``), never acted on here.
 2. ``groundside`` -- else its largest contact with groundside pavement
-   (roads, lots): the median ``ground - y`` there, the level that pavement
-   reaches with no grade at the contact.
+   (roads, lots; a road ending on one of its pads is one): STAGE 2 places
+   the group (:data:`FREE`), rigid, where that pavement reaches it within
+   its grades; ``z0`` is read back off the solved pad.
 3. ``ground`` -- else the median ``ground - y`` over its ground contacts.
 
 A building near an apron but not touching it is not seated from it
@@ -50,8 +51,8 @@ a stage-2 unknown is pinned (``Linear`` both sides, as
 ``group_level._pin_rigid`` does); a vertex stage 1 levelled, a vertex a hard
 ``Pin`` holds, or a vertex two faces ask different levels of is not -- it is
 counted.  A face whose apron edge stage 1 levelled off ``z0 + y_k`` (by
-more than :data:`FEET_M`), or that welds a stage-2 apron plateau or a
-structure (a tunnel ramp, a wall), is not
+more than :data:`FEET_M`), that welds a stage-2 apron plateau or a
+structure (a tunnel ramp, a wall), or that a road runs out to (a landing), is not
 pinned at all: the airside holds it (23a); the seat lists it ``unpinned``.
 Every row whose vertices are then all pinned or constant is dead
 and leaves the set (a pad datum, a flat plate, a cap within the pad): the
@@ -200,6 +201,10 @@ class _Surface:
         ground = {r for r in pave - set(rolled) if not _T.is_rigid_role(law, r)}
         self.air = np.fromiter((r in rolled for r in roles), bool, len(roles))
         self.gs = np.fromiter((r in ground for r in roles), bool, len(roles))
+        from ..model.planar import face_vertex_set
+        #: the vertices groundside pavement faces carry (a road ending ON a pad)
+        self.gs_vertices = set().union(*(face_vertex_set(planar, f)
+                                         for f in planar.faces.values() if f.role in ground))
         self.levels, self.dem = levels, airport.dem
 
     def touching(self, e: np.ndarray, n: np.ndarray, kind: np.ndarray
@@ -342,10 +347,13 @@ def _held(planar: PlanarMap, law: Law, levels: _t.Mapping[int, float]) -> dict[i
     return out
 
 
-def _seat_of(surf: _Surface, st: list, cs: list, held: list) -> "tuple | None":
+def _seat_of(surf: _Surface, st: list, cs: list, held: list, paved: bool = False
+             ) -> "tuple | None":
     """``(z0, rule, other airside contacts, stations)`` of one group by the
     owner's order (module doc), or ``None`` with no ground under it.
-    ``held``: ``[(D - y_k, cells)]`` of the held pads the group owns."""
+    ``held``: ``[(D - y_k, cells)]`` of the held pads the group owns;
+    ``paved``: a groundside pavement face ends on one of its pads (a shared
+    vertex), a groundside contact the stations may not reach."""
     if held:
         held = sorted(held, key=lambda r: -r[1])
         return held[0][0], "held", [(c, z) for z, c in held[1:]], held[0][1]
@@ -362,12 +370,13 @@ def _seat_of(surf: _Surface, st: list, cs: list, held: list) -> "tuple | None":
     ce, cn, ch = (np.concatenate(a) for a in zip(*cs, strict=True))
     zs = [z - float(ch[i]) for i in _thin(np.arange(len(ce)))
           if (z := surf.ground(ce[i], cn[i])) is not None]
-    return (float(np.median(zs)), "ground", (), 0) if zs else None
+    return (float(np.median(zs)), "groundside" if paved else "ground", (), 0) if zs else None
 
 
 def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 levels: _t.Mapping[int, float]) -> list[GroupSeat]:
     """Every group's seat and the pad faces it owns (module doc)."""
+    from ..model.planar import face_vertex_set
     groups, conn = _groups(airport, law)
     maps = getattr(airport, "undersides", None) or {}
     by_map = _map_groups(airport, groups, conn)
@@ -391,8 +400,10 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     out: list[GroupSeat] = []
     for gid in sorted(cells):
         own = faces.get(gid, ())
+        paved = any(face_vertex_set(planar, planar.faces[f]) & surf.gs_vertices
+                    for f, _r, _yk, _c in own)
         seat = _seat_of(surf, stations[gid], cells[gid],
-                        [(held[f] - yk, c) for f, _r, yk, c in own if f in held])
+                        [(held[f] - yk, c) for f, _r, yk, c in own if f in held], paved)
         if seat is None:
             continue
         z0, src, multi, nst = seat
@@ -418,13 +429,14 @@ def _row_vertices(row: _t.Any) -> tuple[int, ...]:
 
 def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[int],
           held: _t.Container[int], levels: _t.Mapping[int, float],
-          soft: _t.Mapping[int, str] = _t.cast(_t.Mapping[int, str], {})
-          ) -> tuple[dict, int, list[float], dict]:
+          soft: _t.Mapping[int, str] = _t.cast(_t.Mapping[int, str], {}),
+          runout: _t.Container[str] = ()) -> tuple[dict, int, list[float], dict]:
     """``(vertex -> (its seat, y_k, ref), riser vertices, |constant - z0 -
     y_k|, gid -> [(face, why)] left unpinned)``: a vertex two pads (or two
     groups) ask different levels of is a riser and is left out.  A face is
     left to stage 2 whole when it welds a stage-2 airside or a structure
-    vertex (``soft``, :func:`_welded`) or a stage-1 constant on it stands more than
+    vertex (``soft``, :func:`_welded`), is a landing a road runs out to at
+    its grade (``runout``), or a stage-1 constant on it stands more than
     :data:`FEET_M` off ``z0 + y_k`` (``"apron"``): the airside holds that
     edge, and a pinned interior would fold the pad against it (23a)."""
     from ..model.planar import face_vertex_set
@@ -436,8 +448,9 @@ def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[
             vs = face_vertex_set(planar, planar.faces[fid])
             off = [abs(float(levels[v]) - s.z0 - yk) for v in vs if v in const]
             dev.extend(off)
-            why = next((soft[v] for v in vs if v in soft),
-                       "apron" if off and max(off) > FEET_M else None)
+            why = ("runout" if ref in runout else
+                   next((soft[v] for v in vs if v in soft),
+                        "apron" if off and max(off) > FEET_M else None))
             if why:
                 back.setdefault(s.gid, []).append((fid, why))
                 continue
@@ -458,6 +471,14 @@ def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[
 def _two_sided(terms: tuple, rhs: float, src: Source) -> tuple[Linear, Linear]:
     return (Linear(terms, None, rhs, src),
             Linear(tuple((v, -c) for v, c in terms), None, -rhs, src))
+
+
+def _runout_pads(planar: PlanarMap) -> frozenset[str]:
+    """The pads a road runs out to at its own grade
+    (``registries.landing_runouts``, #711): the landing code levels them."""
+    reg = getattr(getattr(planar, "registries", None), "landing_runouts", None) or {}
+    return frozenset(str(r["landing"]) for r in reg.values()
+                     if isinstance(r, dict) and r.get("landing"))
 
 
 def _welded(planar: PlanarMap, law: Law, cs: _t.Any, const: _t.Container[int]
@@ -506,7 +527,8 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     keep_out = {int(p.v) for p in cs.pins}.union(*(
         face_vertex_set(planar, f) for f in planar.faces.values() if f.role in air))
     soft = _welded(planar, law, cs, const)
-    at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft)
+    runout = _runout_pads(planar)
+    at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft, runout)
     pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}
     fixed = const | set(pins)
 
@@ -531,7 +553,7 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
         "pinned": len(pins), "rigid": len(at) - len(pins), "riser_vertices": riser,
         "dead_rows": dead, "constant_off": sum(1 for d in dev if d > SAME_M),
         "unpinned": {k: sum(1 for b in back.values() for _f, w in b if w == k)
-                     for k in ("apron", "plateau", "structure")},
+                     for k in ("apron", "plateau", "structure", "runout")},
         "datums": datums, "back": back}
 
 
