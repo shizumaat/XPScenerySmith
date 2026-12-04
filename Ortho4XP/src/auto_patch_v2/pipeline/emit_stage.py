@@ -471,6 +471,10 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # driver``: ``UI.loud_warning``); this package prints nothing
     from ..constraints.pad_warning import warnings_of
     report["warnings"] = warnings_of(pub.get("platforms"))
+    # owner RULINGS 2026-12-04e (2): a group meeting the airside at two
+    # heights the pavement cannot join within grade -- the same path
+    from ..constraints.group_seat import warnings_of as _seat_warnings
+    report["warnings"] += _seat_warnings((design_rep.reach_seed or {}).get("group_seat"))
     from .publication import gap_pieces, late_stage, pad_touch
     _gap_records = gap_pieces(late_report and late_report["cut"], cl.cells)
     if late_report is not None or _gap_records:
