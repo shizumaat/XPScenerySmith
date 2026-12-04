@@ -88,7 +88,7 @@ from ..airport.underside_levels import (
 )
 from ..geom.parts import nonempty_polygon_parts
 from ..geom.underside_map import BEHIND_M
-from ..geom.valid_area import valid_area
+from ..geom.valid_area import minus, valid_area
 from ..model.planar import STRIP_SUFFIX, level_pad_ref, plane_of, plane_origin_ref, plane_ref
 from ..model.slice_levels import UNDERSIDE_KIND
 
@@ -416,8 +416,9 @@ def _paved_band(P: _t.Any, near: "tuple[_t.Any, list, list[int]]", d: float) -> 
 def _grown(hits: list, d: float, P: _t.Any) -> _t.Any:
     """``P`` within ``d`` of ``hits`` (each made valid: a region's ring may
     self-touch)."""
-    return valid_area(valid_area(unary_union([valid_area(h) for h in hits]))
-                      .buffer(d, join_style=2).intersection(P))
+    near = valid_area(valid_area(unary_union([valid_area(h) for h in hits]))
+                      .buffer(d, join_style=2))
+    return valid_area(minus(P, minus(P, near)))
 
 
 def slice_pads(pad_regions: list, base_regions: _t.Sequence, airport: _t.Any, law: _t.Any,
@@ -467,9 +468,17 @@ def slice_pads(pad_regions: list, base_regions: _t.Sequence, airport: _t.Any, la
         # the strips, whose float edges would leave a spike at a corner)
         rest = [geo for _q, geo in slices] + [geo for _q, geo in strips] + [
             geo.buffer(float(grid), join_style=2) for _q, geo in slices]
-        whole = valid_area(P.difference(unary_union(rest)))
-        drop.update(ix)
-        add += [_dc.replace(tmpl, ref=key, polygon=q) for q in nonempty_polygon_parts(whole)]
+        cut = valid_area(unary_union(rest))
+        for i in ix:
+            # a piece no slice reaches is kept as it is (its outline, and the
+            # airside weld on it, untouched: MEASURED CYYZ, re-noding the
+            # whole outline moved the apron pav105 1.16 m)
+            r = pad_regions[i]
+            if valid_area(minus(r.polygon, minus(r.polygon, cut))).area <= 0.0:
+                continue
+            drop.add(i)
+            add += [_dc.replace(r, polygon=q)
+                    for q in nonempty_polygon_parts(valid_area(minus(r.polygon, cut)))]
         reg.underside_levels[key] = levels[base].y
         for q, geo in slices:
             ref = names[q]
