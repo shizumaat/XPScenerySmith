@@ -11,17 +11,6 @@ of a SOLID: a part ``[placement] chain_min_height_m`` tall, or standing over
 its own ground (``[rebake] elevated_base_m``: a roof, a canopy, a deck), that
 is no line part itself.
 
-A FENCE LINE stands free whatever it runs along (owner RULINGS 2026-12-04d,
-fences and walls are treated like tracks): a run of line parts LOWER THAN A
-WALL (``[placement] chain_min_height_m``, the height :meth:`FreeLaw.solid`
-reads a wall by), each within reach of the next, that spans a long
-connector's length (``[placement] connector_span_m``, 12-04c), none of them
-more than half UNDER a roof (a solid over its own ground whose outline
-covers it).  A 0.7-0.9 m fence along a hangar's 11.5 m walls for 200-300 m
-was read as that hangar's wall and seated rigid with it; a door or a trim
-on a facade is no such run and stays its building's.  A roof ON a free
-line still takes it into its group (#2377, ``stacked_contact``).
-
 A free line also STANDS on its frame's ground (its lowest ``y`` within
 ``elevated_base_m`` of the zero, over and under: a railing on a deck is over
 it, a trench wall and a sunken track are under it) and is no wider than the
@@ -54,7 +43,6 @@ class FreeLaw:
     line: _lo.LineLaw
     elevated_base_m: float
     walled_m: float
-    run_m: float = 0.0
 
     def stands(self, p: _t.Any) -> bool:
         """Does the part stand on its frame's ground on its own feet?"""
@@ -75,8 +63,7 @@ def free_law() -> FreeLaw:
     law = Law.load()
     st = law.tables.structures
     return FreeLaw(_lo.line_law(law), float(st.rebake.elevated_base_m),
-                   float(st.placement.chain_min_height_m),
-                   float(st.placement.connector_span_m))
+                   float(st.placement.chain_min_height_m))
 
 
 class Solids:
@@ -95,15 +82,6 @@ class Solids:
             return True
         hit = self._tree.query(shapely.points(pts), predicate="dwithin", distance=reach_m)[0]
         return 2 * len(set(hit.tolist())) <= len(pts)
-
-    def over(self, shape: _t.Any) -> bool:
-        """Does more than half of the outline ``shape`` lie under them?"""
-        near = self._tree.query(shape, predicate="intersects").tolist() if self._polys else []
-        if not near:
-            return False
-        from shapely.ops import unary_union
-        under = unary_union([self._polys[k] for k in near])
-        return 2.0 * float(shape.intersection(under).area) > float(shape.area)
 
     def free_shape(self, shape: _t.Any, reach_m: float) -> bool:
         """Is at most half of the outline ``shape`` beside one?"""
@@ -160,55 +138,12 @@ def free_line_pids(u: _t.Any, reach_m: float,
         if gs and all(_lo.is_line_outline(g, float(p.height_m), law.line)
                       and _width_m(g) <= reach_m for g in gs):
             cand[p.pid] = gs
-    heights = {p.pid: float(p.height_m) for p in parts if p.pid in cand}
     if cand:
         solids = Solids([g for p in parts if p.pid not in cand and law.solid(p)
                          for g in outlines(p)])
-        # owner RULINGS 2026-12-04d: a FENCE LINE is free whatever it runs
-        # along -- a low run a long connector's length, no roof over it
-        roofs = Solids([g for p in parts if p.pid not in cand and law.solid(p)
-                        and float(getattr(p, "base_y", 0.0)) > law.elevated_base_m
-                        for g in outlines(p)])
-        low = {q: gs for q, gs in cand.items() if heights[q] < law.walled_m
-               and not any(roofs.over(g) for g in gs)}
-        out.update(_fence_runs(low, reach_m, law.run_m))
         out.update(q for q, gs in cand.items()
                    if all(solids.free_shape(g, reach_m) for g in gs))
     return frozenset(out)
-
-
-def _fence_runs(low: _t.Mapping[int, list], reach_m: float,
-                run_m: float) -> set:
-    """The ids in ``low`` (id -> outlines, local metres) whose run -- the
-    outlines each within ``reach_m`` of the next -- spans ``run_m`` (the
-    diagonal of its bounds); none where ``run_m`` is 0."""
-    if run_m <= 0.0 or not low:
-        return set()
-    import shapely
-    ids = [q for q, gs in low.items() for _g in gs]
-    geoms = [g for gs in low.values() for g in gs]
-    i, j = shapely.STRtree(geoms).query(geoms, predicate="dwithin", distance=reach_m)
-    root = list(range(len(geoms)))
-
-    def find(a: int) -> int:
-        while root[a] != a:
-            root[a] = root[root[a]]
-            a = root[a]
-        return a
-    for a, b in zip(i.tolist(), j.tolist(), strict=True):
-        root[find(a)] = find(b)
-    first: dict[int, int] = {}
-    for a, q in enumerate(ids):           # one part's outlines are one run
-        root[find(a)] = find(first.setdefault(q, a))
-    runs: dict[int, list[int]] = {}
-    for a in range(len(geoms)):
-        runs.setdefault(find(a), []).append(a)
-    out: set = set()
-    for members in runs.values():
-        x0, y0, x1, y1 = shapely.total_bounds([geoms[a] for a in members])
-        if float(np.hypot(x1 - x0, y1 - y0)) >= run_m:
-            out.update(ids[a] for a in members)
-    return out
 
 
 def _rim_stations(g: _t.Any, step_m: float) -> np.ndarray:

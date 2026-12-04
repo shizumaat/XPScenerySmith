@@ -7,7 +7,6 @@ from __future__ import annotations
 import types
 
 from auto_patch_v2.airport import connector_track as CT
-from auto_patch_v2.airport import free_line as FL
 from auto_patch_v2.airport.footprint_connector import ConnectorVerdict
 from auto_patch_v2.airport.footprint_view import FREE
 
@@ -76,30 +75,3 @@ def test_a_cut_long_thin_connector_parts_out_with_each_stretch_of_its_member():
     assert got == [frozenset({1, 2}), frozenset({3}), frozenset({4})]
     assert CT.track_parts(plan, [_verdict((1, 2), thin=False)], groups) == [frozenset({1, 2})]
     assert CT.track_parts(plan, [_verdict((1, 2), solid=True)], groups) == []
-
-
-def _part(pid, x0, x1, y0, y1, h, base=0.0):
-    r = ((y0 * D, x0 * D), (y0 * D, x1 * D), (y1 * D, x1 * D), (y1 * D, x0 * D))
-    return types.SimpleNamespace(pid=pid, rings=(r,), box=(y0 * D, x0 * D, y1 * D, x1 * D),
-                                 line=False, height_m=h, base_y=base, feet=((0.0, 0.0, 0.0),),
-                                 scatter=False)
-
-
-def _free(*parts):
-    u = types.SimpleNamespace(id="f", anchor=(0.0, 0.0),
-                              members=[types.SimpleNamespace(parts=parts)])
-    return FL.free_line_pids(u, 1.0)
-
-
-def test_a_fence_along_a_hall_stands_free_and_a_wall_or_a_door_does_not():
-    hall = _part(1, 0.0, 230.0, 0.0, 20.0, 11.5)
-    fence = [_part(2 + k, 23.0 * k, 23.0 * k + 23.0, 20.3, 20.4, 0.9)
-             for k in range(10)]                     # 0.3 m off the wall, 230 m
-    assert _free(hall, *fence) == {2 + k for k in range(10)}
-    assert _free(hall, *fence[:5]) == frozenset()            # 115 m: a trim, no fence
-    door = _part(20, 10.0, 12.0, 20.0, 20.2, 2.2)            # in the hall's wall
-    assert _free(hall, door) == frozenset()
-    wall = _part(30, 0.0, 230.0, 20.3, 20.4, 4.0)            # a wall's height: the hall's
-    assert _free(hall, wall) == frozenset()
-    roof = _part(40, -1.0, 231.0, -1.0, 21.0, 0.3, base=3.0)  # a roof over the fence
-    assert _free(hall, *fence, roof) == frozenset()
