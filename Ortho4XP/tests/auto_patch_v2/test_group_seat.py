@@ -96,6 +96,24 @@ def test_a_vertex_two_levels_ask_for_is_a_riser():
     assert rep["back"] == {5: [(1, "riser"), (2, "riser")]}
 
 
+def test_a_pad_meeting_a_kept_landing_or_a_foreign_held_pad_is_a_riser():
+    """A pad face sharing a vertex with a level today's rows hold (a kept
+    landing; a held pad's face when the group is not seated by that held
+    pad) is left to today's rows; a held-seated group's pad beside its held
+    pad is pinned (one level, group_pads)."""
+    pm = _PM({1: ("building", [1, 2, 3]), 2: ("building", [3, 4, 5]),
+              3: ("building", [6, 7, 8]), 4: ("building", [8, 9, 10])})
+    air = gs.GroupSeat(5, 10.0, "airside", (), ((1, "a", 0.0),), kept=((2, "landing"),))
+    out, risers, _dev, back = gs._pins(pm, [air], set(), set(), {})
+    assert out == {} and risers == 0 and back == {5: [(2, "landing"), (1, "riser")]}
+    held = {8, 9, 10}                                       # face 4 is a held pad's
+    on_air = gs.GroupSeat(6, 10.0, "airside", (), ((3, "c", 0.0),))
+    assert gs._pins(pm, [on_air], set(), set(), {}, held_v=held)[3] == {6: [(3, "riser")]}
+    on_held = gs.GroupSeat(6, 10.0, "held", (), ((3, "c", 0.0),))
+    out, _r, _d, back = gs._pins(pm, [on_held], set(), set(), {}, held_v=held)
+    assert set(out) == {6, 7, 8} and back == {}
+
+
 def test_published_names_the_groups_parts():
     view = SimpleNamespace(group_of=lambda: {10: 1, 11: 1, 12: -1, 13: 2})
     airport = SimpleNamespace(partition=SimpleNamespace(footprint=view, connectors=None))
