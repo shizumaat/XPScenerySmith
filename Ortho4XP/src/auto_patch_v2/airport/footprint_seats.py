@@ -81,9 +81,12 @@ def plan_wide_seats(plan: _t.Any, surface: _ar.Surface,
     # connector leaves its unit's chain here too, and is seated on its low
     # end's contact below; a SOLID one is an ordinary member of the unit it
     # joins.  A plan written before the stamp keeps the staged reading.
-    from .footprint_connector import cut_pids, verdicts_of
+    from .footprint_connector import verdicts_of
     stamped = verdicts_of(plan) if connector_span_m > 0.0 else None
-    cut = cut_pids(stamped) if stamped else frozenset()
+    # 12-04c (1) / 12-04g: a cut long thin connector leaves its units
+    # with its supports
+    from .connector_track import track_cut
+    cut = track_cut(plan, stamped) if stamped else frozenset()
     units, conns = plan_units_and_connectors(plan, touch_m,
                                              connector_span_m, counts,
                                              chain_min_height_m,

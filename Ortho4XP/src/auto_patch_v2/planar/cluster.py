@@ -189,7 +189,8 @@ def connector_verdicts(airport: Airport, law: Law, pool: _t.Any = None) -> tuple
         gap_max_m=float(getattr(pl, "connector_solid_gap_m", 0.0)),
         step_max_m=float(pl.connector_step_max_m),
         sheet_chain_min_fraction=_sheet_chain_min_fraction(law),
-        counts=counts, pool=pool)
+        counts=counts, pool=pool,
+        thin_ratio=float(getattr(pl, "connector_thin_ratio", 0.0)))  # 12-04g
     WHY.update({k: v for k, v in counts.items()})
     return got
 
@@ -238,8 +239,13 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
     free = free_linear_pids(part, float(pl.connector_span_m),
                             float(getattr(pl, "connector_solid_gap_m", 0.0)),
                             tall, olaw)
-    cut = cut_pids(verdicts) | free
-    linear = linear_pids(verdicts) | free   # RULINGS 2026-09-29v (1)
+    # owner RULINGS 2026-12-04c (1) / 12-04g: a cut long thin connector
+    # leaves its chains with its supports, as at the object stage
+    from ..airport.connector_track import track_cut
+    tracks = track_cut(part, verdicts) if verdicts else frozenset()
+    cut = cut_pids(verdicts) | tracks | free
+    linear = (linear_pids(verdicts) | (tracks - cut_pids(verdicts))
+              | free)   # RULINGS 2026-09-29v (1)
     WHY["free_linear_pids"] = len(free)
     WHY["connectors_cut"] = sum(1 for v in verdicts if not v.solid)
     WHY["connectors_solid"] = sum(1 for v in verdicts if v.solid)

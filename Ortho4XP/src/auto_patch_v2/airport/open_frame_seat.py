@@ -43,7 +43,7 @@ from .cut_portal_seat import CUT_BRIDGE_PLATE
 __all__ = ["OPEN_KINDS", "rigid_open", "open_zero", "frame_zero", "unit_root",
            "frame_lifts", "carried_lift",
            "group_key", "root_zeros", "body_root",
-           "group_zero",
+           "group_zero", "loose_to",
            "GROUP_REASON", "at_zero", "walled_lead", "walled_unit_zero", "UNIT_FREE_PLATES",
            "plate_led",
            "WALLED_SRC",
@@ -391,7 +391,8 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
                led: "set[str] | None" = None,
                float_bar: "tuple[float, float] | None" = None,
                held: "set[str] | None" = None,
-               decks: _t.AbstractSet[str] = frozenset()) -> _t.Any:
+               decks: _t.AbstractSet[str] = frozenset(),
+               root_of: "_t.Callable[[_t.Any], str | None] | None" = None) -> _t.Any:
     """R5 / 22o: every body of ``record`` (a placement of frame ``frame``,
     the plan unit id) whose parts belong to a GROUP takes the ONE zero of
     that frame's share of it (:func:`root_zeros`), whatever pass seated it.
@@ -445,9 +446,13 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     and tilts a long deck) -- and a body carried by one of its files rides
     it, whatever group its own parts name (HECA's 1.66 km rail sat 32 m
     under its terminal end at its own low end's zero, its rail-top riders
-    16-21 m over the ground at the terminal's)."""
+    16-21 m over the ground at the terminal's).
+
+    ``root_of`` (spec one-seat A1) replaces :func:`_group_of` as the body's
+    group: ``None`` for a body of an excepted class (RULINGS 2026-12-04a
+    (5)/(6)), which takes no group zero."""
     if adapted_zero is not None:
-        record = _loose_to(record, m, adapted_zero, tol_m, counts)
+        record = loose_to(record, m, adapted_zero, tol_m, counts)
     lead = walled_lead(record, m, surface)
     if lead is not None:
         # #1201 (owner sim read 2026-10-28, KSEA 16L): A WALLED PLATE'S DATUM
@@ -466,7 +471,8 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
         return record
     if not plan_wide or not zeros:
         return record
-    roots = {id(b): _group_of(b, plan_wide, file_root, decks) for b in record.bodies}
+    roots = {id(b): (root_of(b) if root_of is not None
+                     else _group_of(b, plan_wide, file_root, decks)) for b in record.bodies}
 
     def target(r: str) -> "float | None":
         z = zeros.get(group_key(r, frame))
@@ -630,7 +636,7 @@ def _tilted(b: _t.Any) -> bool:
     return bool(s is not None and getattr(s, "applied", False))
 
 
-def _loose_to(record: _t.Any, m: _t.Any, zero: float, tol_m: float,
+def loose_to(record: _t.Any, m: _t.Any, zero: float, tol_m: float,
               counts: dict) -> _t.Any:
     """``record`` with its footless own-ground bodies more than ``tol_m``
     off ``zero`` moved onto it (:func:`group_zero`'s #1726 clause)."""

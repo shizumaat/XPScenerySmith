@@ -53,7 +53,8 @@ import typing as _t
 import numpy as np
 
 __all__ = ["FREE", "SOLID", "THIN", "SHEET", "LINE", "view",
-           "shaped_by", "log_line", "ROOT", "group_root", "plan_groups", "group_seats"]
+           "shaped_by", "log_line", "ROOT", "group_root", "plan_groups", "group_seats",
+           "cut_groups", "cut_view"]
 
 #: the group id of a free line: no group
 FREE = -1
@@ -491,3 +492,29 @@ def group_seats(groups: _t.Mapping[int, int], plan_wide: _t.Mapping[int, tuple]
         seat = plan_wide.get(pid)
         out[pid] = (group_root(gid),) + (tuple(seat[1:]) if seat else (None,))
     return out
+
+
+def cut_view(plan: _t.Any, groups: _t.Mapping[int, int], span_m: float, touch_m: float,
+             counts: "dict | None" = None) -> "tuple[dict[int, int], frozenset[str]]":
+    """THE OBJECT STAGE'S GROUPS: ``groups`` (:func:`plan_groups`) with each
+    CUT connector (``footprint_connector``'s stamped verdict, RULINGS
+    2026-12-02a V3; a long thin connector of 2026-12-04c/g with the rest of
+    its member, ``connector_track.track_parts``) parted out as a
+    group of its own (:func:`cut_groups`), and those groups' roots (they and
+    what their files carry take no group zero,
+    ``open_frame_seat.group_zero``); unchanged with none.  The rigidity
+    census reads the groups here too (``tools/seat_feet_census.py``)."""
+    from . import footprint_connector as _fcv
+    got = _fcv.verdicts_of(plan) if span_m > 0.0 else None
+    cut = [v for v in got or () if not v.solid]
+    if not cut or touch_m <= 0.0:
+        return dict(groups), frozenset()
+    if counts is not None:
+        counts["view_connectors_cut"] = len(cut)
+    # 12-04c (1) / 12-04g: a cut long thin connector parts out with its
+    # supports (``connector_track``)
+    from .connector_track import track_parts
+    own = track_parts(plan, cut, groups)
+    pids = frozenset().union(*own)
+    out = cut_groups(plan, groups, pids, touch_m, own=own)
+    return out, frozenset(group_root(out[p]) for p in pids if p in out)

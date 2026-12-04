@@ -474,6 +474,9 @@ class Placement:
     #: largest end-ground step a SOLID connector may join its two units
     #: across; a taller step CUTS the connector.
     connector_step_max_m: float = 4.95
+    #: owner RULINGS 2026-12-04g (1): a long thin connector's least ratio of
+    #: length to width (``airport.connector_track``).  0 disarms the class.
+    connector_thin_ratio: float = 8.0
 
     # ── §16g (10) (12) THE TWO PAD-ADMISSION GATES, PORTED FROM v1 ──
     # (issue #101; owner RULINGS 2026-10-02v (3), verbatim: "We definitely

@@ -105,11 +105,14 @@ class Fixed:
     FIXED): ``frames`` (plan unit id -> why: an open frame, an airside
     deck, a bridge, a free bridge, a terrain-adapted member), ``afloat``
     (#1896: files kept over water) and ``led`` (#1201: the walled-plate-led
-    ``group_key``s)."""
+    ``group_key``s); ``rigid`` (spec one-seat A1, RULINGS 2026-12-04b
+    (1)): the ``(placement id, body id)`` of every body at its group's one
+    zero -- no pass after the zero moves it."""
 
     frames: _t.Mapping[str, str] = _dc.field(default_factory=dict)
     afloat: _t.AbstractSet[str] = frozenset()
     led: _t.AbstractSet[str] = frozenset()
+    rigid: _t.AbstractSet[tuple[str, int]] = frozenset()
 
 
 def law_of(placement: _t.Any) -> "_TouchLaw | None":
@@ -136,6 +139,7 @@ def _mark_fixed(nodes: list, splits: _t.Sequence[_t.Any], members: _t.Mapping,
         m = members[rec.placement_id][1]
         gate = fixed.frames.get(n.frame, "")
         n.fixed = (
+            "one_group_zero" if (str(rec.placement_id), int(b.body_id)) in fixed.rigid else
             f"plate_{m.plate_kind}" if getattr(m, "plate_kind", "") else
             "afloat" if n.name in fixed.afloat else
             "walled_plate_led" if (n.key[0] in led_recs or
@@ -380,7 +384,8 @@ def seat_touching(splits: _t.Sequence[_t.Any], plan: _t.Any,
               for r in splits]
     level, level_rows = _tf.untilt_floating(
         splits, members, surface, band_m=band_m, contact_tol_m=law.contact_tol_m,
-        tol_m=law.tol_m, sink_max_m=SEAT_MAX_M, counts=counts)
+        tol_m=law.tol_m, sink_max_m=SEAT_MAX_M, counts=counts,
+        fixed=(fixed or Fixed()).rigid)
     level_changed = {ri for ri, _j in level}
     if level:
         lr = _riders(before, frames, level, set(level), law.tol_m)

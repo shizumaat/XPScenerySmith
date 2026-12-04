@@ -333,6 +333,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.hung_rows",
         "auto_patch_v2.airport.written_group",
+        "auto_patch_v2.airport.one_zero",
+        "auto_patch_v2.airport.connector_track",
         "auto_patch_v2.airport.stacked_contact",
         "auto_patch_v2.airport.stand_floor",
         "auto_patch_v2.airport.unit_storey",
@@ -682,6 +684,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.hung_rows",
         "auto_patch_v2.airport.written_group",
+        "auto_patch_v2.airport.one_zero",
+        "auto_patch_v2.airport.connector_track",
         "auto_patch_v2.airport.stacked_contact",
         "auto_patch_v2.airport.stand_floor",
         "auto_patch_v2.airport.trench_objects",
@@ -1196,6 +1200,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.hung_rows",
         "auto_patch_v2.airport.written_group",
+        "auto_patch_v2.airport.one_zero",
+        "auto_patch_v2.airport.connector_track",
         "auto_patch_v2.airport.stacked_contact",
         "auto_patch_v2.airport.stand_floor",
         "auto_patch_v2.airport.wall_class",
@@ -1445,6 +1451,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.hung_rows",
         "auto_patch_v2.airport.written_group",
+        "auto_patch_v2.airport.one_zero",
+        "auto_patch_v2.airport.connector_track",
         "auto_patch_v2.airport.stacked_contact",
         "auto_patch_v2.airport.stand_floor",
         "auto_patch_v2.airport.wall_class",
@@ -1757,6 +1765,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.group_anchor",
         "auto_patch_v2.airport.hung_rows",
         "auto_patch_v2.airport.written_group",
+        "auto_patch_v2.airport.one_zero",
+        "auto_patch_v2.airport.connector_track",
         "auto_patch_v2.airport.stacked_contact",
         "auto_patch_v2.airport.stand_floor",
         "auto_patch_v2.airport.unit_storey",
@@ -2778,6 +2788,8 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.touch_graph airport.touch_seat
     airport.group_anchor constraints.gap_follow law.deck_gen_schema
     airport.hung_rows airport.written_group airport.stacked_contact airport.stand_floor
+    airport.one_zero
+    airport.connector_track
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
@@ -2879,6 +2891,8 @@ CODE_MODULES["jetway_strip"] = _mods("""
     model.free_bridge
     airport.apt_edit airport.touch_graph airport.touch_seat airport.group_anchor law.deck_gen_schema
     airport.hung_rows airport.written_group airport.stacked_contact airport.stand_floor
+    airport.one_zero
+    airport.connector_track
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
@@ -3109,6 +3123,8 @@ CODE_MODULES["solve"] = _mods("""
     airport.touch_seat
     airport.group_anchor law.deck_gen_schema planar.deck_generated planar.short_bore
     airport.hung_rows airport.written_group airport.stacked_contact airport.stand_floor
+    airport.one_zero
+    airport.connector_track
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
@@ -3362,6 +3378,8 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.touch_seat
     airport.group_anchor law.deck_gen_schema planar.deck_generated planar.short_bore
     airport.hung_rows airport.written_group airport.stacked_contact airport.stand_floor
+    airport.one_zero
+    airport.connector_track
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
@@ -3557,6 +3575,8 @@ CODE_MODULES["emit"] = _mods("""
     airport.portal_objects airport.stack_walls airport.touch_graph airport.touch_seat
     airport.group_anchor
     airport.hung_rows airport.written_group airport.stacked_contact airport.stand_floor
+    airport.one_zero
+    airport.connector_track
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
@@ -3735,6 +3755,8 @@ CODE_MODULES["verify"] = _mods("""
     airport.dsf_heights airport.facade_seat airport.ground_route_ways airport.stack_walls
     airport.touch_graph airport.touch_seat airport.group_anchor geom.end_line geom.plate_heights
     airport.hung_rows airport.written_group airport.stacked_contact airport.stand_floor
+    airport.one_zero
+    airport.connector_track
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
