@@ -1323,29 +1323,33 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
 
         def _seat_chain(record, mm, st_, _brf=_bridge_frame, _air=airside,
                         _of=open_frame, _fr=free):
-            """One record's seats; spec one-seat A1: its grouped bodies end
-            at their group's ONE zero (``one_zero``), no guard, last; the
-            own-ground weld after it moves none of them."""
-            record = _airside_deck(record, mm, _air, counts)
-            record = _rigid_open(record, mm, _of, _root_of, surface, _float_bar, counts)
+            """One record's seats (spec one-seat A1/A2).  The class seats
+            first -- an airside deck, an open frame, a pack cut's decks, a
+            bridge (12-04a (5)/(6)); a bridge frame's record ends there.
+            Any other record's grouped bodies end at their group's ONE
+            zero (``one_zero``), no guard, last; the own-ground weld after
+            it moves none of them."""
+            record = _rigid_open(_airside_deck(record, mm, _air, counts), mm, _of,
+                                 _root_of, surface, _float_bar, counts)
             record = _free_bridge_seat(_one_bridge(_cut_decks(record, mm), mm), mm, _fr)
-            if not _brf or _plate_led(mm):
-                def _rt(b, _m=mm):
-                    return None if _own_class(b, _m) else _member_root(b, _m)
-                if _az.get(mm.id) is not None:
-                    # #1726 first: a loose piece hangs in its shell's frame,
-                    # the seat :func:`one_zero.first_seat` then reads
-                    record = _loose_to(record, mm, _az[mm.id], _oz.TOL_M, counts)
-                _oz.first_seat(record, _rt, _one, _gz1)
-                record = _group_zero(record, mm, _gw, _gz1, counts, _oz.ANY_FRAME,
-                                     tol_m=_oz.TOL_M, adapted_zero=_az.get(mm.id),
-                                     surface=surface, solo=_gz1_solo, led=_gz_led,
-                                     root_of=_rt)
-            if not (_of or _brf) or _plate_led(mm):
-                record = _weld_own_ground(                               # #1146
-                    record, mm, st_.cutter, counts, follow_own=_follow_own(mm),  # 12-03d
-                    fixed=lambda b, _m=mm: _rigid(b, _m))
-            return record
+            if _brf and not _plate_led(mm):
+                return record
+
+            def _rt(b, _m=mm):
+                return None if _own_class(b, _m) else _member_root(b, _m)
+            if _az.get(mm.id) is not None:
+                # #1726 first: a loose piece hangs in its shell's frame, the
+                # seat :func:`one_zero.first_seat` then reads
+                record = _loose_to(record, mm, _az[mm.id], _oz.TOL_M, counts)
+            _oz.first_seat(record, _rt, _one, _gz1)
+            record = _group_zero(record, mm, _gw, _gz1, counts, _oz.ANY_FRAME,
+                                 tol_m=_oz.TOL_M, surface=surface, solo=_gz1_solo,
+                                 led=_gz_led, root_of=_rt)
+            if _of and not _plate_led(mm):
+                return record
+            return _weld_own_ground(                                     # #1146
+                record, mm, st_.cutter, counts, follow_own=_follow_own(mm),  # 12-03d
+                fixed=lambda b, _m=mm: _rigid(b, _m))
 
         def _tag_own(record, mm):
             """The grouped bodies routed by class marked as such (census)."""
@@ -1630,7 +1634,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         from . import touch_seat as _ts
         splits, _touch = _ts.seat_touching(
             splits, plan, _gw, counts, law=touch_seat,
-            fixed=_ts.Fixed(_gated, frozenset(_gz_led), _rigid_keys),
+            fixed=_ts.Fixed(_gated, _rigid_keys),
             cut_log=_cut_log, write=write, unit_seats=_unit_seats,
             surface=surface, band_m=foot_band_m)
     if deck_warp is not None and splits:

@@ -64,7 +64,7 @@ from . import connector_warp as _cw
 from . import stacked_deck as _sd
 from . import tilt_float as _tf
 from . import touch_graph as _tg
-from .open_frame_seat import at_zero, group_key, unit_root
+from .open_frame_seat import at_zero, unit_root
 from .placement_file import recut
 
 __all__ = ["Fixed", "law_of", "seat_touching", "REASON",
@@ -103,13 +103,12 @@ class _TouchLaw:
 class Fixed:
     """What the pass may not move beyond the bodies themselves (§1.3
     FIXED): ``frames`` (plan unit id -> why: an open frame, an airside
-    deck, a bridge, a free bridge, a terrain-adapted member) and ``led`` (#1201: the walled-plate-led
-    ``group_key``s); ``rigid`` (spec one-seat A1, RULINGS 2026-12-04b
-    (1)): the ``(placement id, body id)`` of every body at its group's one
-    zero -- no pass after the zero moves it."""
+    deck, a bridge, a free bridge, a terrain-adapted member) and ``rigid``
+    (spec one-seat A1, RULINGS 2026-12-04b (1)): the ``(placement id, body
+    id)`` of every body at its group's one zero -- no pass after the zero
+    moves it."""
 
     frames: _t.Mapping[str, str] = _dc.field(default_factory=dict)
-    led: _t.AbstractSet[str] = frozenset()
     rigid: _t.AbstractSet[tuple[str, int]] = frozenset()
 
 
@@ -139,8 +138,7 @@ def _mark_fixed(nodes: list, splits: _t.Sequence[_t.Any], members: _t.Mapping,
         n.fixed = (
             "one_group_zero" if (str(rec.placement_id), int(b.body_id)) in fixed.rigid else
             f"plate_{m.plate_kind}" if getattr(m, "plate_kind", "") else
-            "walled_plate_led" if (n.key[0] in led_recs or
-                                   group_key(n.unit, n.frame) in fixed.led) else
+            "walled_plate_led" if n.key[0] in led_recs else
             "isolated" if getattr(b.anchor, "isolated", "") else
             gate if gate and not (n.kind == _tg.CONNECTOR and n.carrier) else "")
     by_name = {(n.frame, n.name): n for n in nodes}

@@ -96,7 +96,7 @@ def test_a_loose_own_ground_piece_of_a_touching_file_takes_the_adapted_zero():
                  _body(1, 44.99, f"{OWN_GROUND}: no carrier"),
                  _body(2, 47.00, "carried by another file")))
     counts: dict = {}
-    out = OFS.group_zero(rec, m, {}, {}, counts, "unit:6", adapted_zero=42.58)
+    out = OFS.loose_to(rec, m, 42.58, 0.05, counts)
     got = [round(b.anchor.surface_z - b.anchor.y_zero, 2) for b in out.bodies]
     assert got == [42.58, 42.58, 47.0]
     assert counts["adapted_frame_loose_bodies"] == 2

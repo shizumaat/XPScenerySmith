@@ -106,7 +106,7 @@ def test_a_loose_piece_moved_onto_the_frame_keeps_no_lift():
     b = Body(0, AR.OTHER, (0,), a, "Airport/T/deco__b0.obj", lift_m=8.399)
     m = types.SimpleNamespace(id="deco", resource="Airport/T/deco.obj", zero_y=0.0)
     rec = Split(0, m.id, m.resource, "/x/" + m.resource, ORIGIN[0], ORIGIN[1], 0.0, (b,))
-    out = OFS.group_zero(rec, m, {}, {}, {}, "unit:19", adapted_zero=310.596)
+    out = OFS.loose_to(rec, m, 310.596, 0.05, {})
     got = out.bodies[0]
     assert abs(got.anchor.surface_z - got.anchor.y_zero - 310.596) < 1e-9
     row = types.SimpleNamespace(kind="OBJECT_AGL", elevation=8.399, def_path=m.resource)

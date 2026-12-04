@@ -79,7 +79,7 @@ def rigid_open(record: _t.Any, m: _t.Any, open_frame: bool,
 
     THE Q5 GUARD (RULINGS 2026-12-02a Q5): a body the one zero would RAISE
     so that a standing part of it floats over the bar (``float_bar`` on
-    ``surface``, :func:`group_zero`'s) keeps its seat, counted
+    ``surface``, :func:`_floats`) keeps its seat, counted
     ``rigid_open_kept_afloat``."""
     bodies = record.bodies
     if not open_frame or len(bodies) < 2:
@@ -359,7 +359,6 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
                zeros: _t.Mapping[str, tuple[float, float]], counts: dict,
                frame: str = "", tol_m: float = 0.05,
                file_root: "_t.Mapping[str, str] | None" = None,
-               adapted_zero: "float | None" = None,
                surface: _t.Any = None,
                solo: _t.AbstractSet[str] = frozenset(),
                led: "set[str] | None" = None,
@@ -374,14 +373,9 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     group's body off its zero (spec one-seat A1/A2: the Q5 float guard and
     #1896's over-water hold are gone with the per-share zero).
 
-    #1726: ``adapted_zero`` (``adapted_riders.member_zeros``) is the zero of
-    the terrain-adapted member this placement's file touches; its
-    footless OWN-GROUND pieces, in no unit, hang in that frame and take
-    it (KBWI's skylight panes stood 1.1 m under and 2.4 m over it).
-
     #2060: a body carrying an APPLIED seat tilt that is the ONLY body of
     its share — the share's parts are one member's (``solo``,
-    :func:`root_zeros`' ``solo_out``) and no other body of the record
+    ``one_zero.solo_keys``) and no other body of the record
     names its unit — keeps its own zero: the group zero is a LEVEL body's
     datum, and moving the tilt's pinned origin lifts the whole fitted plane
     off its feet (CYLW Hangar_9 +0.78 m).  A tilted body sharing its group
@@ -398,8 +392,6 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     ``root_of`` is the body's group (spec one-seat A1: ``None`` for a body
     of an excepted class, RULINGS 2026-12-04a (5)/(6) and 12-04c, which
     takes no group zero); by default :func:`body_root`."""
-    if adapted_zero is not None:
-        record = loose_to(record, m, adapted_zero, tol_m, counts)
     lead = walled_lead(record, m, surface)
     if lead is not None:
         # #1201 (owner sim read 2026-10-28, KSEA 16L): A WALLED PLATE'S DATUM
@@ -510,7 +502,7 @@ def _no_float_zero(bodies: _t.Sequence[_t.Any], m: _t.Any, surface: _t.Any,
 
 def _floats(b: _t.Any, m: _t.Any, zero: float, surface: _t.Any, bar_m: float,
             band_m: float) -> bool:
-    """The Q5 guard (:func:`group_zero`, :func:`rigid_open`): would ``zero``
+    """The Q5 guard (:func:`rigid_open`): would ``zero``
     RAISE body ``b`` (of member ``m``) and leave a STANDING part of it (its
     authored base within ``bar_m`` of its frame's ground) with one of its
     lowest contact feet (within ``band_m`` of the part's lowest) more than
@@ -541,8 +533,10 @@ def _tilted(b: _t.Any) -> bool:
 
 def loose_to(record: _t.Any, m: _t.Any, zero: float, tol_m: float,
               counts: dict) -> _t.Any:
-    """``record`` with its footless own-ground bodies more than ``tol_m``
-    off ``zero`` moved onto it (:func:`group_zero`'s #1726 clause)."""
+    """#1726: ``record`` with its footless OWN-GROUND bodies more than
+    ``tol_m`` off ``zero`` (``adapted_riders.member_zeros``: the zero of the
+    terrain-adapted member its file touches) moved onto it -- they hang in
+    that frame (KBWI's skylight panes stood 1.1 m under and 2.4 m over it)."""
     from .placement_file import OWN_GROUND
 
     def take(b: _t.Any) -> bool:
