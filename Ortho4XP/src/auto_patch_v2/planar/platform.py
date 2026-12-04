@@ -407,7 +407,8 @@ def platform_split(base_regions, pad_regions, law: Law,
     # RULINGS 2026-12-04f/k (spec one-seat-b2b C3, stage S1): each group's
     # lower underside levels slice its pads, after every registered level
     from .low_slices import slice_pads
-    out = slice_pads(out, air_polys, airport, law, float(grid), counts, reg=reg, seat=seat)
+    out = slice_pads(out, air_polys, airport, law, float(grid), counts, reg=reg, seat=seat,
+                     ground=[r.polygon for r in base_regions if r.polygon is not None])
     counts["platforms"] = sum(1 for p in platforms if not p.refused)
     counts["platforms_refused"] = sum(1 for p in platforms if p.refused)
     counts["platform_list"] = "; ".join(

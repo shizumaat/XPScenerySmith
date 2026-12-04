@@ -134,10 +134,13 @@ def _under_root(lows: list, c: _t.Any, ix: np.ndarray, P, split: float, storey: 
 
 
 def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
-               grid: float, counts: dict, *, reg: Registries, seat: _t.Any) -> list:
+               grid: float, counts: dict, *, reg: Registries, seat: _t.Any,
+               ground: _t.Sequence = ()) -> list:
     """The pad regions ``out`` with every root pad cut at its owner's lower
     underside levels (module doc); each slice registered in
-    ``reg.landings``."""
+    ``reg.landings``.  ``ground``: the base regions' polygons -- a slice
+    keeps a riser's width off them as off another pad, so the ground beside
+    the pad keeps its own level and the riser stays inside the pad."""
     from ..airport.airside_group_seat import storey_m
     from ..airport.underside_levels import (
         LEVEL_MIN_M2,
@@ -179,6 +182,8 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     air_tree = STRtree(list(air_polys)) if air_polys else None
     all_tree = STRtree([r.polygon for r in out if r.polygon is not None])
     all_regs = [r for r in out if r.polygon is not None]
+    ground = [g for g in ground if g is not None and not g.is_empty]
+    ground_tree = STRtree(ground) if ground else None
     done: dict[str, list] = {}
     made, overlaps, refused, log = [], [], [], []
     for i, key in enumerate(keys):
@@ -194,27 +199,38 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         if not lows:
             continue
         P = valid_area(unary_union([r.polygon for r in roots[key]]))
-        lows = _under_root(lows, c, ix, P, split, storey)
-        if not lows:
-            continue
         landed = list(by_block.get(key, ()))
         L_reg = unary_union([r.polygon for r in landed]) if landed else None
+        # a registered level's region is listed for S2 before the root
+        # filter, so a level the root reads as its own is listed too
+        area0 = {id(lv): _cell_area(c.take(ix), lv.cells) for lv in lows}
+        held_by = set()
+        for lv in lows:
+            L0 = area0[id(lv)]
+            if L_reg is not None and L0.intersection(L_reg).area >= OVERLAP_SHARE * L0.area:
+                held_by.add(id(lv))
+                overlaps.append(f"{key} y {lv.y:+.2f} {lv.area_m2:g} m2 on "
+                                + ",".join(sorted({str(r.ref).split('#', 1)[0]
+                                                   for r in landed
+                                                   if r.polygon.intersects(L0)})))
+        lows = [lv for lv in _under_root(lows, c, ix, P, split, storey)
+                if id(lv) not in held_by]
+        if not lows:
+            continue
         own = {id(r) for r in roots[key]}
         others = [all_regs[int(j)].polygon for j in all_tree.query(P.buffer(1.0),
                                                                    predicate="intersects")
                   if id(all_regs[int(j)]) not in own]
+        if ground_tree is not None:
+            others += [q for j in ground_tree.query(P.buffer(1.0), predicate="intersects")
+                       for q in [valid_area(ground[int(j)].difference(P))]
+                       if not q.is_empty]
         air = (unary_union([air_polys[int(j)] for j in air_tree.query(P.buffer(50.0),
                                                                       predicate="intersects")])
                if air_tree is not None else Polygon())
         H, pieces = P, []
         for lv in sorted(lows, key=lambda lv: -lv.area_m2):
-            L0 = _cell_area(c.take(ix), lv.cells)
-            if L_reg is not None and L0.intersection(L_reg).area >= OVERLAP_SHARE * L0.area:
-                overlaps.append(f"{key} y {lv.y:+.2f} {lv.area_m2:g} m2 on "
-                                + ",".join(sorted({str(r.ref).split('#', 1)[0]
-                                                   for r in landed
-                                                   if r.polygon.intersects(L0)})))
-                continue
+            L0 = area0[id(lv)]
             try:
                 got = level_cut(H, L0, air, unary_union([*others, *pieces]), law, float(grid),
                                 pmin, airport, grow=False, unit_min=LEVEL_MIN_M2,
