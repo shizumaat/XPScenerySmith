@@ -214,6 +214,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.file_hash",
         "auto_patch_v2.airport.floor_deck_ends",
         "auto_patch_v2.airport.floor_rim",
+        "auto_patch_v2.airport.floor_split",
         "auto_patch_v2.airport.footprint_carry",
         "auto_patch_v2.airport.footprint_connector",
         "auto_patch_v2.airport.footprint_seats",
@@ -543,6 +544,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.file_hash",
         "auto_patch_v2.airport.floor_deck_ends",
         "auto_patch_v2.airport.floor_rim",
+        "auto_patch_v2.airport.floor_split",
         "auto_patch_v2.airport.foot_lot",
         "auto_patch_v2.airport.footed_portal",
         "auto_patch_v2.airport.footprint_carry",
@@ -1079,6 +1081,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.file_hash",
         "auto_patch_v2.airport.file_verdict",
         "auto_patch_v2.airport.floor_rim",
+        "auto_patch_v2.airport.floor_split",
         "auto_patch_v2.airport.footprint_carry",
         "auto_patch_v2.airport.footprint_connector",
         "auto_patch_v2.airport.footprint_seats",
@@ -1320,6 +1323,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.file_hash",
         "auto_patch_v2.airport.file_verdict",
         "auto_patch_v2.airport.floor_rim",
+        "auto_patch_v2.airport.floor_split",
         "auto_patch_v2.airport.foot_lot",
         "auto_patch_v2.airport.footprint_carry",
         "auto_patch_v2.airport.footprint_connector",
@@ -1636,6 +1640,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.file_hash",
         "auto_patch_v2.airport.floor_deck_ends",
         "auto_patch_v2.airport.floor_rim",
+        "auto_patch_v2.airport.floor_split",
         "auto_patch_v2.airport.footprint_carry",
         "auto_patch_v2.airport.footprint_connector",
         "auto_patch_v2.airport.footprint_seats",
@@ -2670,6 +2675,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.placement_carrier airport.placement_census airport.placement_cockpit
     airport.placement_contact airport.placement_cut airport.placement_deck
     airport.placement_family airport.placement_file airport.placement_geom
+    airport.floor_split
     airport.placement_leaves airport.placement_motion
     airport.placement_plan
     airport.airside_deck_seat airport.airside_group_seat airport.cut_deck_seat
@@ -2830,6 +2836,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.placement_body airport.placement_boxes airport.placement_carrier
     airport.placement_census airport.placement_cockpit airport.placement_contact
     airport.placement_cut airport.placement_deck airport.placement_family
+    airport.floor_split
     airport.placement_file airport.placement_geom airport.placement_leaves
     airport.placement_motion airport.placement_plan
     airport.airside_deck_seat airport.airside_group_seat airport.cut_deck_seat
@@ -2958,6 +2965,7 @@ CODE_MODULES["solve"] = _mods("""
     airport.placement_body airport.placement_boxes airport.placement_carrier
     airport.placement_census airport.placement_cockpit airport.placement_contact
     airport.placement_cut airport.placement_deck airport.placement_family
+    airport.floor_split
     airport.placement_file airport.placement_geom airport.placement_leaves
     airport.placement_motion airport.placement_plan
     airport.airside_deck_seat airport.airside_group_seat airport.cut_deck_seat
@@ -3186,6 +3194,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.placement_body airport.placement_boxes airport.placement_carrier
     airport.placement_census airport.placement_cockpit airport.placement_contact
     airport.placement_cut airport.placement_deck airport.placement_family
+    airport.floor_split
     airport.placement_file airport.placement_geom airport.placement_leaves
     airport.placement_motion airport.placement_plan
     airport.airside_deck_seat airport.airside_group_seat airport.cut_deck_seat
@@ -3438,6 +3447,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.placement_carrier airport.placement_census airport.placement_cockpit
     airport.placement_contact airport.placement_cut airport.placement_deck
     airport.placement_family airport.placement_file airport.placement_geom
+    airport.floor_split
     airport.placement_leaves airport.placement_motion
     airport.placement_plan
     airport.airside_deck_seat airport.airside_group_seat airport.cut_deck_seat
@@ -3632,6 +3642,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.placement_carrier airport.placement_census airport.placement_cockpit
     airport.placement_contact airport.placement_cut airport.placement_deck
     airport.placement_family airport.placement_file airport.placement_geom
+    airport.floor_split
     airport.placement_leaves airport.placement_motion
     airport.placement_plan
     airport.airside_deck_seat airport.airside_group_seat airport.cut_deck_seat

@@ -231,10 +231,16 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
         return ()
     # unit-platform spec §2: every NOT-solid connector is cut out of the
     # chain, by the ONE verdict the object stage reads too
-    from ..airport.footprint_connector import cut_pids, linear_pids
+    from ..airport.footprint_connector import cut_pids, free_linear_pids, linear_pids
     verdicts = connector_verdicts(airport, law)
-    cut = cut_pids(verdicts)
-    linear = linear_pids(verdicts)          # RULINGS 2026-09-29v (1)
+    pl = law.tables.structures.placement
+    # #2383: a long deck on piers alone in its unit is linear too (29v (1))
+    free = free_linear_pids(part, float(pl.connector_span_m),
+                            float(getattr(pl, "connector_solid_gap_m", 0.0)),
+                            tall, olaw)
+    cut = cut_pids(verdicts) | free
+    linear = linear_pids(verdicts) | free   # RULINGS 2026-09-29v (1)
+    WHY["free_linear_pids"] = len(free)
     WHY["connectors_cut"] = sum(1 for v in verdicts if not v.solid)
     WHY["connectors_solid"] = sum(1 for v in verdicts if v.solid)
     plaw = profile_law(law)
@@ -253,6 +259,8 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
                               profile_law=plaw, evidence_law=elaw,
                               pool=pool))
     WHY["connectors_cut_out"] = counts.get("cluster_connectors_cut_out", 0)
+    WHY["decks_cut_out"] = counts.get("cluster_decks_cut_out", 0)
+    WHY["floor_splits"] = counts.get("cluster_floor_splits", 0)
     WHY["clusters"] = len(got)
     WHY["with_rings"] = sum(1 for c in got if c.rings)
     WHY["leaf_bodies"] = counts.get("cluster_leaf_bodies", 0)

@@ -252,3 +252,28 @@ def test_pad_gap_diff_reports_the_merge_with_its_plan_gap():
     (m,) = [e for e in r["events"] if e["kind"] == "merge"]
     assert m["gaps_m"] == [2.06] and sorted(m["pieces_m2_a"]) == [400, 400]
     assert pgd.diff(ga, ga, lambda x, y: (y, x)) == {"changed": [], "events": []}
+
+
+def test_pad_gap_diff_pieces_diff_matches_by_outline_not_by_id():
+    """``--pieces --against`` (#2383): two trees' dumps of one capture are
+    matched by OUTLINE, so a cluster renamed under the other tree is the
+    same piece; a piece only one side has is GONE / NEW."""
+    import importlib.util
+    from pathlib import Path
+    from shapely.geometry import box
+    spec = importlib.util.spec_from_file_location(
+        "pad_gap_diff", Path(__file__).resolve().parents[2] / "tools" / "pad_gap_diff.py")
+    pgd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pgd)
+
+    def row(k, g):
+        return {"cluster": k, "m2": round(g.area, 1), "members": 1,
+                "site": [0.0, 0.0], "wkt": g.wkt}
+    big, small = box(0, 0, 100, 100), box(200, 0, 210, 10)
+    base = [row("u#1", big), row("u#2", box(300, 0, 400, 50)), row("u#3", small)]
+    cur = [row("u#9", big), row("u#4", box(300, 0, 350, 50)), row("u#3", small)]
+    r = pgd.pieces_diff(base, cur, 500.0)
+    assert r["base"] == [2, 15000.0] and r["cur"] == [2, 12500.0]
+    assert [q["cluster"] for q in r["gone"]] == ["u#2"]
+    assert [q["cluster"] for q in r["new"]] == ["u#4"]
+    assert "wkt" not in r["gone"][0]

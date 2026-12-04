@@ -547,15 +547,18 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
     """§16g (9) ONE POPULATION, read off a ``RebakePlan`` (or the load
     partition) -- the planar-time half of the law (design spec §30 (4)).
 
-    ONE CLUSTER PER GROUP (owner RULINGS 2026-12-02a, spec
-    ``grouping-20261202`` stage 4): a cluster is one FOOTPRINT-VIEW GROUP
-    (``footprint_view.plan_groups``) -- every body of it, across placement
-    units, and nothing else.  The touch chain, the floor split and the
-    spanning-sheet links that used to derive "what is one building" here are
-    deleted: the view is that derivation (a ground sheet links nothing, a
-    free line is in no group, contents join their host).  ``floor_split_m``
-    and ``sheet_chain_min_fraction`` are read by nothing and kept only so
-    the callers' signature stands.
+    ONE CLUSTER PER GROUP AND GROUND FLOOR (owner RULINGS 2026-12-02a,
+    spec ``grouping-20261202`` stage 4; #2383 R3): a cluster is one
+    FOOTPRINT-VIEW GROUP (``footprint_view.plan_groups``) -- every body of
+    it, across placement units, and nothing else -- split where two
+    touching FOOTED bodies' ground floors differ by more than
+    ``floor_split_m`` (``floor_split.split_floors``, the 607 floor split:
+    the pad consumers read one floor per cluster).  The touch chain and the
+    spanning-sheet links that used to derive "what is one building" here
+    are deleted: the view is that derivation (a ground sheet links nothing,
+    a free line is in no group, contents join their host).
+    ``sheet_chain_min_fraction`` is read by nothing and kept only so the
+    callers' signature stands.
 
     A body is the PLACEMENT x GROUP (:func:`bodies_of_plan`); a body of
     line or scatter parts only forms no cluster (it never extends a pad,
@@ -569,6 +572,14 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
     LINEAR one (29q/29v (1), in ``linear``) forms no cluster at all, a
     walled one is a single-body cluster of its own.
 
+    THE DECKS LEAVE THEIR GROUP (#2383; the leaf law 14ah §16g (10) (4),
+    14aj (7), under 12-02a): a body whose member is a deck by the object
+    stage's verdict (:func:`member_is_deck`) is cut out of its group for
+    the PAD like a connector -- a single-body cluster, never walled, so the
+    pad mint drops it as a leaf.  A deck links no two bodies' pads (KATL
+    Terminal F: signature decks joined three units into one 70,358 m2
+    cluster).  The object stage's groups are not this and are unchanged.
+
     THE BASE PROFILE is composed over the group's members in its SENIOR
     unit (the unit of the group's first part): a unit carries one ``agl_m``,
     so members of another frame cannot be composed with it (``cluster_
@@ -578,11 +589,13 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
     compositions (``cluster_profile.compose_jobs``)."""
     if contact_eps_m <= 0.0 or not getattr(plan, "units", ()):
         return []
+    from .floor_split import split_floors
     from .footprint_view import FREE, cut_groups, plan_groups
     bodies, _of_pid = bodies_of_plan(plan)
     gid_of = _groups_memo(plan, plan_groups)
-    if cut:
-        gid_of = cut_groups(plan, gid_of, cut, contact_eps_m)
+    deck = _deck_pids(plan, bodies)
+    if cut or deck:
+        gid_of = cut_groups(plan, gid_of, frozenset(cut) | deck, contact_eps_m)
     any_height = any(float(getattr(q, "height_m", 0.0)) > 0.0
                      for u in plan.units for m in u.members for q in m.parts)
     olaw = tuple(outline_law) if outline_law is not None else (
@@ -602,6 +615,11 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
     gone = {i for i, q in enumerate(shims) if q.pids & cut} if cut else set()
     kept = ({i for i in gone if not (shims[i].pids & linear)}
             if linear is not None else set())
+    decks = {i for i, q in enumerate(shims) if i not in gone and q.pids & deck}
+    for i in decks:
+        shims[i].walled = False                # a deck is a leaf (14ah)
+    gone |= decks
+    kept |= decks
     groups: dict[_t.Any, list[int]] = {}
     for i, k in enumerate(key_of):
         if i in gone:
@@ -609,10 +627,14 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
                 groups[("cut", i)] = [i]
             continue
         groups.setdefault(k, []).append(i)
+    groups = split_floors(groups, shims, getattr(plan, "contacts", ()) or (),
+                          contact_eps_m, floor_split_m, counts)
     if counts is not None:
-        if gone:
-            counts["cluster_connectors_cut_out"] = len(gone)
-            counts["cluster_connectors_no_cluster"] = len(gone) - len(kept)
+        if gone - decks:
+            counts["cluster_connectors_cut_out"] = len(gone - decks)
+            counts["cluster_connectors_no_cluster"] = len(gone - kept)
+        if decks:
+            counts["cluster_decks_cut_out"] = len(decks)
         counts["cluster_leaf_bodies"] = sum(1 for g in groups.values()
                                             if not any(shims[i].walled for i in g))
         counts["cluster_cross_unit"] = sum(1 for g in groups.values()
@@ -637,6 +659,24 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
             jobs, compose_jobs([j for _k, j in jobs], pool)):
         out[k] = _dc.replace(out[k], base_profile=rec, composition=how)
     return out
+
+
+def _deck_pids(plan: _t.Any, bodies: _t.Mapping[tuple[int, int, int], _t.Sequence[int]]
+               ) -> frozenset[int]:
+    """THE DECK BODIES' part ids (:func:`plan_clusters`, #2383): every body
+    whose member is a deck by verdict (:func:`member_is_deck`) and holds a
+    live part (no line, no scatter piece -- a body of those forms no
+    cluster anyway)."""
+    out: set[int] = set()
+    for (ui, mi, _gi), pids in bodies.items():
+        m = plan.units[ui].members[mi]
+        if not member_is_deck(m):
+            continue
+        want = set(pids)
+        if any(q.pid in want and not q.line and not getattr(q, "scatter", False)
+               for q in m.parts):
+            out.update(pids)
+    return frozenset(out)
 
 
 def _body_shim(u: _t.Any, mi: int, pids: _t.Sequence[int], chain_min_height_m: float,

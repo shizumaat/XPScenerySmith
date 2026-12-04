@@ -2507,6 +2507,16 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         airport = _dc.replace(airport, clusters=_derive_clusters(airport, law))
         print(f"[{icao}] clusters re-derived under the current tree: "
               f"{len(airport.clusters)} ({time.perf_counter() - _ct:.0f} s) {dict(_WHY)}")
+        # the underside maps are PER CLUSTER (RULINGS 2026-11-25m): the
+        # captured ones were read off the capture tree's clusters, so a
+        # cluster-law arm re-reads them too (#2383), as ``pipeline/build``
+        from auto_patch_v2.airport import frame_entry as _fe1
+        from auto_patch_v2.airport import unit_underside as _under1
+        from auto_patch_v2.airport.obj8 import ResourceCache as _RC1
+        airport, (_us1, _st1) = _under1.attach_undersides(
+            airport, law, _RC1(law.tables.structures.basin.min_solid_thickness_m,
+                               _fe1.quantum(law)), cached=False)
+        print(_under1.log_line(icao, airport.undersides, _us1, _st1))
         _ct = time.perf_counter()
         # ``--rule`` arms the re-run CLASSIFY stage too (a classify law key
         # as the one variable of a ``--from classify`` matched pair)
