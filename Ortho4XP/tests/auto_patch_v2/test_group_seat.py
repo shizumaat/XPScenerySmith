@@ -188,7 +188,7 @@ def test_rows_internal_to_a_tied_body_are_dead():
     assert rep["dead_rows"] == 1 and [(d.a, d.b) for d in out.diffs] == [(3, 9)]
 
 
-def test_padless_and_adapted_groups_are_not_published():
+def test_padless_and_adapted_groups_are_not_published(monkeypatch):
     pm = _PM({1: ("building", [1, 2])})
     seats = [gs.GroupSeat(5, 10.0, "ground", (), ((1, "a", 0.0),)),
              gs.GroupSeat(6, 11.0, "ground", ()),                      # no pad
@@ -204,8 +204,24 @@ def test_padless_and_adapted_groups_are_not_published():
     planar = SimpleNamespace(structures=[SimpleNamespace(source="door", objects=("ramp",))],
                              basins=(), object_floors=())
     airport = SimpleNamespace(partition=part, terrain_decks=())
+    from auto_patch_v2.airport import soft_group
+    monkeypatch.setattr(soft_group, "soft_pids", lambda plan, groups, solid: frozenset())
     assert gr.routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {8: "adapted",
                                                                        9: "adapted"}
+    # a SOFT group keeps its own ground (12-04a (6)): routed as the object stage reads it
+    monkeypatch.setattr(soft_group, "soft_pids", lambda plan, groups, solid: frozenset({3}))
+    assert gr.routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {8: "adapted",
+                                                                       9: "adapted",
+                                                                       10: "soft"}
+
+
+def test_an_unwitnessed_held_pad_does_not_enforce_its_seat():
+    """R2 / bar 4: a held pad at a fallback level (fewer than
+    LEVEL_CELLS_MIN cells at its y_k) publishes no seat; a witnessed one does."""
+    weak = gp._Pad("building1", ((3, "building1"),), 0.0, 9, 6, "group")
+    good = gp._Pad("building2", ((4, "building2"),), 0.4, 224, gp.LEVEL_CELLS_MIN, "own")
+    assert gs._held_witnessed([weak, good], {"building1", "building2"}) == ((4, "building2"),)
+    assert gs._held_witnessed([weak], {"building1"}) == ()
 
 
 def test_a_groundside_seat_is_rigid_and_stage_two_places_it():

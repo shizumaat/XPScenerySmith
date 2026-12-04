@@ -73,7 +73,7 @@ import numpy as np
 from ..law import Law
 from ..model.constraints import Linear, Source
 from ..model.planar import PlanarMap
-from .group_pads import FEET_M, LEVEL_DZ
+from .group_pads import FEET_M, LEVEL_CELLS_MIN, LEVEL_DZ
 
 __all__ = ["TOUCH_M", "LEVEL_DZ", "REPORT_KEY", "GroupSeat", "seat_groups",
            "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published", "warnings_of"]
@@ -118,7 +118,10 @@ class GroupSeat:
     #: ``(face id, why)`` of its pads left to today's rows (``landing``: a
     #: registered level of its held block)
     kept: tuple[tuple[int, str], ...] = ()
-    #: ``(face id, ref)`` of its held pads (they seat or witness it)
+    #: ``(face id, ref)`` of its held pads WITNESSED at their own level
+    #: (R2: ``LEVEL_CELLS_MIN`` cells): they enforce the seat.  An
+    #: unwitnessed held pad's ``D - y_k`` is a fallback guess the object stage
+    #: reads better off the feet (one-seat bar 4), so it does not publish
     held: tuple[tuple[int, str], ...] = ()
 
 
@@ -373,7 +376,9 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     rep = out_rep if out_rep is not None else {}
     groups, conn = _groups(airport, law)
     routed = routed_groups(planar, airport, groups)
-    rep["routed"] = {"connector": len(conn), "adapted": len(set(routed) - set(conn))}
+    rep["routed"] = {"connector": len(conn),
+                     **{w: sum(1 for g, x in routed.items() if x == w and g not in conn)
+                        for w in ("adapted", "soft")}}
     skip = conn | frozenset(routed)
     maps = getattr(airport, "undersides", None) or {}
     by_map = _map_groups(airport, groups, skip)
@@ -432,8 +437,17 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                          for f, r in p.faces)),
             tuple((int(c), round(float(z), 3)) for c, z in multi), int(nst),
             _feet(own), kept,
-            tuple(sorted((f, r) for p in own if p.key in hp for f, r in p.faces))))
+            _held_witnessed(own, hp)))
     return out
+
+
+def _held_witnessed(own: _t.Sequence[_t.Any], hp: _t.Collection[str]
+                    ) -> tuple[tuple[int, str], ...]:
+    """``(face, ref)`` of the held pads (keys ``hp``) WITNESSED at their own
+    level (R2: ``LEVEL_CELLS_MIN`` cells within ``LEVEL_DZ``) -- the held
+    pads that enforce their group's seat (:class:`GroupSeat` ``held``)."""
+    return tuple(sorted((f, r) for p in own if p.key in hp
+                        and p.evidence >= LEVEL_CELLS_MIN for f, r in p.faces))
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:
