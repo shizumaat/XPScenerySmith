@@ -674,11 +674,16 @@ def landing_rows(planar: PlanarMap, law: Law,
                          "level held at its block's level + the object's lower floor)",
                          (f"low_level:{ref}", ref, f"platform:{rec['block']}"))
         elif rec.get("kind") == UNDERSIDE_KIND:
-            # A PAD'S UNDERSIDE SLICE (B2, RULINGS 2026-12-04f): its held
-            # block's level + its floor's height over the block's
-            y = float(rec["y"])
-            src = Source(GEN, PLANE_RULING + " (RULINGS 2026-12-04f the slice held at "
-                         "its block's level + its underside level)",
+            # A PAD'S UNDERSIDE SLICE (B2, RULINGS 2026-12-04f): the seat
+            # pins it at z0 + its level, and beside that pin this row is dead
+            # (``group_seat`` R3).  A slice the seat does not pin (its group
+            # seated by the object stage from its own feet, R5) stands at its
+            # held block's level -- today's surface: holding it at the block's
+            # D + y asserted a zero the seat would not publish (MEASURED CYYZ
+            # building19: the apron pav105 moved 1.16 m)
+            y = 0.0
+            src = Source(GEN, PLANE_RULING + " (RULINGS 2026-12-04f a slice the seat "
+                         "does not pin stands at its block's level)",
                          (f"underside_level:{ref}", ref, f"platform:{rec['block']}"))
         else:
             y = float(rec["y"])

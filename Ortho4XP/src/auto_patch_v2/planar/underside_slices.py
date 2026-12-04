@@ -50,10 +50,13 @@ never graded as pavement.  The strip also takes the pad's part cells within
 one cell of the slice (where the pad's outline cuts the lattice), so no other
 piece of the pad touches a slice, even at a corner; no row spans two
 (``constraints/riser``) and no frontage ramp reads one
-(``constraints/frontage_ramp``).  A slice of a HELD pad is held at the pad's
-datum + its level over the pad's (``constraints/platform.landing_rows``), as
-the seat pins it (``z0 + y``); a registered level the slicer cut loses its
-old landing row.
+(``constraints/frontage_ramp``).  The seat pins each slice at ``z0 + y``
+(``constraints/group_pads`` reads its level here); a slice of a HELD pad the
+seat does not pin -- its group seated by the object stage from its own feet
+-- stands at the pad's level (``constraints/platform.landing_rows``: today's
+surface); a registered level the slicer cut loses its old landing row.
+(A census pair across a 0.5 m strip is still read by the cross-shape
+proximity family: the instrument reads the riser as a pavement step.)
 
 THE RECORDS.  The slice at the pad's own level keeps the pad's ref; every
 other is ``<unit>/p<k>`` (``model.planar.plane_ref``, the
@@ -397,7 +400,7 @@ def _belt(P: _t.Any, ix: _t.Collection[int], near: "tuple[_t.Any, list, list[int
             if owner[int(j)] not in mine]
     if not hits:
         return None
-    return valid_area(unary_union(hits).buffer(2.0 * g, join_style=2).intersection(P))
+    return _grown(hits, 2.0 * g, P)
 
 
 def _paved_band(P: _t.Any, near: "tuple[_t.Any, list, list[int]]", d: float) -> _t.Any:
@@ -407,7 +410,14 @@ def _paved_band(P: _t.Any, near: "tuple[_t.Any, list, list[int]]", d: float) -> 
     hits = [geos[int(j)] for j in tree.query(P.buffer(d, join_style=2)) if owner[int(j)] < 0]
     if not hits:
         return None
-    return valid_area(unary_union(hits).buffer(d, join_style=2).intersection(P))
+    return _grown(hits, d, P)
+
+
+def _grown(hits: list, d: float, P: _t.Any) -> _t.Any:
+    """``P`` within ``d`` of ``hits`` (each made valid: a region's ring may
+    self-touch)."""
+    return valid_area(valid_area(unary_union([valid_area(h) for h in hits]))
+                      .buffer(d, join_style=2).intersection(P))
 
 
 def slice_pads(pad_regions: list, base_regions: _t.Sequence, airport: _t.Any, law: _t.Any,

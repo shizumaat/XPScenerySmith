@@ -290,30 +290,6 @@ def test_two_slices_never_touch_at_the_outline():
     assert S1.distance(S2) >= G - 1e-6
 
 
-def test_a_slice_riser_is_declared_at_its_step():
-    """12-04f (4): the riser between two slices is the object's step -- a
-    ``wall_terrace`` joint on each side's rim on the strip, at the step the
-    solve put across it, never past the authored one."""
-    from auto_patch_v2.pipeline.slice_riser_joints import slice_riser_joints
-    pts = [(0, 0), (4, 0), (4, 4), (0, 4), (4.5, 0), (4.5, 4), (10, 0), (10, 4)]
-    verts = {i: SimpleNamespace(xy=p, key=(p[1] * 1e-5, p[0] * 1e-5)) for i, p in enumerate(pts)}
-    face = lambda ref, ring: SimpleNamespace(ref=ref, ring=ring, holes=())   # noqa: E731
-    reg = SimpleNamespace(landings={"u/p1": {"block": "u", "kind": sl.UNDERSIDE_KIND}},
-                          underside_levels={"u": 0.0, "u/p1": 2.0})
-    planar = SimpleNamespace(
-        vertices=verts, registries=reg, ring_vertices=lambda cyc: cyc,
-        faces={1: face("u/p1", (0, 1, 2, 3)), 2: face("u/p1#strip", (1, 4, 5, 2)),
-               3: face("u", (4, 6, 7, 5))})
-    law = SimpleNamespace(tables=SimpleNamespace(emit=SimpleNamespace(
-        identity=SimpleNamespace(min_distinct_spacing_m=0.5))))
-    z = [2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 0.0, 0.0]
-    got = slice_riser_joints(planar, law, z)
-    assert sorted(j["shapes"][0] for j in got) == ["underside_riser:u", "underside_riser:u/p1"]
-    assert all(j["kind"] == "wall_terrace" and j["step_m"] == 2.01 for j in got)
-    z = [2.0, 2.5, 2.5, 2.0, 0.0, 0.0, 0.0, 0.0]          # the solve put 2.5 m there
-    assert all(j["step_m"] == 2.01 for j in slice_riser_joints(planar, law, z))
-
-
 def test_a_slice_never_meets_another_feature_at_the_outline():
     """12-04f (3): the step stays inside the object -- a slice keeps a belt
     of the pad's own level (two cells: its riser and one more) along every

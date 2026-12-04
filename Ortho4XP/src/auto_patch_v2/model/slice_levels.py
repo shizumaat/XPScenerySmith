@@ -7,8 +7,9 @@
 constraint stages -- which key on no airport module.  :func:`levels_of` is
 ``pad key -> y``, the one level the seat (``constraints/group_pads``) reads
 for a sliced pad; a slice's record in ``Registries.landings`` is of kind
-:data:`UNDERSIDE_KIND`: held at its held block's datum + ``y`` by the landing
-rows, never a frontage ramp's landing, a riser's level in
+:data:`UNDERSIDE_KIND`: pinned by the seat at ``z0 + y``; one the seat does
+not pin stands at its held block's level (``constraints/platform.
+landing_rows``); never a frontage ramp's landing; a riser's level in
 ``constraints/riser``.  Nothing here names a pack, an object or an airport.
 """
 from __future__ import annotations
