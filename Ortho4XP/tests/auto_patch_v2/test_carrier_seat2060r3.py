@@ -253,9 +253,8 @@ def test_a_far_rider_with_its_own_unit_takes_that_units_zero_level():
     29-200 m off Hangar_9__b0) takes that unit's zero (22o), bakes no tilt,
     and the tilted carrier alone in its share keeps its own zero."""
     pw = {1: ("fu:24:559/host", 417.877), 2: ("fu:24:558/pad", 416.807)}
-    solo: set = set()
-    zeros = OFS.root_zeros(pw, TG._plan(("dsf:obj563", (1,)), ("dsf:obj564", (2,))),
-                           solo_out=solo)
+    zeros = OFS.root_zeros(pw, TG._plan(("dsf:obj563", (1,)), ("dsf:obj564", (2,))))
+    solo = {"fu:24:559|unit:24", "fu:24:558|unit:24"}    # one member each
     carrier = TG._tilted_carrier()
     counts: dict = {}
     led: set = set()

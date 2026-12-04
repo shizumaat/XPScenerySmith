@@ -561,14 +561,12 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # #1214 round 3, R5 (owner RULINGS 2026-10-22o): one zero per CONNECTED
     # unit — the pieces the pad-level and block passes cut put back together
     _gz_air: dict[str, tuple[float, int]] = {}           # 23e: airside wins
-    _gz_solo: set[str] = set()                           # #2060: one-member shares
     _gz_led: set[str] = set()      # #2060 r2: shares whose tilted frame kept its zero
     # #2060 r2 (R4): the units of the written files baking an applied seat,
     # and the units the unit-carried pieces ride -- what the counts read
     # stage 2: one zero per (group, frame) share by the rules in force
     _gw = _fview.group_seats(_groups, _pw or {})
-    _gz = _root_zeros(_gw, plan, surface, counts, _gz_air,   # 22q: airside first
-                      solo_out=_gz_solo)
+    _gz = _root_zeros(_gw, plan, surface, counts, _gz_air)   # 22q: airside first
     # spec one-seat A1 (RULINGS 2026-12-04a (0), 12-04b (1)/(2)): ONE zero per
     # GROUP -- B1's published seat, else today's share zeros reduced -- the
     # last seat of every record's chain (``_seat_chain``); every frame of a
@@ -591,11 +589,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                            contact_tol_m=split_tol_m)
 
     def _reanchor(r, mm):
-        r2 = _ganchor.reanchor(r, mm, _gpts, _root_of, surface, exclusions, counts)
-        # a moved body's file is renamed: the Q5 / water holds its riders
-        # read by name (``merged_into``) follow it
-        _ganchor.carry_names(r, r2, mm, (_held, _afloat))
-        return r2
+        return _ganchor.reanchor(r, mm, _gpts, _root_of, surface, exclusions, counts)
     # Q5 (RULINGS 2026-12-02a): no group zero leaves a standing part afloat
     _float_bar = ((float(split_bar.bar_m), float(split_tol_m))
                   if split_bar is not None else None)
@@ -649,12 +643,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _clift = _frame_lifts(plan, _pw or {})
     #: R5: a written body file -> its connected unit (a rider follows it)
     _file_root: dict[str, str] = {}
-    # #1896: the files group_zero kept off their group over water — their
-    # riders (``merged_into``) stay with them
-    _afloat: set[str] = set()
-    # Q5 (RULINGS 2026-12-02a): the files group_zero kept off their group
-    # because its zero would float them -- their riders stay with them
-    _held: set[str] = set()
     # owner RULINGS 2026-10-03e (#290): the decks that are a UNIT'S —
     # derived once per plan; their whole viaduct rides the unit's level
     _pulse.tick("placement: viaducts")
@@ -1350,9 +1338,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     record = _loose_to(record, mm, _az[mm.id], _oz.TOL_M, counts)
                 _oz.first_seat(record, _rt, _one, _gz1)
                 record = _group_zero(record, mm, _gw, _gz1, counts, _oz.ANY_FRAME,
-                                     tol_m=_oz.TOL_M, file_root=_file_root, decks=_decks,
-                                     adapted_zero=_az.get(mm.id), surface=surface,
-                                     gap_m=bind_ground_m, solo=_gz1_solo, led=_gz_led,
+                                     tol_m=_oz.TOL_M, adapted_zero=_az.get(mm.id),
+                                     surface=surface, solo=_gz1_solo, led=_gz_led,
                                      root_of=_rt)
             if not (_of or _brf) or _plate_led(mm):
                 record = _weld_own_ground(                               # #1146
@@ -1643,7 +1630,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         from . import touch_seat as _ts
         splits, _touch = _ts.seat_touching(
             splits, plan, _gw, counts, law=touch_seat,
-            fixed=_ts.Fixed(_gated, frozenset(_afloat), frozenset(_gz_led), _rigid_keys),
+            fixed=_ts.Fixed(_gated, frozenset(_gz_led), _rigid_keys),
             cut_log=_cut_log, write=write, unit_seats=_unit_seats,
             surface=surface, band_m=foot_band_m)
     if deck_warp is not None and splits:

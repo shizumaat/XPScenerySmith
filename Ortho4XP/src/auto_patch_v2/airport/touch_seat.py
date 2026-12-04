@@ -103,14 +103,12 @@ class _TouchLaw:
 class Fixed:
     """What the pass may not move beyond the bodies themselves (§1.3
     FIXED): ``frames`` (plan unit id -> why: an open frame, an airside
-    deck, a bridge, a free bridge, a terrain-adapted member), ``afloat``
-    (#1896: files kept over water) and ``led`` (#1201: the walled-plate-led
+    deck, a bridge, a free bridge, a terrain-adapted member) and ``led`` (#1201: the walled-plate-led
     ``group_key``s); ``rigid`` (spec one-seat A1, RULINGS 2026-12-04b
     (1)): the ``(placement id, body id)`` of every body at its group's one
     zero -- no pass after the zero moves it."""
 
     frames: _t.Mapping[str, str] = _dc.field(default_factory=dict)
-    afloat: _t.AbstractSet[str] = frozenset()
     led: _t.AbstractSet[str] = frozenset()
     rigid: _t.AbstractSet[tuple[str, int]] = frozenset()
 
@@ -141,7 +139,6 @@ def _mark_fixed(nodes: list, splits: _t.Sequence[_t.Any], members: _t.Mapping,
         n.fixed = (
             "one_group_zero" if (str(rec.placement_id), int(b.body_id)) in fixed.rigid else
             f"plate_{m.plate_kind}" if getattr(m, "plate_kind", "") else
-            "afloat" if n.name in fixed.afloat else
             "walled_plate_led" if (n.key[0] in led_recs or
                                    group_key(n.unit, n.frame) in fixed.led) else
             "isolated" if getattr(b.anchor, "isolated", "") else

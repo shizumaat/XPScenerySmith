@@ -104,9 +104,8 @@ def _z(rec):
 
 def test_a_tilted_body_alone_in_its_share_keeps_its_own_zero():
     pw = {1: ("fu:24:559/host", 417.877)}
-    solo: set = set()
-    zeros = OFS.root_zeros(pw, _plan(("dsf:obj563", (1,))), solo_out=solo)
-    assert solo == {"fu:24:559|unit:24"}
+    zeros = OFS.root_zeros(pw, _plan(("dsf:obj563", (1,))))
+    solo = {"fu:24:559|unit:24"}        # one member's share (``one_zero.solo_keys``)
     level = _body(_walls())
     tilted = dc.replace(level, seat=_seat(_walls()))
     assert tilted.seat.applied
@@ -123,10 +122,8 @@ def test_a_tilted_body_sharing_its_group_with_another_object_takes_the_group_zer
     """22o: connected objects stay one group -- the keep is for a share
     with nothing else in it (HECA's material-split terminal pieces)."""
     pw = {1: ("fu:24:559/host", 417.877), 2: ("fu:24:559/host", 417.877)}
-    solo: set = set()
-    zeros = OFS.root_zeros(pw, _plan(("dsf:obj563", (1,)), ("dsf:obj564", (2,))),
-                           solo_out=solo)
-    assert not solo
+    solo: set = set()                   # two members' share
+    zeros = OFS.root_zeros(pw, _plan(("dsf:obj563", (1,)), ("dsf:obj564", (2,))))
     tilted = dc.replace(_body(_walls()), seat=_seat(_walls()))
     out = OFS.group_zero(_split(tilted), _M, pw, zeros, {}, "unit:24", solo=solo)
     assert _z(out) == 417.877
@@ -224,9 +221,8 @@ def test_a_rider_at_another_heading_keeps_the_frame_level():
 
 def _solo():
     pw = {1: ("fu:24:559/host", 417.877)}
-    solo: set = set()
-    zeros = OFS.root_zeros(pw, _plan(("dsf:obj563", (1,))), solo_out=solo)
-    return pw, zeros, solo
+    zeros = OFS.root_zeros(pw, _plan(("dsf:obj563", (1,))))
+    return pw, zeros, {"fu:24:559|unit:24"}
 
 
 def _zero_of(b):
@@ -275,8 +271,7 @@ def test_a_solo_tilted_carrier_and_its_same_member_rider_keep_its_zero():
 def test_a_tilted_body_in_a_two_member_share_takes_the_group_zero_counted():
     pw = {1: ("fu:24:559/host", 417.877), 2: ("fu:24:559/host", 417.877)}
     solo: set = set()
-    zeros = OFS.root_zeros(pw, _plan(("dsf:obj563", (1,)), ("dsf:obj564", (2,))),
-                           solo_out=solo)
+    zeros = OFS.root_zeros(pw, _plan(("dsf:obj563", (1,)), ("dsf:obj564", (2,))))
     led: set = set()
     counts: dict = {}
     out = OFS.group_zero(_split(_tilted_carrier()), _M, pw, zeros, counts, "unit:24",

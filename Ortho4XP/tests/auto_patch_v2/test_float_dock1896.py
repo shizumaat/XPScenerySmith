@@ -8,17 +8,14 @@ pulled the float-dock deck (``pakt-taquan-4``, joined by box proximity), its
 guide piles (``pakt-taquan-5`` b2, a unit member) and the fittings on the
 deck (b3, carried) 6.0-6.5 m over the water while the floats stayed on it.
 Water is no ground (R12 amendment 1): ``anchor_rule.hangs_over_water`` is
-the witness, read by the unit pass and by ``open_frame_seat.group_zero``;
-the §16b census reads no water as ground either."""
+the witness, read by the unit pass (the group zero's own hold went with
+the per-share zero, spec one-seat A2); the §16b census reads no water as
+ground either."""
 from __future__ import annotations
 
-import dataclasses
-import types
 
 from auto_patch_v2.airport import anchor_rule as AR
-from auto_patch_v2.airport import open_frame_seat as OFS
 from auto_patch_v2.airport import placement_census as PC
-from auto_patch_v2.airport.placement_record import Body, Split
 
 _SHORE_LON = -131.7000        # east of this is the shore at 6 m
 
@@ -68,48 +65,6 @@ def test_a_body_on_land_or_with_no_water_under_it_does_not_hang():
     assert not AR.hangs_over_water(_DECK_FEET, no_bit, 5.68, 0.5, _DECK_PTS)
     assert not AR.hangs_over_water(_DECK_FEET, s, 5.68, 0.0, _DECK_PTS)
 
-
-def _body(i, zero, ground, feet=(), merged="", pids=()):
-    a = AR.Anchor(AR.OTHER, 55.3575, -131.7015, ground - zero, "own", ground,
-                  offset=(0.0, ground - zero, 0.0))
-    return Body(i, AR.OTHER, (i,), a, f"objects/dock__b{i}.obj", pids=pids,
-                merged_into=merged, feet=feet, plan_box=_DECK_BOX)
-
-
-def _record(deck_pids=(), left=""):
-    m = types.SimpleNamespace(id="dsf:obj1", resource="objects/dock.obj", zero_y=0.0)
-    deck = _body(0, -0.43, -0.43, feet=_DECK_FEET, pids=deck_pids)
-    if left:
-        deck = dataclasses.replace(deck, anchor=dataclasses.replace(deck.anchor, left_unit=left))
-    rider = _body(1, -0.43, -0.43, merged="objects/dock__b0.obj")
-    shed = _body(2, 5.0, 6.0, feet=((55.3575, -131.6990, 0.0),), pids=(3,))
-    return m, Split(0, m.id, m.resource, "/x/" + m.resource, 55.3575, -131.7015,
-                    0.0, (deck, rider, shed))
-
-
-_PW = {q: ("fu:5:188", 5.68, "", "ground") for q in (1, 3)}
-_ZEROS = {OFS.group_key("fu:5:188", "unit:5"): (5.68, 0.0)}
-_ROOTS = {"objects/dock__b0.obj": "fu:5:188"}     # the rider's carrier's group
-
-
-def _zeros_of(rec):
-    return [round(b.anchor.surface_z - b.anchor.y_zero, 2) for b in rec.bodies]
-
-
-def test_group_zero_keeps_a_body_the_unit_pass_let_go_over_water():
-    m, rec = _record(deck_pids=(1,), left="fu:5:188")
-    out = OFS.group_zero(rec, m, _PW, _ZEROS, {}, "unit:5", file_root=_ROOTS,
-                         surface=_surface(), gap_m=0.5, afloat=set())
-    assert _zeros_of(out) == [-0.43, -0.43, 5.68]
-
-
-def test_a_body_chained_into_the_unit_is_never_asked():
-    """A bridge's deck piece over a canal is chained into its bridge's unit:
-    the water reading never moves it off the unit's zero."""
-    m, rec = _record(deck_pids=(1,))
-    out = OFS.group_zero(rec, m, _PW, _ZEROS, {}, "unit:5", file_root=_ROOTS,
-                         surface=_surface(), gap_m=0.5, afloat=set())
-    assert _zeros_of(out) == [5.68, 5.68, 5.68]
 
 
 def test_land_anywhere_under_the_plan_is_ground():
