@@ -35,9 +35,9 @@ def _conn(parts, a="u/c0", b="u/c1", boxes_a=(), boxes_b=()):
                                  boxes_a=boxes_a, boxes_b=boxes_b)
 
 
-LAW = CT.LongThinLaw(8.0, 2.5, 20.0)
+LAW = CT.LongThinLaw(8.0, 2.5, 20.0, span_m=200.0, stand_m=0.5)
 JUDGE = dict(visual_m=0.5, chain_min_height_m=2.5, gap_max_m=20.0, step_max_m=4.95,
-             thin_ratio=8.0)
+             thin_ratio=8.0, span_m=200.0, stand_m=0.5)
 
 
 def _track():
@@ -57,6 +57,13 @@ def test_the_five_criteria_of_a_long_thin_connector():
     assert not CT.long_thin(_conn(wide), wide, LAW)                      # (1) not thin
     roofed = t + [_bar(11, 0.0, 400.0, 0.5, base=12.0)]
     assert not CT.long_thin(_conn(roofed), roofed, LAW)                  # (4) enclosed
+    hung = [_bar(i, 60.0 * i, 60.0 * i + 4.0, 3.0, base=4.0) for i in range(7)]
+    hung += [_bar(10, 0.0, 400.0, 0.5, base=7.0)]
+    assert not CT.long_thin(_conn(hung), hung, LAW)          # (3) no pier on the ground
+    apart = [_bar(i, 30.0 * i, 30.0 * i + 4.0, 8.0) for i in range(4)]
+    apart += [_bar(9, 100.0, 104.0, 8.0), _bar(10, 0.0, 100.0, 0.5, base=8.0)]
+    apart += [_bar(20, 400.0, 404.0, 8.0)]                   # 296 units (~330 m) of nothing
+    assert not CT.long_thin(_conn(apart), apart, LAW)                    # (1) not one run
 
 
 def test_the_slope_decides_cut_or_rigid():
@@ -75,6 +82,13 @@ def test_the_slope_decides_cut_or_rigid():
                  boxes_b=((410 * D, 0.0, 450 * D, 4 * D),))
     seats = CT.judge([ends], parts, lambda la, lo: 3.0 if la > 405 * D else 0.0, **JUDGE)
     assert not seats[0].solid
+
+
+def test_only_a_long_thin_connector_is_ever_cut():
+    walls = [_bar(i, 30.0 * i, 30.0 * i + 30.0, 8.0) for i in range(14)]
+    parts = {p.pid: (p, _member(walls)) for p in walls}
+    got = CT.judge([_conn(walls)], parts, lambda la, lo: la / D * 0.05, **JUDGE)
+    assert len(got) == 1 and got[0].solid and not got[0].thin   # 12-04h: S4 would cut it
 
 
 def test_a_cut_long_thin_connector_parts_out_with_each_stretch_of_its_member():

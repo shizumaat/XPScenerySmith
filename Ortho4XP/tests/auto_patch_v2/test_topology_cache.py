@@ -111,8 +111,8 @@ def test_t1_t2_kept_with_the_partition_and_the_same_verdicts(world):
     assert PC.read(w.path, w.fp()) == "the load reading"
     assert _solve(_plan(str(w.root))) == want and len(w.calls) == 2
     # THE VERDICT IS STILL THE GROUND'S: another DEM, the kept topology
-    cut = _solve(plan, step=29.0)
-    assert [v.solid for v in cut] == [False] and len(w.calls) == 2
+    cut = _solve(plan, step=29.0)        # 12-04h: no long thin one, so rigid
+    assert [round(v.step_m, 1) for v in cut] == [29.0] and len(w.calls) == 2
     w.mp.setattr(TC, "load", lambda plan, key: None)
     assert _solve(plan, step=29.0) == cut and len(w.calls) == 3
 

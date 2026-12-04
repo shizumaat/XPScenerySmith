@@ -104,24 +104,27 @@ def _verdict(kind: str, step: float):
     plan = _plan(kind)
     got = FC.solid_connectors(plan, _ground(step), touch_m=0.5, span_m=200.0,
                               visual_m=0.5, chain_min_height_m=2.5,
-                              gap_max_m=20.0, step_max_m=15.0 * 0.33)
+                              gap_max_m=20.0, step_max_m=15.0 * 0.33,
+                              thin_ratio=8.0)
     return plan, got
 
 
 def test_s1_s3_s4_each_decide():
-    """S1 (walled whole length), S3 (not a deck), S4 (step <= 4.95 m)."""
+    """S1 (walled whole length), S3 (not a deck), S4 (step <= 4.95 m) are
+    still READ (``connector_verdict``), but since owner RULINGS 2026-12-04h
+    ONLY a 12-04g long thin connector parts its group: any other is SOLID."""
     _p, v = _verdict("strip", 2.5)          # the HECA metal strip, 2.50 m
     assert [x.solid for x in v] == [True], [x.why() for x in v]
-    _p, v = _verdict("piers", 2.5)          # a deck on piers: S1 fails
-    assert [x.solid for x in v] == [False] and not v[0].walled
+    _p, v = _verdict("piers", 2.5)          # a deck on piers: long thin, 2.5 m drop
+    assert [x.solid for x in v] == [False] and not v[0].walled and v[0].thin
     assert v[0].walled_gap_m > 20.0
-    _p, v = _verdict("strip", 29.0)         # the rail's end step: S4 fails
-    assert [x.solid for x in v] == [False] and v[0].walled
-    # S3: a deck by the object stage's verdict never joins — the topology
-    # already leaves it out of the chain (member_is_deck), and asked
-    # directly the verdict refuses it
+    _p, v = _verdict("strip", 29.0)         # S4 fails -- yet no long thin: rigid
+    assert [x.solid for x in v] == [True] and v[0].walled and not v[0].thin
+    # S3: the raw verdict still reads a deck by the object stage's verdict
+    # and refuses it -- but 12-04h keeps a connector that is no long thin
+    # one rigid
     _p, v = _verdict("deck", 2.5)
-    assert not any(x.solid for x in v)
+    assert all(x.solid for x in v)          # 12-04h: rigid, though S3 reads a deck
     p = _plan("deck")
     link = p.units[0].members[2]
     cn = FC.PlanConnector("c", (0, 2, 0), frozenset({10}), link.resource,
@@ -141,9 +144,12 @@ def test_s3_is_member_is_deck_only():
 
 
 def test_a_connector_whose_ends_do_not_step_is_a_member():
-    """§16g (6): no end step (< visual_m) -> no verdict at all."""
-    _p, v = _verdict("piers", 0.1)
+    """§16g (6): no end step (< visual_m) -> no verdict at all; a long thin
+    connector is judged by its own drop (12-04g (5)) and stays rigid."""
+    _p, v = _verdict("strip", 0.1)
     assert v == ()
+    _p, v = _verdict("piers", 0.1)
+    assert [(x.solid, x.thin) for x in v] == [(True, True)]
 
 
 def _both_readers(plan, verdicts):

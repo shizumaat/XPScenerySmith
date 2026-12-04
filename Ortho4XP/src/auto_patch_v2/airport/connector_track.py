@@ -5,10 +5,16 @@ the buildings it links into one rigid group when the slope needs the cut.
 THE CLASS FROM THE OBJECT ITSELF (12-04g, :func:`long_thin`, read in
 ``footprint_connector.solid_connectors`` through :func:`judge`): a
 topology connector is LONG THIN when (1) it is at least ``[placement]
-connector_thin_ratio`` times as long as it is wide, (2) its two ends enter
-two different units, (3) it is carried on repeated discrete supports -- a
-plate-only run over ``connector_solid_gap_m`` (S1 fails: no continuous
-wall) and three or more separate supports along it -- and (4) it is not
+connector_thin_ratio`` times as long as it is wide and ONE run along its
+length (no stretch of its axis ``connector_span_m`` long -- the open-ground
+reach -- without a part of it: two pieces that far apart are two objects),
+(2) its two ends enter two different units, (3) it is carried on repeated
+discrete supports -- a plate-only run over ``connector_solid_gap_m`` (S1
+fails: no continuous wall) and three or more separate supports along it,
+at least one of them standing on its ground (``[rebake] elevated_base_m``;
+12-04c "its piers touch the sloping ground": a run of elements hung inside
+a building or on its upper floors is carried by the building, not by
+piers) -- and (4) it is not
 enclosed (no floor with a roof a storey over it: an enclosed skybridge
 stays rigid, 17t (2)).  (5) THE SLOPE NEEDS IT (12-04c: "its piers touch
 the sloping ground"): it is CUT when, held rigid, it would leave a support
@@ -17,7 +23,9 @@ or an end off the ground by more than the visual ground bar ``visual_m``
 and the difference between its two end clusters' own seats (the median
 ground over each end component's boxes), both read on the airport DEM
 (:func:`_rigid_drop_m`); otherwise it is SOLID, rigid in its group,
-whatever S1 says.  A connector that is not long thin keeps §2's S1/S3/S4.
+whatever S1 says.  ONLY a long thin connector parts its group (owner
+RULINGS 2026-12-04h): any other topology connector is SOLID whatever §2's
+S1/S3/S4 say -- their cuts stop cutting.
 
 A cut long thin connector parts out WITH ITS SUPPORTS (:func:`track_parts`,
 12-04c (1)): every other stretch of its member, each still the body the
@@ -44,6 +52,8 @@ class LongThinLaw:
     thin_ratio: float
     chain_min_height_m: float
     gap_max_m: float
+    span_m: float = 0.0
+    stand_m: float = float("inf")
 
 
 def long_thin(cn: _t.Any, parts: _t.Sequence[_t.Any], law: LongThinLaw) -> bool:
@@ -54,8 +64,14 @@ def long_thin(cn: _t.Any, parts: _t.Sequence[_t.Any], law: LongThinLaw) -> bool:
     runs, length, along_lat = tall_runs(parts, law.chain_min_height_m)
     if length <= 0.0 or _supports(runs, law.gap_max_m) < SUPPORTS_MIN:
         return False                                            # (3)
+    if not any(float(getattr(p, "base_y", 0.0)) <= law.stand_m
+               and float(getattr(p, "height_m", 0.0)) >= law.chain_min_height_m
+               for p in parts):
+        return False                                            # (3) no pier on the ground
     if length < law.thin_ratio * _width_m(parts, length, along_lat):
         return False                                            # (1)
+    if law.span_m > 0.0 and _axis_gap_m(parts, along_lat) >= law.span_m:
+        return False                                            # (1) not one run
     return not _enclosed(parts, law.chain_min_height_m)         # (4)
 
 
@@ -72,6 +88,21 @@ def _supports(runs: _t.Sequence[tuple[float, float]], gap_max_m: float) -> int:
         else:
             cur = max(cur, hi)
     return n if open_run or gap_max_m <= 0.0 else 0
+
+
+def _axis_gap_m(parts: _t.Sequence[_t.Any], along_lat: bool) -> float:
+    """12-04g (1) "one run": the longest stretch of the long axis (m) no
+    part of the body covers."""
+    from .placement_contact import m_per_deg_exact
+    k = 0 if along_lat else 1
+    ml, mo = m_per_deg_exact(float(parts[0].box[0]))
+    scale = ml if along_lat else mo
+    spans = sorted((float(p.box[k]), float(p.box[k + 2])) for p in parts)
+    gap, reach = 0.0, spans[0][1]
+    for lo, hi in spans[1:]:
+        gap = max(gap, lo - reach)
+        reach = max(reach, hi)
+    return gap * scale
 
 
 def _width_m(parts: _t.Sequence[_t.Any], length_m: float, along_lat: bool) -> float:
@@ -143,14 +174,20 @@ def _rigid_drop_m(cn: _t.Any, parts: _t.Sequence[_t.Any], ground,
 def judge(conns: _t.Iterable[_t.Any], parts: _t.Mapping[int, tuple], ground,
           *, visual_m: float, chain_min_height_m: float,
           gap_max_m: float, step_max_m: float, thin_ratio: float = 0.0,
+          span_m: float = 0.0, stand_m: "float | None" = None,
           counts: "dict | None" = None) -> list:
     """The verdicts of the topology connectors in ``conns``; ``parts``:
     part id -> (part, member).  A LONG THIN connector (:func:`long_thin`)
     is CUT when, held rigid, it leaves the ground by more than ``visual_m``
-    (:func:`_rigid_drop_m`) and SOLID otherwise (12-04g (5)); any other
-    keeps §16g (6) / §2: ends that do not step by ``visual_m`` make a
-    member (no verdict)."""
-    law = LongThinLaw(thin_ratio, chain_min_height_m, gap_max_m)
+    (:func:`_rigid_drop_m`) and SOLID otherwise (12-04g (5)); any other is
+    SOLID (12-04h) where its ends step by ``visual_m``, a member (no
+    verdict) where they do not (§16g (6)).  ``stand_m``: the base a
+    standing support stays within (``[rebake] elevated_base_m`` unless
+    given)."""
+    if stand_m is None:
+        from .free_line import free_law
+        stand_m = free_law().elevated_base_m
+    law = LongThinLaw(thin_ratio, chain_min_height_m, gap_max_m, span_m, stand_m)
     tally = _cl.Counter()
     out = []
     for cn in conns:
@@ -171,7 +208,8 @@ def judge(conns: _t.Iterable[_t.Any], parts: _t.Mapping[int, tuple], ground,
         if step is None or step < visual_m:
             tally["connectors_member_no_step"] += 1
             continue
-        out.append(v)
+        tally["connectors_rigid_not_long_thin"] += not v.solid
+        out.append(_dc.replace(v, solid=True))              # 12-04h
     if counts is not None:
         counts.update(tally)
     return out

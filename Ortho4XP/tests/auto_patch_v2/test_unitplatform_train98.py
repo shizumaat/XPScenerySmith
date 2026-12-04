@@ -51,7 +51,8 @@ def _stamped():
     plan = _rail_plan()
     v = FC.solid_connectors(plan, _ground(29.0), touch_m=0.5, span_m=200.0,
                             visual_m=0.5, chain_min_height_m=2.5,
-                            gap_max_m=20.0, step_max_m=15.0 * 0.33)
+                            gap_max_m=20.0, step_max_m=15.0 * 0.33,
+                            thin_ratio=8.0)
     assert [x.solid for x in v] == [False]
     plan.connectors = v
     return plan, FC.cut_pids(v)

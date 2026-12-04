@@ -735,7 +735,8 @@ def solid_connectors(plan: _t.Any, ground, *, touch_m: float, span_m: float,
     A LONG THIN connector (``thin_ratio``, ``[placement]
     connector_thin_ratio``) is cut only when, held rigid, it leaves the
     ground by more than ``visual_m`` (owner RULINGS 2026-12-04c/g,
-    ``connector_track._rigid_drop_m``).
+    ``connector_track._rigid_drop_m``); ONLY a long thin connector is ever
+    cut -- any other stays SOLID whatever S1/S3/S4 say (12-04h).
     ``()`` where the law is disarmed or the plan carries no unit."""
     if touch_m <= 0.0 or span_m <= 0.0 or not getattr(plan, "units", ()):
         return ()
@@ -765,7 +766,8 @@ def solid_connectors(plan: _t.Any, ground, *, touch_m: float, span_m: float,
     tally: dict = {}
     got = tuple(judge(conns, parts, ground, visual_m=visual_m,
                       chain_min_height_m=chain_min_height_m, gap_max_m=gap_max_m,
-                      step_max_m=step_max_m, thin_ratio=thin_ratio, counts=tally))
+                      step_max_m=step_max_m, thin_ratio=thin_ratio, span_m=span_m,
+                      counts=tally))
     if counts is not None:
         counts["connectors_topology"] = len(conns)
         counts["connectors_member_no_step"] = 0
