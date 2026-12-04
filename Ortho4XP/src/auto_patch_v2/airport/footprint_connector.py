@@ -42,7 +42,7 @@ __all__ = ["PlanConnector", "CONNECTOR_BOXES_MAX", "_span_m",
            "_is_connector", "_connector_ends", "authored_units",
            "authored_unit_census", "ConnectorVerdict", "connector_verdict",
            "solid_connectors", "cut_pids", "verdicts_of", "deck_riders",
-           "linear_pids", "free_linear_pids"]
+           "linear_pids", "free_linear_pids", "tall_runs", "plan_shape"]
 
 
 def _span_m(boxes: _t.Sequence[tuple[float, float, float, float]]) -> float:
@@ -572,6 +572,9 @@ class ConnectorVerdict:
     solid: bool
     own_a: tuple[tuple[float, float, float, float], ...] = ()
     own_b: tuple[tuple[float, float, float, float], ...] = ()
+    #: owner RULINGS 2026-12-04g: a LONG THIN connector (``connector_track``)
+    #: -- parted with its supports when cut, rigid when the slope needs no cut
+    thin: bool = False
 
     @property
     def verdict(self) -> str:
@@ -592,7 +595,8 @@ class ConnectorVerdict:
                 "walled": self.walled, "deck": self.deck,
                 "solid": self.solid,
                 "own_a": [list(b) for b in self.own_a],
-                "own_b": [list(b) for b in self.own_b]}
+                "own_b": [list(b) for b in self.own_b],
+                "thin": self.thin}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping[str, _t.Any]) -> "ConnectorVerdict":
@@ -604,21 +608,21 @@ class ConnectorVerdict:
                    bool(d.get("walled", False)), bool(d.get("deck", False)),
                    bool(d.get("solid", False)),
                    tuple(tuple(float(x) for x in b) for b in d.get("own_a", ())),
-                   tuple(tuple(float(x) for x in b) for b in d.get("own_b", ())))
+                   tuple(tuple(float(x) for x in b) for b in d.get("own_b", ())),
+                   bool(d.get("thin", False)))
 
 
-def _plate_gap_m(parts: _t.Sequence[_t.Any], chain_min_height_m: float
-                 ) -> tuple[float, float, bool]:
-    """S1: ``(worst plate-only run along the long axis (m), axis length,
-    along_lat)`` over a body's non-line parts.  The axis is the metric
-    long side of the body's hull; every component of solid height >=
-    ``chain_min_height_m`` covers its box's interval on it, and the worst
-    uncovered run — both ends included — is what a deck on piers shows
-    between its piers."""
+def tall_runs(parts: _t.Sequence[_t.Any], chain_min_height_m: float
+              ) -> tuple[list[tuple[float, float]], float, bool]:
+    """``(intervals, axis length, along_lat)``: where on a body's long axis
+    (the metric long side of its non-line parts' hull, metres from its
+    start) each component of solid height >= ``chain_min_height_m``
+    stands, in order -- what S1 (:func:`_plate_gap_m`) and the long thin
+    connector's supports (``connector_track``) read."""
     boxes = [p.box for p in parts if not p.line]
     h = _pb.hull_of(boxes)
     if h is None:
-        return 0.0, 0.0, True
+        return [], 0.0, True
     ml, mo = m_per_deg_exact(0.5 * (h[0] + h[2]))
     along_lat = (h[2] - h[0]) * ml >= (h[3] - h[1]) * mo
     if along_lat:
@@ -629,6 +633,18 @@ def _plate_gap_m(parts: _t.Sequence[_t.Any], chain_min_height_m: float
         iv = lambda b: ((b[1] - a0) * sc, (b[3] - a0) * sc)   # noqa: E731
     tall = sorted(iv(p.box) for p in parts if not p.line
                   and float(getattr(p, "height_m", 0.0)) >= chain_min_height_m)
+    return tall, L, along_lat
+
+
+def _plate_gap_m(parts: _t.Sequence[_t.Any], chain_min_height_m: float
+                 ) -> tuple[float, float, bool]:
+    """S1: ``(worst plate-only run along the long axis (m), axis length,
+    along_lat)`` over a body's non-line parts (:func:`tall_runs`): the
+    worst uncovered run -- both ends included -- is what a deck on piers
+    shows between its piers."""
+    tall, L, along_lat = tall_runs(parts, chain_min_height_m)
+    if L <= 0.0 and not tall:
+        return 0.0, 0.0, along_lat
     cur = gap = 0.0
     for lo, hi in tall:
         if lo > cur:
@@ -704,7 +720,8 @@ def solid_connectors(plan: _t.Any, ground, *, touch_m: float, span_m: float,
                      visual_m: float, chain_min_height_m: float,
                      gap_max_m: float, step_max_m: float,
                      sheet_chain_min_fraction: float = 0.0,
-                     counts: "dict | None" = None, pool: _t.Any = None
+                     counts: "dict | None" = None, pool: _t.Any = None,
+                     thin_ratio: float = 0.0
                      ) -> tuple[ConnectorVerdict, ...]:
     """unit-platform spec §2: EVERY §16g (6) connector of ``plan`` with its
     SOLID / CUT verdict — computed ONCE and stamped on the plan.
@@ -715,11 +732,14 @@ def solid_connectors(plan: _t.Any, ground, *, touch_m: float, span_m: float,
     ``ground`` (the DEM at planar time).  Then S1 walled along its whole
     length (no plate-only run over ``gap_max_m``), S3 not a deck, S4 the
     step within ``step_max_m`` (``[placement] connector_step_max_m``).
+    A LONG THIN connector (``thin_ratio``, ``[placement]
+    connector_thin_ratio``) is cut only when its end step exceeds
+    ``step_max_m`` (owner RULINGS 2026-12-04c/g, ``connector_track``).
     ``()`` where the law is disarmed or the plan carries no unit."""
     if touch_m <= 0.0 or span_m <= 0.0 or not getattr(plan, "units", ()):
         return ()
     key = (touch_m, span_m, visual_m, chain_min_height_m, gap_max_m,
-           step_max_m, sheet_chain_min_fraction)
+           step_max_m, sheet_chain_min_fraction, thin_ratio)
     for k, p0, k0, got in _VERDICT_MEMO:
         if k == id(plan) and p0 is plan and k0 == key:
             return got
@@ -737,29 +757,18 @@ def solid_connectors(plan: _t.Any, ground, *, touch_m: float, span_m: float,
             sheet_chain_min_fraction, pool=pool)
         conns = tuple(conns)
         _topo.hold(plan, tkey, conns)
-    parts: dict[int, tuple[_t.Any, _t.Any]] = {}
-    for u in plan.units:
-        for m in u.members:
-            for p in m.parts:
-                parts[p.pid] = (p, m)
-    out: list[ConnectorVerdict] = []
-    n_member = 0
-    for cn in conns:
-        ps = [parts[q][0] for q in sorted(cn.pids) if q in parts]
-        if not ps:
-            continue
-        m = parts[next(q for q in sorted(cn.pids) if q in parts)][1]
-        step, v = connector_verdict(cn, ps, m, ground,
-                                    chain_min_height_m=chain_min_height_m,
-                                    gap_max_m=gap_max_m, step_max_m=step_max_m)
-        if step is None or step < visual_m:
-            n_member += 1          # §16g (6): ends that do not step -> MEMBER
-            continue
-        out.append(v)
-    got = tuple(out)
+    parts = {p.pid: (p, m) for u in plan.units for m in u.members
+             for p in m.parts}
+    # owner RULINGS 2026-12-04c/g: the long thin connector's own verdict
+    from .connector_track import judge
+    tally: dict = {}
+    got = tuple(judge(conns, parts, ground, visual_m=visual_m,
+                      chain_min_height_m=chain_min_height_m, gap_max_m=gap_max_m,
+                      step_max_m=step_max_m, thin_ratio=thin_ratio, counts=tally))
     if counts is not None:
         counts["connectors_topology"] = len(conns)
-        counts["connectors_member_no_step"] = n_member
+        counts["connectors_member_no_step"] = 0
+        counts.update(tally)
         counts["connectors_solid"] = sum(1 for v in got if v.solid)
         counts["connectors_cut"] = sum(1 for v in got if not v.solid)
     _VERDICT_MEMO.append((id(plan), plan, key, got))
@@ -784,7 +793,7 @@ def cut_pids(verdicts: _t.Iterable[ConnectorVerdict]) -> frozenset[int]:
     return frozenset(q for v in verdicts if not v.solid for q in v.pids)
 
 
-def _plan_shape(parts: _t.Iterable[_t.Any]):
+def plan_shape(parts: _t.Iterable[_t.Any]):
     """The plan footprint of ``parts`` in the (lat, lon) plane: their
     outline rings where the plan carries them, else their boxes."""
     from shapely.geometry import Polygon, box as _box
@@ -872,11 +881,11 @@ def deck_riders(plan: _t.Any, ui: int, staged: _t.Sequence[_t.Any],
         rode = {out[(st.mi, i)] for i in idx if (st.mi, i) in out}
         if not rode:
             continue
-        shapes = {k: _plan_shape(deck_parts[k]) for k in rode}
+        shapes = {k: plan_shape(deck_parts[k]) for k in rode}
         for i in idx:
             if (st.mi, i) in out:
                 continue
-            g = _plan_shape(st.raw[i][0])
+            g = plan_shape(st.raw[i][0])
             if g is None:
                 continue
             hit = [(g.intersection(shapes[k]).area, -k) for k in rode

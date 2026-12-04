@@ -447,6 +447,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.cifp",
     "auto_patch_v2.airport.cluster_profile",
     "auto_patch_v2.airport.companion",
+    "auto_patch_v2.airport.connector_track",
     "auto_patch_v2.airport.connector_warp",
     "auto_patch_v2.airport.contact",
     "auto_patch_v2.airport.cover_rim",

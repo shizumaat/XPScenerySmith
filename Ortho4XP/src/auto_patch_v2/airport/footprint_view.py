@@ -498,7 +498,8 @@ def cut_view(plan: _t.Any, groups: _t.Mapping[int, int], span_m: float, touch_m:
              counts: "dict | None" = None) -> "tuple[dict[int, int], frozenset[str]]":
     """THE OBJECT STAGE'S GROUPS: ``groups`` (:func:`plan_groups`) with each
     CUT connector (``footprint_connector``'s stamped verdict, RULINGS
-    2026-12-02a V3; the long thin connector of 2026-12-04c) parted out as a
+    2026-12-02a V3; a long thin connector of 2026-12-04c/g with the rest of
+    its member, ``connector_track.track_parts``) parted out as a
     group of its own (:func:`cut_groups`), and those groups' roots (they and
     what their files carry take no group zero,
     ``open_frame_seat.group_zero``); unchanged with none.  The rigidity
@@ -510,5 +511,10 @@ def cut_view(plan: _t.Any, groups: _t.Mapping[int, int], span_m: float, touch_m:
         return dict(groups), frozenset()
     if counts is not None:
         counts["view_connectors_cut"] = len(cut)
-    out = cut_groups(plan, groups, _fcv.cut_pids(cut), touch_m, own=[v.pids for v in cut])
-    return out, frozenset(group_root(out[p]) for v in cut for p in v.pids if p in out)
+    # 12-04c (1) / 12-04g: a cut long thin connector parts out with its
+    # supports (``connector_track``)
+    from .connector_track import track_parts
+    own = track_parts(plan, cut, groups)
+    pids = frozenset().union(*own)
+    out = cut_groups(plan, groups, pids, touch_m, own=own)
+    return out, frozenset(group_root(out[p]) for p in pids if p in out)

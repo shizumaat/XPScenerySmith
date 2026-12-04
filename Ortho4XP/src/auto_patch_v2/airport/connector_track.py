@@ -1,0 +1,185 @@
+"""THE LONG THIN CONNECTOR (owner RULINGS 2026-12-04c, its criteria
+2026-12-04g): a rail track or an elevated line on its supports never joins
+the buildings it links into one rigid group when the slope needs the cut.
+
+THE CLASS FROM THE OBJECT ITSELF (12-04g, :func:`long_thin`, read in
+``footprint_connector.solid_connectors`` through :func:`judge`): a
+topology connector is LONG THIN when (1) it is at least ``[placement]
+connector_thin_ratio`` times as long as it is wide, (2) its two ends enter
+two different units, (3) it is carried on repeated discrete supports -- a
+plate-only run over ``connector_solid_gap_m`` (S1 fails: no continuous
+wall) and three or more separate supports along it -- and (4) it is not
+enclosed (no floor with a roof a storey over it: an enclosed skybridge
+stays rigid, 17t (2)).  (5) THE SLOPE NEEDS IT: it is CUT only when its
+end-ground step exceeds ``connector_step_max_m`` -- the step a rigid group
+absorbs within grade (S4's own bound); otherwise it is SOLID, rigid in its
+group, whatever S1 says.  A connector that is not long thin keeps §2's
+S1/S3/S4.
+
+A cut long thin connector parts out WITH ITS SUPPORTS (:func:`track_parts`,
+12-04c (1)): every other stretch of its member, each still the body the
+footprint view made of it.
+"""
+from __future__ import annotations
+
+import collections as _cl
+import dataclasses as _dc
+import typing as _t
+
+from .footprint_connector import connector_verdict, plan_shape, tall_runs
+
+__all__ = ["LongThinLaw", "long_thin", "judge", "track_parts", "track_cut"]
+
+#: 12-04g (3) "repeated" supports: more than the two a span needs at its ends.
+SUPPORTS_MIN = 3
+
+
+@_dc.dataclass(frozen=True)
+class LongThinLaw:
+    """The numbers 12-04g reads, each where it lives (module doc)."""
+
+    thin_ratio: float
+    chain_min_height_m: float
+    gap_max_m: float
+    step_max_m: float
+
+
+def long_thin(cn: _t.Any, parts: _t.Sequence[_t.Any], law: LongThinLaw) -> bool:
+    """12-04g (1)-(4) for the topology connector ``cn`` (its non-line
+    ``parts``); (5) is the verdict's (:func:`judge`)."""
+    if law.thin_ratio <= 0.0 or not cn.end_a or not cn.end_b or cn.end_a == cn.end_b:
+        return False                                            # (2)
+    runs, length, along_lat = tall_runs(parts, law.chain_min_height_m)
+    if length <= 0.0 or _supports(runs, law.gap_max_m) < SUPPORTS_MIN:
+        return False                                            # (3)
+    if length < law.thin_ratio * _width_m(parts, length, along_lat):
+        return False                                            # (1)
+    return not _enclosed(parts, law.chain_min_height_m)         # (4)
+
+
+def _supports(runs: _t.Sequence[tuple[float, float]], gap_max_m: float) -> int:
+    """12-04g (3): how many separate supports stand along the axis, or 0
+    where some stretch is no plate-only run over ``gap_max_m`` apart from
+    the next (a continuous wall is no row of piers)."""
+    n, cur, open_run = 0, None, False
+    for lo, hi in runs:
+        if cur is None or lo > cur:
+            n += 1
+            open_run |= cur is not None and lo - cur > gap_max_m
+            cur = hi
+        else:
+            cur = max(cur, hi)
+    return n if open_run or gap_max_m <= 0.0 else 0
+
+
+def _width_m(parts: _t.Sequence[_t.Any], length_m: float, along_lat: bool) -> float:
+    """12-04g (1): the body's width -- its plan area per metre of its long
+    axis, or the median extent of its parts ACROSS that axis where that is
+    more (a row of wide piers is as wide as its piers, however far apart)."""
+    from .placement_contact import m_per_deg_exact
+    shape = plan_shape(parts)
+    if shape is None or length_m <= 0.0:
+        return 0.0
+    ml, mo = m_per_deg_exact(float(shape.centroid.x))
+    across = sorted(((p.box[3] - p.box[1]) * mo if along_lat else (p.box[2] - p.box[0]) * ml)
+                    for p in parts)
+    return max(float(shape.area) * ml * mo / length_m, float(across[len(across) // 2]))
+
+
+def _enclosed(parts: _t.Sequence[_t.Any], storey_m: float) -> bool:
+    """12-04g (4): a floor with a roof over it -- two plates of the body a
+    storey (``storey_m``) or more apart, the higher covering more than half
+    of the lower's plan box."""
+    flat = [p for p in parts if not p.line and float(getattr(p, "height_m", 0.0)) < storey_m]
+    if len(flat) < 2:
+        return False
+    import shapely
+    corners = [(p.box[1], p.box[0], p.box[3], p.box[2]) for p in flat]
+    boxes = shapely.box(*zip(*corners, strict=True))
+    i, j = shapely.STRtree(boxes).query(boxes, predicate="intersects")
+    area = shapely.area(boxes)
+    for a, b in zip(i.tolist(), j.tolist(), strict=True):
+        lo, hi = flat[a], flat[b]
+        if float(hi.base_y) - float(lo.base_y) < storey_m or area[a] <= 0.0:
+            continue
+        if 2.0 * float(shapely.area(shapely.intersection(boxes[a], boxes[b]))) > area[a]:
+            return True
+    return False
+
+
+def judge(conns: _t.Iterable[_t.Any], parts: _t.Mapping[int, tuple], ground,
+          *, visual_m: float, chain_min_height_m: float,
+          gap_max_m: float, step_max_m: float, thin_ratio: float = 0.0,
+          counts: "dict | None" = None) -> list:
+    """The verdicts of the topology connectors in ``conns``; ``parts``:
+    part id -> (part, member).  A LONG THIN connector (:func:`long_thin`)
+    is CUT when its end step exceeds ``step_max_m`` and SOLID otherwise
+    (12-04g (5)); any other keeps §16g (6) / §2: ends that do not step by
+    ``visual_m`` make a member (no verdict)."""
+    law = LongThinLaw(thin_ratio, chain_min_height_m, gap_max_m, step_max_m)
+    tally = _cl.Counter()
+    out = []
+    for cn in conns:
+        ps = [parts[q][0] for q in sorted(cn.pids) if q in parts]
+        if not ps:
+            continue
+        m = parts[next(q for q in sorted(cn.pids) if q in parts)][1]
+        step, v = connector_verdict(cn, ps, m, ground,
+                                    chain_min_height_m=chain_min_height_m,
+                                    gap_max_m=gap_max_m, step_max_m=step_max_m)
+        if long_thin(cn, [p for p in ps if not p.line], law):
+            cut = step is not None and step > step_max_m
+            tally["connectors_long_thin_" + ("cut" if cut else "rigid")] += 1
+            out.append(_dc.replace(v, solid=not cut, thin=True))
+            continue
+        if step is None or step < visual_m:
+            tally["connectors_member_no_step"] += 1
+            continue
+        out.append(v)
+    if counts is not None:
+        counts.update(tally)
+    return out
+
+
+def track_parts(plan: _t.Any, verdicts: _t.Iterable[_t.Any],
+                groups: _t.Mapping[int, int]) -> "list[frozenset[int]]":
+    """12-04c (1) "the connector AND ITS SUPPORTS": what the object stage
+    parts out of the footprint view's ``groups``, one entry per new group.
+    A cut connector's own parts; for a cut LONG THIN one, also every other
+    stretch of its member, each still the body the view made of it (a pier
+    alone, the deck plate, the span the view joined to a face plate) --
+    never one body of the whole line, which would seat kilometres of track
+    rigid."""
+    from .footprint_view import FREE
+    of: dict[int, _t.Any] = {}
+    for u in getattr(plan, "units", ()):
+        for m in u.members:
+            for p in m.parts:
+                of[p.pid] = m
+    out: list[frozenset[int]] = []
+    for v in verdicts:
+        if v.solid:
+            continue
+        got = [frozenset(v.pids)]
+        m = of.get(v.pids[0]) if v.pids else None
+        if m is not None and v.thin:
+            by: dict[int, set[int]] = {}
+            for p in m.parts:
+                g = groups.get(p.pid)
+                if g not in (None, FREE) and p.pid not in v.pids:
+                    by.setdefault(g, set()).add(p.pid)
+            got += [frozenset(x) for _g, x in sorted(by.items())]
+        out.extend(x for x in got if x and x not in out)
+    return out
+
+
+def track_cut(plan: _t.Any, verdicts: _t.Iterable[_t.Any]) -> frozenset[int]:
+    """Every part id :func:`track_parts` parts out over the plan's own
+    footprint view -- the cut set the plan-wide unit reading and the pack's
+    clusters take, so a track's supports leave every unit they joined
+    (§16g (9) one population with the object stage's ``cut_view``)."""
+    from .footprint_view import plan_groups
+    from .placement_family import _groups_memo
+    own = track_parts(plan, verdicts, _groups_memo(plan, plan_groups))
+    return frozenset().union(*own) if own else frozenset()
+

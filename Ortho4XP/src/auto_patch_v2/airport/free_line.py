@@ -11,6 +11,15 @@ of a SOLID: a part ``[placement] chain_min_height_m`` tall, or standing over
 its own ground (``[rebake] elevated_base_m``: a roof, a canopy, a deck), that
 is no line part itself.
 
+A line LOWER THAN A WALL (``[placement] chain_min_height_m``, the height
+:meth:`FreeLaw.solid` reads a wall by) stands free whatever it runs along,
+unless more than half of it lies UNDER a roof (a solid over its own ground
+whose outline covers it) -- owner RULINGS 2026-12-04d, fences and walls are
+treated like tracks: KMCI's ``Hangrao.obj``, a 0.87 m fence along a hangar's
+11.5 m walls for 200-300 m, was read as that hangar's wall and seated rigid
+with it.  A roof ON a free line still takes it into its group (#2377,
+``stacked_contact``).
+
 A free line also STANDS on its frame's ground (its lowest ``y`` within
 ``elevated_base_m`` of the zero, over and under: a railing on a deck is over
 it, a trench wall and a sunken track are under it) and is no wider than the
@@ -83,6 +92,15 @@ class Solids:
         hit = self._tree.query(shapely.points(pts), predicate="dwithin", distance=reach_m)[0]
         return 2 * len(set(hit.tolist())) <= len(pts)
 
+    def over(self, shape: _t.Any) -> bool:
+        """Does more than half of the outline ``shape`` lie under them?"""
+        near = self._tree.query(shape, predicate="intersects").tolist() if self._polys else []
+        if not near:
+            return False
+        from shapely.ops import unary_union
+        under = unary_union([self._polys[k] for k in near])
+        return 2.0 * float(shape.intersection(under).area) > float(shape.area)
+
     def free_shape(self, shape: _t.Any, reach_m: float) -> bool:
         """Is at most half of the outline ``shape`` beside one?"""
         near = self._tree.query(shape, predicate="dwithin", distance=reach_m).tolist()
@@ -138,11 +156,18 @@ def free_line_pids(u: _t.Any, reach_m: float,
         if gs and all(_lo.is_line_outline(g, float(p.height_m), law.line)
                       and _width_m(g) <= reach_m for g in gs):
             cand[p.pid] = gs
+    heights = {p.pid: float(p.height_m) for p in parts if p.pid in cand}
     if cand:
         solids = Solids([g for p in parts if p.pid not in cand and law.solid(p)
                          for g in outlines(p)])
+        # owner RULINGS 2026-12-04d: a line under a wall's height is a fence
+        # unless a roof is over it -- what it runs ALONG does not make it a wall
+        roofs = Solids([g for p in parts if p.pid not in cand and law.solid(p)
+                        and float(getattr(p, "base_y", 0.0)) > law.elevated_base_m
+                        for g in outlines(p)])
         out.update(q for q, gs in cand.items()
-                   if all(solids.free_shape(g, reach_m) for g in gs))
+                   if (heights[q] < law.walled_m and not any(roofs.over(g) for g in gs))
+                   or all(solids.free_shape(g, reach_m) for g in gs))
     return frozenset(out)
 
 
