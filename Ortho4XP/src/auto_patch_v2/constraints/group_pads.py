@@ -8,10 +8,16 @@ clusters' part ids, the groups).  Only a pad no cluster minted goes to the
 group most contact cells over it belong to.  A registered level
 (``registries.landings``) belongs to its block's group.
 
+A pad the slicer cut (``planar/low_slices``: a low level of ``source``
+``underside``) and its block are the group's the slicer read them for (its
+``gid``): the slicer and the seat derive one owner (spec one-seat-b2b C4).
+
 ITS LEVEL (R2).  ``y_k`` is the plurality floor (``underside_map.
-_floor_plane``) of the group's contact cells over the pad; it is the pad's
+_floor_plane``) of the group's contact cells over the pad, on the GROUND
+LINE (C1, RULINGS 2026-12-04i: a raised at-grade floor ``0 < y < one
+storey`` reads ``0``, ``underside_levels.ground_line``); it is the pad's
 OWN level only with :data:`LEVEL_CELLS_MIN` cells within :data:`LEVEL_DZ`
-of it (~50 m2: a floored level under that joins its neighbour, 12-04a (3)).
+of the floor read (~50 m2: a floored level under that joins its neighbour, 12-04a (3)).
 An unwitnessed pad takes the level of the group's nearest witnessed pad;
 with none witnessed every pad of the group takes the plurality floor of all
 the group's cells over them.  Two pads of one group sharing a vertex are ONE
@@ -98,14 +104,18 @@ def _cells_over(tree, keys: list, cells: _t.Mapping[int, list]
     return {k: {g: np.concatenate(v) for g, v in by.items()} for k, by in out.items()}
 
 
-def _level(hs: np.ndarray) -> tuple[float, int]:
+def _level(hs: np.ndarray, storey: float = 0.0) -> tuple[float, int]:
+    """``(y_k, evidence)``: the evidence counted at the floor read, then the
+    ground line applied (C1)."""
+    from ..airport.underside_levels import ground_line
     from ..geom.underside_map import _floor_plane
-    yk = round(_floor_plane(hs, 0.0), 3)
-    return yk, int(np.sum(np.abs(hs - yk) <= LEVEL_DZ))
+    y = round(_floor_plane(hs, 0.0), 3)
+    return round(ground_line(y, storey), 3), int(np.sum(np.abs(hs - y) <= LEVEL_DZ))
 
 
 def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
-            over: _t.Mapping[str, np.ndarray]) -> dict[str, tuple[float, int, str]]:
+            over: _t.Mapping[str, np.ndarray], storey: float = 0.0
+            ) -> dict[str, tuple[float, int, str]]:
     """``key -> (y_k, evidence, how)`` over one group's pads (module doc,
     ITS LEVEL); ``own``: key -> (y_k, evidence) read on its own cells."""
     wit = {k: v for k, v in own.items() if v[1] >= LEVEL_CELLS_MIN}
@@ -121,7 +131,7 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
     hs = [over[k] for k in rest if k in over and len(over[k])]
     if not hs:
         return out
-    yk, _c = _level(np.concatenate(hs))
+    yk, _c = _level(np.concatenate(hs), storey)
     for k in rest:
         out[k] = (yk, own.get(k, (0.0, 0))[1], "group")
     return out
@@ -173,6 +183,9 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
                cells: _t.Mapping[int, list]) -> dict[int, list[_Pad]]:
     """``gid -> its pads`` with their levels (module doc)."""
     from shapely.ops import unary_union
+
+    from ..airport.airside_group_seat import storey_m
+    from ..airport.underside_levels import SOURCE
     from shapely.strtree import STRtree
 
     from ..model.planar import face_vertex_set
@@ -185,6 +198,7 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     over = _cells_over(STRtree([p[3] for p in polys]), keys, cells)
     prov = _provenance(planar, law, airport, groups, skip)
     lands = getattr(getattr(planar, "registries", None), "landings", None) or {}
+    storey = storey_m(law)
     owner: dict[str, int] = {}
     for p, k in zip(polys, keys, strict=True):
         if k in owner or k in lands:
@@ -195,6 +209,11 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
             g = g if len(hs) >= OWN_CELLS_MIN else None
         if g is not None:
             owner[k] = g
+    for rec in lands.values():
+        g = rec.get("gid") if rec.get("source") == SOURCE else None
+        blk = str(_pad_key(rec.get("block")) or "")
+        if g is not None and int(g) not in skip and blk in keys and blk not in lands:
+            owner[blk] = int(g)
     for k in lands:
         g = owner.get(str(_pad_key(lands[k].get("block")) or ""))
         if g is not None and k in keys:
@@ -214,8 +233,8 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     for g, ks in sorted(by_gid.items()):
         plain = [k for k in ks if k not in lands]
         mine = {k: over[k][g] for k in plain if g in over.get(k, {})}
-        own = {k: _level(hs) for k, hs in mine.items()}
-        lv = _no_riser(_levels(own, {k: unary_union(shapes[k]) for k in plain}, mine),
+        own = {k: _level(hs, storey) for k, hs in mine.items()}
+        lv = _no_riser(_levels(own, {k: unary_union(shapes[k]) for k in plain}, mine, storey),
                        {k: verts[k] for k in plain})
         pads = [_Pad(k, tuple(faces[k]), y, len(mine.get(k, ())), c, how, None,
                     int(np.sum(np.abs(mine[k] - y) <= FEET_M)) if k in mine else 0)

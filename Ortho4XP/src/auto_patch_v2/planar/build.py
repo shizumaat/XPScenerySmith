@@ -637,9 +637,14 @@ def build(airport: Airport, classification: Classification, law: Law,
         types.SimpleNamespace(bridge_stacks=bridge_stacks)))
     laps.lap("stacks")
     _pulse.tick("building the planar arrangement")
+    # spec one-seat-b2b C4 (RULINGS 2026-12-04a (0)): the seat's groups and
+    # routing, read before the arrangement, so a routed group is never sliced
+    from ..airport.group_routing import seat_plan
+    seat = seat_plan(types.SimpleNamespace(structures=tuple(tunnels), basins=tuple(basins),
+                                           object_floors=tuple(floors)), airport, law)
     arr = build_arrangement(airport, classification, law, grid_m, level_b=level_b,
                             level_seeds=seeds, shells=storeys, floors=floors,
-                            decks=tuple(decks))
+                            decks=tuple(decks), seat=seat)
     laps.lap("arrangement")
     stats = BuildStats(grid_m=arr.grid_m, dropped_faces=arr.dropped_faces,
                        structures=sstats, basins=bstats, weld=arr.weld, tunnel_objects=tstats,

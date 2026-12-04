@@ -323,7 +323,8 @@ def build_arrangement(airport: Airport, classification: Classification,
                       level_seeds: _t.Sequence = (),
                       shells: _t.Sequence = (),
                       floors: _t.Sequence = (),
-                      decks: _t.Sequence = ()) -> Arrangement:
+                      decks: _t.Sequence = (),
+                      seat=None) -> Arrangement:
     """Regions + breakline sources -> ONE noded arrangement, with the
     registries its passes mint (:attr:`Arrangement.registries`).
     ``level_b``: the airport's object-stated level-B depth
@@ -335,7 +336,9 @@ def build_arrangement(airport: Airport, classification: Classification,
     holds and splits at their storeys; ``floors`` the object floors
     (``airport/object_floor``), whose walled pits' open edges take a bank
     (``planar/pit_bank``); ``decks`` the hard decks, whose banks blend out
-    over the ground round them (``planar/deck_skirt``)."""
+    over the ground round them (``planar/deck_skirt``); ``seat`` the one
+    seat's groups (``airport/group_routing.seat_plan``), whose underside
+    levels slice the pads (``planar/low_slices``)."""
     reg = Registries()
     grid = grid_m if grid_m is not None else \
         law.tables.emit.identity.min_distinct_spacing_m
@@ -567,7 +570,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                                             storey=_storey_lots(cells),
                                             seeds=level_seeds, shells=shells,
                                             upper=upper_pad_reads(cells),
-                                            past=past)
+                                            past=past, seat=seat)
         _pad_clip.update(_plat)
         _store_floor_yards(cells, reg)
         # #2279 step 2: a unit's landside kerb line on its block

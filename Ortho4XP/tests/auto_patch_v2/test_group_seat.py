@@ -215,7 +215,8 @@ def test_padless_and_adapted_groups_are_not_published(monkeypatch):
     # a seat enforces only with a face pinned or tied here: a held-only one
     # would override the object stage's own reading (bar 4)
     assert rep["enforced"] == frozenset({5})
-    # a group holding a part ε-touching a structure-held member is routed
+    # RULINGS 2026-12-04k (1): a part epsilon-touching a structure-held
+    # member adapts per part; its group is NOT routed out of the seat
     part = SimpleNamespace(
         units=[SimpleNamespace(members=[
             SimpleNamespace(id="ramp", resource="r.obj", parts=[SimpleNamespace(pid=1)]),
@@ -226,13 +227,24 @@ def test_padless_and_adapted_groups_are_not_published(monkeypatch):
     airport = SimpleNamespace(partition=part, terrain_decks=())
     from auto_patch_v2.airport import soft_group
     monkeypatch.setattr(soft_group, "soft_pids", lambda plan, groups, solid: frozenset())
-    assert gr.routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {8: "adapted",
-                                                                       9: "adapted"}
+    assert gr.routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {}
+    assert gr.adapted_pids(planar, airport) == frozenset({1, 2})
     # a SOFT group keeps its own ground (12-04a (6)): routed as the object stage reads it
     monkeypatch.setattr(soft_group, "soft_pids", lambda plan, groups, solid: frozenset({3}))
-    assert gr.routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {8: "adapted",
-                                                                       9: "adapted",
-                                                                       10: "soft"}
+    assert gr.routed_groups(planar, airport, {1: 8, 2: 9, 3: 10}) == {10: "soft"}
+
+
+def test_adapted_parts_leave_their_maps_and_the_seat_pids():
+    """12-04k (1): a map whose parts mostly adapt is no group's; the rest
+    vote without the adapted parts."""
+    from auto_patch_v2.airport.underside_levels import map_groups
+    clusters = [SimpleNamespace(id="u1", pids=(1, 2)), SimpleNamespace(id="u2", pids=(3, 4, 5, 6))]
+    maps = {("a",): SimpleNamespace(unit="u1"), ("b",): SimpleNamespace(unit="u2")}
+    airport = SimpleNamespace(clusters=clusters, undersides=maps)
+    groups = {1: 7, 2: 7, 3: 7, 4: 9, 5: 9, 6: 9}
+    assert map_groups(airport, groups, frozenset()) == {("a",): 7, ("b",): 9}
+    assert map_groups(airport, groups, frozenset(), frozenset({1, 4})) == {("b",): 9}
+    assert map_groups(airport, groups, frozenset({9}), frozenset({1, 4})) == {("b",): 7}
 
 
 def test_a_groundside_seat_is_rigid_and_stage_two_places_it():

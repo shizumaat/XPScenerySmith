@@ -10290,9 +10290,16 @@ def _check_cross_shape_proximity(
     late_unknown: Optional[set] = None,
     late_floor_m: float = 0.0,
     weld_nodes: Optional[dict] = None,
+    exempt: Optional[dict] = None,
 ) -> List[Violation]:
     """For every pair of vertices on DIFFERENT ways within
     ``proximity_m`` of each other, verify ``|de| / dist <= grade``.
+
+    A row between two LEVELS OF ONE UNIT (:func:`same_unit_levels`: one
+    root pad ref once ``/p<k>`` and ``#strip`` are stripped) is no row: it
+    is counted in ``exempt`` as ``base_plane_step`` (owner RULINGS
+    2026-12-04j, 12-04f (4): the step between one building's own levels is
+    a near-vertical step inside the object, never graded).
     For sub-metre distances this is essentially "shared corners
     must agree on elevation".
 
@@ -10375,6 +10382,10 @@ def _check_cross_shape_proximity(
                             u.x, u.y, way_v, way_u, v.elev, u.elev)
                     if de <= allowance:
                         continue
+                    if same_unit_levels(way_v, way_u):
+                        if exempt is not None:
+                            exempt["base_plane_step"] = exempt.get("base_plane_step", 0) + 1
+                        continue
                     grade = de / d
                     out.append(Violation(
                         grade_pct=grade * 100,
@@ -10386,6 +10397,26 @@ def _check_cross_shape_proximity(
                         pt_a=(v.x, v.y), pt_b=(u.x, u.y),
                         elev_a=v.elev, elev_b=u.elev))
     return out
+
+
+def _unit_root_ref(ref) -> str:
+    """A pad way ref's ROOT: ``#`` and every ``/p<k>`` stripped
+    (``building5/p2#strip`` -> ``building5``; a block ``/b<k>`` stays)."""
+    return re.sub(r"/p\d+(?=/|$)", "", str(ref).split("#", 1)[0])
+
+
+def same_unit_levels(way_a, way_b) -> bool:
+    """Two pad ways that are two LEVELS OF ONE UNIT (RULINGS 2026-12-04j):
+    both ``building``, different refs, one root (:func:`_unit_root_ref`).
+    Different units and a pad|pavement pair are not."""
+    ta = getattr(way_a, "tags", None) or {}
+    tb = getattr(way_b, "tags", None) or {}
+    if ta.get("role") != "building" or tb.get("role") != "building":
+        return False
+    ra, rb = ta.get("ref"), tb.get("ref")
+    if not ra or not rb or str(ra) == str(rb):
+        return False
+    return _unit_root_ref(ra) == _unit_root_ref(rb)
 
 
 def _check_frontage_near_miss(ways: List[Way], nodes, ll_to_m,
@@ -13843,11 +13874,18 @@ def run_checks(
         f"percentiles — RULINGS 2026-09-13 / issue #623, cap 0)", sentinel, top_n)
     within = within + sentinel
 
+    _cross_exempt: dict = {}
     cross = _fam("cross_shape", [r for r in _check_cross_shape_proximity(
         vertices, ways, proximity_m, max_grade,
         terrace_joints_m=terrace_joints_m, basin_declared=basin_declared,
         late_unknown=_late_unknown, late_floor_m=_late_floor_m,
-        weld_nodes=_weld_nodes) if not _across(r.pt_a, r.pt_b)])
+        weld_nodes=_weld_nodes, exempt=_cross_exempt) if not _across(r.pt_a, r.pt_b)])
+    # RULINGS 2026-12-04j: the same-unit level pairs, counted and printed
+    if family_out is not None:
+        family_out["_cross_shape_exempt"] = dict(_cross_exempt)
+    if _cross_exempt and not quiet:
+        print(f"  ({_cross_exempt.get('base_plane_step', 0)} cross_shape row(s) between "
+              f"levels of one unit exempt as base_plane_step, RULINGS 2026-12-04j)")
     _pv(f"CROSS-SHAPE proximity (≤ {proximity_m}m) "
         f"grade > {max_grade_pct}%",
         cross, top_n)

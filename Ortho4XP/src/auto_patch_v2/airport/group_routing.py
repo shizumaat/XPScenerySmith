@@ -13,12 +13,17 @@ A group takes no seat, no pin and no publication when it holds
 * a CUT long connector (12-04c: the bridge code skews it to its buildings;
   :func:`seat_groups` already parts it out as a group of its own), or
 * a SOFT group (12-04a (6), 12-03d: vegetation and other card-only
-  groups keep their own ground, ``airport.soft_group``), or
-* a part of a member another rule seats whole -- a terrain-adapted frame
-  (#1726) the terrain grades to -- or a part ε-touching one in its own
-  unit (``adapted_riders.touching_adapted``: the object stage's
-  ``partition.adapted_frame_pids``, which the filtered partition carries
-  only at the rebake plan).
+  groups keep their own ground, ``airport.soft_group``).
+
+THE ADAPTED PARTS (:func:`adapted_pids`; owner RULINGS 2026-12-04k (1): no
+group is routed out of the one seat for them).  A part of a member another
+rule seats whole -- a terrain-adapted frame (#1726) the terrain grades to --
+or a part epsilon-touching one in its own unit (``adapted_riders.
+touching_adapted``: the object stage's ``partition.adapted_frame_pids``,
+which the filtered partition carries only at the rebake plan) adapts per
+part (12-04a (6)); its group is seated and sliced like any other, and those
+parts' underside maps and part ids are left out of the group's contacts and
+its seat.
 
 What the hook can read of those members is the PLANAR half of the rebake
 inputs' ``exclude`` (``pipeline/rebake_inputs._rebake_inputs``): the
@@ -28,9 +33,11 @@ shaped decks (``airport/terrain_shaped``).  The storey and underside seats
 the solved surface admits are read after the solve and are not here."""
 from __future__ import annotations
 
+import dataclasses as _dc
 import typing as _t
 
-__all__ = ["EXCLUDED_SOURCES", "routed_groups", "seat_groups"]
+__all__ = ["EXCLUDED_SOURCES", "SeatPlan", "adapted_pids", "routed_groups", "seat_groups",
+           "seat_plan"]
 
 #: the planar structure sources whose objects are never re-seated by a group
 EXCLUDED_SOURCES = ("door", "sunken_road", "wall_corridor")
@@ -74,14 +81,12 @@ def _excluded_members(planar: _t.Any, airport: _t.Any) -> frozenset[str]:
     return frozenset(out)
 
 
-def routed_groups(planar: _t.Any, airport: _t.Any, groups: _t.Mapping[int, int]
-                  ) -> dict[int, str]:
-    """``gid -> why`` (``adapted`` / ``soft``) of every group the one seat leaves
-    to another rule (module doc)."""
+def adapted_pids(planar: _t.Any, airport: _t.Any) -> frozenset[int]:
+    """The part ids that adapt per part (module doc, THE ADAPTED PARTS)."""
     from .adapted_riders import touching_adapted
     part = getattr(airport, "partition", None)
-    if part is None or not groups:
-        return {}
+    if part is None:
+        return frozenset()
     held = set(getattr(part, "adapted_frame_pids", ()) or ())
     ex = _excluded_members(planar, airport)
     mo = getattr(part, "member_object", None) or {}
@@ -94,8 +99,42 @@ def routed_groups(planar: _t.Any, airport: _t.Any, groups: _t.Mapping[int, int]
                 held.update(int(p.pid) for p in m.parts)
     if oids:
         held |= touching_adapted(part.units, mo, getattr(part, "contacts", ()) or (), oids)
-    out = {groups[p]: "adapted" for p in sorted(held) if p in groups}
-    return {**{g: "soft" for g in _soft_groups(part, groups)}, **out}
+    return frozenset(int(p) for p in held)
+
+
+def routed_groups(planar: _t.Any, airport: _t.Any, groups: _t.Mapping[int, int]
+                  ) -> dict[int, str]:
+    """``gid -> why`` (``soft``) of every group the one seat leaves to
+    another rule (module doc); ``planar`` is not read (12-04k (1))."""
+    part = getattr(airport, "partition", None)
+    if part is None or not groups:
+        return {}
+    return {g: "soft" for g in _soft_groups(part, groups)}
+
+
+@_dc.dataclass(frozen=True)
+class SeatPlan:
+    """THE ONE READING the slicer and the seat share: ``groups`` (pid ->
+    gid), the groups that take no seat (``skip``: cut connectors and routed
+    groups, ``routed`` gid -> why) and the parts that adapt per part
+    (``adapted``)."""
+
+    groups: _t.Mapping[int, int]
+    skip: frozenset[int]
+    routed: _t.Mapping[int, str]
+    connectors: frozenset[int]
+    adapted: frozenset[int]
+
+
+def seat_plan(planar: _t.Any, airport: _t.Any, law: _t.Any) -> SeatPlan:
+    """The groups, their routing and the adapted parts (:class:`SeatPlan`);
+    ``planar`` needs only ``structures``, ``basins`` and ``object_floors``
+    (the planar stage passes them before its arrangement, spec one-seat-b2b
+    C4)."""
+    groups, conn = seat_groups(airport, law)
+    routed = routed_groups(planar, airport, groups)
+    return SeatPlan(groups, conn | frozenset(routed), routed, conn,
+                    adapted_pids(planar, airport) if groups else frozenset())
 
 
 def _soft_groups(part: _t.Any, groups: _t.Mapping[int, int]) -> frozenset[int]:

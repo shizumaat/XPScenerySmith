@@ -1852,6 +1852,8 @@ def census_one(osm: Path, cg, *, want_bare: bool = False,
             "steps": len(steps_kept),
             "steps_raw": len(steps),
             "steps_exempt_by_rule": dict(exempt_by_rule),
+            # RULINGS 2026-12-04j: cross_shape rows between one unit's levels
+            "cross_exempt_by_rule": dict(families.get("_cross_shape_exempt") or {}),
             "airside": sides_total.get("airside", 0),
             "groundside": sides_total.get("groundside", 0),
             "mixed": sides_total.get("mixed", 0),
@@ -1991,7 +1993,9 @@ def print_report(rep: dict, top: int, cg=None) -> None:
     print(f"  LAW-TRUE TOTAL {lt['total']}   within={lt['within']} "
           f"cross={lt['cross']} steps={lt['steps']} "
           f"(raw {lt['steps_raw']}, registered step exemptions: "
-          f"{exempt_txt})")
+          f"{exempt_txt}; cross exempt: "
+          + (", ".join(f"{k}={v}" for k, v in sorted(
+              (lt.get("cross_exempt_by_rule") or {}).items())) or "none") + ")")
     print(f"  sides: airside={lt['airside']} groundside={lt['groundside']} "
           f"mixed={lt['mixed']} unknown={lt['unknown']}   "
           f"airside_for_acceptance={lt['airside_for_acceptance']} "

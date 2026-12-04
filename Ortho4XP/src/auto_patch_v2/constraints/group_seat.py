@@ -13,10 +13,12 @@ constants and are never pinned here).
 THE GROUPS (12-04b (1)): the footprint view's groups with every CUT
 connector parted out as a group of its own (``footprint_view.cut_groups``,
 the object stage's ``placement_plan._cut_view``; 12-04c).  A free line is in
-no group (12-04d).  A group holding a cut connector or a part of a frame
-another rule seats whole takes no seat (``airport/group_routing``, R5).
-A group is read through the underside maps of its clusters: each map
-belongs to the group most of its cluster's parts are in.
+no group (12-04d).  A cut connector or a soft group takes no seat
+(``airport/group_routing``, R5); a part of a frame another rule seats whole
+adapts per part and is left out of its group's maps and seat, the group
+seated like any other (RULINGS 2026-12-04k (1)).  A group is read through
+the underside maps of its clusters: each map belongs to the group most of
+its cluster's parts are in (``airport/underside_levels.map_groups``).
 
 THE PADS (``constraints/group_pads``, R1/R2): a pad is the group's whose
 cluster it was minted for, at the level of the group's contact cells over
@@ -122,22 +124,6 @@ class GroupSeat:
     #: ``(face id, why)`` of its pads left to today's rows (``landing``: a
     #: registered level of its held block)
     kept: tuple[tuple[int, str], ...] = ()
-
-
-def _map_groups(airport: _t.Any, groups: _t.Mapping[int, int],
-                skip: _t.Container[int]) -> dict[tuple, int]:
-    """``map key -> gid``: the group most of the map's cluster parts are in."""
-    from collections import Counter
-    pids_of = {str(c.id): frozenset(getattr(c, "pids", ()) or ())
-               for c in getattr(airport, "clusters", None) or ()}
-    out: dict[tuple, int] = {}
-    for key, m in (getattr(airport, "undersides", None) or {}).items():
-        pids = frozenset().union(*(pids_of.get(u, frozenset())
-                                   for u in str(m.unit).split("+")))
-        votes = Counter(groups[p] for p in pids if p in groups and groups[p] not in skip)
-        if votes:
-            out[key] = votes.most_common(1)[0][0]
-    return out
 
 
 def _cells(m: _t.Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -350,18 +336,18 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     from ..model.planar import face_vertex_set
     from .group_floor import group_floors, share_floors
     from .group_pads import owned_pads
-    from ..airport.group_routing import routed_groups
-    from ..airport.group_routing import seat_groups as _groups
+    from ..airport.group_routing import seat_plan
+    from ..airport.underside_levels import map_groups
     from .precedence import view
     rep = out_rep if out_rep is not None else {}
-    groups, conn = _groups(airport, law)
-    routed = routed_groups(planar, airport, groups)
+    plan = seat_plan(planar, airport, law)
+    groups, conn, routed, adapted = plan.groups, plan.connectors, plan.routed, plan.adapted
     rep["routed"] = {"connector": len(conn),
-                     **{w: sum(1 for g, x in routed.items() if x == w and g not in conn)
-                        for w in ("adapted", "soft")}}
-    skip = conn | frozenset(routed)
+                     "soft": sum(1 for g, x in routed.items() if x == "soft" and g not in conn),
+                     "adapted_parts": len(adapted)}
+    skip = plan.skip
     maps = getattr(airport, "undersides", None) or {}
-    by_map = _map_groups(airport, groups, skip)
+    by_map = map_groups(airport, groups, skip, adapted)
     if not by_map:
         return []
     cells: dict[int, list] = {}
@@ -381,7 +367,8 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     vxy = view(planar, law).xy
     pids_of: dict[int, list[int]] = {}
     for p, g in groups.items():
-        pids_of.setdefault(g, []).append(int(p))
+        if p not in adapted:      # 12-04k (1): an adapted part adapts per part
+            pids_of.setdefault(g, []).append(int(p))
     out: list[GroupSeat] = []
     conflicts = rep.setdefault("conflicts", [])
     rep["no_riser"] = sum(1 for ps in pads.values() for p in ps if p.how == "no_riser")
@@ -684,7 +671,7 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
 
 def _record(s: GroupSeat) -> dict:
     return {"gid": s.gid, "z0": s.z0, "source": s.source, "stations": s.stations,
-            "feet": list(s.feet),
+            "feet": list(s.feet), "pids": list(s.pids),
             "faces": [list(f) for f in s.faces], "multi": [list(m) for m in s.multi]}
 
 
@@ -712,5 +699,7 @@ def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], airport: _t.Any,
         d = r.pop("datum", None)
         if d is not None and int(d[0]) in z:
             r["z0"] = round(z[int(d[0])] - float(d[1]), 3)
-        out.append({**r, "pids": sorted(pids_of.get(int(r["gid"]), ()))})
+        pids = r.pop("pids", None)
+        out.append({**r, "pids": sorted(pids_of.get(int(r["gid"]), ()) if pids is None
+                                        else (int(p) for p in pids))})
     return tuple(out)

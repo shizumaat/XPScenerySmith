@@ -188,10 +188,12 @@ def platform_split(base_regions, pad_regions, law: Law,
                    grid: float = 0.0, dem=None, airport=None, *,
                    reg: Registries, storey: _t.Mapping[str, float] | None = None,
                    seeds: _t.Sequence = (), shells: _t.Sequence = (),
-                   upper: _t.Mapping[str, tuple] | None = None, past=None
-                   ) -> tuple[list, dict]:
+                   upper: _t.Mapping[str, tuple] | None = None, past=None,
+                   seat=None) -> tuple[list, dict]:
     """THE BLOCK PLANNER (module docstring).  Returns ``(pad_regions,
-    counts)``.  ``past``: ``planar/upper_level.past_wall``'s reading.
+    counts)``.  ``past``: ``planar/upper_level.past_wall``'s reading;
+    ``seat``: the one seat's groups (``airport/group_routing.seat_plan``),
+    whose underside levels slice the pads last (``planar/low_slices``).
 
     Flat-pad spec §2 (RULINGS 2026-09-30f): with ``[building_pad]
     frontage_hold`` on, every unit pad is TESTED and PARTITIONED per rigid
@@ -402,6 +404,10 @@ def platform_split(base_regions, pad_regions, law: Law,
                                 and r.role in LOT_ROLES and BEYOND not in str(r.ref)],
                           seeds=seeds, shells=shells, upper=upper, levels=levels, past=past)
     publish_levels(levels, out, reg, airport, counts)
+    # RULINGS 2026-12-04f/k (spec one-seat-b2b C3, stage S1): each group's
+    # lower underside levels slice its pads, after every registered level
+    from .low_slices import slice_pads
+    out = slice_pads(out, air_polys, airport, law, float(grid), counts, reg=reg, seat=seat)
     counts["platforms"] = sum(1 for p in platforms if not p.refused)
     counts["platforms_refused"] = sum(1 for p in platforms if p.refused)
     counts["platform_list"] = "; ".join(

@@ -12422,3 +12422,25 @@ def test_the_open_edge_box_prices_only_the_open_boundary_off_the_dem(cg, tmp_pat
     assert oe.parse_box("1,2,3") == (1.0, 2.0, 3.0)
     with pytest.raises(ValueError):
         oe.parse_box("1,2")
+
+
+def _cross_pair(cg, ref_a, role_a, ref_b, role_b):
+    """Two ways, one vertex each, 0.3 m apart and 2 m apart in height."""
+    wa = cg.Way("a", role_a, ref_a, "", ["1", "1"], [10.0, 10.0], {"role": role_a, "ref": ref_a})
+    wb = cg.Way("b", role_b, ref_b, "", ["2", "2"], [12.0, 12.0], {"role": role_b, "ref": ref_b})
+    vs = [cg.Vertex(0, "1", 0.0, 0.0, 10.0), cg.Vertex(1, "2", 0.3, 0.0, 12.0)]
+    ex: dict = {}
+    rows = cg._check_cross_shape_proximity(vs, [wa, wb], 0.5, 0.015, exempt=ex)
+    return len(rows), ex.get("base_plane_step", 0)
+
+
+def test_cross_shape_exempts_the_levels_of_one_unit(cg):
+    """RULINGS 2026-12-04j (spec one-seat-b2b C6): a pair between two
+    levels of one unit is no row, counted exempt; different units and a
+    pad|pavement pair keep theirs."""
+    assert _cross_pair(cg, "building5", "building", "building5/p2", "building") == (0, 1)
+    assert _cross_pair(cg, "building5/p2#strip", "building", "building5", "building") == (0, 1)
+    assert _cross_pair(cg, "building5/b0", "building", "building5/b0/p1", "building") == (0, 1)
+    assert _cross_pair(cg, "building5", "building", "building6/p1", "building") == (1, 0)
+    assert _cross_pair(cg, "building5/b0", "building", "building5/b1", "building") == (1, 0)
+    assert _cross_pair(cg, "building5", "building", "pav5", "apron")[1] == 0
