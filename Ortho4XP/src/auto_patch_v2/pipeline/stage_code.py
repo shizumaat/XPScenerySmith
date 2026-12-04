@@ -4346,3 +4346,7 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
             "auto_patch_v2.geom.place_matrix"} & set(_mods_of):
         CODE_MODULES[_stage] = tuple(sorted({
             *_mods_of, *_mods("geom.deg_metres geom.place_matrix")}))
+
+# lb1 (2026-12-04, RULINGS 12-04a/b B1): the group seats published in the
+# rebake inputs (constraints/group_seat; the seat itself is bound by the build)
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods("constraints.group_seat")}))

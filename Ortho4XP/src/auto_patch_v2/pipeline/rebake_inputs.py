@@ -821,7 +821,7 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None,
         "free_decks": free_decks,
         # RULINGS 2026-12-04a/b: each object group's one seat, chosen
         # between the stages (``constraints/group_seat``)
-        "group_seats": _group_seats(group_seats, airport, law),
+        "group_seats": _group_seats(group_seats, airport, law, surf),
         # RULINGS 2026-11-25m (2): the tile raster's half of the grade
         "perimeters": [] if pads is None else _perimeters(
             airport, law, pads, under_seats, taken,

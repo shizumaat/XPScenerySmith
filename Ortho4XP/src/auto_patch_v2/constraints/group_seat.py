@@ -28,11 +28,11 @@ THE SEAT, in the owner's order (12-04b (2)):
    (``multi``) and keeps its hold.
    ``airside`` -- else the group's LARGEST contact with airside: its perimeter
    stations on, or within :data:`TOUCH_M` of, rolled-on pavement, read on
-   stage 1's solved levels (``group_level.witness_terms``' reading), joined
-   into contact pieces :data:`PIECE_M` apart; ``z0`` is the median
-   ``airside z - y`` of the piece with the most stations.  Every other piece
-   is a contact the airside must reach (12-04a (4)): it is REPORTED with its
-   zero (``multi``), never acted on here.
+   stage 1's solved levels (``group_level.witness_terms``' reading), each a
+   zero ``airside z - y``; zeros within :data:`LEVEL_DZ` are one contact
+   level, and ``z0`` is the median of the level the most stations stand at.
+   Every other level is a contact the airside must reach (12-04a (4)): it is
+   REPORTED with its zero (``multi``), never acted on here.
 2. ``groundside`` -- else its largest contact with groundside pavement
    (roads, lots): the median ``ground - y`` there, the level that pavement
    reaches with no grade at the contact.
@@ -65,13 +65,13 @@ from ..law import Law
 from ..model.constraints import Linear, Source
 from ..model.planar import PlanarMap
 
-__all__ = ["TOUCH_M", "PIECE_M", "REPORT_KEY", "GroupSeat", "seat_groups",
-           "pin_pads", "group_seat_rewrite", "log_line", "published"]
+__all__ = ["TOUCH_M", "LEVEL_DZ", "REPORT_KEY", "GroupSeat", "seat_groups",
+           "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published"]
 
 #: the airside / pavement touch (``group_level.TOUCH_M``, the object stage's)
 TOUCH_M = 1.0
-#: two contact stations this close are one contact piece (m)
-PIECE_M = 3.0
+#: two contact zeros this close are one contact level (m)
+LEVEL_DZ = 0.25
 #: the least contact cells that make a pad face a group's
 FACE_CELLS_MIN = 4
 #: the most stations a contact piece reads the surface at, and the most
@@ -81,6 +81,8 @@ READ_MAX = 256
 FEET_M = 0.05
 #: the least stations (cells, for a held pad) an other contact is reported with
 MULTI_MIN = 3
+#: the seats STAGE 2 places: the pads keep their own rows, rigid to each other
+FREE = frozenset({"groundside"})
 #: the key of the stage-2 report and of the published seats
 REPORT_KEY = "group_seat"
 #: two pins on one vertex further apart than this leave it unpinned (m)
@@ -156,17 +158,13 @@ def _cells(m: _t.Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return np.asarray(e, float), np.asarray(n, float), np.asarray(h[ii, jj], float)
 
 
-def _pieces(e: np.ndarray, n: np.ndarray) -> np.ndarray:
-    """A piece label per point: points :data:`PIECE_M` apart are joined."""
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
-    from scipy.spatial import cKDTree
-    k = len(e)
-    if k <= 1:
-        return np.zeros(k, dtype=int)
-    pr = cKDTree(np.column_stack((e, n))).query_pairs(PIECE_M, output_type="ndarray")
-    g = coo_matrix((np.ones(len(pr)), (pr[:, 0], pr[:, 1])), shape=(k, k))
-    return connected_components(g, directed=False)[1]
+def _levels(z: np.ndarray) -> np.ndarray:
+    """A level label per zero: sorted zeros less than :data:`LEVEL_DZ`
+    apart are one contact level."""
+    order = np.argsort(z)
+    lab = np.empty(len(z), dtype=int)
+    lab[order] = np.concatenate(([0], np.cumsum(np.diff(z[order]) > LEVEL_DZ)))
+    return lab
 
 
 def _faces_at(tree: _t.Any, e: np.ndarray, n: np.ndarray) -> np.ndarray:
@@ -238,22 +236,18 @@ def _thin(idx: np.ndarray) -> np.ndarray:
 
 def _contact_seat(e, n, h, hit, x, y, read
                   ) -> "tuple[float, int, list[tuple[int, float]]] | None":
-    """The largest contact piece's median ``read - y``, its stations, and
-    every other piece's ``(stations, median)``, largest first."""
-    at = np.nonzero(hit)[0]
-    if not len(at):
-        return None
-    lab = _pieces(e[at], n[at])
-    got = []
-    for p in np.unique(lab):
-        idx = _thin(at[lab == p])
-        zs = [z - float(h[i]) for i in idx if (z := read(x[i], y[i])) is not None]
-        if zs:
-            got.append((int((lab == p).sum()), float(np.median(zs))))
+    """The LARGEST contact's zero -- the median ``read - y`` of the contact
+    level (:func:`_levels`) the most stations stand at -- its stations, and
+    every other level's ``(stations, median)``, largest first."""
+    at = _thin(np.nonzero(hit)[0])
+    got = [(z - float(h[i])) for i in at if (z := read(x[i], y[i])) is not None]
     if not got:
         return None
-    got.sort(key=lambda r: -r[0])
-    return got[0][1], got[0][0], got[1:]
+    z = np.asarray(got, dtype=float)
+    lab = _levels(z)
+    out = sorted(((int((lab == k).sum()), float(np.median(z[lab == k])))
+                  for k in np.unique(lab)), key=lambda r: (-r[0], r[1]))
+    return out[0][1], out[0][0], out[1:]
 
 
 def _pad_key(ref: str) -> "str | None":
@@ -420,47 +414,55 @@ def _row_vertices(row: _t.Any) -> tuple[int, ...]:
 
 def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[int],
           held: _t.Container[int], levels: _t.Mapping[int, float]
-          ) -> tuple[dict[int, tuple[float, Source]], int, list[float]]:
-    """``(vertex -> (level, source), riser vertices, |constant - z0 - y_k|)``."""
+          ) -> tuple[dict[int, tuple[GroupSeat, float, str]], int, list[float]]:
+    """``(vertex -> (its seat, y_k, ref), riser vertices, |constant - z0 -
+    y_k|)``: a vertex two pads (or two groups) ask different levels of is a
+    riser and is left out."""
     from ..model.planar import face_vertex_set
-    want: dict[int, list[tuple[float, Source]]] = {}
+    want: dict[int, list[tuple[GroupSeat, float, str]]] = {}
     dev: list[float] = []
     for s in seats:
         for fid, ref, yk in s.faces:
-            t = s.z0 + yk
-            src = Source(GEN, RULING, (f"group_seat:g{s.gid}", ref))
             for v in face_vertex_set(planar, planar.faces[fid]):
                 if v in const:
-                    dev.append(abs(float(levels[v]) - t))
+                    dev.append(abs(float(levels[v]) - s.z0 - yk))
                 elif v not in held:
-                    want.setdefault(v, []).append((t, src))
-    pins: dict[int, tuple[float, Source]] = {}
+                    want.setdefault(v, []).append((s, yk, ref))
+    out: dict[int, tuple[GroupSeat, float, str]] = {}
     riser = 0
     for v, ts in want.items():
-        zs = [t for t, _s in ts]
-        if max(zs) - min(zs) > SAME_M:
+        zs = [s.z0 + yk for s, yk, _r in ts]
+        if max(zs) - min(zs) > SAME_M or len({s.gid for s, _y, _r in ts}) > 1:
             riser += 1
         else:
-            pins[v] = (float(np.mean(zs)), ts[0][1])
-    return pins, riser, dev
+            out[v] = ts[0]
+    return out, riser, dev
+
+
+def _two_sided(terms: tuple, rhs: float, src: Source) -> tuple[Linear, Linear]:
+    return (Linear(terms, None, rhs, src),
+            Linear(tuple((v, -c) for v, c in terms), None, -rhs, src))
 
 
 def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.Any,
              levels: _t.Mapping[int, float], free: _t.Collection[int] = ()
              ) -> "tuple[_t.Any, dict]":
-    """``cs`` with every pad face of ``seats`` pinned at ``z0 + y_k`` and
-    the rows the pins leave dead removed (module doc, THE PINS), and the
-    counts.  ``free``: stage 1's vertices a rewrite before this one handed
-    to stage 2 (no constants).  A vertex an airside face carries (stage 1's
-    roles, a stage-2 apron plateau included) is never pinned: airside is
-    king (23a)."""
+    """``cs`` with every pad face of ``seats`` at ``z0 + y_k`` (module doc,
+    THE PINS), and the counts.  A seat that STAGE 2 places (:data:`FREE`:
+    the level its groundside pavement reaches) is held RIGID instead -- each
+    vertex at its ``y_k`` over the group's datum vertex, the counts'
+    ``datums`` (gid -> (vertex, y_k)) -- and keeps its rows.  ``free``:
+    stage 1's vertices a rewrite before this one handed to stage 2 (no
+    constants).  A vertex an airside face carries (stage 1's roles, a
+    stage-2 apron plateau included) is never pinned: airside is king (23a)."""
     from ..law.tables import airside_stage_roles
     from ..model.planar import face_vertex_set
     const = {int(v) for v in levels} - {int(v) for v in free}
     air = airside_stage_roles(law)
     keep_out = {int(p.v) for p in cs.pins}.union(*(
         face_vertex_set(planar, f) for f in planar.faces.values() if f.role in air))
-    pins, riser, dev = _pins(planar, seats, const, keep_out, levels)
+    at, riser, dev = _pins(planar, seats, const, keep_out, levels)
+    pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}
     fixed = const | set(pins)
 
     def _live(row: _t.Any) -> bool:
@@ -469,12 +471,21 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     kept = {f: tuple(r for r in getattr(cs, f) if _live(r))
             for f in ("diffs", "flats", "bands", "offsets", "linears")}
     dead = sum(len(getattr(cs, f)) - len(r) for f, r in kept.items())
-    rows = [row for v, (t, src) in sorted(pins.items())
-            for row in (Linear(((v, 1.0),), None, t, src), Linear(((v, -1.0),), None, -t, src))]
+    rows: list[Linear] = []
+    datums: dict[int, tuple[int, float]] = {}
+    for v, (s, yk, ref) in sorted(at.items()):
+        src = Source(GEN, RULING, (f"group_seat:g{s.gid}", ref))
+        if v in pins:
+            rows.extend(_two_sided(((v, 1.0),), pins[v], src))
+            continue
+        d, yd = datums.setdefault(s.gid, (v, yk))
+        if d != v:
+            rows.extend(_two_sided(((v, 1.0), (d, -1.0)), yk - yd, src))
     kept["linears"] = (*kept["linears"], *rows)
     return _dc.replace(cs, **kept), {
-        "pinned": len(pins), "riser_vertices": riser, "dead_rows": dead,
-        "constant_off": sum(1 for d in dev if d > SAME_M)}
+        "pinned": len(pins), "rigid": len(at) - len(pins), "riser_vertices": riser,
+        "dead_rows": dead, "constant_off": sum(1 for d in dev if d > SAME_M),
+        "datums": datums}
 
 
 def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
@@ -489,6 +500,9 @@ def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
     if not seats:
         return cs, rep
     cs, counts = pin_pads(planar, law, seats, cs, levels, free)
+    datums = counts.pop("datums")
+    rep["seats"] = tuple({**r, "datum": list(datums[r["gid"]])} if r["gid"] in datums else r
+                         for r in rep["seats"])
     rep.update(counts,
                by_source={k: sum(1 for s in seats if s.source == k)
                           for k in ("held", "airside", "groundside", "ground")},
@@ -511,11 +525,13 @@ def _record(s: GroupSeat) -> dict:
 
 
 def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], airport: _t.Any,
-              law: Law) -> tuple[dict, ...]:
+              law: Law, surf: _t.Any = None) -> tuple[dict, ...]:
     """THE REBAKE PLAN'S ``group_seats``: the rewrite's records (its report's
     ``seats``) each with its group's part ids -- ``{"gid", "z0", "source",
-    "stations", "pids", "faces": [[face, ref, y_k]], "multi": [[stations,
-    z0]]}``, ``z0`` the MSL height of every member's authored ``y = 0``."""
+    "stations", "feet", "pids", "faces": [[face, ref, y_k]], "multi":
+    [[stations, z0]]}``, ``z0`` the MSL height of every member's authored
+    ``y = 0``.  A seat stage 2 placed (``datum``: [vertex, y_k]) reads its
+    ``z0`` off the solved ``surf`` (``emit/graded.GradedSurface``)."""
     recs = tuple(records or ())
     if not recs:
         return ()
@@ -523,4 +539,13 @@ def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], airport: _t.Any,
     pids_of: dict[int, list[int]] = {}
     for p, g in groups.items():
         pids_of.setdefault(int(g), []).append(int(p))
-    return tuple({**dict(r), "pids": sorted(pids_of.get(int(r["gid"]), ()))} for r in recs)
+    z = ({int(v.id): float(v.z) for v in getattr(surf, "vertices", ()) or ()}
+         if any("datum" in r for r in recs) else {})
+    out = []
+    for r in recs:
+        r = dict(r)
+        d = r.pop("datum", None)
+        if d is not None and int(d[0]) in z:
+            r["z0"] = round(z[int(d[0])] - float(d[1]), 3)
+        out.append({**r, "pids": sorted(pids_of.get(int(r["gid"]), ()))})
+    return tuple(out)

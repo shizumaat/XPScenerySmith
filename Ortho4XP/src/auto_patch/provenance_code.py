@@ -834,6 +834,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.constraints.geometry",
     "auto_patch_v2.constraints.groundside",
     "auto_patch_v2.constraints.group_level",
+    "auto_patch_v2.constraints.group_seat",
     "auto_patch_v2.constraints.hard_plane",
     "auto_patch_v2.constraints.helipad",
     "auto_patch_v2.constraints.helipad_apron",
