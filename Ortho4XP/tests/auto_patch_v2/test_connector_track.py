@@ -91,11 +91,15 @@ def _free(*parts):
     return FL.free_line_pids(u, 1.0)
 
 
-def test_a_fence_along_a_hall_stands_free_and_a_wall_of_its_height_does_not():
-    hall = _part(1, 0.0, 60.0, 0.0, 20.0, 11.5)
-    fence = _part(2, 0.0, 60.0, 20.3, 20.4, 0.9)             # 0.3 m off the hall's wall
-    assert _free(hall, fence) == {2}
-    wall = _part(3, 0.0, 60.0, 20.3, 20.4, 4.0)              # a wall's height: the hall's
+def test_a_fence_along_a_hall_stands_free_and_a_wall_or_a_door_does_not():
+    hall = _part(1, 0.0, 230.0, 0.0, 20.0, 11.5)
+    fence = [_part(2 + k, 23.0 * k, 23.0 * k + 23.0, 20.3, 20.4, 0.9)
+             for k in range(10)]                     # 0.3 m off the wall, 230 m
+    assert _free(hall, *fence) == {2 + k for k in range(10)}
+    assert _free(hall, *fence[:5]) == frozenset()            # 115 m: a trim, no fence
+    door = _part(20, 10.0, 12.0, 20.0, 20.2, 2.2)            # in the hall's wall
+    assert _free(hall, door) == frozenset()
+    wall = _part(30, 0.0, 230.0, 20.3, 20.4, 4.0)            # a wall's height: the hall's
     assert _free(hall, wall) == frozenset()
-    roof = _part(4, -1.0, 61.0, -1.0, 21.0, 0.3, base=3.0)   # a roof over the fence
-    assert _free(hall, fence, roof) == frozenset()
+    roof = _part(40, -1.0, 231.0, -1.0, 21.0, 0.3, base=3.0)  # a roof over the fence
+    assert _free(hall, *fence, roof) == frozenset()
