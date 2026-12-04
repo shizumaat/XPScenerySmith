@@ -12444,3 +12444,33 @@ def test_cross_shape_exempts_the_levels_of_one_unit(cg):
     assert _cross_pair(cg, "building5", "building", "building6/p1", "building") == (1, 0)
     assert _cross_pair(cg, "building5/b0", "building", "building5/b1", "building") == (1, 0)
     assert _cross_pair(cg, "building5", "building", "pav5", "apron")[1] == 0
+
+
+def _hairline_pair_of(cg, ref_b, role_b):
+    """A 10 m square way ``building5`` and a way ``ref_b`` whose corner
+    stands 0.2 m off its east side: ``(rows, exempt)``."""
+    from auto_patch_v2.verify.frame import metric_frame
+    _to_m, to_ll = metric_frame(30.11, 31.40)
+
+    def ll(x, y):
+        la, lo = to_ll(x, y)
+        return (round(la, 11), round(lo, 11))
+    nodes = {"1": ll(0.0, 0.0), "2": ll(10.0, 0.0), "3": ll(10.0, 10.0), "4": ll(0.0, 10.0),
+             "5": ll(10.2, 5.0), "6": ll(20.0, 5.0), "7": ll(20.0, 9.0), "8": ll(10.2, 9.0)}
+    wa = cg.Way("a", "building", "building5", "", ["1", "2", "3", "4", "1"], [None] * 5,
+                {"role": "building", "ref": "building5"})
+    wb = cg.Way("b", role_b, ref_b, "", ["5", "6", "7", "8", "5"], [None] * 5,
+                {"role": role_b, "ref": ref_b})
+    ex: dict = {}
+    rows = cg._check_hairline_pair([], nodes, [wa, wb], [], 0.5, exempt=ex)
+    return len([r for r in rows if r.reading == "ring"]), ex.get("base_plane_step", 0)
+
+
+def test_hairline_pair_exempts_the_levels_of_one_unit(cg):
+    """RULINGS 2026-12-04l (extends 12-04j): a vertex beside another level
+    of its own unit is no row, counted exempt; another unit's pad and a
+    pavement keep their rows."""
+    assert _hairline_pair_of(cg, "building5/p2", "building") == (0, 2)
+    assert _hairline_pair_of(cg, "building5/p2#strip", "building") == (0, 2)
+    assert _hairline_pair_of(cg, "building6/p1", "building") == (2, 0)
+    assert _hairline_pair_of(cg, "pav5", "apron") == (2, 0)

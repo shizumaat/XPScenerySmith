@@ -8769,7 +8769,8 @@ _HAIRLINE_IDENTITY_DP = 11
 
 
 def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
-                         spacing_m: float, wall_lines=None) -> List[Violation]:
+                         spacing_m: float, wall_lines=None,
+                         exempt: Optional[dict] = None) -> List[Violation]:
     """§39 (2) NO EDGE BESIDE ANOTHER — the ``hairline_pair`` family,
     ANGLE-FREE and VERTEX-SUBJECT (owner RULINGS 2026-09-13bk, amended
     13bt (1') and 13bu (i)).
@@ -8792,6 +8793,11 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
       VERTEX without being it.  Water is a datum and already carries the
       vertex: standing 0.011-0.063 mm off it (VMMC: 26 of 48 foot nodes)
       misses the identity join by 10-60x and mints a duplicate.
+
+    A vertex beside a foreign edge of ANOTHER LEVEL OF ITS OWN UNIT
+    (:func:`same_unit_levels`) reads no row from that edge; a vertex with
+    no other foreign edge within the spacing is counted in ``exempt`` as
+    ``base_plane_step`` (RULINGS 2026-12-04l, extending 12-04j).
 
     THE FOREIGN POPULATION is the WATER, published by the emitter as the
     ``shore_edges`` sidecar key — the same witness the shore weld ran
@@ -8881,7 +8887,7 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
     for p, w in vertex_of.items():
         q = xy(p)
         cx, cy = int(q[0] // cell), int(q[1] // cell)
-        best = None
+        best, same = None, False
         for ax in (cx - 1, cx, cx + 1):
             for ay in (cy - 1, cy, cy + 1):
                 for i in grid.get((ax, ay), ()):
@@ -8894,9 +8900,14 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
                     gap = d_pt_seg(q, pa, pb)
                     if gap > spacing:
                         continue
+                    if fw is not None and same_unit_levels(w, fw):
+                        same = True       # one unit's own levels (12-04l)
+                        continue
                     if best is None or gap < best[0]:
                         best = (gap, fw)
         if best is None:
+            if same and exempt is not None:
+                exempt["base_plane_step"] = exempt.get("base_plane_step", 0) + 1
             continue
         out.append(_row(w, best[1] if best[1] is not None else w,
                         p[0], p[1], best[0],
@@ -13530,11 +13541,18 @@ def run_checks(
 
     # §39 (2): every emitted edge — pavement ring AND role-less feature
     # way — against the tile's foreign constrained edges
+    _hair_exempt: dict = {}
     hairline = _fam("hairline_pair",
                     _check_hairline_pair(
                         shore_edges_ll, nodes, ways,
                         [w for v in open_features.values() for w in v],
-                        proximity_m, wall_lines))
+                        proximity_m, wall_lines, exempt=_hair_exempt))
+    # RULINGS 2026-12-04l: the same-unit level pairs, counted and printed
+    if family_out is not None:
+        family_out["_hairline_pair_exempt"] = dict(_hair_exempt)
+    if _hair_exempt and not quiet:
+        print(f"  ({_hair_exempt.get('base_plane_step', 0)} hairline_pair vertex(es) beside "
+              f"another level of their own unit exempt as base_plane_step, RULINGS 2026-12-04l)")
     _pv("EMITTED VERTEX laid BESIDE a foreign constrained edge or vertex, "
         "or an emitted SEGMENT under the identity spacing (owner RULINGS "
         "2026-09-13bk/13bt/13bu §39, ANGLE-FREE: LEMD's bank foot 0.06 mm "
