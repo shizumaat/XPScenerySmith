@@ -38,7 +38,9 @@ it does not name, the zero is today's ``open_frame_seat.root_zeros``
    does not vote) -- (:func:`median_ground`);
 6. a group with none of these (no standing part: a roof or a deck riding
    another group's body) takes the zero of its FIRST body the chain seats
-   (``placement_plan``'s ``_seat_chain``, :func:`first_seat`).
+   (``placement_plan``'s ``_seat_chain``, :func:`first_seat`) -- a loose
+   piece of a frame touching a terrain-adapted shell read in that shell's
+   frame first (#1726, ``open_frame_seat.loose_to``).
 
 ONE FILE, ONE GROUP.  A carried piece of a group that stands on the
 ground rides no OTHER group's body (:func:`own_group_carriers`): it is

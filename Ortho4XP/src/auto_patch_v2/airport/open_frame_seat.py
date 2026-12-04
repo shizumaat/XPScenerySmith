@@ -43,7 +43,7 @@ from .cut_portal_seat import CUT_BRIDGE_PLATE
 __all__ = ["OPEN_KINDS", "rigid_open", "open_zero", "frame_zero", "unit_root",
            "frame_lifts", "carried_lift",
            "group_key", "root_zeros", "body_root",
-           "group_zero",
+           "group_zero", "loose_to",
            "GROUP_REASON", "at_zero", "walled_lead", "walled_unit_zero", "UNIT_FREE_PLATES",
            "plate_led",
            "WALLED_SRC",
@@ -452,7 +452,7 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     group: ``None`` for a body of an excepted class (RULINGS 2026-12-04a
     (5)/(6)), which takes no group zero."""
     if adapted_zero is not None:
-        record = _loose_to(record, m, adapted_zero, tol_m, counts)
+        record = loose_to(record, m, adapted_zero, tol_m, counts)
     lead = walled_lead(record, m, surface)
     if lead is not None:
         # #1201 (owner sim read 2026-10-28, KSEA 16L): A WALLED PLATE'S DATUM
@@ -636,7 +636,7 @@ def _tilted(b: _t.Any) -> bool:
     return bool(s is not None and getattr(s, "applied", False))
 
 
-def _loose_to(record: _t.Any, m: _t.Any, zero: float, tol_m: float,
+def loose_to(record: _t.Any, m: _t.Any, zero: float, tol_m: float,
               counts: dict) -> _t.Any:
     """``record`` with its footless own-ground bodies more than ``tol_m``
     off ``zero`` moved onto it (:func:`group_zero`'s #1726 clause)."""

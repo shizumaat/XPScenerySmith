@@ -144,6 +144,7 @@ from .open_frame_seat import (  # noqa: E402
     carried_lift as _carried_lift, frame_lifts as _frame_lifts,
     frame_zero as _frame_zero, group_key as _group_key,
     group_zero as _group_zero, open_zero as _open_zero, at_zero as _at_zero,
+    loose_to as _loose_to,
     plate_led as _plate_led,
     rigid_open as _rigid_open, root_zeros as _root_zeros,
     unit_root as _ofs_unit_root)
@@ -1343,6 +1344,10 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             if not _brf or _plate_led(mm):
                 def _rt(b, _m=mm):
                     return None if _own_class(b, _m) else _member_root(b, _m)
+                if _az.get(mm.id) is not None:
+                    # #1726 first: a loose piece hangs in its shell's frame,
+                    # the seat :func:`one_zero.first_seat` then reads
+                    record = _loose_to(record, mm, _az[mm.id], _oz.TOL_M, counts)
                 _oz.first_seat(record, _rt, _one, _gz1)
                 record = _group_zero(record, mm, _gw, _gz1, counts, _oz.ANY_FRAME,
                                      tol_m=_oz.TOL_M, file_root=_file_root, decks=_decks,
