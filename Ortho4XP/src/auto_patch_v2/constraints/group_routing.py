@@ -21,13 +21,13 @@ from __future__ import annotations
 
 import typing as _t
 
-__all__ = ["EXCLUDED_SOURCES", "excluded_members", "routed_groups"]
+__all__ = ["EXCLUDED_SOURCES", "routed_groups"]
 
 #: the planar structure sources whose objects are never re-seated by a group
 EXCLUDED_SOURCES = ("door", "sunken_road", "wall_corridor")
 
 
-def excluded_members(planar: _t.Any, airport: _t.Any) -> frozenset[str]:
+def _excluded_members(planar: _t.Any, airport: _t.Any) -> frozenset[str]:
     """The object ids (or resource paths) the hook knows another rule seats
     whole (module doc)."""
     from ..airport import object_floor as _of
@@ -54,7 +54,7 @@ def routed_groups(planar: _t.Any, airport: _t.Any, groups: _t.Mapping[int, int]
     if part is None or not groups:
         return {}
     held = set(getattr(part, "adapted_frame_pids", ()) or ())
-    ex = excluded_members(planar, airport)
+    ex = _excluded_members(planar, airport)
     mo = getattr(part, "member_object", None) or {}
     oids: set[str] = set()
     for ui, u in enumerate(part.units):

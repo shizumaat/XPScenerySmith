@@ -20,10 +20,10 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["ShareFloor", "share_floors", "group_floors"]
+__all__ = ["share_floors", "group_floors"]
 
 
-class ShareFloor(_t.NamedTuple):
+class _ShareFloor(_t.NamedTuple):
     """One share's airside floor: its group, unit index, zero, witnesses
     and their frame xy (where the share meets the apron)."""
 
@@ -58,7 +58,7 @@ def _near(xy: np.ndarray, stands: "np.ndarray | None") -> np.ndarray:
 
 
 def share_floors(airport: _t.Any, law: _t.Any, groups: _t.Mapping[int, int],
-                 surf: _t.Any) -> list[ShareFloor]:
+                 surf: _t.Any) -> list[_ShareFloor]:
     """Every share's airside floor (module doc).  ``groups``: part id ->
     group id; ``surf``: ``group_seat._Surface`` (its ``air`` mask,
     ``touching`` and ``airside_z``)."""
@@ -78,7 +78,7 @@ def share_floors(airport: _t.Any, law: _t.Any, groups: _t.Mapping[int, int],
                     shares.setdefault((g, ui), []).append((p, None))
     stands = _stands(airport, to_xy)
     storey = storey_m(law)
-    out: list[ShareFloor] = []
+    out: list[_ShareFloor] = []
     for (g, ui), parts in sorted(shares.items()):
         xy, ys = walled_feet(parts, law, to_xy)
         if len(ys) < PLANE_MIN_FEET:
@@ -95,15 +95,15 @@ def share_floors(airport: _t.Any, law: _t.Any, groups: _t.Mapping[int, int],
             continue
         z0 = floor_plane([z for z, _i in got], storey)
         if z0 is not None:
-            out.append(ShareFloor(int(g), int(ui), float(z0), len(got),
+            out.append(_ShareFloor(int(g), int(ui), float(z0), len(got),
                                   tuple((float(X[i, 0]), float(X[i, 1])) for _z, i in got)))
     return out
 
 
-def group_floors(floors: _t.Iterable[ShareFloor]) -> dict[int, ShareFloor]:
+def group_floors(floors: _t.Iterable[_ShareFloor]) -> dict[int, _ShareFloor]:
     """``gid -> the share with the most witnesses`` (12-04a (4): the
     largest airside contact seats the group)."""
-    out: dict[int, ShareFloor] = {}
+    out: dict[int, _ShareFloor] = {}
     for f in floors:
         if f.gid not in out or (f.feet, -f.unit) > (out[f.gid].feet, -out[f.gid].unit):
             out[f.gid] = f

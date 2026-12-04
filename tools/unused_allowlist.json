@@ -603,5 +603,20 @@
   "path": "Ortho4XP/src/elevation_access/strategies/inegi_sheets.py",
   "name": "InegiSheetsStrategy",
   "reason": "access strategy: registered by @register_access_strategy and reached by key through elevation_access.registry (named in EXPECTED_STRATEGIES), never imported by name"
+ },
+ {
+  "path": "Ortho4XP/src/auto_patch_v2/constraints/group_seat.py",
+  "name": "GroupSeat",
+  "reason": "GroupSeat between the stages (RULINGS 2026-12-04a-e): group_seat_rewrite calls it in-module; public as the seam test_group_seat pins and the offline seat replays read"
+ },
+ {
+  "path": "Ortho4XP/src/auto_patch_v2/constraints/group_seat.py",
+  "name": "pin_pads",
+  "reason": "GroupSeat between the stages (RULINGS 2026-12-04a-e): group_seat_rewrite calls it in-module; public as the seam test_group_seat pins and the offline seat replays read"
+ },
+ {
+  "path": "Ortho4XP/src/auto_patch_v2/constraints/group_seat.py",
+  "name": "seat_groups",
+  "reason": "GroupSeat between the stages (RULINGS 2026-12-04a-e): group_seat_rewrite calls it in-module; public as the seam test_group_seat pins and the offline seat replays read"
  }
 ]

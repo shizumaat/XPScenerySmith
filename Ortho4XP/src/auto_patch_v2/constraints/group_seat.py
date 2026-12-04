@@ -123,23 +123,23 @@ class GroupSeat:
 
 
 def _groups(airport: _t.Any, law: Law) -> "tuple[dict[int, int], frozenset[int]]":
-    """``(pid -> gid, connector gids)``: the view's groups, CUT connectors
-    parted out as their own (12-04c), free lines left out (12-04d)."""
+    """``(pid -> gid, connector gids)``: THE OBJECT STAGE'S GROUPS
+    (``footprint_view.cut_view``, so A1 and this seat name the same groups):
+    each CUT connector, a long thin one with its supports
+    (``connector_track``, 12-04c/g), parted out as its own group; free lines
+    left out (12-04d)."""
     from ..airport import footprint_connector as _fcv
     from ..airport import footprint_view as _fv
     from ..law.tables import footprint_touch_m
     part = getattr(airport, "partition", None)
-    view = getattr(part, "footprint", None)
-    if view is None:
+    if getattr(part, "footprint", None) is None:
         return {}, frozenset()
-    groups = {p: g for p, g in view.group_of().items() if g != _fv.FREE}
-    cut = [v for v in (_fcv.verdicts_of(part) or ()) if not v.solid]
-    touch = footprint_touch_m(law) if cut else 0.0
-    if touch <= 0.0:
-        return groups, frozenset()
-    out = _fv.cut_groups(part, groups, _fcv.cut_pids(cut), touch,
-                         own=[v.pids for v in cut])
-    return out, frozenset(out[p] for v in cut for p in v.pids if p in out)
+    groups, decks = _fv.plan_groups(part), frozenset()
+    if any(not v.solid for v in _fcv.verdicts_of(part) or ()):
+        span = float(law.tables.structures.placement.connector_span_m)
+        groups, decks = _fv.cut_view(part, groups, span, footprint_touch_m(law))
+    groups = {p: g for p, g in groups.items() if g != _fv.FREE}
+    return groups, frozenset(g for g in set(groups.values()) if _fv.group_root(g) in decks)
 
 
 def _map_groups(airport: _t.Any, groups: _t.Mapping[int, int],
@@ -282,7 +282,7 @@ def _seat_of(surf: _Surface, st: list, cs: list, floor: _t.Any, held: list,
              paved: bool = False) -> "tuple | None":
     """``(z0, rule, other witnesses, stations)`` of one group by the
     owner's order (module doc), or ``None`` with no ground under it.
-    ``floor``: its largest share's airside floor (``group_floor.ShareFloor``)
+    ``floor``: its largest share's airside floor (``group_floor._ShareFloor``)
     or ``None``; ``held``: ``[(D - y_k, cells)]`` of its held pads;
     ``paved``: a groundside pavement face ends on one of its pads (a shared
     vertex), a groundside contact the stations may not reach."""

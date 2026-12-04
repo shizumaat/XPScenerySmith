@@ -683,6 +683,7 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     _groups = _derive_groups(_part, _span_max(law), _bank,
                              dem_at=_dem_at, bank_slope=_bank)
     airport = _dc.replace(airport, partition=_part, groups=_groups)
+    airport = _stamp_connectors(airport, law, icao)
     # THE CLUSTERS, beside the partition and the groups (``pipeline/
     # build.py:370-380``, the same call on the same input).  Without them
     # ``Airport.clusters`` is empty in every replay of the capture, so
@@ -2248,6 +2249,25 @@ def _write_planar_only(res: dict, out: Path) -> None:
     print(f"[{res['icao']}] planar map (unsolved) -> {out}")
 
 
+def _stamp_connectors(airport, law, icao: str):
+    """THE ONE CONNECTOR VERDICT stamped on the partition, as
+    ``pipeline/build.py`` stamps it (unit-platform spec §2): a capture never
+    carried it, so a replay's ``footprint_view.cut_view`` (GroupSeat, the
+    rebake plan's ``connectors`` for the object stage) read no connector CUT
+    while the build cuts them (lane lb1b 2026-12-04, HECA).  Derived on the
+    capture's own DEM (``planar.cluster.connector_verdicts``, the call the
+    captured clusters were read with); a stamped capture keeps its stamp."""
+    part = getattr(airport, "partition", None)
+    if part is None or getattr(part, "connectors", None) is not None:
+        return airport
+    from auto_patch_v2.planar.cluster import connector_verdicts
+    got = connector_verdicts(airport, law)
+    print(f"[{icao}] [connectors] {len(got)} connector(s): "
+          f"{sum(1 for v in got if v.solid)} SOLID, "
+          f"{sum(1 for v in got if not v.solid)} CUT (stamped on the partition)")
+    return _dc.replace(airport, partition=_dc.replace(part, connectors=got))
+
+
 def replay_problem(pkl: Path, resume: str, drop: list[str],
                    design_weights: dict | None = None,
                    chord_fill: tuple[str, ...] = (),
@@ -2361,6 +2381,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         print(f"[{icao}] capture predates §46's input quantum — this replay's "
               f"ENTRY projections are EXACT (the pre-§46 law), not "
               f"{_iq(law):g} m")
+    airport = _stamp_connectors(airport, law, icao)
     # A CAPTURE PREDATING THE CLUSTERS derives them HERE, off its own
     # partition, and says so — the same "the publisher derives the
     # channel in the replay anyway" rule as the PlanarMap backfill above.

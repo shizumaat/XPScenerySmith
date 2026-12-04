@@ -28,7 +28,7 @@ from collections import Counter
 
 import numpy as np
 
-__all__ = ["LEVEL_DZ", "LEVEL_CELLS_MIN", "FEET_M", "Pad", "pad_key", "owned_pads"]
+__all__ = ["LEVEL_DZ", "LEVEL_CELLS_MIN", "FEET_M", "owned_pads"]
 
 #: contact cells this close to a level stand on it (m)
 LEVEL_DZ = 0.25
@@ -41,7 +41,7 @@ OWN_CELLS_MIN = 4
 
 
 @_dc.dataclass(frozen=True)
-class Pad:
+class _Pad:
     """One pad of a group: its key, faces ``(face id, ref)``, level ``yk``,
     contact cells over it and those within LEVEL_DZ of ``yk``, how the level
     was read (``own`` | ``nearest`` | ``group`` | ``no_riser`` |
@@ -58,7 +58,7 @@ class Pad:
     feet: int = 0
 
 
-def pad_key(ref: str) -> "str | None":
+def _pad_key(ref: str) -> "str | None":
     """THE PAD IS ITS BASE REF (``model.planar.pad_base_ref``): a surplus
     piece ``ref#k`` is its pad; a strip, collar, bank or kerb is no flat
     level (a riser between levels) and is never pinned (``None``)."""
@@ -170,7 +170,7 @@ def _registered(lands: _t.Mapping[str, dict], rec: dict, block_yk: "float | None
 
 
 def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Container[int],
-               cells: _t.Mapping[int, list]) -> dict[int, list[Pad]]:
+               cells: _t.Mapping[int, list]) -> dict[int, list[_Pad]]:
     """``gid -> its pads`` with their levels (module doc)."""
     from shapely.ops import unary_union
     from shapely.strtree import STRtree
@@ -178,10 +178,10 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     from ..model.planar import face_vertex_set
     from .cluster_pad import _base_ref
     from .pads import _pad_polys
-    polys = [p for p in _pad_polys(planar, law) if pad_key(p[1]) is not None]
+    polys = [p for p in _pad_polys(planar, law) if _pad_key(p[1]) is not None]
     if not polys:
         return {}
-    keys = [str(pad_key(p[1])) for p in polys]
+    keys = [str(_pad_key(p[1])) for p in polys]
     over = _cells_over(STRtree([p[3] for p in polys]), keys, cells)
     prov = _provenance(planar, law, airport, groups, skip)
     lands = getattr(getattr(planar, "registries", None), "landings", None) or {}
@@ -196,7 +196,7 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
         if g is not None:
             owner[k] = g
     for k in lands:
-        g = owner.get(str(pad_key(lands[k].get("block")) or ""))
+        g = owner.get(str(_pad_key(lands[k].get("block")) or ""))
         if g is not None and k in keys:
             owner[k] = g
     faces: dict[str, list] = {}
@@ -210,21 +210,21 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     by_gid: dict[int, list[str]] = {}
     for k, g in owner.items():
         by_gid.setdefault(g, []).append(k)
-    out: dict[int, list[Pad]] = {}
+    out: dict[int, list[_Pad]] = {}
     for g, ks in sorted(by_gid.items()):
         plain = [k for k in ks if k not in lands]
         mine = {k: over[k][g] for k in plain if g in over.get(k, {})}
         own = {k: _level(hs) for k, hs in mine.items()}
         lv = _no_riser(_levels(own, {k: unary_union(shapes[k]) for k in plain}, mine),
                        {k: verts[k] for k in plain})
-        pads = [Pad(k, tuple(faces[k]), y, len(mine.get(k, ())), c, how, None,
+        pads = [_Pad(k, tuple(faces[k]), y, len(mine.get(k, ())), c, how, None,
                     int(np.sum(np.abs(mine[k] - y) <= FEET_M)) if k in mine else 0)
                 for k, (y, c, how) in sorted(lv.items())]
         for k in sorted(set(ks) - set(plain)):
-            blk = str(pad_key(lands[k].get("block")) or "")
+            blk = str(_pad_key(lands[k].get("block")) or "")
             yk = _registered(lands, lands[k], lv[blk][0] if blk in lv else None)
             if yk is not None:
-                pads.append(Pad(k, tuple(faces[k]), yk, len(over.get(k, {}).get(g, ())),
+                pads.append(_Pad(k, tuple(faces[k]), yk, len(over.get(k, {}).get(g, ())),
                                 0, "registered", blk))
         if pads:
             out[g] = pads

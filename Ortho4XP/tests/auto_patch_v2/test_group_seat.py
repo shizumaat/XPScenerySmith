@@ -16,11 +16,11 @@ PAD = Source("t", "structures.building_pad pad_slope_max ceiling (t)")
 
 
 def test_pad_key_keeps_surplus_pieces_and_drops_risers():
-    assert gp.pad_key("building1") == "building1"
-    assert gp.pad_key("building1#2") == "building1"
-    assert gp.pad_key("building1/p1") == "building1/p1"
-    assert gp.pad_key("building1/p1#strip") is None
-    assert gp.pad_key("building1#collar") is None
+    assert gp._pad_key("building1") == "building1"
+    assert gp._pad_key("building1#2") == "building1"
+    assert gp._pad_key("building1/p1") == "building1/p1"
+    assert gp._pad_key("building1/p1#strip") is None
+    assert gp._pad_key("building1#collar") is None
 
 
 def test_levels_join_zeros_within_level_dz():
@@ -263,3 +263,29 @@ def test_a_landing_a_road_runs_out_to_is_left_to_the_landing_code():
     seat = gs.GroupSeat(5, 10.0, "held", (), ((1, "b/landing1", 0.0),))
     _cs, rep = gs.pin_pads(pm, Law.load(), [seat], ConstraintSet(), levels={})
     assert rep["back"] == {5: [(1, "runout")]} and rep["pinned"] == 0
+
+
+def test_groups_are_the_object_stages_cut_view(monkeypatch):
+    """A1 and GroupSeat name the same groups: a cut connector (a long thin
+    one with its supports) parts out as ``footprint_view.cut_view`` parts
+    it, and its own group is a connector group (never seated)."""
+    from auto_patch_v2.airport import footprint_view as fv
+    view = SimpleNamespace(group_of=lambda: {1: 7, 2: 7, 3: 7, 4: fv.FREE})
+    cut = SimpleNamespace(solid=False, pids=(3,))
+    part = SimpleNamespace(footprint=view, connectors=(cut,))
+    seen = {}
+
+    def _cut_view(plan, groups, span_m, touch_m, counts=None):
+        seen.update(groups=dict(groups), span=span_m > 0.0, touch=touch_m > 0.0)
+        return {1: 7, 2: 7, 3: 9, 4: fv.FREE}, frozenset({fv.group_root(9)})
+
+    from auto_patch_v2.airport import footprint_connector as fc
+    monkeypatch.setattr(fv, "cut_view", _cut_view)
+    monkeypatch.setattr(fc, "verdicts_of", lambda plan: plan.connectors)
+    groups, conn = gs._groups(SimpleNamespace(partition=part), Law.load())
+    assert seen == {"groups": {1: 7, 2: 7, 3: 7, 4: fv.FREE}, "span": True, "touch": True}
+    assert groups == {1: 7, 2: 7, 3: 9} and conn == frozenset({9})
+    # no cut verdict: the view's groups as they are
+    part.connectors = (SimpleNamespace(solid=True, pids=(3,)),)
+    got = gs._groups(SimpleNamespace(partition=part), Law.load())
+    assert got == ({1: 7, 2: 7, 3: 7}, frozenset())
