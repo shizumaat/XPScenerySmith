@@ -446,47 +446,88 @@ def _row_vertices(row: _t.Any) -> tuple[int, ...]:
     return (int(row.v),)
 
 
+def _apron_held(s: GroupSeat, yk: float, vs: _t.Iterable[int], const: _t.Container[int],
+                levels: _t.Mapping[int, float], welds: _t.Mapping[int, list]
+                ) -> tuple[bool, list[float]]:
+    """``(the airside holds this face, |constant - z0 - y_k| on it)``: a
+    stage-1 constant on the face standing more than :data:`FEET_M` off
+    ``z0 + y_k`` (its flat rows die beside a pin, R3), or one welded to a
+    vertex of it by a row allowing at most :data:`FEET_M` (``welds``:
+    vertex -> [(constant, allowed dz)]) standing further off than the row
+    allows by more than :data:`SAME_M` (the row outranks the pin) -- or, for
+    a seat stage 2 places (:data:`FREE`), any such constant: the apron edge
+    levels that face, not the group (23a)."""
+    on = [float(levels[v]) for v in vs if v in const]
+    weld = [(float(levels[c]), w) for v in vs for c, w in welds.get(v, ())]
+    dev = [abs(z - s.z0 - yk) for z in on]
+    if s.source in FREE:
+        return bool(on or weld), dev
+    return (any(d > FEET_M for d in dev)
+            or any(abs(z - s.z0 - yk) - w > SAME_M for z, w in weld)), dev
+
+
 def _pins(planar: PlanarMap, seats: _t.Sequence[GroupSeat], const: _t.Container[int],
           held: _t.Container[int], levels: _t.Mapping[int, float],
           soft: _t.Mapping[int, str] = _t.cast(_t.Mapping[int, str], {}),
-          runout: _t.Container[str] = ()) -> tuple[dict, int, list[float], dict]:
+          runout: _t.Container[str] = (),
+          welds: _t.Mapping[int, list] = _t.cast(_t.Mapping[int, list], {})
+          ) -> tuple[dict, int, list[float], dict]:
     """``(vertex -> (its seat, y_k, ref), riser vertices, |constant - z0 -
-    y_k|, gid -> [(face, why)] left unpinned)``: a vertex two pads (or two
-    groups) ask different levels of is a riser and is left out.  A face is
-    left to stage 2 whole when it welds a stage-2 airside or a structure
-    vertex (``soft``, :func:`_welded`), is a landing a road runs out to at
-    its grade (``runout``), or a stage-1 constant on it stands more than
-    :data:`FEET_M` off ``z0 + y_k`` (``"apron"``): the airside holds that
-    edge, and a pinned interior would fold the pad against it (23a)."""
+    y_k|, gid -> [(face, why)] left unpinned)``.  A face is left to stage 2
+    whole when it welds a stage-2 airside or a structure vertex (``soft``,
+    :func:`_welded`), is a landing a road runs out to at its grade
+    (``runout``), or the airside holds it (``"apron"``,
+    :func:`_apron_held`: a pinned interior would fold the pad against it,
+    23a).  A vertex two pads ask different levels of (pads of two groups:
+    one group's are one level, ``group_pads``) is a RISER no pad here can
+    stand on: both faces are left to today's rows (``"riser"``; B2 mints
+    the riser strip) -- the count is of those vertices."""
     from ..model.planar import face_vertex_set
-    want: dict[int, list[tuple[GroupSeat, float, str]]] = {}
     dev: list[float] = []
     back: dict[int, list[tuple[int, str]]] = {}
+    cand: list[tuple[GroupSeat, int, str, float, set]] = []
     for s in seats:
         if s.kept:
             back.setdefault(s.gid, []).extend(s.kept)
         for fid, ref, yk in s.faces:
             vs = face_vertex_set(planar, planar.faces[fid])
-            off = [abs(float(levels[v]) - s.z0 - yk) for v in vs if v in const]
+            apron, off = _apron_held(s, yk, vs, const, levels, welds)
             dev.extend(off)
             why = ("runout" if ref in runout else
-                   next((soft[v] for v in vs if v in soft),
-                        "apron" if off and max(off) > FEET_M else None))
+                   next((soft[v] for v in vs if v in soft), "apron" if apron else None))
             if why:
                 back.setdefault(s.gid, []).append((fid, why))
-                continue
-            for v in vs:
-                if v not in const and v not in held:
-                    want.setdefault(v, []).append((s, yk, ref))
+            else:
+                cand.append((s, fid, ref, yk, {v for v in vs if v not in const
+                                                and v not in held}))
+    want: dict[int, list[tuple[GroupSeat, float, str]]] = {}
+    for s, _f, ref, yk, vs in cand:
+        for v in vs:
+            want.setdefault(v, []).append((s, yk, ref))
+    risers = {v for v, ts in want.items()
+              if max(s.z0 + yk for s, yk, _r in ts) - min(s.z0 + yk for s, yk, _r in ts) > SAME_M}
     out: dict[int, tuple[GroupSeat, float, str]] = {}
-    riser = 0
-    for v, ts in want.items():
-        zs = [s.z0 + yk for s, yk, _r in ts]
-        if max(zs) - min(zs) > SAME_M:
-            riser += 1
-        else:
-            out[v] = ts[0]
-    return out, riser, dev, back
+    for s, fid, ref, yk, vs in cand:
+        if vs & risers:
+            back.setdefault(s.gid, []).append((fid, "riser"))
+            continue
+        for v in vs:
+            out.setdefault(v, (s, yk, ref))
+    return out, len(risers), dev, back
+
+
+def _welds(cs: _t.Any, const: _t.Container[int]) -> dict[int, list[tuple[int, float]]]:
+    """``vertex -> [(stage-1 constant, allowed dz)]``: the grade rows
+    (``Diff``) holding a stage-2 vertex within :data:`FEET_M` of a
+    constant -- a pad rim welded to the apron edge beside it."""
+    out: dict[int, list[tuple[int, float]]] = {}
+    for r in cs.diffs:
+        w = float(r.cap) * float(r.d)
+        a, b = int(r.a), int(r.b)
+        if w <= FEET_M and (a in const) != (b in const):
+            v, c = (b, a) if a in const else (a, b)
+            out.setdefault(v, []).append((c, w))
+    return out
 
 
 def _two_sided(terms: tuple, rhs: float, src: Source) -> tuple[Linear, Linear]:
@@ -549,7 +590,8 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
         face_vertex_set(planar, f) for f in planar.faces.values() if f.role in air))
     soft = _welded(planar, law, cs, const)
     runout = _runout_pads(planar)
-    at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft, runout)
+    at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft, runout,
+                                 _welds(cs, const))
     pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}
     heads = _pad_heads(law)
 
@@ -581,7 +623,8 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
         "pinned": len(pins), "rigid": len(at) - len(pins), "riser_vertices": riser,
         "dead_rows": dead, "constant_off": sum(1 for d in dev if d > SAME_M),
         "unpinned": {k: sum(1 for b in back.values() for _f, w in b if w == k)
-                     for k in ("apron", "plateau", "structure", "runout", "landing")},
+                     for k in ("apron", "plateau", "structure", "runout", "landing",
+                               "riser")},
         "datums": datums, "back": back,
         "enforced": frozenset(s.gid for s, _y, _r in at.values())
         | frozenset(s.gid for s in seats if s.held)}

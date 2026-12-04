@@ -77,7 +77,7 @@ def test_pins_are_hard_and_dead_rows_leave():
     # 3 is a hard pin's, 4 an apron's: neither is pinned
     assert rep == {"pinned": 2, "rigid": 0, "riser_vertices": 0, "dead_rows": 1,
                    "constant_off": 0, "unpinned": {"apron": 0, "plateau": 0, "structure": 0,
-                                "runout": 0, "landing": 0},
+                                "runout": 0, "landing": 0, "riser": 0},
                    "datums": {}, "back": {}, "enforced": frozenset({5})}
     assert [(d.a, d.b) for d in out.diffs] == [(2, 9)]
     mine = [r for r in out.linears if r.source.generator == gs.GEN]
@@ -91,7 +91,9 @@ def test_a_vertex_two_levels_ask_for_is_a_riser():
     pm = _PM({1: ("building", [1, 2, 3]), 2: ("building", [3, 4, 5])})
     seat = gs.GroupSeat(5, 10.0, "ground", (), ((1, "a", 0.0), (2, "b", -3.0)))
     _cs, rep = gs.pin_pads(pm, Law.load(), [seat], ConstraintSet(), levels={})
-    assert rep["pinned"] == 4 and rep["riser_vertices"] == 1
+    # no pad can stand on the riser: both faces are left to today's rows (B2)
+    assert rep["pinned"] == 0 and rep["riser_vertices"] == 1
+    assert rep["back"] == {5: [(1, "riser"), (2, "riser")]}
 
 
 def test_published_names_the_groups_parts():
@@ -232,6 +234,20 @@ def test_a_pad_the_apron_holds_off_its_level_is_left_unpinned():
     cs = ConstraintSet(diffs=(Diff(5, 7, 0.0, 0.0, SRC),))
     _cs, rep = gs.pin_pads(pm, Law.load(), [seat], cs, levels={3: 10.0, 6: 10.0})
     assert rep["back"] == {5: [(2, "plateau")]} and rep["pinned"] == 2
+
+
+def test_a_pad_welded_to_an_apron_edge_off_its_level_is_left_to_the_airside():
+    pm = _PM({1: ("building", [1, 2, 3])})
+    weld = (Diff(1, 9, 0.015, 1.0, SRC),)                   # a no-step pair, 1.5 cm
+    seat = gs.GroupSeat(5, 10.0, "airside", (), ((1, "a", 0.0),))
+    _cs, rep = gs.pin_pads(pm, Law.load(), [seat], ConstraintSet(diffs=weld), levels={9: 10.3})
+    assert rep["back"] == {5: [(1, "apron")]} and rep["pinned"] == 0
+    _cs, rep = gs.pin_pads(pm, Law.load(), [seat], ConstraintSet(diffs=weld), levels={9: 10.02})
+    assert rep["back"] == {} and rep["pinned"] == 3
+    # a seat stage 2 places has no level to hold the apron edge to
+    free = gs.GroupSeat(6, 10.0, "groundside", (), ((1, "a", 0.0),))
+    _cs, rep = gs.pin_pads(pm, Law.load(), [free], ConstraintSet(diffs=weld), levels={9: 10.0})
+    assert rep["back"] == {6: [(1, "apron")]} and rep["rigid"] == 0
 
 
 def test_a_pad_welding_a_structure_is_left_to_it():
