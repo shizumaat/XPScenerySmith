@@ -402,7 +402,8 @@ def top_level(parts, air, airport, law, to_xy, near: float
 
 def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
               grow: bool = True, whole: bool = False, unit_min: "float | None" = None,
-              frontage: bool = False) -> "tuple[_t.Any, _t.Any, _t.Any] | None":
+              frontage: bool = False, piece_min: "float | None" = None
+              ) -> "tuple[_t.Any, _t.Any, _t.Any] | None":
     """``(high, low, strip)``: the low region ``L0`` cut out of the held pad
     ``P`` as a level -- closed by ``pad_frontage_m``, kept that distance off
     the airside ``air`` and a riser's width off the pads ``others``, at
@@ -416,10 +417,13 @@ def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
     (default ``[placement] cluster_pad_min_m2``).  ``frontage``: the level
     is a two-floor unit's groundside floor, and the mapped roads that leave
     the pad from it on its groundside are on it to the pad's edge
-    (``planar/frontage_roads``, spec 2026-11-25 §3.2)."""
+    (``planar/frontage_roads``, spec 2026-11-25 §3.2).  ``piece_min``: the
+    least piece of the level kept (default ``[building_pad] min_area_m2``;
+    an underside level's own floor is ~50 m2, RULINGS 2026-12-04a (3))."""
     from ..law.tables import design as design_law
     near = float(design_law(law).pad_frontage_m)
-    pmin = float(law.tables.structures.building_pad.min_area_m2)
+    pmin = (float(law.tables.structures.building_pad.min_area_m2) if piece_min is None
+            else float(piece_min))
     L = L0.buffer(near, join_style=2).buffer(-near, join_style=2)
     w = max(float(law.tables.emit.identity.min_distinct_spacing_m), 2.0 * float(grid))
     fr: list = []

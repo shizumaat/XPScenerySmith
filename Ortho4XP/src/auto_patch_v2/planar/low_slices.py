@@ -20,7 +20,8 @@ seat_plan``: no routed group is sliced, seat before slice, 12-04a (0)):
    under ``-floor_split_m`` are its LOWER levels; a level above that is the
    root's own ground (no slice);
 3. each lower level is cut with ``low_level.level_cut(grow=False,
-   unit_min=LEVEL_MIN_M2)`` -- frontage closing, airside keep-off, the
+   unit_min=LEVEL_MIN_M2, piece_min=LEVEL_MIN_M2)`` (a level's piece is
+   kept from ~50 m2, 12-04a (3)) -- frontage closing, airside keep-off, the
    ``#strip`` riser -- minted ``<root>/p<k>`` and registered with
    ``source = "underside"``, ``y_lo`` its ``y`` less the root's own level
    (the block's level on the ground line, C1): block-relative, so the seat
@@ -53,6 +54,9 @@ __all__ = ["OVERLAP_SHARE", "slice_pads"]
 #: a lower level with this share of its area on a registered level is that
 #: level's (S1 leaves it to the old source)
 OVERLAP_SHARE = 0.1
+#: the least cells that read the root's own level (``group_pads.LEVEL_CELLS_MIN``,
+#: the seat's own-level evidence)
+ROOT_CELLS_MIN = 50
 #: the least contact cells that give a pad an owner (``group_pads.OWN_CELLS_MIN``)
 OWN_CELLS_MIN = 4
 
@@ -75,13 +79,16 @@ def _cells_over(polys: list, contacts: _t.Mapping[int, _t.Any]
 
 
 def _cell_area(c: _t.Any, ix: np.ndarray):
-    """The plan of the cells ``ix``: unit squares on the coarsest step."""
+    """The plan of the cells ``ix``: squares on the coarsest step, their
+    staircase simplified within one step (a diagonal edge is one edge,
+    never a vertex per cell)."""
     import shapely
     s = float(np.max(c.step[ix]))
     keys = np.unique(np.column_stack([np.floor(c.e[ix] / s), np.floor(c.n[ix] / s)]), axis=0)
     boxes = shapely.box(keys[:, 0] * s, keys[:, 1] * s, (keys[:, 0] + 1) * s,
                         (keys[:, 1] + 1) * s)
-    return valid_area(shapely.coverage_union_all(boxes))
+    return valid_area(valid_area(shapely.coverage_union_all(boxes)).simplify(
+        s, preserve_topology=True))
 
 
 def _next_plane(key: str, refs: _t.Iterable[str]) -> int:
@@ -102,6 +109,28 @@ def _root_level(c: _t.Any, ix: np.ndarray, H, storey: float) -> float:
     if not len(inside):
         return 0.0
     return round(ground_line(round(_floor_plane(c.h[inside], 0.0), 3), storey), 3)
+
+
+def _under_root(lows: list, c: _t.Any, ix: np.ndarray, P, split: float, storey: float
+                ) -> list:
+    """The levels a slice under the root: more than ``split`` under the
+    root's own level -- the plurality floor (on the ground line) of the
+    owner's cells over ``P`` no lower level holds; with fewer than
+    :data:`ROOT_CELLS_MIN` of those the largest lower level IS the root's."""
+    import shapely
+
+    from ..airport.underside_levels import ground_line
+    from ..geom.underside_map import _floor_plane
+    held = np.zeros(len(ix), dtype=bool)
+    for lv in lows:
+        held[lv.cells] = True
+    rest = ix[~held]
+    rest = rest[shapely.contains_xy(P, c.e[rest], c.n[rest])] if len(rest) else rest
+    if len(rest) >= ROOT_CELLS_MIN:
+        top = ground_line(round(_floor_plane(c.h[rest], 0.0), 3), storey)
+    else:
+        top = max(lows, key=lambda lv: (lv.area_m2, lv.y)).y
+    return [lv for lv in lows if lv.y < top - split]
 
 
 def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
@@ -165,6 +194,9 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         if not lows:
             continue
         P = valid_area(unary_union([r.polygon for r in roots[key]]))
+        lows = _under_root(lows, c, ix, P, split, storey)
+        if not lows:
+            continue
         landed = list(by_block.get(key, ()))
         L_reg = unary_union([r.polygon for r in landed]) if landed else None
         own = {id(r) for r in roots[key]}
@@ -185,7 +217,8 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                 continue
             try:
                 got = level_cut(H, L0, air, unary_union([*others, *pieces]), law, float(grid),
-                                pmin, airport, grow=False, unit_min=LEVEL_MIN_M2)
+                                pmin, airport, grow=False, unit_min=LEVEL_MIN_M2,
+                                piece_min=LEVEL_MIN_M2)
             except GEOSException as exc:
                 got, why = None, str(exc)
             else:
