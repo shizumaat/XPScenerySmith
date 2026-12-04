@@ -327,3 +327,17 @@ def test_a_slice_never_meets_another_feature_at_the_outline():
     (_q, S), = slices
     assert S.distance(road) >= 2 * G - 1e-6
     assert all(R.distance(road) >= G - 1e-6 for _q, R in strips)
+
+
+def test_the_pads_own_level_is_the_one_the_pavement_meets():
+    """12-04b (2): a groundside pad's own level is the at-grade one its road
+    reaches; a deeper, larger basement is a slice cut down to its own y."""
+    P = box(0, 0, 40, 20)
+    c = _contacts(_cells(0, 30, 0, 20, -7.5), _cells(30, 40, 0, 20, 0.3))
+    lv = ul.read_levels(c.h, c.floored, c.area)
+    assert lv[0].y == -7.5                                   # the basement is the largest
+    road = box(40, 0, 50, 20)
+    near = (__import__("shapely").strtree.STRtree([road]), [road], [-1])
+    base, slices, _strips, _out = us._slice_one(P, c, np.ones(len(c.e), bool), lv, G, None,
+                                                None, us._paved_band(P, near, 3.0))
+    assert lv[base].y == 0.3 and [lv[q].y for q, _s in slices] == [-7.5]

@@ -28,8 +28,13 @@ the object and the line between two slices runs where the object's floor
 changes level -- inside its footprint.  THE PAD'S OWN LEVEL is the one
 most of the band within ``[design] pad_frontage_m`` of the airside reads --
 the whole band takes it, so no riser ever ends on an airside ring (airside
-is king: no airside vertex is made or moved) -- else the one most of the
-objects' footprint stands on.  Ground the pad has outside the objects'
+is king: no airside vertex is made or moved) -- else the one the
+groundside pavement it meets reads within that reach (the at-grade level
+the roads and lots reach, 12-04b (2): a basement is a slice cut down to its
+own y, never the pad's level) -- else the one most of the objects'
+footprint stands on.  A belt two cells deep along every other pad, collar
+or pavement the pad meets keeps the pad's level, so no slice meets a row it
+cannot (its riser and one cell of the pad between).  Ground the pad has outside the objects'
 footprint (its part seams closed, a courtyard left open) keeps the pad's
 level: a slice is only ever under its objects, and every step is at an
 object's edge.  A slice under :data:`~underside_levels.LEVEL_MIN_M2` joins
@@ -263,7 +268,8 @@ def _cells_in(sg: _SliceGrid, geo: _t.Any) -> np.ndarray:
 
 
 def _slice_one(P: _t.Any, c: Contacts, at: np.ndarray, levels: list, g: float,
-               band: _t.Any, keep: _t.Any = None) -> "tuple[int, list, list, float] | None":
+               band: _t.Any, keep: _t.Any = None, paved: _t.Any = None
+               ) -> "tuple[int, list, list, float] | None":
     """``(base level, [(level, geometry)], [(level, riser geometry)], riser
     m2 outside the closed footprint)`` of one pad, or ``None`` when it stays
     one level (module doc)."""
@@ -281,9 +287,13 @@ def _slice_one(P: _t.Any, c: Contacts, at: np.ndarray, levels: list, g: float,
     sg.seed(c.fe, c.fn, np.sqrt(c.farea), np.ones(len(c.fe), dtype=bool), into=foot)
     foot = _closed(foot)
     front = _cells_in(sg, band)
-    # THE PAD'S OWN LEVEL: the airside band's, else the largest under the
-    # objects -- read where a floor reaches, else where the band / pad is
-    base = _base_level(sg, front if front.any() else sg.inside & foot, read)
+    reach = _cells_in(sg, paved) & read
+    # THE PAD'S OWN LEVEL, AT GRADE (12-04b (2)): the airside band's, else
+    # the one the groundside pavement meets (``paved``: the pad within
+    # ``pad_frontage_m`` of it), else the largest under the objects -- read
+    # where a floor reaches; a deeper level is a slice cut down to its own y
+    base = _base_level(sg, front if front.any() else reach if reach.any() else sg.inside & foot,
+                       read)
     # the band, the belt along every other pad, collar or pavement the pad
     # meets (``keep``: its step stays inside, never at the outline against
     # a row it cannot meet), the pad's rim beyond the objects and every cell
@@ -390,6 +400,16 @@ def _belt(P: _t.Any, ix: _t.Collection[int], near: "tuple[_t.Any, list, list[int
     return valid_area(unary_union(hits).buffer(2.0 * g, join_style=2).intersection(P))
 
 
+def _paved_band(P: _t.Any, near: "tuple[_t.Any, list, list[int]]", d: float) -> _t.Any:
+    """The pad within ``d`` of the pavement it meets (:func:`_neighbours`'
+    regions, not its pads): where the pad's at-grade level is read."""
+    tree, geos, owner = near
+    hits = [geos[int(j)] for j in tree.query(P.buffer(d, join_style=2)) if owner[int(j)] < 0]
+    if not hits:
+        return None
+    return valid_area(unary_union(hits).buffer(d, join_style=2).intersection(P))
+
+
 def slice_pads(pad_regions: list, base_regions: _t.Sequence, airport: _t.Any, law: _t.Any,
                grid: float, reg: _t.Any, counts: dict) -> list:
     """``pad_regions`` with every pad its group stands on at two or more
@@ -420,7 +440,8 @@ def slice_pads(pad_regions: list, base_regions: _t.Sequence, airport: _t.Any, la
             continue
         band = (valid_area(air.buffer(near, join_style=2).intersection(P))
                 if not air.is_empty and air.distance(P) <= near else None)
-        got = _slice_one(P, c, at, levels, float(grid), band, _belt(P, ix, near_tree, float(grid)))
+        got = _slice_one(P, c, at, levels, float(grid), band, _belt(P, ix, near_tree, float(grid)),
+                         _paved_band(P, near_tree, near))
         if got is None:
             continue
         base, slices, strips, out_m2 = got
