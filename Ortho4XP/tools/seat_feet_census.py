@@ -863,10 +863,20 @@ _DECLARED = ("long_connector", "connector", "pit", "soft", "shell", "MSL")
 _NOT_RIGID = ("long_connector",)
 
 
-def declared_class(body: dict, warped: bool = False) -> str:
+def declared_class(body: dict, warped: bool = False, strict: bool = False) -> str:
     """The declared class a written body carries, or '' (§6 A0).  ``warped``:
-    its member carries a ``deck_profile`` (12-04c)."""
+    its member carries a ``deck_profile`` (12-04c).  ``strict``: only the
+    object stage's own routing marker and the warp declare (spec one-seat
+    A1) -- A0's reading of reasons and relations is not asked."""
     why = body.get("anchor_reason") or ""
+    # spec one-seat A1: the object stage's own routing marker
+    # (``one_zero.OWN_SEAT``); a bridge-family frame is a long connector
+    from auto_patch_v2.airport.one_zero import tag_of
+    tag = tag_of(why)
+    if tag:
+        return "long_connector" if tag == "bridge" else tag
+    if strict:
+        return "long_connector" if warped else ""
     if (warped or body.get("family_of") is not None or body.get("bridge_of") is not None
             or "line segment" in why or "line bend" in why):
         return "long_connector"
@@ -882,11 +892,35 @@ def declared_class(body: dict, warped: bool = False) -> str:
     return ""
 
 
-def rigidity_shares(placement: dict, rebake: dict) -> dict:
+def stage_groups(rebake_path: str) -> "dict[int, int] | None":
+    """``part id -> group id`` as the OBJECT STAGE cuts them
+    (``footprint_view.cut_view``: a long thin connector parts its group,
+    RULINGS 2026-12-04c), read with the law's own keys; ``None`` when the
+    plan cannot be read so (the census then reads ``footprint_groups``)."""
+    try:
+        from auto_patch_v2.airport import footprint_view as _fv
+        from auto_patch_v2.airport.placement_read import read_plan
+        from auto_patch_v2.law import Law
+        plan, _ab = read_plan(rebake_path)
+        pl = Law.load().tables.structures.placement
+        groups, _decks = _fv.cut_view(plan, _fv.plan_groups(plan),
+                                      float(pl.connector_span_m),
+                                      float(pl.footprint_touch_m))
+        return groups
+    except Exception as exc:  # a plan this tree cannot read: say so, fall back
+        print(f"  (object-stage groups unread: {exc!r}; footprint_groups used)")
+        return None
+
+
+def rigidity_shares(placement: dict, rebake: dict,
+                    groups: "dict[int, int] | None" = None, strict: bool = False) -> dict:
     """``{(group, unit): [(zero, declared_class), …]}`` over the written
-    bodies a view group claims."""
+    bodies a view group claims; ``groups`` (:func:`stage_groups`) replaces
+    the plan's ``footprint_groups`` when given; ``strict`` as
+    :func:`declared_class`."""
     import re
-    gid = {int(p): int(g) for p, g in rebake.get("footprint_groups") or []}
+    gid = (dict(groups) if groups is not None else
+           {int(p): int(g) for p, g in rebake.get("footprint_groups") or []})
     mem = {}
     for u in rebake["units"]:
         for m in u["members"]:
@@ -905,13 +939,31 @@ def rigidity_shares(placement: dict, rebake: dict) -> dict:
         for b in rec["bodies"]:
             if b.get("surface_z") is None or b.get("y_zero") is None:
                 continue
-            votes = collections.Counter(gid.get(q, -1) for c in b.get("components") or []
-                                        for q in byc.get(int(c), []))
-            if not votes or votes.most_common(1)[0][0] < 0:
+            g = _body_group(gid, [q for c in b.get("components") or []
+                                  for q in byc.get(int(c), [])])
+            if g is None:
                 continue
             zero = float(b["surface_z"]) - float(b["y_zero"])
-            shares[(votes.most_common(1)[0][0], uid)].append((zero, declared_class(b, warped)))
+            shares[(g, uid)].append((zero, declared_class(b, warped, strict)))
     return shares
+
+
+def _body_group(gid: dict, pids: list) -> "int | None":
+    """The group a body of parts ``pids`` is in, as the object stage reads
+    it (``open_frame_seat.body_root``: most parts, ties to the lower root
+    spelling); a body whose parts lie in two groups STRADDLES them and is
+    counted (:data:`STRADDLE`) -- its own rigid mesh holds both."""
+    n = collections.Counter(gid[q] for q in pids if gid.get(q, -1) >= 0)
+    if not n:
+        return None
+    if len(n) > 1:
+        STRADDLE[0] += 1
+    from auto_patch_v2.airport.footprint_view import group_root
+    return max(sorted(n, key=group_root), key=lambda g: n[g])
+
+
+#: bodies whose parts lie in more than one group (:func:`_body_group`)
+STRADDLE = [0]
 
 
 def rigidity_summary(shares: dict) -> dict:
@@ -940,10 +992,23 @@ def rigidity_summary(shares: dict) -> dict:
             "groups_multi_unit": sum(1 for us in groups.values() if len(us) > 1),
             "groups_over_05": sum(1 for v in by_group.values()
                                   if len(rigid(v)) > 1 and spread(v) > 0.5),
+            # spec one-seat A1's bar: every declared class out of the spread
+            "groups_undeclared": {t: sorted(
+                (g for g, v in by_group.items() if _plain_spread(v) > t),
+                key=lambda g: -_plain_spread(by_group[g])) for t in (0.01, 0.5)},
+            "plain_spread": {g: (_plain_spread(v), min((z for z, c in v if not c), default=0.0),
+                                 sum(1 for _z, c in v if not c))
+                             for g, v in by_group.items()},
             "declared": dict(declared), "declared_over_05": dict(declared_05),
             "worst": [(g, u, len(rigid(shares[(g, u)])),
                        min(z for z, _ in rigid(shares[(g, u)])),
                        max(z for z, _ in rigid(shares[(g, u)]))) for g, u in worst]}
+
+
+def _plain_spread(v: list) -> float:
+    """The spread of a group's bodies with NO declared class."""
+    zs = [z for z, c in v if not c]
+    return max(zs) - min(zs) if len(zs) > 1 else 0.0
 
 
 def print_rigidity(label: str, s: dict) -> None:
@@ -958,6 +1023,12 @@ def print_rigidity(label: str, s: dict) -> None:
         for c in _DECLARED))
     for g, u, n, lo, hi in s["worst"]:
         print(f"  worst g{g} {u}: {n} bodies, {lo:.2f} to {hi:.2f}")
+    und = s["groups_undeclared"]
+    print(f"  undeclared bodies only (spec one-seat A1 bar): groups spread > 0.01 m "
+          f"{len(und[0.01])}; > 0.5 m {len(und[0.5])}")
+    for g in und[0.01][:8]:
+        sp, lo, n = s["plain_spread"][g]
+        print(f"    g{g}: {n} bodies, spread {sp:.3f} from {lo:.2f}")
 
 
 def _census_rigidity(args) -> int:
@@ -967,7 +1038,16 @@ def _census_rigidity(args) -> int:
             placement = json.load(fh)
         with open(os.path.join(os.path.dirname(path), f"o4_v2_rebake_{icao}.json")) as fh:
             rebake = json.load(fh)
-        print_rigidity(icao, rigidity_summary(rigidity_shares(placement, rebake)))
+        groups = stage_groups(os.path.join(os.path.dirname(path),
+                                           f"o4_v2_rebake_{icao}.json"))
+        STRADDLE[0] = 0
+        print_rigidity(icao, rigidity_summary(rigidity_shares(placement, rebake, groups)))
+        print(f"  bodies straddling two groups (one rigid mesh, two group zeros "
+              f"possible): {STRADDLE[0]}")
+        und = rigidity_summary(rigidity_shares(placement, rebake, groups, strict=True)
+                               )["groups_undeclared"]
+        print(f"  strict (only the object stage's own-seat marker and a deck warp "
+              f"declare): groups spread > 0.01 m {len(und[0.01])}; > 0.5 m {len(und[0.5])}")
     return 0
 
 

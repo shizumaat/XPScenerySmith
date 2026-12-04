@@ -202,7 +202,8 @@ def _follows_own(b: _t.Any, follow_own: _t.AbstractSet[int]) -> bool:
 
 def weld_own_ground(record: _t.Any, m: _t.Any, cutter: _t.Any, counts: dict,
                     tol_m: float = 0.05,
-                    follow_own: _t.AbstractSet[int] = frozenset()) -> _t.Any:
+                    follow_own: _t.AbstractSet[int] = frozenset(),
+                    fixed: "_t.Callable[[_t.Any], bool] | None" = None) -> _t.Any:
     """#1146 (owner RULINGS 2026-10-22o on the pieces of ONE placement): an
     OWN-GROUND piece (§16 (3), ``footless_own_ground``) moves with the
     pieces its authored geometry touches within ``open_frame_seat.TOUCH_M``.
@@ -227,13 +228,17 @@ def weld_own_ground(record: _t.Any, m: _t.Any, cutter: _t.Any, counts: dict,
     of a placement made wholly of them, the soft groups) FOLLOW THEIR OWN
     GROUND: a body made only of them is out of the weld -- it neither
     moves nor anchors a weld (MMUN ``vegetation3_02``: a coarsened file of
-    ground cards welded to a touching body 1.3 m above its ground)."""
+    ground cards welded to a touching body 1.3 m above its ground).
+
+    ``fixed`` (spec one-seat A1, RULINGS 2026-12-04b (1)): a body it
+    accepts is at its group's one zero -- it may anchor a weld, never move."""
     from .open_frame_seat import TOUCH_M, at_zero
     from .placement_file import OWN_GROUND
     from .terrain_base import TERRAIN_CARRIED
     bodies = record.bodies
     own = [i for i, b in enumerate(bodies)
-           if str(b.anchor.reason).startswith(OWN_GROUND) and _zero(b) is not None]
+           if str(b.anchor.reason).startswith(OWN_GROUND) and _zero(b) is not None
+           and (fixed is None or not fixed(b))]
     zs = [z for z in (_zero(b) for b in bodies) if z is not None]
     if not own or len(zs) < 2 or max(zs) - min(zs) <= tol_m:
         return record

@@ -391,7 +391,8 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
                led: "set[str] | None" = None,
                float_bar: "tuple[float, float] | None" = None,
                held: "set[str] | None" = None,
-               decks: _t.AbstractSet[str] = frozenset()) -> _t.Any:
+               decks: _t.AbstractSet[str] = frozenset(),
+               root_of: "_t.Callable[[_t.Any], str | None] | None" = None) -> _t.Any:
     """R5 / 22o: every body of ``record`` (a placement of frame ``frame``,
     the plan unit id) whose parts belong to a GROUP takes the ONE zero of
     that frame's share of it (:func:`root_zeros`), whatever pass seated it.
@@ -445,7 +446,11 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
     and tilts a long deck) -- and a body carried by one of its files rides
     it, whatever group its own parts name (HECA's 1.66 km rail sat 32 m
     under its terminal end at its own low end's zero, its rail-top riders
-    16-21 m over the ground at the terminal's)."""
+    16-21 m over the ground at the terminal's).
+
+    ``root_of`` (spec one-seat A1) replaces :func:`_group_of` as the body's
+    group: ``None`` for a body of an excepted class (RULINGS 2026-12-04a
+    (5)/(6)), which takes no group zero."""
     if adapted_zero is not None:
         record = _loose_to(record, m, adapted_zero, tol_m, counts)
     lead = walled_lead(record, m, surface)
@@ -466,7 +471,8 @@ def group_zero(record: _t.Any, m: _t.Any, plan_wide: _t.Mapping[int, tuple],
         return record
     if not plan_wide or not zeros:
         return record
-    roots = {id(b): _group_of(b, plan_wide, file_root, decks) for b in record.bodies}
+    roots = {id(b): (root_of(b) if root_of is not None
+                     else _group_of(b, plan_wide, file_root, decks)) for b in record.bodies}
 
     def target(r: str) -> "float | None":
         z = zeros.get(group_key(r, frame))

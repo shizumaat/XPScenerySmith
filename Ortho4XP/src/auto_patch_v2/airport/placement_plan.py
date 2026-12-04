@@ -97,6 +97,8 @@ from . import isolated_seat as _iso_seat                         # §9a
 from . import footprint_view as _fview                           # RULINGS 2026-12-02a
 from . import group_anchor as _ganchor                           # stage 5 (V5)
 from . import written_group as _wgroup                           # RULINGS 2026-12-03b
+from . import one_zero as _oz                                    # RULINGS 2026-12-04a/b
+from .cut_portal_seat import PORTAL_PLATE as _PORTAL_PLATE       # 12-04a (6) tunnels
 
 __all__ = ["Body", "Split", "Kept", "SplitSet", "read_plan", "plan_units_with", "build_splits", "coarsen",
            "is_elevated",
@@ -533,7 +535,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _groups = _fview.plan_groups(plan)
     # V3 (#2381): a CUT connector parts its group here as in the patch half
     # (``footprint_unit``, ``placement_family``); it takes no group zero
-    _groups, _decks = _cut_view(plan, _groups, connector_span_m, touch_m, counts)
+    _groups, _decks = _fview.cut_view(plan, _groups, connector_span_m, touch_m, counts)
     _pulse.tick("placement: isolated shares")
     _iso = _iso_seat.shares(plan, surface, pads, rims, decks, groups=_groups,
                             reach_m=rigid_reach_m, span_max_m=isolated_span_max_m,
@@ -566,6 +568,22 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _gw = _fview.group_seats(_groups, _pw or {})
     _gz = _root_zeros(_gw, plan, surface, counts, _gz_air,   # 22q: airside first
                       solo_out=_gz_solo)
+    # spec one-seat A1 (RULINGS 2026-12-04a (0), 12-04b (1)/(2)): ONE zero per
+    # GROUP -- B1's published seat, else today's share zeros reduced -- the
+    # last seat of every record's chain (``_seat_chain``); every frame of a
+    # group is keyed ``root|`` (``one_zero.keyed``)
+    _one = _oz.seats(plan, _gw, _gz, _gz_air, _pw or {}, counts, surface=surface,
+                     band_m=foot_band_m, contact_tol_m=split_tol_m,
+                     standing_m=elevated_base_m, isolated=_iso)
+    _standing_roots = _oz.standing_roots(plan, _gw, elevated_base_m)
+    _gz1 = _oz.keyed(_one)
+    _gz1_solo = _oz.solo_keys(plan, _gw)
+    # 12-04a (6) / 12-03d: the SOFT groups keep their own ground; read once
+    # here and again by the soft join at the end
+    from .free_line import free_law as _free_law
+    _softp = _soft.soft_pids(plan, _groups, _free_law().solid)
+    _soft_roots = frozenset(_fview.group_root(_groups[q]) for q in _softp
+                            if _groups.get(q, _fview.FREE) != _fview.FREE)
     # stage 5 (V5): one DSF point per (group, tile), elected once
     _gpts = _ganchor.elect(plan, _gw, _gz, surface, exclusions,
                            tol_m=authored_keep_tol_m, band_m=foot_band_m,
@@ -597,6 +615,24 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
 
     def _root_of(b: _t.Any) -> "str | None":
         return _body_root(b, _gw, _file_root)
+
+    def _member_root(b: _t.Any, mm: _t.Any) -> "str | None":
+        """spec one-seat A1: ``b``'s group -- its parts' (:func:`_root_of`),
+        or for a body that names no part (a line SEGMENT) the group most
+        of its components' parts are in, else its carrier's."""
+        if getattr(b, "pids", ()):
+            return _root_of(b)
+        comps = set(getattr(b, "components", ()) or ())
+        r = _root_of(_PidsOf(frozenset(p.pid for p in mm.parts if p.comp in comps)))
+        return r if r is not None else _root_of(b)
+
+    def _own_carriers(over: list, pids: frozenset) -> list:
+        """spec one-seat A1 (RULINGS 2026-12-04b (1)): a piece of a group
+        standing on the ground rides no OTHER group's body -- its group's
+        zero seats it (``one_zero.own_group_carriers``)."""
+        return _oz.own_group_carriers(
+            over, _body_root(_PidsOf(pids), _gw) if pids else None, _standing_roots,
+            lambda c: _body_root(_PidsOf(c.pids), _gw), counts)
 
     def _follow_own(m: _t.Any) -> frozenset:
         """12-03d: the member's components ``own_ground_coarsen`` joins."""
@@ -1114,6 +1150,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                             solid_cands=_solid, index=_index,
                             reach_m=coarsen_reach_m,
                             not_carriers=_cut29q)            # 30m
+                if _gc is None and not any((st.mi, i) in _rides29q for i in src):
+                    over = _own_carriers(over, _pids)           # one-seat A1
                 # #1908: a free column a fallback alone would carry has
                 # no carrier: nothing it stands on answered
                 if (over and len(grp) == 1 and (ui, st.mi, grp[0]) in _cols
@@ -1147,7 +1185,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         _wc = welded_carriers([t[2] for t in _no_carrier], _placed,
                               unit_pairs.get(ui, ()))
         for ti, (st, grp, _pids, _bx) in enumerate(_no_carrier):
-            if ti in _wc:
+            if ti in _wc and _own_carriers([_wc[ti]], _pids):
                 counts["footless_rides_weld"] = \
                     counts.get("footless_rides_weld", 0) + 1
                 _ride(st, grp, [_wc[ti]])
@@ -1274,6 +1312,59 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             _gated[str(u.id)] = _gate
         if _pit_join is not None and _gw:
             _pit_join(u, _gw, {}, _pit_shifts)
+        _bridge_frame = bool(airside or bridge or free)
+
+        def _own_class(b, mm, _brf=_bridge_frame) -> str:
+            """spec one-seat A1: the declared class (``one_zero.CLASSES``) a
+            GROUPED body keeps its own seat by, routed before the zero; ''
+            for a body of no group or one the group zero seats."""
+            r = _member_root(b, mm)
+            if r is None:
+                return ""
+            if r in _decks or _file_root.get(getattr(b, "merged_into", "") or "") in _decks:
+                return "long_connector"                  # 12-04c
+            if _brf and not _plate_led(mm):
+                return "bridge"                          # 12-04a (5)
+            if (_plate_led(mm) or getattr(mm, "plate_kind", "") == _PORTAL_PLATE
+                    or str(getattr(mm, "id", "")) in _floor_zero
+                    or str(getattr(mm, "id", "")) in _cut_ids
+                    or _ens.face_zero(b, mm, _entr) is not None or _cds.seated(b)):
+                return "pit"                             # 12-04a (6)
+            return "soft" if r in _soft_roots else ""    # 12-04a (6), 12-03d
+
+        def _seat_chain(record, mm, st_, _brf=_bridge_frame, _air=airside,
+                        _of=open_frame, _fr=free):
+            """One record's seats; spec one-seat A1: its grouped bodies end
+            at their group's ONE zero (``one_zero``), no guard, last; the
+            own-ground weld after it moves none of them."""
+            record = _airside_deck(record, mm, _air, counts)
+            record = _rigid_open(record, mm, _of, _root_of, surface, _float_bar, counts)
+            record = _free_bridge_seat(_one_bridge(_cut_decks(record, mm), mm), mm, _fr)
+            if not _brf or _plate_led(mm):
+                def _rt(b, _m=mm):
+                    return None if _own_class(b, _m) else _member_root(b, _m)
+                _oz.first_seat(record, _rt, _one, _gz1)
+                record = _group_zero(record, mm, _gw, _gz1, counts, _oz.ANY_FRAME,
+                                     tol_m=_oz.TOL_M, file_root=_file_root, decks=_decks,
+                                     adapted_zero=_az.get(mm.id), surface=surface,
+                                     gap_m=bind_ground_m, solo=_gz1_solo, led=_gz_led,
+                                     root_of=_rt)
+            if not (_of or _brf) or _plate_led(mm):
+                record = _weld_own_ground(                               # #1146
+                    record, mm, st_.cutter, counts, follow_own=_follow_own(mm),  # 12-03d
+                    fixed=lambda b, _m=mm: _rigid(b, _m))
+            return record
+
+        def _tag_own(record, mm):
+            """The grouped bodies routed by class marked as such (census)."""
+            for cls in _oz.CLASSES:
+                record = _oz.tagged(record, cls, lambda b, _c=cls, _m=mm: _own_class(b, _m) == _c,
+                                    counts)
+            return record
+
+        def _rigid(b, mm) -> bool:
+            """Is ``b`` at its group's one zero (a group the zero seats)?"""
+            return _member_root(b, mm) in _one and not _own_class(b, mm)
         written_of: dict[int, bool] = {}
         # 14at: the FILE a carrier group was actually written as.  A
         # candidate's own ``resource`` is a body SLOT's id — it is
@@ -1290,7 +1381,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         tilt_shared = _pst.shared_frames(staged)
         # stage 4 R2: a body of a group share of two or more objects is
         # never tilted, alone or as a frame
-        _grouped = _functools.partial(_in_group_share, _gw, _gz, _gz_solo, str(u.id))
+        _grouped = _functools.partial(_in_group_share, _gw, _gz1, _gz1_solo, _oz.ANY_FRAME)
         # 14p (1): ...but the whole frame tilts as one when gently enough
         frame_seats = _pst.frame_tilts(
             staged, u, surface, max_total_deg=seat_tilt_max_deg,
@@ -1359,20 +1450,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                m.authored_path, u.anchor[0], u.anchor[1],
                                m.heading_deg, (body,))
                 before = len(splits)
-                record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
-                                     counts)
-                if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _gw, _gz, counts,
-                                         str(u.id), file_root=_file_root, decks=_decks,
-                                         adapted_zero=_az.get(m.id),
-                                         surface=surface, gap_m=bind_ground_m,
-                                         afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led, float_bar=_float_bar,
-                                         held=_held)
-                    record = _weld_own_ground(record, m, st.cutter, counts,  # #1146
-                                              follow_own=_follow_own(m))  # 12-03d
-                record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
+                record = _seat_chain(record, m, st)
+                record = _tag_own(record, m)
                 record, landed = _lifted(record, rows, reseated, surface,
                                           authored_keep_tol_m, footed_frame,
                                           m, _clift)
@@ -1447,20 +1526,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 if not all(b.merged_into_written for b in bodies):
                     counts["footless_carrier_kept_whole"] = \
                         counts.get("footless_carrier_kept_whole", 0) + 1
-                record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
-                                     counts)
-                if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _gw, _gz, counts,
-                                         str(u.id), file_root=_file_root, decks=_decks,
-                                         adapted_zero=_az.get(m.id),
-                                         surface=surface, gap_m=bind_ground_m,
-                                         afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led, float_bar=_float_bar,
-                                         held=_held)
-                    record = _weld_own_ground(record, m, st.cutter, counts,  # #1146
-                                              follow_own=_follow_own(m))  # 12-03d
-                record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
+                record = _seat_chain(record, m, st)
+                record = _tag_own(record, m)
                 record, landed = _lifted(record, rows, reseated, surface,
                                           authored_keep_tol_m, footed_frame,
                                           m, _clift)
@@ -1497,25 +1564,13 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     counts["one_body_carrier_written"] = \
                         counts.get("one_body_carrier_written", 0) + 1
                 _pre = record
-                record = _airside_deck(record, m, airside, counts)
-                record = _rigid_open(record, m, open_frame, _root_of, surface, _float_bar,
-                                     counts)
-                if not (open_frame or airside or bridge or free) or _plate_led(m):
-                    record = _group_zero(record, m, _gw, _gz, counts,
-                                         str(u.id), file_root=_file_root, decks=_decks,
-                                         adapted_zero=_az.get(m.id),
-                                         surface=surface, gap_m=bind_ground_m,
-                                         afloat=_afloat, solo=_gz_solo,
-                                         led=_gz_led, float_bar=_float_bar,
-                                         held=_held)
-                    record = _weld_own_ground(record, m, st.cutter, counts,  # #1146
-                                              follow_own=_follow_own(m))  # 12-03d
-                record = _free_bridge_seat(_one_bridge(_cut_decks(record, m), m), m, free)
+                record = _seat_chain(record, m, st)
                 if record is not _pre:
                     # #1214 R3/R5: a body the group passes moved is never
                     # kept on its authored row (LFPG's one-body H4, H16,
                     # H18r stayed there)
                     off_row = True
+                record = _tag_own(record, m)
                 record, landed = _lifted(record, rows, reseated, surface,
                                           authored_keep_tol_m, footed_frame,
                                           m, _clift)
@@ -1566,13 +1621,24 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                           tilted_whole=tilted_whole, cut_log=_cut_log,
                           reanchor=_reanchor)
         splits = _wgroup.follow_carriers(splits, _n0, _kept_slots, counts)
+    # spec one-seat A1: NOTHING AFTER THE ZERO -- every body at its group's
+    # one zero (untagged, of a seated group) is fixed for the passes below
+    _mem = {m.id: m for u in plan.units for m in u.members}
+    _rigid_keys = frozenset(
+        (str(r.placement_id), int(b.body_id)) for r in splits for b in r.bodies
+        if r.placement_id in _mem and _member_root(b, _mem[r.placement_id]) in _one
+        and not _oz.tag_of(b.anchor.reason))
+    counts["one_zero_rigid_bodies"] = len(_rigid_keys)
+    for _s in _one.values():                    # every source, the chain's included
+        _k = f"one_zero_groups_{_s.source.split(':', 1)[0]}"
+        counts[_k] = counts.get(_k, 0) + (_s.source == "first_seat")
     _touch: dict = {}
     if touch_seat is not None and splits:
         # #2110 R3 §1.1: ONE pass over the FINAL bodies
         from . import touch_seat as _ts
         splits, _touch = _ts.seat_touching(
             splits, plan, _gw, counts, law=touch_seat,
-            fixed=_ts.Fixed(_gated, frozenset(_afloat), frozenset(_gz_led)),
+            fixed=_ts.Fixed(_gated, frozenset(_afloat), frozenset(_gz_led), _rigid_keys),
             cut_log=_cut_log, write=write, unit_seats=_unit_seats,
             surface=surface, band_m=foot_band_m)
     if deck_warp is not None and splits:
@@ -1595,14 +1661,14 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         from . import split_bar as _sb
         splits, _touch["split_bar"] = _sb.keep_whole(
             splits, plan, counts, law=split_bar, surface=surface, cut_log=_cut_log,
-            write=write, shared=_touch.get("shared_bodies", ()), band_m=foot_band_m)
+            write=write, shared=set(_touch.get("shared_bodies", ())) | _rigid_keys,
+            band_m=foot_band_m)
     if splits and split_tol_m > 0.0 and coarsen_reach_m > 0.0:
         # RULINGS 2026-12-03d: the soft bodies a placement still writes
         # apart join by §9, after every solid body is seated (``soft_join``)
-        from .free_line import free_law as _free_law
         splits = _soft_join.join_soft(
             splits, plan, counts,
-            soft=_soft.soft_pids(plan, _groups, _free_law().solid) | {
+            soft=_softp | {
                 q for q, g in _groups.items() if g == _fview.FREE},
             tol_m=split_tol_m, reach_m=coarsen_reach_m, cut_log=_cut_log,
             write=write, shared=_touch.get("shared_bodies", ()))
@@ -1644,25 +1710,6 @@ def _own_ground_bodies(staged: _t.Sequence[_t.Any], u: _t.Any) -> list[tuple]:
         out.extend(([p for i in g for p in st.raw[i][0]], st.m, u.anchor,
                     getattr(u, "agl_m", 0.0)) for g in grps)
     return out
-
-
-def _cut_view(plan: RebakePlan, groups: dict, span_m: float, touch_m: float,
-              counts: dict) -> "tuple[dict, frozenset[str]]":
-    """The view's groups with each CUT connector (``footprint_connector``'s
-    stamped verdict, RULINGS 2026-12-02a V3) parted out as a group of its
-    own (``footprint_view.cut_groups``), and those groups' roots (they and
-    what their files carry take no group zero, ``open_frame_seat.group_zero``);
-    unchanged with none."""
-    from . import footprint_connector as _fcv
-    got = _fcv.verdicts_of(plan) if span_m > 0.0 else None
-    cut = [v for v in got or () if not v.solid]
-    if not cut or touch_m <= 0.0:
-        return groups, frozenset()
-    counts["view_connectors_cut"] = len(cut)
-    out = _fview.cut_groups(plan, groups, _fcv.cut_pids(cut), touch_m,
-                            own=[v.pids for v in cut])
-    return out, frozenset(_fview.group_root(out[p]) for v in cut for p in v.pids
-                          if p in out)
 
 
 def _pit_joiner(plan: RebakePlan, zeros: dict, airside: dict, counts: dict

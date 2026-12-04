@@ -409,11 +409,15 @@ def test_a_building_far_over_our_ground_seats_with_its_roof(tmp_path):
 
 def test_a_roof_on_walls_left_at_authored_height_stays_with_them(tmp_path):
     """Walls refused by 14a (1) (a piece, not a building) keep own ground +
-    authored y; so does the roof (it never takes a seat its walls did not)."""
+    authored y; the roof (it never takes a seat its walls did not) is one
+    group with them and stands at their one zero (RULINGS 2026-12-04b (1))."""
     ss = PP.build_splits(_two(tmp_path, walls=POLE), _hill(12.0), write=False, **ARGS)
-    r = _of(ss, "objects/roof.obj")
+    w, r = _of(ss, "objects/house.obj"), _of(ss, "objects/roof.obj")
     assert TB.TERRAIN_CARRIED not in r.anchor.reason
-    assert r.anchor.y_zero == pytest.approx(0.0, abs=1e-9)
+    assert TB.TERRAIN_CARRIED not in w.anchor.reason
+    assert w.anchor.y_zero == pytest.approx(0.0, abs=1e-9)
+    zero = lambda b: b.anchor.surface_z - b.anchor.y_zero  # noqa: E731
+    assert zero(r) == pytest.approx(zero(w), abs=1e-9)
     assert not ss.counts.get("terrain_carried_riders")
 
 

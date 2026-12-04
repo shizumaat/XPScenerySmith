@@ -103,8 +103,10 @@ def _level(body: _t.Any, m: _t.Any, z: float, worst: float) -> _t.Any:
         a, y_zero=y0, offset=(off[0], y0, off[2]), reason=f"{why}; was: {a.reason}"))
 
 
-def _frames(splits: _t.Sequence[_t.Any], members: _t.Mapping) -> dict[tuple, list]:
-    """``{(unit, zero, gradients): [(record, body)]}`` of every tilted body."""
+def _frames(splits: _t.Sequence[_t.Any], members: _t.Mapping,
+            fixed: _t.AbstractSet[tuple[str, int]] = frozenset()) -> dict[tuple, list]:
+    """``{(unit, zero, gradients): [(record, body)]}`` of every tilted body
+    not in ``fixed``."""
     out: dict[tuple, list] = {}
     for ri, rec in enumerate(splits):
         um = members.get(rec.placement_id)
@@ -112,7 +114,8 @@ def _frames(splits: _t.Sequence[_t.Any], members: _t.Mapping) -> dict[tuple, lis
             continue
         for j, b in enumerate(rec.bodies):
             s = getattr(b, "seat", None)
-            if s is None or not getattr(s, "applied", False) or b.anchor.surface_z is None:
+            if (s is None or not getattr(s, "applied", False) or b.anchor.surface_z is None
+                    or (str(rec.placement_id), int(b.body_id)) in fixed):
                 continue
             key = (str(um[0].id), round(_zero(b), 3),
                    tuple(round(float(g), 9) for g in s.grad))
@@ -122,18 +125,21 @@ def _frames(splits: _t.Sequence[_t.Any], members: _t.Mapping) -> dict[tuple, lis
 
 def untilt_floating(splits: list, members: _t.Mapping, surface: _t.Any, *,
                     band_m: float, contact_tol_m: float, tol_m: float,
-                    sink_max_m: float, counts: dict) -> tuple[dict, list]:
+                    sink_max_m: float, counts: dict,
+                    fixed: _t.AbstractSet[tuple[str, int]] = frozenset()
+                    ) -> tuple[dict, list]:
     """Rule (4) over the final bodies, in place on ``splits``: every tilted
     frame floating a foot more than ``tol_m`` as written, written level at
     its no-float zero, unless that sinks it more than ``sink_max_m``.
     Returns ``({(record, body): new zero}, listing)``, one listing row per
     frame that floats: ``(unit, worst float, old zero, new zero | None
-    (unreached), files)``."""
+    (unreached), files)``.  A body in ``fixed`` (``(placement id, body
+    id)``: at its group's one zero, spec one-seat A1) is never levelled."""
     if surface is None:
         return {}, []
     moved: dict = {}
     listing: list = []
-    for key, slots in sorted(_frames(splits, members).items()):
+    for key, slots in sorted(_frames(splits, members, fixed).items()):
         rows = []
         for ri, j in slots:
             u, m = members[splits[ri].placement_id]
