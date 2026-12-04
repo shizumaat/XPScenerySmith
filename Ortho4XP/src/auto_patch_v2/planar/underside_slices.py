@@ -34,7 +34,10 @@ the roads and lots reach, 12-04b (2): a basement is a slice cut down to its
 own y, never the pad's level) -- else the one most of the objects'
 footprint stands on.  A belt two cells deep along every other pad, collar
 or pavement the pad meets keeps the pad's level, so no slice meets a row it
-cannot (its riser and one cell of the pad between).  Ground the pad has outside the objects'
+cannot (its riser and one cell of the pad between); so does a rim
+:data:`RIM_CELLS` cells deep along the pad's own outline, so every slice is a
+hole in its piece and the outline -- and every airside weld and held
+block's datum column on it -- is kept vertex for vertex.  Ground the pad has outside the objects'
 footprint (its part seams closed, a courtyard left open) keeps the pad's
 level: a slice is only ever under its objects, and every step is at an
 object's edge.  A slice under :data:`~underside_levels.LEVEL_MIN_M2` joins
@@ -96,6 +99,10 @@ __all__ = ["slice_pads"]
 
 #: the least contact cells of one group over a pad that make it the group's
 OWN_CELLS_MIN = 4
+#: the pad's rim that keeps its level (:func:`_rim`): a slice cell's
+#: centre this many cells in, its riser and its one-cell seal stay clear of
+#: the outline
+RIM_CELLS = 3
 #: the 8-neighbourhood
 _NB = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
 
@@ -403,6 +410,37 @@ def _belt(P: _t.Any, ix: _t.Collection[int], near: "tuple[_t.Any, list, list[int
     return _grown(hits, 2.0 * g, P)
 
 
+def _rim(P: _t.Any, g: float) -> _t.Any:
+    """The pad within :data:`RIM_CELLS` cells of its own outline (holes
+    too): it keeps the pad's level, so every cut is a hole in the piece it
+    falls in and the outline stays as it was (:func:`_cut_out`)."""
+    inner = valid_area(P.buffer(-RIM_CELLS * g, join_style=2))
+    return valid_area(minus(P, inner)) if not inner.is_empty else P
+
+
+def _cut_out(piece: _t.Any, cut: _t.Any) -> "list | None":
+    """The polygons of ``piece`` less ``cut``, or ``None`` when no part of
+    the cut reaches into it.  Parts wholly inside the piece, clear of every
+    ring, are added as holes (an island a part rings is a piece of its own)
+    and each ring of the piece is kept vertex for vertex: an overlay that
+    falls back to snap-rounding collapses a thin spike of the outline to a
+    line and drops it, and the airside weld on it goes with it (MEASURED
+    CYYZ: a 2 m2 spike 280 m from any slice, the apron ``pav105`` moved
+    1.16 m).  Any other cut is the overlay's."""
+    parts = [p for p in nonempty_polygon_parts(cut) if p.intersects(piece) and not p.touches(piece)]
+    if not parts:
+        return None
+    rings = (piece.exterior, *piece.interiors) if piece.geom_type == "Polygon" else ()
+    if rings and all(piece.contains(p) and min(p.distance(r) for r in rings) > 0.0 for p in parts):
+        out = shapely.Polygon(piece.exterior.coords, [r.coords for r in piece.interiors]
+                              + [p.exterior.coords for p in parts])
+        islands = [shapely.Polygon(h.coords) for p in parts for h in p.interiors]
+        kept = out.area + sum(q.area for q in islands) + sum(p.area for p in parts)
+        if out.is_valid and abs(kept - piece.area) <= 1e-6 * max(piece.area, 1.0):
+            return [out, *islands]
+    return nonempty_polygon_parts(valid_area(minus(piece, cut)))
+
+
 def _paved_band(P: _t.Any, near: "tuple[_t.Any, list, list[int]]", d: float) -> _t.Any:
     """The pad within ``d`` of the pavement it meets (:func:`_neighbours`'
     regions, not its pads): where the pad's at-grade level is read."""
@@ -451,7 +489,10 @@ def slice_pads(pad_regions: list, base_regions: _t.Sequence, airport: _t.Any, la
             continue
         band = (valid_area(air.buffer(near, join_style=2).intersection(P))
                 if not air.is_empty and air.distance(P) <= near else None)
-        got = _slice_one(P, c, at, levels, float(grid), band, _belt(P, ix, near_tree, float(grid)),
+        keep = [k for k in (_belt(P, ix, near_tree, float(grid)), _rim(P, float(grid)))
+                if k is not None and not k.is_empty]
+        got = _slice_one(P, c, at, levels, float(grid), band,
+                         valid_area(unary_union(keep)) if keep else None,
                          _paved_band(P, near_tree, near))
         if got is None:
             continue
@@ -470,15 +511,14 @@ def slice_pads(pad_regions: list, base_regions: _t.Sequence, airport: _t.Any, la
             geo.buffer(float(grid), join_style=2) for _q, geo in slices]
         cut = valid_area(unary_union(rest))
         for i in ix:
-            # a piece no slice reaches is kept as it is (its outline, and the
-            # airside weld on it, untouched: MEASURED CYYZ, re-noding the
-            # whole outline moved the apron pav105 1.16 m)
+            # a piece no slice reaches is kept as it is; one it reaches keeps
+            # its rings (:func:`_cut_out`)
             r = pad_regions[i]
-            if valid_area(minus(r.polygon, minus(r.polygon, cut))).area <= 0.0:
+            left = _cut_out(r.polygon, cut)
+            if left is None:
                 continue
             drop.add(i)
-            add += [_dc.replace(r, polygon=q)
-                    for q in nonempty_polygon_parts(valid_area(minus(r.polygon, cut)))]
+            add += [_dc.replace(r, polygon=q) for q in left]
         reg.underside_levels[key] = levels[base].y
         for q, geo in slices:
             ref = names[q]

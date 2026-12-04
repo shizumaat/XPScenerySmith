@@ -297,6 +297,29 @@ def structure_vertices(planar: _t.Any, law: _t.Any) -> set[int]:
     return out
 
 
+def _underside_slice_vertices(planar: _t.Any) -> dict[str, set[int]]:
+    """``{block ref: every vertex of the underside slices and risers cut out
+    of it}`` (``planar/underside_slices``; ``Registries.landings`` of kind
+    ``slice_levels.UNDERSIDE_KIND``)."""
+    from .planar import STRIP_SUFFIX
+    from .slice_levels import UNDERSIDE_KIND
+    landings = getattr(planar.registries, "landings", None) or {}
+    block = {}
+    for ref, rec in landings.items():
+        if rec.get("kind") == UNDERSIDE_KIND:
+            block[str(ref)] = block[str(ref) + STRIP_SUFFIX] = str(rec.get("block"))
+    out: dict[str, set[int]] = {}
+    if not block:
+        return out
+    for f in planar.faces.values():
+        b = block.get(str(f.ref))
+        if b is not None:
+            vs = out.setdefault(b, set())
+            for ring in (f.ring, *f.holes):
+                vs.update(planar.ring_vertices(ring))
+    return out
+
+
 def datum_vertices(planar: _t.Any, law: _t.Any,
                    air: "_t.AbstractSet[int] | None" = None, *,
                    fills: bool = False) -> dict[str, int]:
@@ -339,6 +362,7 @@ def datum_vertices(planar: _t.Any, law: _t.Any,
         air = stage_air_vertices(planar, law)
     own: dict[str, set[int]] = {}
     struct = structure_vertices(planar, law)
+    sliced = _underside_slice_vertices(planar)
     for f in planar.faces.values():
         r = str(f.ref)
         if r in held:
@@ -349,7 +373,10 @@ def datum_vertices(planar: _t.Any, law: _t.Any,
     for ref in sorted(held):
         vs = own.get(ref, set())
         weld = vs & set(air)
-        inner = sorted(vs - weld - struct)
+        # a slice cut out of the block (its hole's ring) is no column of the
+        # block: the column is the one the unsliced block had (RULINGS
+        # 2026-12-04f; MEASURED KMCI/KATL, a hole vertex moved stage 1)
+        inner = sorted(vs - weld - struct - sliced.get(ref, set()))
         if not weld or not inner:
             continue
         wx = [planar.vertices[v].xy for v in weld]

@@ -317,3 +317,55 @@ def test_the_pads_own_level_is_the_one_the_pavement_meets():
     base, slices, _strips, _out = us._slice_one(P, c, np.ones(len(c.e), bool), lv, G, None,
                                                 None, us._paved_band(P, near, 3.0))
     assert lv[base].y == 0.3 and [lv[q].y for q, _s in slices] == [-7.5]
+
+
+def test_the_outline_is_kept_vertex_for_vertex_and_a_slice_is_a_hole():
+    """MEASURED CYYZ: re-cutting a held block's whole piece through the
+    overlay collapsed a thin spike of its outline, where the apron was
+    welded, and the apron moved 1.16 m.  A rim RIM_CELLS deep keeps the
+    pad's level: the basement under the objects reaching the outline is a
+    hole in its piece, and every ring of the piece is kept as it was."""
+    from shapely.geometry import Polygon
+    law = Law.for_airport("CYXY")
+    ap = _airport([_cells(0, 25, 0, 20, 0.0), _cells(25, 40, 0, 20, -2.0)])
+    ring = [(0, 0), (40, 0), (40, 20), (12.5, 20), (12.0, 31.0), (11.5, 20), (0, 20)]
+    pad = _region("building9", Polygon(ring))
+    out = us.slice_pads([pad], [], ap, law, G, Registries(), {})
+    base = [r.polygon for r in out if r.ref == "building9"]
+    S = [r.polygon for r in out if r.ref == "building9/p1"]
+    assert len(base) == 1 and len(S) == 1
+    assert list(base[0].exterior.coords) == list(pad.polygon.exterior.coords)
+    assert len(base[0].interiors) == 1                      # the slice and its riser
+    assert S[0].distance(pad.polygon.exterior) >= (us.RIM_CELLS - 1) * G - 1e-9
+    assert abs(sum(r.polygon.area for r in out) - pad.polygon.area) < 1e-6
+
+
+def test_a_cut_that_reaches_a_ring_is_the_overlays():
+    P = box(0, 0, 40, 20)
+    assert us._cut_out(P, box(50, 0, 60, 20)) is None
+    assert us._cut_out(P, box(40, 0, 60, 20)) is None       # a touch reaches nothing
+    (q,) = us._cut_out(P, box(30, 0, 50, 20))
+    assert abs(q.area - 600.0) < 1e-9 and not q.interiors
+    ring = box(10, 5, 30, 15).difference(box(15, 8, 25, 12))
+    got = us._cut_out(P, ring)
+    assert len(got) == 2 and abs(sum(p.area for p in got) - (800.0 - ring.area)) < 1e-9
+
+
+def test_a_held_blocks_datum_column_is_never_a_slice_vertex():
+    """A slice cut out of a held block is a hole in it; the hole's vertex
+    is no column of the block (MEASURED KMCI/KATL: a hole vertex farther from
+    the weld than the outline's became the column and moved stage 1)."""
+    from auto_patch_v2.model.platform import datum_vertices
+    xy = {0: (0, 0), 1: (10, 0), 2: (10, 20), 3: (0, 20),
+          4: (6, 8), 5: (9, 8), 6: (9, 12), 7: (6, 12)}
+    F = lambda ref, ring, holes=(): SimpleNamespace(ref=ref, ring=ring, holes=holes, role="building")
+    reg = SimpleNamespace(held={"building1"}, landings={})
+    planar = SimpleNamespace(
+        registries=reg, ring_vertices=lambda ring: list(ring),
+        vertices={v: SimpleNamespace(xy=p) for v, p in xy.items()},
+        faces={1: F("building1", (0, 1, 2, 3), ((4, 5, 6, 7),)),
+               2: F("building1/p1", (4, 5, 6, 7))})
+    law = Law.for_airport("CYXY")
+    assert datum_vertices(planar, law, {0, 3}) == {"building1": 5}       # unsliced reading
+    reg.landings["building1/p1"] = {"kind": sl.UNDERSIDE_KIND, "block": "building1"}
+    assert datum_vertices(planar, law, {0, 3}) == {"building1": 1}

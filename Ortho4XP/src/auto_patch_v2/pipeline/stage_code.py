@@ -4378,9 +4378,10 @@ CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
 # lb2 (2026-12-04, RULINGS 12-04f B2): the pad sliced at its group's flat
 # underside levels (planar/underside_slices, read off airport/underside_levels)
 # and the slice levels the seat, the landing rows and the riser read
-# (model/slice_levels)
+# (model/slice_levels; model/platform's datum column skips a slice's vertices)
 for _stage, _mods_of in list(CODE_MODULES.items()):
     _more = [_name for _reader, _name in (
+        ("model.platform", "model.slice_levels"),
         ("constraints.riser", "model.slice_levels"),
         ("constraints.platform", "model.slice_levels"),
         ("constraints.frontage_ramp", "model.slice_levels"),
