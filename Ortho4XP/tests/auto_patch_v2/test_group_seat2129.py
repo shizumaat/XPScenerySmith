@@ -3,8 +3,8 @@ problem spots only.
 
 (4) a seat tilt that floats a foot as WRITTEN is undone and its frame
 seats level at its no-float zero (``tilt_float``); KASE's shelters, whose
-tilt seats every foot, keep it.  (2) a deck stacked on walls rides those
-walls whatever the gap (``stacked_deck``, in ``touch_seat``).  (3) a
+tilt seats every foot, keep it.  ((2), a deck stacked on walls, is its
+group's one zero since spec one-seat A2.)  (3) a
 connector touching two seats is the warp's (``connector_warp.bridges``).
 Synthetic, in the shapes of EDDH's car park (53.625561, 10.006926) and
 KASE's ``Shelters.OBJ``.
@@ -76,48 +76,6 @@ def test_a_tilt_re_zeroed_to_float_is_levelled_at_its_no_float_zero():
     assert -1e-6 < max(f[4] for f in fs) <= 1e-6     # the highest zero floating nothing
 
 
-# ── (2) a deck stacked on walls rides them ────────────────────────────────
-
-def _deck(w: _World, i: int) -> None:
-    rec = w.records[i]
-    w.records[i] = dc.replace(rec, bodies=(dc.replace(rec.bodies[0], body_class="deck"),))
-
-
-def test_a_deck_on_walls_1_4_m_apart_rides_the_walls():
-    """EDDH g1: the top deck seated 1.40 m over the walls it stands on (16v's
-    judgement band) takes the walls' zero; the walls do not move."""
-    w = _World()
-    walls = w.body("walls", (0, 0, 40, 0.5), 11.86, h=8.48)
-    deck = w.body("deck", (0, -10, 40, 10), 13.26, base=7.60, h=0.88)
-    _deck(w, deck)
-    out, table, counts = w.run(law=LAW)
-    assert _zero(out[walls]) == 11.86
-    assert _zero(out[deck]) == 11.86
-    assert table["stacked"] == [("objects/deck__b0.obj", "objects/walls__b0.obj", 13.26, 11.86)]
-    assert counts["touch_stacked_decks"] == 1
-    assert "RULINGS 2026-11-18h (2)" in out[deck].bodies[0].anchor.reason
-
-
-def test_a_deck_beside_a_building_is_not_stacked():
-    """Touching side by side (no plan overlap) is no bearing: 16v as before."""
-    w = _World()
-    w.body("walls", (0, 0, 40, 20), 11.86, h=8.48)
-    deck = w.body("deck", (40.05, 0, 80, 20), 13.26, base=7.60, h=0.88)
-    _deck(w, deck)
-    out, table, _c = w.run(law=LAW)
-    assert table["stacked"] == [] and _zero(out[deck]) == 13.26
-
-
-def test_a_slab_on_the_ground_over_a_wall_is_not_stacked():
-    """A part on the ground (no elevated slab) is not a deck on walls."""
-    w = _World()
-    w.body("walls", (0, 0, 40, 0.5), 11.86, h=8.48)
-    deck = w.body("deck", (0, -10, 40, 10), 13.26, base=0.0, h=0.88)
-    _deck(w, deck)
-    _out, table, _c = w.run(law=LAW)
-    assert table["stacked"] == []
-
-
 # ── (3) a connector touching two seats goes to the warp ───────────────────
 
 def test_a_sky_bridge_between_two_seats_is_listed_for_the_warp():
@@ -147,16 +105,3 @@ def test_a_frame_whose_level_seat_floats_past_a_metre_is_listed_and_kept():
     moved, rows, counts = _untilt(splits, members, sink_max_m=1.0)
     assert not moved and rows[0][3] is None and counts["seat_tilt_float_unreached"] == 1
     assert splits[0].bodies[0] is before
-
-
-def test_a_piece_carried_far_over_its_carrier_rides_the_deck_it_continues():
-    """EDDH g2: a slab at the deck's authored height, carried by a low
-    building 5.65 m under it, rides the deck it touches (b0~b4 1.21 -> 0)."""
-    w = _World()
-    deck = w.body("b0", (0, 0, 40, 20), 14.34, base=8.65, h=3.0)
-    low = w.body("b9", (40.05, 0, 60, 20), 15.556, h=3.05)
-    slab = w.body("b4", (40.05, 0, 43, 2), 15.556, base=8.70, h=0.09, feet=False,
-                  merged_into="objects/b9__b0.obj", reason="carried by objects/b9__b0.obj")
-    out, _table, _c = w.run(law=LAW)
-    assert _zero(out[slab]) == _zero(out[deck]) == 14.34
-    assert _zero(out[low]) == 15.556

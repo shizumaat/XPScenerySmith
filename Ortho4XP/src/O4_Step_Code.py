@@ -597,7 +597,6 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.airport.stack_end_seat",
     "auto_patch_v2.airport.stack_walls",
     "auto_patch_v2.airport.stacked_contact",
-    "auto_patch_v2.airport.stacked_deck",
     "auto_patch_v2.airport.stage_cache",
     "auto_patch_v2.airport.stand_floor",
     "auto_patch_v2.airport.storey_seat",

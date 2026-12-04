@@ -44,9 +44,8 @@ THE RULES OF 2026-11-18h (owner, #2129: "only fix problem spots"):
   undone and its frame seats level at its no-float zero
   (``tilt_float.untilt_floating``); what rides it moves with it.  A tilted
   body is no longer FIXED here: it is a node like any other;
-* (2) a DECK STACKED ON WALLS (``stacked_deck.stacked_on``) rides those
-  walls at its authored relative height, whatever the gap: it and its
-  unit take no vote, and move to the walls' final zero;
+* (2) a deck stacked on walls is one group with them (spec one-seat A2,
+  RULINGS 2026-12-04a/k): its group's one zero seats both, rigidly;
 * (3) a connector between two separately seated buildings is the deck
   warp's (``deck_profile``), after this pass.
 
@@ -61,7 +60,6 @@ import dataclasses as _dc
 import typing as _t
 
 from . import connector_warp as _cw
-from . import stacked_deck as _sd
 from . import tilt_float as _tf
 from . import touch_graph as _tg
 from .open_frame_seat import at_zero, unit_root
@@ -78,8 +76,6 @@ PADS_MIN_M = 2.0
 LOW_BAND_M = 0.3
 #: the moved body's reason (``drawn_site_plan`` reads its ``fu:N:M``)
 REASON = "one touching group {root} at {z:.2f} (RULINGS 2026-11-16u/v)"
-#: rule (2)'s reason: a deck stacked on walls rides them
-_STACK_REASON = "rides the walls {walls} it stands on at {z:.2f} (RULINGS 2026-11-18h (2))"
 #: rule (4)'s, for a body riding a levelled tilted frame
 _LEVEL_RIDER_REASON = "rides its carrier, levelled at {z:.2f} (RULINGS 2026-11-18h (4))"
 
@@ -171,12 +167,10 @@ def _root(nodes: list, blds: list[int], g: list[int]) -> str:
     return nodes[blds[0]].name
 
 
-def _seat(nodes: list, g: list[int], pairs: _t.Mapping, law: _TouchLaw,
-          ride: _t.AbstractSet[int] = frozenset()) -> dict:
+def _seat(nodes: list, g: list[int], pairs: _t.Mapping, law: _TouchLaw) -> dict:
     """One group's decision (§2.2): its class, ``Z``, the members that
-    move to it and the listings.  ``ride``: the stacked decks and their
-    units (rule (2)), which take no vote and no group move."""
-    blds = [i for i in g if nodes[i].kind == _tg.BUILDING and i not in ride]
+    move to it and the listings."""
+    blds = [i for i in g if nodes[i].kind == _tg.BUILDING]
     if not blds:
         return {"frame": nodes[g[0]].frame, "root": _root(nodes, sorted(g), g), "S": 0.0,
                 "Z": round(min(nodes[i].zero for i in g), 3), "bodies": len(g),
@@ -205,7 +199,7 @@ def _seat(nodes: list, g: list[int], pairs: _t.Mapping, law: _TouchLaw,
     if out["class"] != "seat" or share:
         return out
     by_name = {(nodes[i].frame, nodes[i].name): i for i in g}
-    keep = set(small) | (set(ride) & set(g))
+    keep = set(small)
     for i in g:
         n = nodes[i]
         rides = n.kind == _tg.CONNECTOR and (n.frame, n.carrier) in by_name
@@ -396,21 +390,9 @@ def seat_touching(splits: _t.Sequence[_t.Any], plan: _t.Any,
     # placement -- ``split_bar`` keeps their zero when it writes one whole
     shared = sorted({_body_key(splits, nodes[i].key) for g in groups
                      if len({nodes[i].key[0] for i in g}) > 1 for i in g})
-    stack = _sd.stacked_on(nodes, pairs, lambda n: splits[n.key[0]].bodies[n.key[1]],
-                           walled_m=law.walled_m, tol_m=law.contact_tol_m or law.tol_m,
-                           kind_building=_tg.BUILDING)
-    rehost = _sd.rehosted(nodes, pairs, walled_m=law.walled_m,
-                          tol_m=law.contact_tol_m or law.tol_m, kind_building=_tg.BUILDING)
-    units = {d: _sd.unit_of(nodes, d, set(stack.values()), law.tol_m) for d in stack}
-    # a rehosted piece moves alone: its unit mates are its carrier's
-    units.update({p: [p] for p in rehost if p not in stack})
-    stack.update({p: d for p, d in rehost.items() if p not in stack})
-    rows = [_seat(nodes, g, pairs, law, {i for u in units.values() for i in u})
-            for g in groups]
+    rows = [_seat(nodes, g, pairs, law) for g in groups]
     moves = {nodes[i].key: z for r in rows for i, z in r["moves"].items()}
     roots = {nodes[i].key: r["root"] for r in rows for i in r["moves"]}
-    stacked, whys = _stack_moves(nodes, stack, units, moves)
-    moves.update(stacked)
     skip = {nodes[i].key for g in groups for i in g} | {n.key for n in nodes if n.fixed}
     riders = _riders(splits, frames, moves, skip, law.tol_m)
     by_file = {(frames[ri], str(splits[ri].bodies[j].new_resource)): (ri, j)
@@ -421,7 +403,7 @@ def seat_touching(splits: _t.Sequence[_t.Any], plan: _t.Any,
     targets = {**moves, **riders}
     node_t = {i: targets[n.key] for i, n in enumerate(nodes) if n.key in targets}
     pre = list(splits)
-    changed = _apply(splits, members, targets, roots, whys) | level_changed
+    changed = _apply(splits, members, targets, roots) | level_changed
     names = _recut(splits, frames, before, changed, cut_log or {}, write, counts)
     renamed = _renamed_riders(splits, frames, names)
     moved_units = {nodes[i].unit: z for i, z in node_t.items()
@@ -436,42 +418,12 @@ def seat_touching(splits: _t.Sequence[_t.Any], plan: _t.Any,
     table["shared_bodies"] = shared
     table["connectors"] = _cw.bridges(
         nodes, pairs, lambda n: splits[n.key[0]].bodies[n.key[1]],
-        lambda k: node_t.get(k, nodes[k].zero), stacked=set(stack), tol_m=law.tol_m,
+        lambda k: node_t.get(k, nodes[k].zero), tol_m=law.tol_m,
         building=_tg.BUILDING, connector=_tg.CONNECTOR)
-    table["stacked"] = [(nodes[d].name, nodes[s].name, round(nodes[d].zero, 3),
-                         round(stacked.get(nodes[d].key, nodes[d].zero), 3))
-                        for d, s in sorted(stack.items())]
     _count(counts, nodes, rows, moves, riders, cross, renamed, left)
-    if stack:
-        counts["touch_stacked_decks"] = counts.get("touch_stacked_decks", 0) + len(stack)
     if made:
         counts["touch_fixed_steps_made"] = counts.get("touch_fixed_steps_made", 0) + len(made)
     return splits, table
-
-
-def _stack_moves(nodes: list, stack: _t.Mapping[int, int], units: _t.Mapping[int, list],
-                 moves: _t.Mapping[tuple, float]) -> tuple[dict, dict]:
-    """Rule (2): ``({body key: zero}, {body key: reason})`` -- each stacked
-    deck and its unit at its support's final zero (a support that is
-    itself a stacked deck resolved first), its authored offsets kept."""
-    out: dict = {}
-    whys: dict = {}
-
-    def final(i: int, depth: int = 0) -> float:
-        n = nodes[i]
-        if n.key in out:
-            return out[n.key]
-        if i in stack and depth < len(nodes):
-            return final(stack[i], depth + 1)
-        return moves.get(n.key, n.zero)
-    for d, s in sorted(stack.items()):
-        z = final(s)
-        for k in units[d]:
-            t = z + nodes[k].zero - nodes[d].zero
-            if abs(t - nodes[k].zero) > 1e-6:
-                out[nodes[k].key] = t
-                whys[nodes[k].key] = _STACK_REASON.format(walls=nodes[s].name, z=t)
-    return out, whys
 
 
 def _steps_made(nodes: list, pairs: _t.Mapping, targets: dict, tol_m: float) -> list:

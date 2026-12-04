@@ -14,7 +14,7 @@ cap it keeps today's seat and is listed.
 
 WHO (:func:`bridges`, read by the touch pass over its FINAL zeros): a
 touch-graph node that is a CONNECTOR (footless) or a deck body (class
-``deck`` / ``elevated``), not stacked on walls (rule (2) carries those),
+``deck`` / ``elevated``),
 TOUCHING at least two BUILDING nodes whose final zeros differ by more than
 the materiality tolerance (a carrier it does not touch is no end: EDDH
 ``luft_08__b12``, carried on a host 45 m from it, touches one building).
@@ -43,7 +43,7 @@ def _is_deck(b: _t.Any) -> bool:
 
 def bridges(nodes: _t.Sequence[_t.Any], pairs: _t.Iterable[tuple[int, int]],
             body: _t.Callable[[_t.Any], _t.Any], final: _t.Callable[[int], float],
-            *, stacked: _t.AbstractSet[int], tol_m: float, building: str,
+            *, tol_m: float, building: str,
             connector: str) -> list[tuple[int, str]]:
     """``[(record, body id)]`` of every connector between two seats (WHO in
     the module doc); ``final(node)`` its final zero."""
@@ -54,7 +54,7 @@ def bridges(nodes: _t.Sequence[_t.Any], pairs: _t.Iterable[tuple[int, int]],
     out = []
     for c, n in enumerate(nodes):
         b = body(n)
-        if c in stacked or n.fixed or not (n.kind == connector or _is_deck(b)):
+        if n.fixed or not (n.kind == connector or _is_deck(b)):
             continue
         ends = {k for k in touch.get(c, ()) if nodes[k].kind == building}
         zs = [final(k) for k in ends]

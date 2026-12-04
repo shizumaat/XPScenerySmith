@@ -311,7 +311,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.split_level_wings",
         "auto_patch_v2.airport.stack_end_seat",
         "auto_patch_v2.airport.stack_walls",
-        "auto_patch_v2.airport.stacked_deck",
         "auto_patch_v2.airport.sunk_frame",
         "auto_patch_v2.airport.sunken_ramp",
         "auto_patch_v2.airport.terrain_base",
@@ -662,7 +661,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.split_level_wings",
         "auto_patch_v2.airport.stack_end_seat",
         "auto_patch_v2.airport.stack_walls",
-        "auto_patch_v2.airport.stacked_deck",
         "auto_patch_v2.airport.sunk_frame",
         "auto_patch_v2.airport.sunken_ramp",
         "auto_patch_v2.airport.sunken_roads",
@@ -1178,7 +1176,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.slab_plates",
         "auto_patch_v2.airport.split_bar",
         "auto_patch_v2.airport.split_guard",
-        "auto_patch_v2.airport.stacked_deck",
         "auto_patch_v2.airport.sunk_frame",
         "auto_patch_v2.airport.sunken_ramp",
         "auto_patch_v2.airport.terrain_base",
@@ -1429,7 +1426,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.slab_plates",
         "auto_patch_v2.airport.split_bar",
         "auto_patch_v2.airport.split_guard",
-        "auto_patch_v2.airport.stacked_deck",
         "auto_patch_v2.airport.sunk_frame",
         "auto_patch_v2.airport.sunken_ramp",
         "auto_patch_v2.airport.terrain_base",
@@ -1745,7 +1741,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.split_level_wings",
         "auto_patch_v2.airport.stack_end_seat",
         "auto_patch_v2.airport.stack_walls",
-        "auto_patch_v2.airport.stacked_deck",
         "auto_patch_v2.airport.sunk_frame",
         "auto_patch_v2.airport.sunken_ramp",
         "auto_patch_v2.airport.terrain_base",
@@ -2793,7 +2788,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
-    airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
+    airport.connector_warp airport.tilt_float airport.split_bar
     airport.deck_plates airport.obj8_band classify.apron_gate geom.plate_bands model.floor_ground
     constraints.road_bridge_ceiling model.road_clearance
     model.clocks
@@ -2896,7 +2891,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
-    airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
+    airport.connector_warp airport.tilt_float airport.split_bar
     airport.deck_plates airport.obj8_band geom.plate_bands model.floor_ground
 """)
 
@@ -3128,7 +3123,7 @@ CODE_MODULES["solve"] = _mods("""
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
-    airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
+    airport.connector_warp airport.tilt_float airport.split_bar
     planar.deck_pack_cover planar.deck_takeover
     airport.deck_plates airport.obj8_band classify.apron_gate constraints.public_road_release
     geom.plate_bands model.floor_ground planar.road_wall_witness
@@ -3383,7 +3378,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
-    airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
+    airport.connector_warp airport.tilt_float airport.split_bar
     planar.deck_pack_cover planar.deck_takeover
     airport.deck_plates airport.obj8_band classify.apron_gate geom.plate_bands
     model.floor_ground planar.road_wall_witness
@@ -3580,7 +3575,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
-    airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
+    airport.connector_warp airport.tilt_float airport.split_bar
     airport.tunnel_walls airport.wall_corridor_probe airport.wall_corridors
     airport.wall_mouth geom.ramp_profile law.approach_corridor law.deck_gen_schema
     pipeline.generated_publication planar.bore_continuation planar.cell_knife planar.channel
@@ -3760,7 +3755,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.own_ground_coarsen
     airport.soft_group
     airport.soft_join
-    airport.connector_warp airport.stacked_deck airport.tilt_float airport.split_bar
+    airport.connector_warp airport.tilt_float airport.split_bar
     geom.ramp_profile law.deck_gen_schema model.agp_plate model.deck_ends
     airport.deck_plates airport.obj8_band classify.apron_gate constraints.public_road_release
     geom.plate_bands model.floor_ground
