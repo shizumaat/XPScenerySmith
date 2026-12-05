@@ -20,7 +20,11 @@ clusters included).  Per cell:
   along that edge every half cell (an upright face has no plan area, so
   the cell-centre sampler never sees it: a post, a column, a wall);
 * ``wtread`` -- the HIGHEST near-horizontal surface within the contact band
-  above the cell's first touch (a slab's top behind its skirt).
+  above the cell's first touch (a slab's top behind its skirt);
+* ``stand`` -- the HIGHEST top edge of an upright face over the cell (a
+  wall, a room, a column STANDING there), so a ROOF -- the group's top
+  skin, no part of the group standing on it (RULINGS 2026-12-05e (2)) --
+  reads no ``stand`` above its touch beyond its own fascia or skirt.
 
 The touch height is ``wl = min(under, edge)``; its kind SURFACE where the
 surface is the lower (or the only), else EDGE.  The levels themselves are
@@ -56,6 +60,7 @@ class WaterLayers:
     under: np.ndarray
     edge: np.ndarray
     wtread: np.ndarray
+    stand: "np.ndarray | None" = None
 
     @property
     def wl(self) -> np.ndarray:
@@ -73,11 +78,12 @@ class WaterLayers:
         return self.e0 + (jj + 0.5) * self.step, self.n0 + (ii + 0.5) * self.step
 
 
-def _edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float
-                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float, top: bool = False
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(east, north, y)`` samples every ``step / 2`` or finer along the
-    BOTTOM EDGE (the edge whose midpoint stands lowest) of every upright
-    triangle of ``p`` at least :data:`SKIRT_M` tall (module doc)."""
+    BOTTOM EDGE (the edge whose midpoint stands lowest; ``top``: the TOP
+    EDGE, highest) of every upright triangle of ``p`` at least
+    :data:`SKIRT_M` tall (module doc)."""
     z = p[:, :, 2]
     up = ~np.asarray(floor_ok, dtype=bool) & ((z.max(1) - z.min(1)) >= SKIRT_M)
     t = p[up]
@@ -86,7 +92,7 @@ def _edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float
         return z0, z0, z0
     mid = np.stack([t[:, 0, 2] + t[:, 1, 2], t[:, 1, 2] + t[:, 2, 2],
                     t[:, 2, 2] + t[:, 0, 2]], axis=1)
-    k = np.argmin(mid, axis=1)
+    k = np.argmax(mid, axis=1) if top else np.argmin(mid, axis=1)
     r = np.arange(len(t))
     a, b = t[r, k], t[r, (k + 1) % 3]
     ln = np.hypot(b[:, 0] - a[:, 0], b[:, 1] - a[:, 1])
@@ -142,13 +148,15 @@ def rasterise_water(p: np.ndarray, floor_ok: np.ndarray, band_m: float, unit: st
             np.minimum.at(under, cell, zz)
         under[~np.isfinite(under)] = np.nan
     edge = np.full(nrow * ncol, np.inf)
-    ex, ey, ez = _edge_samples(p, floor_ok, step)
-    if len(ex):
-        jj = np.floor((ex - e0) / step).astype(np.int64)
-        ii = np.floor((ey - n0) / step).astype(np.int64)
-        ok = (jj >= 0) & (jj < ncol) & (ii >= 0) & (ii < nrow)
-        np.minimum.at(edge, ii[ok] * ncol + jj[ok], ez[ok])
-    edge[~np.isfinite(edge)] = np.nan
+    stand = np.full(nrow * ncol, -np.inf)
+    for up, into, pick in ((False, edge, np.minimum), (True, stand, np.maximum)):
+        ex, ey, ez = _edge_samples(p, floor_ok, step, top=up)
+        if len(ex):
+            jj = np.floor((ex - e0) / step).astype(np.int64)
+            ii = np.floor((ey - n0) / step).astype(np.int64)
+            ok = (jj >= 0) & (jj < ncol) & (ii >= 0) & (ii < nrow)
+            pick.at(into, ii[ok] * ncol + jj[ok], ez[ok])
+        into[~np.isfinite(into)] = np.nan
     wl = np.fmin(under, edge)
     tread = np.full(nrow * ncol, -np.inf)
     fin = np.isfinite(wl)
@@ -165,4 +173,5 @@ def rasterise_water(p: np.ndarray, floor_ok: np.ndarray, band_m: float, unit: st
     return WaterLayers(str(unit), float(e0), float(n0), float(step),
                        under.reshape(shape).astype(np.float32),
                        edge.reshape(shape).astype(np.float32),
-                       tread.reshape(shape).astype(np.float32))
+                       tread.reshape(shape).astype(np.float32),
+                       stand.reshape(shape).astype(np.float32))

@@ -301,7 +301,9 @@ class _Water:
     """One group's water cells (ONE per plan cell, the lowest touch, W2):
     centres ``e``/``n`` (frame metres), touch height ``h`` (authored
     ``y``), ``surf`` (a SURFACE touch, else an EDGE), ``wt`` (the
-    ``wtread`` over it, ``nan`` none) and cell side ``step`` (m)."""
+    ``wtread`` over it, ``nan`` none), cell side ``step`` (m) and ``stand``
+    the highest top of an upright face of the group over the cell (every
+    stacked cluster's; ``nan`` none)."""
 
     e: np.ndarray
     n: np.ndarray
@@ -309,11 +311,13 @@ class _Water:
     surf: np.ndarray
     wt: np.ndarray
     step: np.ndarray
+    stand: "np.ndarray | None" = None
 
     def take(self, mask: np.ndarray) -> "_Water":
         """The cells under ``mask``."""
         return _Water(self.e[mask], self.n[mask], self.h[mask], self.surf[mask],
-                      self.wt[mask], self.step[mask])
+                      self.wt[mask], self.step[mask],
+                      None if self.stand is None else self.stand[mask])
 
 
 @_dc.dataclass(frozen=True, eq=False)
@@ -386,11 +390,25 @@ def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _
         if not len(ii):
             continue
         e, n = w.centres(ii, jj)
+        st = getattr(w, "stand", None)
         got.setdefault(gid, []).append((
             np.asarray(e, float), np.asarray(n, float), wl[ii, jj].astype(float),
-            w.surface[ii, jj], w.wtread[ii, jj].astype(float), np.full(len(ii), float(w.step))))
-    return {g: _lowest(_Water(*(np.concatenate(a) for a in zip(*cs, strict=True))))
+            w.surface[ii, jj], w.wtread[ii, jj].astype(float), np.full(len(ii), float(w.step)),
+            (np.full(wl.shape, np.nan) if st is None else st)[ii, jj].astype(float)))
+    return {g: _stacked(_Water(*(np.concatenate(a) for a in zip(*cs, strict=True))))
             for g, cs in got.items()}
+
+
+def _stacked(c: _Water) -> _Water:
+    """W2 on a group's cells: the LOWEST touch per plan cell
+    (:func:`_lowest`), each keeping the HIGHEST ``stand`` of every cell
+    stacked there (what stands on a floor may be another cluster)."""
+    s = float(np.max(c.step)) if len(c.step) else 1.0
+    key = np.floor(c.e / s).astype(np.int64) * (1 << 32) + np.floor(c.n / s).astype(np.int64)
+    uk, inv = np.unique(key, return_inverse=True)
+    hi = np.full(len(uk), -np.inf)
+    np.fmax.at(hi, inv, c.stand)
+    return _lowest(_Water(c.e, c.n, c.h, c.surf, c.wt, c.step, hi[inv]))
 
 
 class _Grid:
@@ -468,8 +486,9 @@ class _Sweep:
     """THE SWEEP of one group's cells (module doc of :func:`water_levels`)."""
 
     def __init__(self, c: _Water, slope_max: float, split_m: float, frontage_m: float,
-                 min_m2: float, narrow_m: float) -> None:
+                 min_m2: float, narrow_m: float, storey: float = np.inf) -> None:
         self.c, self.g = c, _Grid(c)
+        self.storey = storey
         self.slope, self.split, self.min_m2 = slope_max, split_m, min_m2
         self.frontage = frontage_m
         self.rf = max(int(round(frontage_m / self.g.s)), 0)
@@ -623,6 +642,28 @@ class _Sweep:
         nb = nb[(self.of[nb] >= 0) & (np.abs(self.yp[nb] - y) <= LEVEL_DZ)]
         return _plurality(self.of[nb]) if len(nb) else -1
 
+    def roofs(self) -> np.ndarray:
+        """ROOFS (RULINGS 2026-12-05e (2)), once swept: a level above the
+        first touch that no part of the group stands on -- over its cells
+        and its footprint no upright face rises more than ``storey`` above
+        its touch (a wall, a room, a column carrying something; a fascia,
+        a skirt or a parapet does not) -- is an eave, a roof overhang or a
+        canopy roof: never a level, whatever its width.  Its cells leave
+        it; returns them."""
+        st, out = self.c.stand, []
+        if st is None:
+            return np.zeros(0, dtype=np.int64)
+        for k in range(1, len(self.touch)):
+            win, m = self._footprint(k)
+            ix = np.union1d(np.nonzero(self.of == k)[0], self.g.at[win][m])
+            ix = ix[ix >= 0]
+            rise = st[ix] - self.touch[k]
+            if not np.any(rise[np.isfinite(rise)] > self.storey):
+                out.append(np.nonzero(self.of == k)[0])
+                self.of[out[-1]] = -1
+                self.own[k] = []
+        return np.concatenate(out) if out else np.zeros(0, dtype=np.int64)
+
     def _same(self, y: float) -> int:
         """The level whose touch stands within :data:`LEVEL_DZ` of ``y`` (the
         nearest), else -1: one height, one level (levels closer than
@@ -731,17 +772,21 @@ def water_levels(c: _Water, *, slope_max: float, split_m: float, frontage_m: flo
     nothing.  The first touch is always a level (the lowest, 12-05b).
     (d) HEIGHT: :func:`_height`; the root's on the ground line (12-04i);
     levels closer than ``split_m`` merge (:func:`_merge`); more than
-    :data:`MANY_LEVELS` read again from :data:`MANY_MIN_M2`."""
+    :data:`MANY_LEVELS` read again from :data:`MANY_MIN_M2`.
+    (e) ROOF (12-05e (2)): a level nothing of the group stands on is none
+    (:meth:`_Sweep.roofs`)."""
     if not len(c.h):
         return _WaterRead((), np.zeros(0, dtype=np.int64), ())
     step = float(np.max(c.step))
     pieces = _pieces_of(c, slope_max, step)
     for floor in (min_m2, max(min_m2, MANY_MIN_M2)):
-        sw = _Sweep(c, slope_max, split_m, frontage_m, floor, narrow_m)
+        sw = _Sweep(c, slope_max, split_m, frontage_m, floor, narrow_m, storey)
         rows, ordered = sw.run(pieces)
+        roof = np.zeros(len(c.h), dtype=bool)
+        roof[sw.roofs()] = True
         lv = _merge([(_height(c, np.concatenate(sw.own[k])),
                       float((c.step[sw.of == k] ** 2).sum()), np.array([k]))
-                     for k in range(len(sw.touch))], split_m)
+                     for k in range(len(sw.touch)) if sw.own[k]], split_m)
         if len(lv) <= MANY_LEVELS:
             break
         if log is not None:
@@ -760,7 +805,8 @@ def water_levels(c: _Water, *, slope_max: float, split_m: float, frontage_m: flo
                                  round(float(min(sw.touch[int(i)] for i in ks)), 3),
                                  round(float((c.step[cells] ** 2).sum()), 1), cells,
                                  k == root_k))
-    pieces_out = tuple(_WaterPiece(round(r[0], 3), round(r[1], 1), r[2], r[3], r[4],
+    pieces_out = tuple(_WaterPiece(round(r[0], 3), round(r[1], 1), r[2],
+                                  r[3] + ("/roof" if roof[ix].mean() > 0.5 else ""), r[4],
                                   round(r[5], 1) if np.isfinite(r[5]) else float("nan"),
                                   _plurality(of[ix]), r[7], r[8])
                        for r, (_y, ix, _s, _f) in zip(rows, ordered, strict=True))
