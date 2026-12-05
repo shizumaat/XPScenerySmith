@@ -23,9 +23,10 @@ nothing; one capture at a time.
     venv/bin/python tools/underside_census.py ... --unit firestation --unit pool_5
     venv/bin/python tools/underside_census.py CAP.pkl --water [--unit TEXT] [--gid N] [--json OUT]
 
-``--water`` (spec one-seat-s2c S0): every seat group's water-line levels and
-pieces (``airport/underside_levels.group_water``), the map seconds with and
-without the water layers.
+``--water`` (spec one-seat-s2d §9 S0): per (group, pad) the root and how,
+the water-line levels (``airport/underside_levels.pad_read``), every upper
+candidate read both ways of E2, and today's lower slices beside; the map and
+reader seconds.
 
 ``--registered`` reads the newest capture per ICAO in ``docs/frames.jsonl``
 (``tools/sunk_census.registered``); ``--unit`` prints every unit whose
@@ -296,22 +297,28 @@ def perimeter_lines(res: dict, units: "list[str]" = ()) -> list[str]:
 
 
 def water_of(path: str, units: "list[str]" = (), gids: "list[int]" = ()) -> dict:
-    """``--water`` (spec one-seat-s2c S0): every seat group's water-line read
-    (``airport/underside_levels.group_water``) over one capture, the
-    clusters and their water maps re-derived under the current tree as
-    ``v2_solve_replay --from classify`` does; the groups ``seat_plan``
-    reads off the captured planar map.  Per group its levels and pieces
-    (y, m2, class, K, g), lat/lon; the groups ``units`` (resource text) or
-    ``gids`` name are printed whole."""
+    """``--water`` (spec one-seat-s2d §9 S0): every seat group's water-line
+    levels per pad (``airport/underside_levels.pad_read``) over one capture,
+    the clusters and their water maps re-derived under the current tree as
+    ``v2_solve_replay --from classify`` does; the groups ``seat_plan`` reads
+    off the captured planar map.  A pad is a building root (its planes and
+    registered blocks with it); a group's cells on no pad go to its nearest
+    pad (``low_slices._free_cells``' reading).  Per pad: the ROOT and how
+    (``group_pads._level`` / ``_levels``: own / nearest / group), each level,
+    each upper candidate with BOTH E2 readings (owner question 1), and
+    TODAY's lower slices (``flat_levels`` + ``low_slices._under_root``)."""
     import dataclasses as _dc
 
     from auto_patch_v2.airport import frame_entry as _fe
+    from auto_patch_v2.airport import underside_levels as _ul
     from auto_patch_v2.airport import unit_underside as _under
+    from auto_patch_v2.airport.airside_group_seat import storey_m
     from auto_patch_v2.airport.group_routing import seat_plan
     from auto_patch_v2.airport.obj8 import ResourceCache
-    from auto_patch_v2.airport.underside_levels import group_water
+    from auto_patch_v2.constraints.group_pads import _levels
     from auto_patch_v2.law import Law
     from auto_patch_v2.planar.cluster import clusters as _clusters
+    from auto_patch_v2.planar.low_slices import _under_root
     with open(path, "rb") as fh:
         cap = pickle.load(fh)
     icao, airport, pm = cap["icao"], cap["airport"], cap["pm"]
@@ -321,109 +328,193 @@ def water_of(path: str, units: "list[str]" = (), gids: "list[int]" = ()) -> dict
     cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
     t0 = time.perf_counter()
     airport, _w = _under.attach_undersides(airport, law, cache, cached=False)
-    cold = time.perf_counter() - t0
-    t0 = time.perf_counter()
-    _under.attach_undersides(airport, law, cache, cached=False)
-    warm = time.perf_counter() - t0
-    saved = _under._wl.rasterise_water
-    _under._wl.rasterise_water = lambda *a, **k: None
-    try:
-        t0 = time.perf_counter()
-        _under.attach_undersides(airport, law, cache, cached=False)
-        maps_only = time.perf_counter() - t0
-    finally:
-        _under._wl.rasterise_water = saved
+    maps_s = time.perf_counter() - t0
     seat = seat_plan(pm, airport, law)
-    log: list = []
+    kw = _ul.water_law(law)
+    storey, split = storey_m(law), kw["split_m"]
+    contacts = _ul.group_contacts(airport, _ul.map_groups(airport, seat.groups, seat.skip,
+                                                          seat.adapted))
     t0 = time.perf_counter()
-    got = group_water(airport, law, seat, log)
-    sweep = time.perf_counter() - t0
+    water = _ul.group_water(airport, seat)
+    reader = time.perf_counter() - t0
+    polys, own_polys = _root_pads(pm)
     to_ll = airport.frame.transformers()[1]
-    pid_res = {p.pid: str(m.resource) for u in airport.partition.units for m in u.members
-               for p in m.parts}
-    res_of: dict[int, set] = {}
-    for p, g in seat.groups.items():
-        if p in pid_res:
-            res_of.setdefault(g, set()).add(pid_res[p].rsplit("/", 1)[-1])
-    pads = _pad_of(pm, got)
-    groups = []
-    for gid, (c, rd) in sorted(got.items()):
-        ll = lambda e, n: [round(v, 6) for v in to_ll(float(e), float(n))]  # noqa: E731
-        lv = [{"y": x.y, "touch": x.touch, "m2": x.area_m2, "root": x.root,
-               "at": ll(np.mean(c.e[x.cells]), np.mean(c.n[x.cells]))} for x in rd.levels]
-        pcs = [{"y": q.y, "m2": q.m2, "kind": q.kind, "cls": q.cls, "k": q.k,
-                "g": None if q.g != q.g else q.g, "level": q.level, "at": ll(q.e, q.n)}
-               for q in rd.pieces]
-        groups.append({"gid": gid, "cells": int(len(c.h)), "pad": pads.get(gid),
-                       "res": sorted(res_of.get(gid, ()))[:6], "levels": lv, "pieces": pcs})
-    return {"icao": icao, "seconds_maps": round(maps_only, 2), "seconds_with_water":
-            round(warm, 2), "seconds_with_parse": round(cold, 2), "seconds_sweep":
-            round(sweep, 2), "many": log, "groups": groups, "units": list(units),
-            "gids": list(gids)}
+    res_of = _group_resources(airport, seat)
+    groups, many = [], []
+    for gid, c in sorted(water.items()):
+        sc = contacts.get(gid)
+        if sc is None or not len(sc.h):
+            continue
+        t0 = time.perf_counter()
+        own, wix = _pad_cells(polys, sc, c)
+        if not own:
+            reader += time.perf_counter() - t0
+            continue
+        gr = _ul._Ground(c, _ul._Grid(c), kw["band_m"], kw["frontage_m"])
+        rows, roots = {}, {}
+        for k, six in own.items():
+            ix = wix.get(k, six[:0])
+            first = _ul.pad_read(c, gr, ix, _seat_root(gr, sc, six, own_polys[k], storey,
+                                                       roots, k), kw)
+            rows[k] = [*first, _ul.pad_read(c, gr, ix, _fixed(first[0]), kw, per_cell=True)[1]]
+        lv = _levels({k: v[1] for k, v in roots.items()}, {k: own_polys[k] for k in own},
+                     {k: sc.h[v[0]] for k, v in roots.items()}, storey)
+        for k in sorted(own):
+            y0, how = lv.get(k, (rows[k][0], 0, "none"))[0], lv.get(k, (0, 0, "none"))[2]
+            if abs(y0 - rows[k][0]) > 1e-6:        # nearest / group: read again from it
+                ix = wix.get(k, own[k][:0])
+                rows[k] = [*_ul.pad_read(c, gr, ix, _fixed(y0), kw),
+                           _ul.pad_read(c, gr, ix, _fixed(y0), kw, per_cell=True)[1]]
+            root, levels, ups, cell_lv = rows[k]
+            six = own[k]
+            lows = [x for x in _ul.flat_levels(sc.take(six), slope_max=kw["slope_max"],
+                                                split_m=split, log=many)
+                    if x.y <= -split + 1e-9]
+            today = _under_root(lows, sc, six, own_polys[k], split, storey) if lows else []
+            named = gid in gids or any(u in r for u in units for r in [*res_of.get(gid, ()), k])
+            if not (named or levels or ups or today):
+                continue
+            ll = lambda e, n: [round(v, 6) for v in to_ll(float(e), float(n))]  # noqa: E731
+            groups.append({
+                "gid": gid, "pad": k, "root": root, "how": how,
+                "evidence": int(roots.get(k, ((), (0, 0)))[1][1]),
+                "res": sorted(res_of.get(gid, ()))[:6],
+                "levels": [{"kind": x.kind, "y": x.y, "touch": x.touch,
+                            "dy": round(x.y - root, 3), "m2": x.area_m2,
+                            "foot_m2": round(len(x.cells) * gr.g.s ** 2, 1),
+                            "pieces": x.pieces, "lift": x.lift, "beneath": x.beneath,
+                            "standing": x.standing, "inside": x.inside,
+                            "at": ll(np.mean(c.e[x.cells]), np.mean(c.n[x.cells]))
+                            if len(x.cells) else None} for x in levels],
+                "cell_levels": [{"kind": x.kind, "y": x.y, "m2": x.area_m2} for x in cell_lv
+                                if x.kind == "upper"],
+                "uppers": [{**_dc.asdict(u), "at": ll(u.e, u.n)} for u in ups],
+                "today": [{"y": x.y, "m2": x.area_m2} for x in today]})
+        reader += time.perf_counter() - t0
+    return {"icao": icao, "seconds_maps": round(maps_s, 2), "seconds_reader": round(reader, 2),
+            "many": many, "groups": groups, "units": list(units), "gids": list(gids)}
 
 
-def _pad_of(pm, got: dict) -> dict:
-    """``gid -> the building pad ref (its root) most of its cells stand on``
-    in the captured planar map ``pm`` (``None`` off every pad)."""
+def _seat_root(gr, sc, six: np.ndarray, P, storey: float, roots: dict, k: str):
+    """``root_of`` for ``pad_read`` (rule 1): the seat's own read
+    (``group_pads._level``) on the pad's seat cells ``six`` inside ``P``
+    off the held water cells; ``roots[k]`` keeps ``(cells, (y, evidence))``."""
     import shapely
-    from auto_patch_v2.model.planar import level_pad_ref
+    from auto_patch_v2.constraints.group_pads import _level
+
+    def root_of(held: list) -> float:
+        hit = (gr.g.covers(np.concatenate([p.cells for p in held]), sc.e[six], sc.n[six])
+               if held else np.zeros(len(six), bool))
+        rest = six[~hit]
+        rest = rest[shapely.contains_xy(P, sc.e[rest], sc.n[rest])]
+        roots[k] = (rest, _level(sc.h[rest], storey) if len(rest) else (0.0, 0))
+        return roots[k][1][0]
+    return root_of
+
+
+def _fixed(y: float):
+    """``root_of`` for a root already read."""
+    return lambda _held: y
+
+
+def _root_pads(pm) -> tuple[dict, dict]:
+    """``(key -> polygon, key -> root polygon)``: every building ROOT pad
+    of the planar map ``pm`` as ``planar/low_slices.slice_pads`` reads it --
+    a registered level (a plane ``<root>/p<k>``, a landing) is no root and
+    its faces join its block's; the root polygon is the root's own faces."""
+    from auto_patch_v2.model.planar import level_pad_ref, plane_of
     from shapely.geometry import Polygon
-    from shapely.strtree import STRtree
-    polys, refs = [], []
+    from shapely.ops import unary_union
+    lands = getattr(getattr(pm, "registries", None), "landings", None) or {}
+    full: dict[str, list] = {}
+    own: dict[str, list] = {}
     for f in pm.faces.values():
         k = level_pad_ref(str(f.ref)) if getattr(f, "role", "") == "building" else None
-        xy = [pm.vertices[v].xy for v in pm.ring_vertices(f.ring)] if k else ()
-        if len(xy) >= 3:
-            polys.append(Polygon(xy).buffer(0.0))
-            refs.append(str(k))
-    if not polys:
-        return {}
-    tree = STRtree(polys)
-    out = {}
-    for gid, (c, _rd) in got.items():
-        pi, ki = tree.query(shapely.points(c.e, c.n), predicate="within")
-        if len(ki):
-            vals, cnt = np.unique(np.asarray(refs)[ki], return_counts=True)
-            out[gid] = str(vals[int(np.argmax(cnt))])
+        if k is None:
+            continue
+        blk = lands[k].get("block") if k in lands else None
+        pl = plane_of(k)
+        root = level_pad_ref(blk) if blk else (pl[0] if pl is not None else k)
+        xy = [pm.vertices[v].xy for v in pm.ring_vertices(f.ring)]
+        if root and len(xy) >= 3:
+            g = Polygon(xy).buffer(0.0)
+            full.setdefault(str(root), []).append(g)
+            if root == k:
+                own.setdefault(str(root), []).append(g)
+    return ({k: unary_union(v) for k, v in full.items()},
+            {k: unary_union(own.get(k, v)) for k, v in full.items()})
+
+
+def _pad_cells(polys: dict, sc, c) -> tuple[dict, dict]:
+    """``(pad -> seat cells, pad -> water cells)`` of one group: its cells
+    over each pad it owns (most seat cells, at least four), the cells on no
+    pad given to the nearest owned pad."""
+    import shapely
+    from shapely.strtree import STRtree
+    keys = sorted(polys)
+    tree = STRtree([polys[k] for k in keys])
+
+    def over(e, n):
+        pi, ki = tree.query(shapely.points(e, n), predicate="within")
+        at = np.full(len(e), -1, dtype=np.int64)
+        at[pi] = ki
+        return at
+    sat, wat = over(sc.e, sc.n), over(c.e, c.n)
+    cnt = np.bincount(sat[sat >= 0], minlength=len(keys))
+    mine = [i for i in np.nonzero(cnt >= 4)[0]]
+    if not mine:
+        return {}, {}
+    near = STRtree([polys[keys[i]] for i in mine])
+    out = []
+    for at, e, n in ((sat, sc.e, sc.n), (wat, c.e, c.n)):
+        free = np.nonzero(at < 0)[0]
+        if len(free):
+            at[free] = np.asarray(mine)[near.query_nearest(shapely.points(e[free], n[free]),
+                                                           all_matches=False)[1]]
+        out.append({keys[i]: np.nonzero(at == i)[0] for i in mine})
+    return out[0], out[1]
+
+
+def _group_resources(airport, seat) -> dict[int, set]:
+    """``gid -> its members' resource file names``."""
+    pid_res = {p.pid: str(m.resource) for u in airport.partition.units for m in u.members
+               for p in m.parts}
+    out: dict[int, set] = {}
+    for p, g in seat.groups.items():
+        if p in pid_res:
+            out.setdefault(g, set()).add(pid_res[p].rsplit("/", 1)[-1])
     return out
 
 
-def water_lines(res: dict, min_m2: float = 50.0) -> list[str]:
-    """The ``--water`` report of :func:`water_of`: timings, per group with a
-    level above its root every level, the unsupported pieces, and the
-    named groups whole."""
-    out = [f"== {res['icao']}: {len(res['groups'])} group(s); maps {res['seconds_maps']} s, "
-           f"with water {res['seconds_with_water']} s (x"
-           f"{res['seconds_with_water'] / max(res['seconds_maps'], 1e-9):.2f}), sweep "
-           f"{res['seconds_sweep']} s" + (f"; {len(res['many'])} many" if res['many'] else "")]
-    up = uns = 0
+def water_lines(res: dict) -> list[str]:
+    """The ``--water`` report of :func:`water_of` (spec one-seat-s2d §9):
+    per (group, pad) its root and how, each level, each upper candidate
+    with both E2 readings, and today's lower slices beside."""
+    out = [f"== {res['icao']}: {len(res['groups'])} pad row(s); maps {res['seconds_maps']} s, "
+           f"reader {res['seconds_reader']} s" + (f"; {len(res['many'])} many (today)"
+                                                   if res['many'] else "")]
+    n_up = n_cell = 0
     for g in res["groups"]:
-        named = (g["gid"] in res["gids"]
-                 or any(u in r for u in res["units"] for r in [*g["res"], g["pad"] or ""]))
-        root = next((x for x in g["levels"] if x["root"]), None)
-        above = [x for x in g["levels"] if root and not x["root"] and x["y"] > root["y"]]
-        below = [x for x in g["levels"] if root and not x["root"] and x["y"] < root["y"]]
-        un = [q for q in g["pieces"] if q["cls"].endswith("unsupported") and q["level"] >= 0
-              and not g["levels"][q["level"]]["root"]]
-        up += len(above)
-        uns += len(un)
-        if not (named or above or below or un):
-            continue
-        out.append(f"  g{g['gid']} pad {g['pad']} cells {g['cells']} {','.join(g['res'])[:70]}")
+        today = "; ".join(f"{t['y']:+.2f} {t['m2']:,.0f} m2" for t in g["today"]) or "none"
+        out.append(f"  g{g['gid']} {g['pad']} root {g['root']:+.2f} [{g['how']} "
+                   f"{g['evidence']}] today: {today}  {','.join(g['res'])[:60]}")
         for x in g["levels"]:
-            out.append(f"    LEVEL y {x['y']:+.2f} touch {x['touch']:+.2f} {x['m2']:,.0f} m2"
-                       f"{' ROOT' if x['root'] else ''} @{x['at'][0]},{x['at'][1]}")
-        for q in un:
-            out.append(f"    UNSUPPORTED y {q['y']:+.2f} {q['m2']:,.0f} m2 -> level {q['level']}"
-                       f" @{q['at'][0]},{q['at'][1]}")
-        if named:
-            for q in g["pieces"]:
-                if q["m2"] >= min_m2 or q["cls"] not in ("edge", "joined", "provisional",
-                                                           "ignored"):
-                    out.append(f"    piece y {q['y']:+.2f} {q['m2']:>9,.0f} m2 {q['kind']:<7} "
-                               f"{q['cls']:<24} K {q['k']:>5} g {q['g']} lev {q['level']} "
-                               f"@{q['at'][0]},{q['at'][1]}")
-    out.append(f"  TOTAL levels above a root {up}; unsupported levels {uns}")
+            n_up += x["kind"] == "upper"
+            out.append(f"    {x['kind'].upper():<5} y {x['y']:+.2f} ({x['dy']:+.2f}) touch "
+                       f"{x['touch']:+.2f} "
+                       f"{x['m2']:,.0f} m2 (foot {x['foot_m2']:,.0f}) {x['pieces']} pc lift "
+                       f"{x['lift']:.2f}" + (f" beneath {x['beneath']} standing "
+                                              f"{x['standing']:.0%} inside {x['inside']:.0%}"
+                                              if x["kind"] == "upper" else "")
+                       + (f" @{x['at'][0]},{x['at'][1]}" if x["at"] else ""))
+        n_cell += len(g["cell_levels"])
+        for u in g["uppers"]:
+            out.append(f"    cand  y {u['y']:+.2f} ({u['y'] - g['root']:+.2f}) top {u['top']:+.2f} "
+                       f"{u['m2']:,.0f} m2 "
+                       f"beneath {u['beneath']} standing {u['standing']:.0%} inside "
+                       f"{u['inside']:.0%}: per-piece {'LEVEL' if u['piece'] else 'no'}, "
+                       f"per-cell {u['cell_m2']:,.0f} m2 @{u['at'][0]},{u['at'][1]}")
+    out.append(f"  TOTAL upper levels {n_up} (per-piece); per-cell reading {n_cell}")
     return out
 
 
@@ -444,10 +535,10 @@ def main(argv=None) -> int:
                     help="with --perimeter: the build's own perimeter records (the "
                          "replay's --emit --rebake-plan o4_v2_rebake_<ICAO>.json)")
     ap.add_argument("--water", action="store_true",
-                    help="spec one-seat-s2c S0: every seat group's water-line levels "
-                         "and pieces over the CAPTURES (airport/underside_levels)")
+                    help="spec one-seat-s2d S0: per (group, pad) the water-line levels "
+                         "over the CAPTURES (airport/underside_levels)")
     ap.add_argument("--gid", action="append", type=int, default=[],
-                    help="with --water: print this group's pieces whole")
+                    help="with --water: print this group's pads whole")
     a = ap.parse_args(argv)
     if a.water:
         results = []

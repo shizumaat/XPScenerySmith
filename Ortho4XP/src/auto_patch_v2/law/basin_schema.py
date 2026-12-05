@@ -21,6 +21,8 @@ class Basin:
     min_solid_thickness_m: float
     admission_depth_m: float
     contact_band_m: float
+    level_standing_min: float          # spec one-seat-s2d §4 E4 (RULINGS 2026-12-05e/f): the standing share of an upper level
+    level_inside_max: float            # spec one-seat-s2d §4 E5: an upper level lies under this share inside its ground outline
     footprint_close_m: float
     min_area_m2: float                 # diagnostic only (04i)
     rim_sample_step_m: float

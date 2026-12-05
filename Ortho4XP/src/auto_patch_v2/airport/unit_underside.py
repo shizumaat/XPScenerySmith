@@ -63,7 +63,7 @@ __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
 AIRSIDE_NEAR_M = 3.0
 #: the companion cache's suffix beside the partition's file; bump the
 #: number when the record's shape changes
-SUFFIX = ".under3"
+SUFFIX = ".under4"
 LABEL = "undersides"
 
 
@@ -324,13 +324,14 @@ def _derive(airport, law, cache) -> dict:
         if not got:
             continue
         tris, floor_ok = np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got])
+        base_y = np.concatenate([np.full(len(g[0]), g[0][:, :, 2].min()) for g in got])
         layers = None
         if any(getattr(parts[q], "feet", ()) for q in pids):
             fq = [feet[q] for q in sorted(pids) if q in feet]
             layers = _layers(got, feet=np.concatenate(fq) if fq else None)
         # FOOTLESS: no underside map (today's carriers seat it, spec §1); its
         # water line is read all the same (spec one-seat-s2c W1)
-        w = _wl.rasterise_water(tris, floor_ok, band, cid, base=layers)
+        w = _wl.rasterise_water(tris, floor_ok, base_y, band, cid, base=layers)
         if w is not None:
             water[key] = w
         if layers is None:

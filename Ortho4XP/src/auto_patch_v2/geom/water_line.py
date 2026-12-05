@@ -1,5 +1,5 @@
 """WHAT THE WATER TOUCHES, PER PLAN CELL OF ONE CLUSTER (owner RULINGS
-2026-12-05b/d; spec ``one-seat-s2c-20261205`` W1).
+2026-12-05b/d/f; spec ``one-seat-s2c-20261205`` W1, ``one-seat-s2d`` §3).
 
 Owner 2026-12-05T02:08Z: "imaging taking the entire object group, floating
 entirely in the air, then slowly lowering it into a perfectly flat tank of
@@ -20,15 +20,20 @@ clusters included).  Per cell:
   along that edge every half cell (an upright face has no plan area, so
   the cell-centre sampler never sees it: a post, a column, a wall);
 * ``wtread`` -- the HIGHEST near-horizontal surface within the contact band
-  above the cell's first touch (a slab's top behind its skirt);
+  above the cell's first touch (a slab's top behind its skirt: a level's
+  height, spec ``one-seat-s2c`` D1);
+* ``ubase`` -- the base (lowest ``y``) of the PART whose surface gave
+  ``under`` (spec ``one-seat-s2d`` §3): a floor ``under - ubase`` above its
+  own part's base is lifted off it (a deck on posts), one at its base RESTS;
 * ``stand`` -- the HIGHEST top edge of an upright face over the cell (a
   wall, a room, a column STANDING there), so a ROOF -- the group's top
   skin, no part of the group standing on it (RULINGS 2026-12-05e (2)) --
   reads no ``stand`` above its touch beyond its own fascia or skirt.
 
-The touch height is ``wl = min(under, edge)``; its kind SURFACE where the
-surface is the lower (or the only), else EDGE.  The levels themselves are
-read per seat group by ``airport/underside_levels.water_levels``.
+The touch height is ``wl = min(under, edge)``.  The levels themselves are
+read per seat group by ``airport/underside_levels`` (``pad_levels``), which
+calls a cell a SURFACE where its surface is the first touch within the
+level tolerance (RULINGS 2026-12-05f (3)).
 
 Pure numpy and scipy: no shapely, no engine type, no law.  Nothing here
 names a pack, an object or an airport."""
@@ -60,18 +65,13 @@ class WaterLayers:
     under: np.ndarray
     edge: np.ndarray
     wtread: np.ndarray
-    stand: "np.ndarray | None" = None
+    ubase: np.ndarray
+    stand: np.ndarray
 
     @property
     def wl(self) -> np.ndarray:
         """The touch height per cell: ``min(under, edge)``."""
         return np.fmin(self.under, self.edge)
-
-    @property
-    def surface(self) -> np.ndarray:
-        """Per cell whether the first touch is a SURFACE (else an EDGE)."""
-        with np.errstate(invalid="ignore"):
-            return np.isfinite(self.under) & ~(self.edge < self.under)
 
     def centres(self, ii: np.ndarray, jj: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Frame metres of the cells ``(ii, jj)``."""
@@ -125,28 +125,34 @@ def _block_limit(wl: np.ndarray, p: np.ndarray, e0: float, n0: float, step: floa
     return np.where(half <= b * step, bm[bi, bj], np.inf)
 
 
-def rasterise_water(p: np.ndarray, floor_ok: np.ndarray, band_m: float, unit: str = "",
+def rasterise_water(p: np.ndarray, floor_ok: np.ndarray, base_y: np.ndarray, band_m: float,
+                    unit: str = "",
                     base: "Layers | None" = None,
                     max_samples: "float | None" = MAX_SAMPLES) -> "WaterLayers | None":
     """THE WATER-LINE LAYERS (module doc) of the triangles ``p`` ``(n, 3,
-    3)`` (``east, north, y``) with their ``floor_ok`` flags; ``band_m`` the
-    contact band of ``wtread``.  ``base``: the cluster's underside layers
+    3)`` (``east, north, y``) with their ``floor_ok`` flags and ``base_y``,
+    per triangle its part's base; ``band_m`` the contact band of
+    ``wtread``.  ``base``: the cluster's underside layers
     over the same triangles -- their grid and ``floor`` (= ``under``) are
     reused; else the grid is :func:`underside_map.plan_grid`'s."""
     if not len(p):
         return None
     floor_ok = np.asarray(floor_ok, dtype=bool)
+    base_y = np.asarray(base_y, dtype=float)
+    sel = np.flatnonzero(floor_ok)
     if base is not None:
         e0, n0, step = base.e0, base.n0, base.step
         nrow, ncol = base.top.shape
-        under = base.floor.astype(float).ravel()
+        under = np.where(np.isfinite(base.floor), base.floor, np.inf).astype(float).ravel()
     else:
         e0, n0, step, ncol, nrow = plan_grid(p, None, max_samples=max_samples)
         under = np.full(nrow * ncol, np.inf)
-        for _t, cell, zz in cell_samples(p, e0, n0, step, ncol, nrow,
-                                         sel=np.flatnonzero(floor_ok)):
+        for _t, cell, zz in cell_samples(p, e0, n0, step, ncol, nrow, sel=sel):
             np.minimum.at(under, cell, zz)
-        under[~np.isfinite(under)] = np.nan
+    ubase = np.full(nrow * ncol, np.inf)
+    for t, cell, zz in cell_samples(p, e0, n0, step, ncol, nrow, sel=sel):
+        k = zz <= under[cell] + 1e-3
+        np.minimum.at(ubase, cell[k], base_y[t[k]])
     edge = np.full(nrow * ncol, np.inf)
     stand = np.full(nrow * ncol, -np.inf)
     for up, into, pick in ((False, edge, np.minimum), (True, stand, np.maximum)):
@@ -156,22 +162,19 @@ def rasterise_water(p: np.ndarray, floor_ok: np.ndarray, band_m: float, unit: st
             ii = np.floor((ey - n0) / step).astype(np.int64)
             ok = (jj >= 0) & (jj < ncol) & (ii >= 0) & (ii < nrow)
             pick.at(into, ii[ok] * ncol + jj[ok], ez[ok])
-        into[~np.isfinite(into)] = np.nan
     wl = np.fmin(under, edge)
     tread = np.full(nrow * ncol, -np.inf)
     fin = np.isfinite(wl)
     if fin.any():
-        sel = np.flatnonzero(floor_ok)
-        lim = _block_limit(wl.reshape(nrow, ncol), p[sel], e0, n0, step)
-        sel = sel[p[sel, :, 2].min(1) <= np.minimum(lim, float(np.nanmax(wl))) + band_m]
+        lim = _block_limit(np.where(fin, wl, np.nan).reshape(nrow, ncol), p[sel], e0, n0, step)
+        near = sel[p[sel, :, 2].min(1) <= np.minimum(lim, float(np.max(wl[fin]))) + band_m]
         top = np.where(fin, wl + band_m, -np.inf)
-        for _t, cell, zz in cell_samples(p, e0, n0, step, ncol, nrow, sel=sel):
+        for _t, cell, zz in cell_samples(p, e0, n0, step, ncol, nrow, sel=near):
             k = zz <= top[cell] + 1e-6
             np.maximum.at(tread, cell[k], zz[k])
-    tread[~np.isfinite(tread)] = np.nan
     shape = (nrow, ncol)
-    return WaterLayers(str(unit), float(e0), float(n0), float(step),
-                       under.reshape(shape).astype(np.float32),
-                       edge.reshape(shape).astype(np.float32),
-                       tread.reshape(shape).astype(np.float32),
-                       stand.reshape(shape).astype(np.float32))
+    out = []
+    for a in (under, edge, tread, ubase, stand):
+        a[~np.isfinite(a)] = np.nan
+        out.append(a.reshape(shape).astype(np.float32))
+    return WaterLayers(str(unit), float(e0), float(n0), float(step), *out)

@@ -50,7 +50,7 @@ import numpy as np
 
 __all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2",
            "flat_levels", "ground_line", "group_contacts", "group_water", "map_groups",
-           "water_levels"]
+           "pad_levels", "pad_read", "water_law"]
 
 #: the ``source`` of a low level the slicer registers (``planar/low_slices``)
 SOURCE = "underside"
@@ -288,127 +288,81 @@ def flat_levels(c: _Contacts, *, slope_max: float, split_m: float,
 
 
 # ---------------------------------------------------------------------------
-# THE WATER-LINE LEVELS (owner RULINGS 2026-12-05b/d; spec one-seat-s2c W2/W3)
+# THE WATER-LINE LEVELS (owner RULINGS 2026-12-05b/d/e/f; spec one-seat-s2d §4)
 # ---------------------------------------------------------------------------
 
-#: a jutting part narrower than this is no level (m; the master's default
-#: answer to the owner question of 2026-12-05, spec one-seat-s2c W3 (c))
+#: a jutting part narrower than this is no level (m; RULINGS 2026-12-05e (1))
 _NARROW_M = 3.0
 
 
 @_dc.dataclass(frozen=True, eq=False)
 class _Water:
-    """One group's water cells (ONE per plan cell, the lowest touch, W2):
-    centres ``e``/``n`` (frame metres), touch height ``h`` (authored
-    ``y``), ``surf`` (a SURFACE touch, else an EDGE), ``wt`` (the
-    ``wtread`` over it, ``nan`` none), cell side ``step`` (m) and ``stand``
-    the highest top of an upright face of the group over the cell (every
-    stacked cluster's; ``nan`` none)."""
+    """One group's water cells, ONE per plan cell (the lowest touch where
+    its clusters stack, :func:`_lowest`): centres ``e``/``n`` (frame
+    metres), touch ``h`` (authored ``y``), ``u`` the lowest surface
+    (``nan`` none), ``surf`` (that surface is the first touch within
+    :data:`LEVEL_DZ`, RULINGS 2026-12-05f (3)), ``wt`` the highest surface
+    within the contact band over the touch, ``ubase`` the base of the
+    part whose surface gave ``u``, ``stand`` the highest top of an upright
+    over the cell (every stacked cluster's) and cell side ``step``."""
 
     e: np.ndarray
     n: np.ndarray
     h: np.ndarray
+    u: np.ndarray
     surf: np.ndarray
     wt: np.ndarray
+    ubase: np.ndarray
+    stand: np.ndarray
     step: np.ndarray
-    stand: "np.ndarray | None" = None
 
     def take(self, mask: np.ndarray) -> "_Water":
         """The cells under ``mask``."""
-        return _Water(self.e[mask], self.n[mask], self.h[mask], self.surf[mask],
-                      self.wt[mask], self.step[mask],
-                      None if self.stand is None else self.stand[mask])
-
-
-@_dc.dataclass(frozen=True, eq=False)
-class _WaterLevel:
-    """One level of a group: ``y`` its height (the median ``wtread`` of its
-    touch cells where read, else their touch; the root's on the ground
-    line), ``touch`` the median touch height, ``area_m2`` and ``cells`` (into
-    the group's cells: its touch cells, the cells it carries, the interior
-    cells in its footprint and the small pieces that joined it), ``root``
-    the lowest."""
-
-    y: float
-    touch: float
-    area_m2: float
-    cells: np.ndarray
-    root: bool = False
-
-
-@_dc.dataclass(frozen=True)
-class _WaterPiece:
-    """One piece the sweep read (the census row, spec S0): its touch ``y``,
-    ``m2``, ``kind`` (``surface`` | ``edge``), ``cls`` (``lowest`` |
-    ``level`` | ``unsupported`` | ``carried`` | ``interior`` | ``joined``
-    | ``ignored``, ``/``-joined when a piece splits), ``k`` the WET cells
-    under it, ``g`` the carry buffer (m), ``level`` its level's index in
-    :attr:`_WaterRead.levels` (-1 none) and its centre ``e``/``n``."""
-
-    y: float
-    m2: float
-    kind: str
-    cls: str
-    k: int
-    g: float
-    level: int
-    e: float
-    n: float
-
-
-@_dc.dataclass(frozen=True, eq=False)
-class _WaterRead:
-    """A group's water-line read: its ``levels`` (lowest first), the level
-    index ``of_cell`` per cell (-1 none) and the ``pieces``."""
-
-    levels: tuple
-    of_cell: np.ndarray
-    pieces: tuple
-
-    def level_y(self) -> np.ndarray:
-        """Per cell its level's ``y`` (``nan`` none)."""
-        ys = np.array([lv.y for lv in self.levels] + [np.nan])
-        return ys[self.of_cell]
-
-
-def _plurality(lv: np.ndarray) -> int:
-    """The most common level index of ``lv`` (-1 none)."""
-    lv = lv[lv >= 0]
-    return int(np.bincount(lv).argmax()) if len(lv) else -1
+        return _Water(*(getattr(self, f.name)[mask] for f in _dc.fields(self)))
 
 
 def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Water]:
-    """``gid -> its water cells`` (W2) over the water maps ``by_map`` assigns
-    (:func:`map_groups` with ``maps=airport.water``): every touched cell
-    of its clusters, the LOWEST touch where two stack (:func:`_lowest`)."""
+    """``gid -> its water cells`` over the water maps ``by_map`` assigns
+    (:func:`map_groups` with ``maps=airport.water``)."""
     maps = getattr(airport, "water", None) or {}
     got: dict[int, list] = {}
     for key, gid in sorted(by_map.items(), key=lambda kv: str(kv[0])):
         w = maps[key]
-        wl = w.wl
-        ii, jj = np.nonzero(np.isfinite(wl))
+        ii, jj = np.nonzero(np.isfinite(w.wl))
         if not len(ii):
             continue
         e, n = w.centres(ii, jj)
-        st = getattr(w, "stand", None)
+        u, ed = w.under[ii, jj].astype(float), w.edge[ii, jj].astype(float)
+        with np.errstate(invalid="ignore"):
+            surf = np.isfinite(u) & ~(ed < u - LEVEL_DZ)
         got.setdefault(gid, []).append((
-            np.asarray(e, float), np.asarray(n, float), wl[ii, jj].astype(float),
-            w.surface[ii, jj], w.wtread[ii, jj].astype(float), np.full(len(ii), float(w.step)),
-            (np.full(wl.shape, np.nan) if st is None else st)[ii, jj].astype(float)))
+            np.asarray(e, float), np.asarray(n, float), np.fmin(u, ed), u, surf,
+            w.wtread[ii, jj].astype(float), w.ubase[ii, jj].astype(float), w.stand[ii, jj].astype(float),
+            np.full(len(ii), float(w.step))))
     return {g: _stacked(_Water(*(np.concatenate(a) for a in zip(*cs, strict=True))))
             for g, cs in got.items()}
 
 
 def _stacked(c: _Water) -> _Water:
-    """W2 on a group's cells: the LOWEST touch per plan cell
-    (:func:`_lowest`), each keeping the HIGHEST ``stand`` of every cell
-    stacked there (what stands on a floor may be another cluster)."""
+    """The LOWEST touch per plan cell (:func:`_lowest`), each keeping the
+    HIGHEST ``stand`` of every cell stacked there (what stands on a floor
+    may be another cluster)."""
     s = float(np.max(c.step)) if len(c.step) else 1.0
     key = np.floor(c.e / s).astype(np.int64) * (1 << 32) + np.floor(c.n / s).astype(np.int64)
     uk, inv = np.unique(key, return_inverse=True)
     hi = np.full(len(uk), -np.inf)
     np.fmax.at(hi, inv, c.stand)
-    return _lowest(_Water(c.e, c.n, c.h, c.surf, c.wt, c.step, hi[inv]))
+    return _lowest(_dc.replace(c, stand=hi[inv]))
+
+
+def group_water(airport: _t.Any, seat: _t.Any) -> dict[int, _Water]:
+    """``gid -> its water cells`` of every group the seat seats (``seat``:
+    ``airport/group_routing.seat_plan``'s groups, skip and adapted parts),
+    over ``Airport.water``."""
+    if seat is None or not getattr(airport, "water", None):
+        return {}
+    return _water_cells(airport, map_groups(airport, seat.groups, seat.skip, seat.adapted,
+                                            maps=airport.water))
 
 
 class _Grid:
@@ -435,8 +389,22 @@ class _Grid:
         m[self.gi[ix] - win[0].start, self.gj[ix] - win[1].start] = True
         return m
 
-    def centres(self, ii: np.ndarray, jj: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        return (self.j0 + jj + 0.5) * self.s, (self.i0 + ii + 0.5) * self.s
+    def covers(self, cells: np.ndarray, e: np.ndarray, n: np.ndarray) -> np.ndarray:
+        """Per point ``(e, n)`` whether it lies in one of the ``cells``."""
+        m = np.zeros(self.shape, dtype=bool)
+        m[self.gi[cells], self.gj[cells]] = True
+        i = np.floor(np.asarray(n) / self.s).astype(np.int64) - self.i0
+        j = np.floor(np.asarray(e) / self.s).astype(np.int64) - self.j0
+        ok = (i >= 0) & (i < self.shape[0]) & (j >= 0) & (j < self.shape[1])
+        out = np.zeros(len(i), dtype=bool)
+        out[ok] = m[i[ok], j[ok]]
+        return out
+
+    def full(self, v: np.ndarray, fill: float) -> np.ndarray:
+        """``v`` per cell on the whole grid, ``fill`` where no cell is."""
+        out = np.full(self.shape, fill, dtype=float)
+        out[self.gi, self.gj] = np.where(np.isfinite(v), v, fill)
+        return out
 
 
 def _disk(r: int) -> np.ndarray:
@@ -456,381 +424,263 @@ def _outline(m: np.ndarray, r: int) -> np.ndarray:
     return ndimage.binary_fill_holes(m)
 
 
-def _not_narrow(m: np.ndarray, r: int) -> np.ndarray:
-    """``m`` less its parts narrower than ``2 r`` cells (an opening)."""
+@_dc.dataclass(frozen=True, eq=False)
+class _Piece:
+    """A FLOOR piece (spec §4 A/B): its height ``y`` (median ``u``), its
+    ``top`` (median ``wt``: the slab top, s2c D1), ``m2``, ``cells`` (into
+    the group's), ``lift`` (median ``u - ubase``,
+    ``nan`` unread) and ``resting`` (``lift`` within the contact band: the
+    floor rests on its own part's base)."""
+
+    y: float
+    top: float
+    m2: float
+    cells: np.ndarray
+    lift: float
+    resting: bool
+
+
+def _raw_pieces(c: _Water, g: _Grid, ix: np.ndarray, slope_max: float) -> list:
+    """``(y, cells)`` of the SURFACE cells of ``ix`` binned on ``u`` as
+    :func:`_read` (0.5 m bins merged within :data:`LEVEL_DZ`, 4-connected),
+    from :data:`LEVEL_MIN_M2` (§4 A, before shaping)."""
+    sel = ix[c.surf[ix]]
+    if not len(sel):
+        return []
+    sub = _Contacts(c.e[sel], c.n[sel], c.u[sel], np.ones(len(sel), bool),
+                    np.full(len(sel), g.s))
+    return [(y, sel[pix]) for y, a, pix, _ok in _read(sub, slope_max, g.s)
+            if a >= LEVEL_MIN_M2 - 1e-9]
+
+
+def _shaped(c: _Water, g: _Grid, cells: np.ndarray, slope_max: float, band_m: float
+            ) -> "_Piece | None":
+    """§4 A/B on one raw piece: less its parts narrower than
+    :data:`_NARROW_M` (RULINGS 2026-12-05e (1)), from :data:`LEVEL_MIN_M2`,
+    flat by :func:`_flat`; its lift and whether it rests."""
     from scipy import ndimage
-    if r <= 0:
-        return m
-    return ndimage.binary_opening(m, structure=_disk(r))
+    rn = max(int(round(0.5 * (_NARROW_M / g.s - 1.0))), 0)
+    if rn > 0:
+        win = g.window(cells, rn + 1)
+        cells = g.at[win][ndimage.binary_opening(g.mask(cells, win), structure=_disk(rn))]
+    if (len(cells) * g.s * g.s < LEVEL_MIN_M2 - 1e-9
+            or not _flat(c.e[cells], c.n[cells], c.u[cells], slope_max)):
+        return None
+    lf = (c.u - c.ubase)[cells]
+    lf = lf[np.isfinite(lf)]
+    lift = float(np.median(lf)) if len(lf) else float("nan")
+    y = float(np.median(c.u[cells]))
+    return _Piece(round(y, 3), round(_top(c, cells, y), 3), round(len(cells) * g.s * g.s, 1),
+                  cells, round(lift, 3), bool(lift <= band_m + 1e-9))
 
 
-def _gap(pts: np.ndarray, lab: np.ndarray) -> float:
-    """The median nearest-neighbour gap between the labelled pieces of the
-    points ``pts`` (0 for fewer than two)."""
-    from scipy.spatial import cKDTree
-    ks = np.unique(lab)
-    if len(ks) < 2:
-        return 0.0
-    if len(ks) > 64:            # many pieces: their centres stand for them
-        cen = np.array([pts[lab == k].mean(0) for k in ks])
-        d, _i = cKDTree(cen).query(cen, k=2)
-        return float(np.median(d[:, 1]))
-    gaps = []
-    for k in ks:
-        d, _i = cKDTree(pts[lab != k]).query(pts[lab == k])
-        gaps.append(float(d.min()))
-    return float(np.median(gaps))
-
-
-class _Sweep:
-    """THE SWEEP of one group's cells (module doc of :func:`water_levels`)."""
-
-    def __init__(self, c: _Water, slope_max: float, split_m: float, frontage_m: float,
-                 min_m2: float, narrow_m: float, storey: float = np.inf) -> None:
-        self.c, self.g = c, _Grid(c)
-        self.storey = storey
-        self.slope, self.split, self.min_m2 = slope_max, split_m, min_m2
-        self.frontage = frontage_m
-        self.rf = max(int(round(frontage_m / self.g.s)), 0)
-        self.rn = max(int(round(0.5 * (narrow_m / self.g.s - 1.0))), 0)
-        self.of = np.full(len(c.h), -1, dtype=np.int64)
-        self.yp = np.full(len(c.h), np.nan)           # per cell its piece's y, once swept
-        self.own: list[list[np.ndarray]] = []     # per level its touch cells
-        self.touch: list[float] = []
-        self.foot: list = []                       # per level (window, mask) or None
-        self.seed: list[list] = []                 # per level its EDGE outlines
-        self.dirty: list[bool] = []                # per level: cells joined since read
-        self.read_y: list[float] = []              # per level: the y its footprint was read at
-        self.wet = np.zeros(self.g.shape, dtype=bool)
-
-    def _footprint(self, k: int, y: float = np.inf) -> tuple:
-        """Level ``k``'s footprint ``(window, mask)``: its cells closed by
-        ``frontage_m``, holes filled, with the outlines its EDGE pieces
-        founded (:meth:`_edge_outline`).  A footprint its later cells
-        changed is read again once the sweep has risen :data:`LEVEL_DZ`
-        past its last reading (one reading per height band)."""
-        if self.foot[k] is None or (self.dirty[k] and y > self.read_y[k] + LEVEL_DZ):
-            self.dirty[k], self.read_y[k] = False, y
-            ix = np.nonzero(self.of == k)[0]
-            win = self.g.window(ix, self.rf + 1)
-            for (si, sj), _m in self.seed[k]:
-                win = (slice(min(win[0].start, si.start), max(win[0].stop, si.stop)),
-                       slice(min(win[1].start, sj.start), max(win[1].stop, sj.stop)))
-            m = self.g.mask(ix, win)
-            for (si, sj), sm in self.seed[k]:
-                m[si.start - win[0].start:si.stop - win[0].start,
-                  sj.start - win[1].start:sj.stop - win[1].start] |= sm
-            self.foot[k] = (win, _outline(m, self.rf))
-        return self.foot[k]
-
-    def _inside(self, ix: np.ndarray, y: float) -> np.ndarray:
-        """Per cell of ``ix`` the highest level lower than ``y`` whose
-        footprint holds it (-1 none): (a) INTERIOR."""
-        out = np.full(len(ix), -1, dtype=np.int64)
-        for k in sorted(range(len(self.touch)), key=lambda k: self.touch[k]):
-            if self.touch[k] >= y - LEVEL_DZ:
-                continue
-            (si, sj), m = self._footprint(k, y)
-            i, j = self.g.gi[ix] - si.start, self.g.gj[ix] - sj.start
-            ok = (i >= 0) & (i < m.shape[0]) & (j >= 0) & (j < m.shape[1])
-            hit = np.zeros(len(ix), dtype=bool)
-            hit[ok] = m[i[ok], j[ok]]
-            out[hit] = k
-        return out
-
-    def _join(self, ix: np.ndarray, k: int) -> None:
-        self.of[ix] = k
-        self.dirty[k] = True
-
-    def _carry(self, S: np.ndarray) -> tuple[np.ndarray, int, float]:
-        """(b) CARRIED: ``(carried cells, |K|, g)`` of the SURFACE cells ``S``."""
-        import shapely
-        from scipy import ndimage
-        from shapely.geometry import MultiPoint
-        win = self.g.window(S, 2)
-        Sm = self.g.mask(S, win)
-        F = ndimage.binary_dilation(ndimage.binary_fill_holes(Sm),
-                                    structure=np.ones((3, 3), dtype=bool))
-        K = F & self.wet[win]
-        if not K.any():
-            return S[:0], 0, float("nan")
-        ki, kj = np.nonzero(K)
-        ke, kn = self.g.centres(ki + win[0].start, kj + win[1].start)
-        lab, _n = ndimage.label(K, structure=np.ones((3, 3), dtype=bool))
-        g = max(self.frontage, _gap(np.column_stack([ke, kn]), lab[ki, kj]))
-        C = MultiPoint(np.column_stack([ke, kn])).convex_hull.buffer(g)
-        car = S[shapely.contains_xy(C, self.c.e[S], self.c.n[S])]
-        if len(car):
-            under = self.of[self.g.at[ki + win[0].start, kj + win[1].start]]
-            under = under[under >= 0]
-            if len(under):
-                self._join(car, int(np.bincount(under).argmax()))
-            elif self.touch:
-                self._join(car, int(np.argmin(self.touch)))
-        return car, int(len(ki)), g
-
-    def _adjacent(self, S: np.ndarray, y: float) -> int:
-        """The highest level lower than ``y`` a cell of ``S`` touches (8
-        neighbours), else -1."""
-        from scipy import ndimage
-        win = self.g.window(S, 1)
-        ring = ndimage.binary_dilation(self.g.mask(S, win), structure=np.ones((3, 3), bool))
-        nb = self.g.at[win][ring]
-        lv = self.of[nb[nb >= 0]]
-        lv = [int(k) for k in np.unique(lv[lv >= 0]) if self.touch[k] < y - LEVEL_DZ]
-        return max(lv, key=lambda k: self.touch[k]) if lv else -1
-
-    def _new(self, ix: np.ndarray, y: float) -> int:
-        self.own.append([ix])
-        self.touch.append(y)
-        self.foot.append(None)
-        self.dirty.append(False)
-        self.read_y.append(-np.inf)
-        self.seed.append([])
-        self.of[ix] = len(self.touch) - 1
-        return len(self.touch) - 1
-
-    def run(self, pieces: list) -> list:
-        """The pieces ``(y, ix, surface, flat)`` swept in ascending ``y``:
-        the census rows and the pieces in that order."""
-        c, g = self.c, self.g
-        a = g.s * g.s
-        order = sorted(range(len(pieces)), key=lambda k: (pieces[k][0], not pieces[k][2]))
-        rows, ptr = [], 0
-        for k in order:
-            y, ix, surf, _flat_ok = pieces[k]
-            while ptr < len(order) and pieces[order[ptr]][0] < y - self.split:
-                w = pieces[order[ptr]][1]
-                self.wet[g.gi[w], g.gj[w]] = True
-                ptr += 1
-            cls, kk, gg = [], 0, float("nan")
-            inside = self._inside(ix, y)
-            for lv in np.unique(inside[inside >= 0]):
-                self.of[ix[inside == lv]] = int(lv)
-            S = ix[inside < 0]
-            if len(S) < len(ix):
-                cls.append("interior")
-            if len(S) and surf and self.touch:
-                car, kk, gg = self._carry(S)
-                if len(car):
-                    cls.append("carried")
-                    S = np.setdiff1d(S, car)
-            if len(S):
-                cls.append(self._level(S, y, surf, kk))
-            self.yp[ix] = y
-            rows.append((y, float(len(ix) * a), "surface" if surf else "edge",
-                         "/".join(cls), kk, gg, -1, float(np.mean(c.e[ix])),
-                         float(np.mean(c.n[ix]))))
-        return rows, [pieces[k] for k in order]
-
-    def _edge_outline(self, S: np.ndarray) -> tuple:
-        """``(window, mask)``: an EDGE piece's outline closed by
-        ``frontage_m``, holes filled (W3 (c): an EDGE piece is measured on
-        its closed, filled outline); the footprint an EDGE level founds."""
-        win = self.g.window(S, self.rf + 1)
-        return win, _outline(self.g.mask(S, win), self.rf)
-
-    def _rim_of(self, S: np.ndarray, y: float) -> int:
-        """The level the cells next to ``S`` (8 neighbours) of a piece of
-        its own height (within :data:`LEVEL_DZ`) went to -- an EDGE along a
-        deck's side is that deck's rim -- else -1."""
-        from scipy import ndimage
-        win = self.g.window(S, 1)
-        ring = ndimage.binary_dilation(self.g.mask(S, win), structure=np.ones((3, 3), bool))
-        nb = self.g.at[win][ring]
-        nb = nb[nb >= 0]
-        nb = nb[(self.of[nb] >= 0) & (np.abs(self.yp[nb] - y) <= LEVEL_DZ)]
-        return _plurality(self.of[nb]) if len(nb) else -1
-
-    def roofs(self) -> np.ndarray:
-        """ROOFS (RULINGS 2026-12-05e (2)), once swept: a level above the
-        first touch that no part of the group stands on -- over its cells
-        and its footprint no upright face rises more than ``storey`` above
-        its touch (a wall, a room, a column carrying something; a fascia,
-        a skirt or a parapet does not) -- is an eave, a roof overhang or a
-        canopy roof: never a level, whatever its width.  Its cells leave
-        it; returns them."""
-        st, out = self.c.stand, []
-        if st is None:
-            return np.zeros(0, dtype=np.int64)
-        for k in range(1, len(self.touch)):
-            win, m = self._footprint(k)
-            ix = np.union1d(np.nonzero(self.of == k)[0], self.g.at[win][m])
-            ix = ix[ix >= 0]
-            rise = st[ix] - self.touch[k]
-            if not np.any(rise[np.isfinite(rise)] > self.storey):
-                out.append(np.nonzero(self.of == k)[0])
-                self.of[out[-1]] = -1
-                self.own[k] = []
-        return np.concatenate(out) if out else np.zeros(0, dtype=np.int64)
-
-    def _same(self, y: float) -> int:
-        """The level whose touch stands within :data:`LEVEL_DZ` of ``y`` (the
-        nearest), else -1: one height, one level (levels closer than
-        ``split_m`` merge after the sweep, :func:`_merge`)."""
-        near = [k for k in range(len(self.touch)) if abs(self.touch[k] - y) <= LEVEL_DZ]
-        return min(near, key=lambda k: abs(self.touch[k] - y)) if near else -1
-
-    def _put(self, ix: np.ndarray, y: float) -> int:
-        """``ix`` touch cells of the level at ``y``: the same-height one,
-        else new; its index."""
-        k = self._same(y)
-        if k < 0:
-            return self._new(ix, y)
-        self.own[k].append(ix)
-        self._join(ix, k)
-        return k
-
-    def _level(self, S: np.ndarray, y: float, surf: bool, kk: int) -> str:
-        """(c) the cells ``S`` left: a SURFACE rest less its narrow parts
-        from ``min_m2`` and flat, or an EDGE whose closed, filled outline
-        less its narrow parts holds ``min_m2``, is a level; a smaller rest
-        stands on the level of its own height when there is one (one
-        height, one level), else joins the adjacent lower level, else is
-        nothing.  The first touch is the lowest level whatever its size."""
-        g = self.g
-        if not self.touch:
-            self._new(S, y)
-            return "lowest"
-        if surf:
-            win = g.window(S, self.rn + 1)
-            keep = _not_narrow(g.mask(S, win), self.rn)
-            ix = g.at[win][keep]
-            ok = (float(len(ix)) * g.s * g.s >= self.min_m2 - 1e-9
-                  and _flat(self.c.e[ix], self.c.n[ix], self.c.h[ix], self.slope))
-        else:
-            k = self._rim_of(S, y)
-            if k >= 0:              # the rim of a surface of its own height
-                self._join(S, k)
-                return "rim"
-            ix = S
-            seed = self._edge_outline(S)
-            ok = (float(seed[1].sum()) * g.s * g.s >= self.min_m2 - 1e-9
-                  and _level_spread(self.c.h[S]))
-        if ok:
-            k = self._put(ix, y)
-            if not surf:
-                self.seed[k].append(seed)
-            return "level" if kk else ("unsupported" if surf else "edge")
-        k = self._same(y)
-        if k >= 0:
-            self.own[k].append(S)
-        else:
-            k = self._adjacent(S, y)
-        if k < 0:
-            return "ignored"
-        self._join(S, k)
-        return "joined"
-
-
-def _level_spread(h: np.ndarray) -> bool:
-    """A provisional level's touch cells stand level: p5..p95 within
-    :data:`LEVEL_DZ` (a wall's foot down a slope is none)."""
-    p5, p95 = np.percentile(h, [5.0, 95.0])
-    return bool(p95 - p5 <= LEVEL_DZ + 1e-9)
-
-
-def _height(c: _Water, ix: np.ndarray) -> float:
-    """(d) a level's height: the median ``wtread`` of its touch cells where
-    read, else their touch."""
-    wt = c.wt[ix]
+def _top(c: _Water, cells: np.ndarray, y: float) -> float:
+    """The median ``wt`` of the ``cells`` where read (a slab's top behind
+    its skirt, s2c D1), else ``y``."""
+    wt = c.wt[cells]
     wt = wt[np.isfinite(wt)]
-    return float(np.median(wt)) if len(wt) else float(np.median(c.h[ix]))
+    return float(np.median(wt)) if len(wt) else float(y)
 
 
-def _pieces_of(c: _Water, slope_max: float, step: float) -> list:
-    """``(y, cells, surface, flat)`` of every piece: SURFACE cells 4-connected,
-    EDGE cells 8-connected, binned as :func:`_read`."""
+@_dc.dataclass(frozen=True, eq=False)
+class _WaterLevel:
+    """One level of a pad (spec §4 D/E, §7): ``kind`` (``lower`` |
+    ``upper``), height ``y`` (authored: its pieces' slab top, s2c D1) and
+    ``touch`` (their surface, what the rules read), its pieces' area
+    ``area_m2`` and count, their
+    median ``lift``, its FOOTPRINT ``cells`` (into the group's); an upper
+    level's ``beneath`` cells, ``standing`` and ``inside`` shares."""
+
+    kind: str
+    y: float
+    touch: float
+    area_m2: float
+    pieces: int
+    lift: float
+    cells: np.ndarray
+    beneath: int = 0
+    standing: float = 0.0
+    inside: float = 0.0
+
+
+@_dc.dataclass(frozen=True)
+class _Upper:
+    """One UPPER candidate (§4 E1 met) read both ways of E2 (owner question
+    1 of 2026-12-05): its ``y`` and ``top``, ``m2``, the cells ``beneath``, the
+    ``standing`` / ``inside`` shares, whether the PER-PIECE reading keeps it
+    (``piece``), what the PER-CELL reading keeps (``cell_m2``) and its
+    centre ``e`` / ``n``."""
+
+    y: float
+    top: float
+    m2: float
+    beneath: int
+    standing: float
+    inside: float
+    piece: bool
+    cell_m2: float
+    e: float
+    n: float
+
+
+class _Ground:
+    """A group's touch grid and its GROUND OUTLINES (§4 E2/E5): ``below(y)``
+    the cells touched lower than ``y`` less the contact band;
+    ``outline(y)`` those closed by ``pad_frontage_m``, holes filled, over
+    the WHOLE group, read once per height."""
+
+    def __init__(self, c: _Water, g: _Grid, band_m: float, frontage_m: float) -> None:
+        self.c, self.g, self.band = c, g, float(band_m)
+        self.rf = max(int(round(frontage_m / g.s)), 0)
+        self.t = g.full(c.h, np.inf)
+        self.st = g.full(c.stand, -np.inf)
+        self._out: dict[float, np.ndarray] = {}
+
+    def below(self, y: float) -> np.ndarray:
+        return self.t < y - self.band
+
+    def outline(self, y: float) -> np.ndarray:
+        k = round(float(y), 2)
+        if k not in self._out:
+            self._out[k] = _outline(self.below(y), self.rf)
+        return self._out[k]
+
+    def footprint(self, cells: np.ndarray, y: float, inpad: np.ndarray, upper: bool,
+                  split_m: float) -> np.ndarray:
+        """§7 / §4 F: the level's pieces ``cells`` closed by
+        ``pad_frontage_m``, holes filled; an upper one less what lies under
+        it, a lower one with the EDGE cells within ``split_m`` of ``y`` and
+        ``pad_frontage_m`` of its pieces; clipped to the pad (``inpad``)."""
+        from scipy import ndimage
+        g, c = self.g, self.c
+        win = g.window(cells, self.rf + 1)
+        m0 = g.mask(cells, win)
+        m = _outline(m0, self.rf)
+        at = g.at[win]
+        if upper:
+            m &= ~self.below(y)[win]
+        else:
+            sel = (ndimage.distance_transform_edt(~m0) <= self.rf + 0.5) & (at >= 0)
+            a = at[sel]
+            m[sel] |= ~c.surf[a] & (np.abs(c.h[a] - y) <= split_m)
+        out = at[m & (at >= 0)]
+        return out[inpad[out]]
+
+
+def _upper(gr: _Ground, p: _Piece, storey: float, standing_min: float, inside_max: float
+           ) -> tuple[_Upper, np.ndarray, np.ndarray]:
+    """``(row, per-piece cells, per-cell cells)`` of an upper candidate
+    (§4 E2-E5): E2 per piece -- no cell of its filled outline grown one
+    cell is touched lower than ``y`` less the band -- or per cell (12-05d:
+    its cells with nothing beneath, re-labelled, each re-checked); E3 from
+    :data:`MANY_MIN_M2`; E4 ``standing_min`` of its cells under an upright
+    rising more than ``storey``; E5 under ``inside_max`` inside the ground
+    outline."""
+    from scipy import ndimage
+    g, y = gr.g, p.y
+    win = g.window(p.cells, 2)
+    M = g.mask(p.cells, win)
+    ring = np.ones((3, 3), dtype=bool)
+    B = ndimage.binary_dilation(ndimage.binary_fill_holes(M), structure=ring) & gr.below(y)[win]
+    rise, inner = gr.st[win] - y > storey, gr.outline(y)[win]
+
+    def keeps(m: np.ndarray) -> tuple[bool, float, float]:
+        stn, ins = float(rise[m].mean()), float(inner[m].mean())
+        return (m.sum() * g.s * g.s >= MANY_MIN_M2 - 1e-9 and stn >= standing_min
+                and ins < inside_max), stn, ins
+    whole, stn, ins = keeps(M)
+    lab, k = ndimage.label(M & ~ndimage.binary_dilation(B, structure=ring))
+    per_cell = np.zeros_like(M)
+    for q in range(1, k + 1):
+        if keeps(lab == q)[0]:
+            per_cell |= lab == q
+    at = g.at[win]
+    row = _Upper(y, p.top, p.m2, int(B.sum()), round(stn, 3), round(ins, 3), whole and not B.any(),
+                 round(float(per_cell.sum()) * g.s * g.s, 1), float(np.mean(gr.c.e[p.cells])),
+                 float(np.mean(gr.c.n[p.cells])))
+    return row, (p.cells if row.piece else p.cells[:0]), at[per_cell]
+
+
+def pad_levels(c: _Water, gr: _Ground, pieces: _t.Sequence[_Piece], ix: np.ndarray,
+               root: float, *, split_m: float, storey: float, standing_min: float,
+               inside_max: float, per_cell: bool = False
+               ) -> tuple[list[_WaterLevel], list[_Upper]]:
+    """THE LEVELS OF ONE PAD (spec one-seat-s2d §4 D-F, §7) over the shaped
+    ``pieces`` of its water cells ``ix``, counted from its ``root`` (rule 1,
+    the seat's own read; never moved here).  D: a RESTING piece more than
+    ``split_m`` under the root is a LOWER level (more than
+    :data:`MANY_LEVELS` heights: those from :data:`MANY_MIN_M2`).  E: a
+    piece a storey or more above the root is an UPPER level by
+    :func:`_upper` (``per_cell``: 12-05d's per-cell reading of E2, else per
+    piece).  Levels whose slab tops lie within ``split_m`` are one
+    (:func:`_merge`).  Returns
+    ``(levels, upper candidates)``, lower levels first (lowest first; a
+    lower footprint wins an overlap)."""
+    low = [p for p in pieces if p.resting and p.y < root - split_m]
+    lv = _merge([(p.top, p.m2, np.array([k])) for k, p in enumerate(low)], split_m)
+    if len(lv) > MANY_LEVELS:
+        low = [p for p in low if p.m2 >= MANY_MIN_M2]
+        lv = _merge([(p.top, p.m2, np.array([k])) for k, p in enumerate(low)], split_m)
+    rows, ups = [], []
+    for p in pieces:
+        if p.y - root >= storey - 1e-9:
+            row, whole, cells = _upper(gr, p, storey, standing_min, inside_max)
+            rows.append(row)
+            cells = cells if per_cell else whole
+            if len(cells):
+                ups.append((_dc.replace(p, cells=cells, m2=round(len(cells) * gr.g.s ** 2, 1)),
+                            row))
+    uv = _merge([(p.top, p.m2, np.array([k])) for k, (p, _r) in enumerate(ups)], split_m)
+    inpad = np.zeros(len(c.h), dtype=bool)
+    inpad[ix] = True
     out = []
-    for surf in (True, False):
-        sel = np.nonzero(c.surf == surf)[0]
-        if not len(sel):
-            continue
-        sub = _Contacts(c.e[sel], c.n[sel], c.h[sel], np.ones(len(sel), bool), c.step[sel])
-        for y, _a, ix, ok in _read(sub, slope_max, step, eight=not surf):
-            out.append((y, sel[ix], surf, ok))
-    return out
+    for kind, levels, src in (("lower", lv, low), ("upper", uv, [p for p, _r in ups])):
+        for _y, m2, ks in sorted(levels, key=lambda t: t[0]):
+            ps = [src[int(k)] for k in ks]
+            pc = np.concatenate([p.cells for p in ps])
+            touch = float(np.median(c.u[pc]))
+            cells = gr.footprint(pc, touch, inpad, kind == "upper", split_m)
+            inpad[cells] = False
+            rs = [ups[int(k)][1] for k in ks] if kind == "upper" else []
+            lifts = [p.lift for p in ps if p.lift == p.lift]
+            out.append(_WaterLevel(kind, round(_top(c, pc, touch), 3), round(touch, 3),
+                                   round(float(m2), 1), len(ps),
+                                   float(np.median(lifts)) if lifts else float("nan"), cells,
+                                   sum(r.beneath for r in rs),
+                                   max((r.standing for r in rs), default=0.0),
+                                   max((r.inside for r in rs), default=0.0)))
+    return out, rows
 
 
-def water_levels(c: _Water, *, slope_max: float, split_m: float, frontage_m: float,
-                 storey: float, min_m2: float = LEVEL_MIN_M2, narrow_m: float = _NARROW_M,
-                 log: "list | None" = None) -> _WaterRead:
-    """THE WATER-LINE LEVELS of one group's cells ``c`` (spec one-seat-s2c
-    W3; RULINGS 2026-12-05b/d).  The pieces (:func:`_pieces_of`) are swept
-    in ascending touch height; for a piece at ``y`` every cell of a piece
-    more than ``split_m`` below it is WET.
-
-    (a) INTERIOR: its cells inside the footprint (closed by ``frontage_m``,
-    holes filled) of a level lower than it are that level's.
-    (b) CARRIED (a SURFACE piece): ``K`` = the WET cells inside its filled
-    outline grown one cell; with ``K``, its cells inside the convex hull of
-    ``K`` buffered by ``g = max(frontage_m, median gap between K's
-    pieces)`` are carried: they join the level most of ``K`` is.
-    (c) LEVEL: the rest, less its parts narrower than ``narrow_m``, is a
-    level from ``min_m2`` (a SURFACE flat; an EDGE measured on its closed,
-    filled outline); a smaller rest joins the adjacent lower level, else
-    nothing.  The first touch is always a level (the lowest, 12-05b).
-    (d) HEIGHT: :func:`_height`; the root's on the ground line (12-04i);
-    levels closer than ``split_m`` merge (:func:`_merge`); more than
-    :data:`MANY_LEVELS` read again from :data:`MANY_MIN_M2`.
-    (e) ROOF (12-05e (2)): a level nothing of the group stands on is none
-    (:meth:`_Sweep.roofs`)."""
-    if not len(c.h):
-        return _WaterRead((), np.zeros(0, dtype=np.int64), ())
-    step = float(np.max(c.step))
-    pieces = _pieces_of(c, slope_max, step)
-    for floor in (min_m2, max(min_m2, MANY_MIN_M2)):
-        sw = _Sweep(c, slope_max, split_m, frontage_m, floor, narrow_m, storey)
-        rows, ordered = sw.run(pieces)
-        roof = np.zeros(len(c.h), dtype=bool)
-        roof[sw.roofs()] = True
-        lv = _merge([(_height(c, np.concatenate(sw.own[k])),
-                      float((c.step[sw.of == k] ** 2).sum()), np.array([k]))
-                     for k in range(len(sw.touch)) if sw.own[k]], split_m)
-        if len(lv) <= MANY_LEVELS:
-            break
-        if log is not None:
-            log.append(f"underside_levels: many ({len(lv)} water levels at {floor:g} m2)")
-    new_of = np.full(len(sw.touch) + 1, -1, dtype=np.int64)
-    lv = sorted(lv, key=lambda t: t[0])
-    root_k = min(range(len(lv)), key=lambda k: min(sw.touch[int(i)] for i in lv[k][2]))
-    for k, (_y, _a, ks) in enumerate(lv):
-        new_of[ks] = k
-    of = new_of[np.where(sw.of >= 0, sw.of, len(sw.touch))]
-    levels = []
-    for k, (y, _a, ks) in enumerate(lv):
-        cells = np.nonzero(of == k)[0]
-        y = ground_line(y, storey) if k == root_k else y
-        levels.append(_WaterLevel(round(float(y), 3),
-                                 round(float(min(sw.touch[int(i)] for i in ks)), 3),
-                                 round(float((c.step[cells] ** 2).sum()), 1), cells,
-                                 k == root_k))
-    pieces_out = tuple(_WaterPiece(round(r[0], 3), round(r[1], 1), r[2],
-                                  r[3] + ("/roof" if roof[ix].mean() > 0.5 else ""), r[4],
-                                  round(r[5], 1) if np.isfinite(r[5]) else float("nan"),
-                                  _plurality(of[ix]), r[7], r[8])
-                       for r, (_y, ix, _s, _f) in zip(rows, ordered, strict=True))
-    return _WaterRead(tuple(levels), of, pieces_out)
-
-
-def _water_law(law: _t.Any) -> dict:
-    """The sweep's law keys (:func:`water_levels`' keywords)."""
+def water_law(law: _t.Any) -> dict:
+    """The water-line reader's law keys (:func:`pad_read`'s ``kw``)."""
     from ..law.tables import design as design_law
     from .airside_group_seat import storey_m
+    b = law.tables.structures.basin
     return {"slope_max": float(law.tables.emit.within_shape.pad_slope_max),
             "split_m": float(law.tables.structures.placement.floor_split_m),
-            "frontage_m": float(design_law(law).pad_frontage_m), "storey": storey_m(law)}
+            "band_m": float(b.contact_band_m), "storey": storey_m(law),
+            "frontage_m": float(design_law(law).pad_frontage_m),
+            "standing_min": float(b.level_standing_min),
+            "inside_max": float(b.level_inside_max)}
 
 
-def group_water(airport: _t.Any, law: _t.Any, seat: _t.Any, log: "list | None" = None
-                ) -> dict[int, tuple[_Water, _WaterRead]]:
-    """``gid -> (its water cells, their read)`` of every group the seat
-    seats (``seat``: ``airport/group_routing.seat_plan``'s groups, skip and
-    adapted parts), over ``Airport.water``."""
-    if seat is None or not getattr(airport, "water", None):
-        return {}
-    by_map = map_groups(airport, seat.groups, seat.skip, seat.adapted,
-                        maps=airport.water)
-    kw = _water_law(law)
-    return {g: (c, water_levels(c, log=log, **kw))
-            for g, c in _water_cells(airport, by_map).items()}
+def pad_read(c: _Water, gr: _Ground, ix: np.ndarray,
+             root_of: _t.Callable[[list], float], kw: _t.Mapping,
+             per_cell: bool = False) -> tuple[float, list[_WaterLevel], list[_Upper]]:
+    """``(root, levels, upper candidates)`` of one pad's water cells ``ix``
+    (spec one-seat-s2d §4).  ``root_of(held)`` is the caller's ROOT (rule 1:
+    the seat's own read on its cells off the lower levels; ``held`` the
+    RESTING floor pieces authored at or under ``-split_m``).  Only the pieces more than ``split_m`` off the root are shaped
+    (§8)."""
+    split, slope, band = kw["split_m"], kw["slope_max"], kw["band_m"]
+    raw = _raw_pieces(c, gr.g, ix, slope)
+    first = [p for y, cells in raw if y <= -split
+             for p in [_shaped(c, gr.g, cells, slope, band)] if p is not None]
+    root = float(root_of([p for p in first if p.resting]))
+    more = [p for y, cells in raw if y > -split and abs(y - root) > split
+            for p in [_shaped(c, gr.g, cells, slope, band)] if p is not None]
+    levels, rows = pad_levels(c, gr, first + more, ix, root, split_m=split,
+                              storey=kw["storey"], standing_min=kw["standing_min"],
+                              inside_max=kw["inside_max"], per_cell=per_cell)
+    return root, levels, rows
