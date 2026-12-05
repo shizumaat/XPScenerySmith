@@ -127,9 +127,6 @@ def test_a_registered_level_reads_its_y_as_the_landing_rows_hold_it():
     lands = {}
     # a ramp landing: its block's y_k + y
     assert gp._registered(lands, {"kind": "upper_level", "y": 4.1}, 0.2) == 4.3
-    # a group level (air_xy): its y_feet
-    assert gp._registered(lands, {"kind": "low_level", "y_feet": -3.0,
-                                  "air_xy": [(0, 0)]}, 0.2) == -3.0
     # a lower level with y_lo AND y_feet but no air_xy reads y_lo (R2)
     assert gp._registered(lands, {"kind": "low_level", "y_lo": -4.628,
                                   "y_feet": -10.356}, 0.0) == -4.628

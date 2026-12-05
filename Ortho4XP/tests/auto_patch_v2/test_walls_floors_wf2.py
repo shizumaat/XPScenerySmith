@@ -118,63 +118,6 @@ def law():
     return Law.for_airport("ZZZZ")
 
 
-def _split(law, tmp_path, monkeypatch, extra=(), shade=None, halls=((0.0, 200.0),),
-           beyond=()):
-    from auto_patch_v2.model.registries import Registries
-    from auto_patch_v2.planar import low_level as LL
-    from auto_patch_v2.planar import pad_blocks
-    from auto_patch_v2.planar.low_extent import AirRegion
-    from auto_patch_v2.planar.overlay import Region
-    from test_two_pads1214 import _airport
-    from test_two_pads1214 import _wall as _part
-    monkeypatch.setattr(pad_blocks, "unit_base", lambda P, a: ("flat", "u"))
-    air = box(0.0, 100.0, 200.0, 130.0)
-    blk = box(0.0, 80.0, 200.0, 100.0)
-    conc = [_part(10.0 + 20.0 * i, 99.5, 25.0 + 20.0 * i, 100.0, 0.0, 30) for i in range(8)]
-    hall = [_part(x0, 0.0, x1, 60.0, -15.0, 300) for x0, x1 in halls]
-    A = _airport(conc + hall + [_part(*e) for e in extra], tmp_path)
-    A.partition.units[0].members[0].floor_zero = True
-    A.wall_shade = shade
-    reg = Registries()
-    reg.held["blk"] = {"unit": "blk"}
-    regions = [Region(role="building", ref="blk", polygon=blk, code_number=None,
-                      code_letter=None, side="airside", source="cell")]
-    out = LL.low_level_split(regions, [air], A, law, 0.5, {}, reg=reg,
-                             air_all=[AirRegion(air, "cell")], beyond=beyond)
-    ext = [r for r in out if reg.landings.get(str(r.ref), {}).get("extent_of")]
-    return ext, reg
-
-
-def test_the_frame_level_is_its_own_plan(law, tmp_path, monkeypatch):
-    """F3: unreachable pavement beside the hall (``beyond``) is no part of
-    a seeded frame's level -- the level is the frame's own plan."""
-    far = box(0.0, -60.0, 200.0, -2.0)
-    ext, _reg = _split(law, tmp_path, monkeypatch, beyond=(far,))
-    assert ext
-    assert all(r.polygon.intersection(far).area < 1.0 for r in ext)
-
-
-def test_no_level_under_the_concourse(law, tmp_path, monkeypatch):
-    """F5: the hall in two halves 4 m apart -- the frontage closes the gap
-    into one level -- with a concourse part on the apron floor (feet at
-    its zero) over the gap: no level under it."""
-    halls = ((0.0, 98.0), (102.0, 200.0))
-    gap = box(98.5, 5.0, 101.5, 55.0)
-    ext, _r = _split(law, tmp_path, monkeypatch, halls=halls)
-    assert sum(r.polygon.intersection(gap).area for r in ext) > 0.9 * gap.area
-    ext, _r = _split(law, tmp_path, monkeypatch, halls=halls,
-                     extra=[(98.0, 0.0, 102.0, 60.0, 0.0, 20)])
-    assert ext and sum(r.polygon.intersection(gap).area for r in ext) < 1.0
-
-
-def test_a_retaining_wall_is_never_a_level(law, tmp_path, monkeypatch):
-    """W3: a wall's footprint (a deck block's cover too) keeps every piece
-    off, as it keeps every pad."""
-    cover = box(150.0, 0.0, 200.0, 60.0)
-    ext, _r = _split(law, tmp_path, monkeypatch, shade=cover)
-    assert ext and all(r.polygon.intersection(cover).area < 1.0 for r in ext)
-
-
 # ── W2: a foot on a wall's fill ─────────────────────────────────────────
 
 def test_a_foot_on_a_walls_fill_takes_no_ground_row(law):

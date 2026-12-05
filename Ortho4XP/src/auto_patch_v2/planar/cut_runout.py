@@ -49,7 +49,7 @@ from shapely.ops import unary_union
 from ..geom.parts import nonempty_polygon_parts as _parts
 from ..geom.valid_area import valid_area
 
-__all__ = ["cut_runouts", "level_exit_climbs", "road_routes", "exits", "exit_ends"]
+__all__ = ["cut_runouts", "road_routes", "exits", "exit_ends"]
 
 #: a crossing is an END only where its way runs on outside every pad this far
 CLEAR_M = 20.0
@@ -358,21 +358,6 @@ def _to_fixed(z0: float, lip, d, fix, dem, g: float, cap: float, tcap: float
         return g, cap, round(D, 1)
     ge = min(need, tcap)
     return ge, max(cap, ge), round(D, 1)
-
-
-def level_exit_climbs(L, datum, y: float, airport, law, taken, grid: float) -> "list | None":
-    """``[DEM at the lip - level]`` of every road exit of the level ``L``
-    (:func:`_road_exits`, the run-outs' own reader), or ``None`` where no
-    road leaves it or the block has no ``datum``."""
-    dem = getattr(airport, "dem", None)
-    if dem is None or datum is None:
-        return None
-    ways = road_routes(airport, law, [L], grid)
-    riser = max(float(law.tables.emit.identity.min_distinct_spacing_m), 2.0 * float(grid))
-    ex = list(_road_exits(L, datum, y, ways, taken, grid, riser)) if ways else []
-    if not ex:
-        return None
-    return [float(dem.z(p.x, p.y)) - z0 for p, _d, _h, _c, z0, _j in ex]
 
 
 def _taker(ref: str, L, lip, d, prof, side: float, corr, named, reach: float,

@@ -23,9 +23,8 @@ with none witnessed every pad of the group takes the plurality floor of all
 the group's cells over them.  Two pads of one group sharing a vertex are ONE
 level (the one with more evidence; listed ``no_riser``): a riser between
 them is B2's.  A registered level reads its ``y`` as
-``platform.landing_rows`` holds it: a group level (``air_xy``) its
-``y_feet``; another lower level its block's ``y_k`` + ``y_lo``; a ramp
-landing its block's ``y_k`` + ``y``."""
+``platform.landing_rows`` holds it: a lower level its block's ``y_k`` +
+``y_lo``; an upper level or a ramp landing its block's ``y_k`` + ``y``."""
 from __future__ import annotations
 
 import dataclasses as _dc
@@ -171,8 +170,6 @@ def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, 
 def _registered(lands: _t.Mapping[str, dict], rec: dict, block_yk: "float | None"
                 ) -> "float | None":
     """A registered level's ``y_k`` (module doc), ``None`` unread."""
-    if rec.get("air_xy") and rec.get("y_feet") is not None:
-        return round(float(rec["y_feet"]), 3)
     if block_yk is None:
         return None
     y = rec.get("y_lo") if rec.get("kind") == "low_level" else rec.get("y")

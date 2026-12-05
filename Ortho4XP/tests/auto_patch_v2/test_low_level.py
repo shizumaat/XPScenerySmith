@@ -9,7 +9,6 @@ import types
 import pytest
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.planar import plane_of, plane_origin_ref
-from auto_patch_v2.planar.low_level import plan_low
 from shapely.geometry import box
 
 
@@ -42,46 +41,6 @@ AIR = box(0.0, 100.0, 200.0, 130.0)
 FRONT = [_part(10.0 + 40.0 * i, 92.0, 40.0 + 40.0 * i, 100.0, 0.0) for i in range(4)]
 
 
-def test_a_storey_down_is_a_lower_level_tied_by_its_band(law):
-    low = [_part(0.0, 0.0, 100.0, 80.0, -13.0), _part(100.0, 0.0, 200.0, 80.0, -12.9)]
-    got = plan_low(P, AIR, _airport(FRONT + low), law, 0.5)
-    assert got is not None
-    H, L, S, rec = got
-    assert L.area == pytest.approx(200.0 * 80.0, rel=0.02)
-    assert H.area > 0.0 and S.area > 0.0
-    assert L.intersection(H).area == pytest.approx(0.0, abs=1e-6)
-    assert L.distance(AIR) >= 3.0 - 1e-6                     # the frontage stays high
-    assert rec["top_y"] == 0 and rec["y_lo"] == pytest.approx(-13.0)
-    step = float(law.tables.structures.building_pad.low_level_min_step_m)
-    assert rec["y_hi"] == pytest.approx(-step)
-
-
-def test_no_storey_no_split(law):
-    sill = [_part(0.0, 0.0, 100.0, 80.0, -1.0)]               # under one storey
-    assert plan_low(P, AIR, _airport(FRONT + sill), law, 0.5) is None
-    small = [_part(0.0, 0.0, 30.0, 30.0, -13.0)]              # under the unit-pad bar
-    assert plan_low(P, AIR, _airport(FRONT + small), law, 0.5) is None
-
-
-def test_parts_a_storey_down_over_level_ground_are_no_lower_level(law):
-    """#1115 (EDDF Terminal 1, 50.0483, 8.5725): frontage parts authored a
-    storey UP (piers, decks) made the ground-floor parts read "low" over
-    ground level with the block's; the split forced a level 3 m into it
-    and 1,092 pad rows relaxed.  The ground is the other half of the
-    witness: no split where it does not drop a storey."""
-    low = [_part(0.0, 0.0, 100.0, 80.0, -13.0), _part(100.0, 0.0, 200.0, 80.0, -12.9)]
-    why: list = []
-    assert plan_low(P, AIR, _airport(FRONT + low, lambda x, y: 110.4), law, 0.5,
-                    refused=why) is None
-    assert why and why[0].startswith("ground drop +0.00")
-    def shallow(x, y):                                         # 2 m: under a storey
-        return 108.4 if y < 85.0 else 110.4
-    assert plan_low(P, AIR, _airport(FRONT + low, shallow), law, 0.5) is None
-    got = plan_low(P, AIR, _airport(FRONT + low), law, 0.5)      # KATL's 11.7 m
-    assert got is not None and got[3]["ground_z"] == pytest.approx(289.5)
-    assert got[3]["ground_high_z"] == pytest.approx(301.2)
-
-
 def test_the_object_stage_folds_the_lower_level_into_its_block():
     assert plane_of("building31/b0/p1") == ("building31/b0", 1)
     assert plane_origin_ref("building31/b0/p1") == "building31/b0"
@@ -102,24 +61,6 @@ def test_the_bending_skips_the_riser():
     planar = F(faces=faces, ring_vertices=lambda r: tuple(r), road_terrace={})
     tris = [(1, 2, 3), (2, 3, 4), (3, 4, 5), (0, 1, 2)]
     assert wall_cut_edges(planar, tris) == frozenset({(1, 3), (2, 3), (2, 4)})
-
-
-def test_a_self_touching_operand_never_costs_the_airport(law):
-    """#1098 (EDDF): a held pad whose ring touches itself (a notch whose
-    tip meets the shell) made ``plan_low``'s overlays raise ``side location
-    conflict`` and the airport lost its whole patch.  Every operand is read
-    as its valid area first (``geom/valid_area``); the split still lands."""
-    from shapely.geometry import Polygon
-    pad = Polygon([(0, 0), (200, 0), (200, 100), (0, 100), (0, 50),
-                   (30, 40), (30, 60), (0, 50)])                  # touches itself at (0, 50)
-    assert not pad.is_valid
-    low = [_part(0.0, 0.0, 100.0, 80.0, -13.0), _part(100.0, 0.0, 200.0, 80.0, -12.9)]
-    others = Polygon([(200, 0), (260, 0), (260, 40), (200, 20), (230, 20), (200, 40)])
-    got = plan_low(pad, AIR, _airport(FRONT + low), law, 0.5, others)
-    assert got is not None
-    H, L, S, _rec = got
-    assert H.is_valid and L.is_valid and S.is_valid
-    assert L.area > 0.5 * 200.0 * 80.0
 
 
 def test_valid_area_reads_the_area_and_drops_the_precision_model():
@@ -163,36 +104,20 @@ def _way(pts, **tags):
     return types.SimpleNamespace(points=tuple(pts), tags={"highway": "secondary", **tags})
 
 
-def test_a_road_between_two_low_parts_is_on_the_lower_level(law):
-    """#1291 (owner RULINGS 2026-10-24a): a 14 m road between two low parts
-    stood on the block's level (a ridge over the lower level); it is on the
-    lower level, and a road that runs on over the block carries the low
-    level no further than one carriageway from it."""
-    low = [_part(0.0, 0.0, 90.0, 80.0, -13.0), _part(110.0, 0.0, 200.0, 80.0, -13.0)]
-    ap = _airport(FRONT + low)
-    gap = box(92.0, 5.0, 108.0, 75.0)
-    H0, L0, _S0, _r0 = plan_low(P, AIR, ap, law, 0.5)
-    assert L0.intersection(gap).area < 0.1 * gap.area      # the ridge
-    ap.osm_ways = (_way([(100.0, -10.0), (100.0, 80.0)], lanes="4"),
-                   # a bore never lowers the ground it runs under
-                   _way([(30.0, -10.0), (30.0, 99.0)], tunnel="yes"))
-    H, L, _S, _r = plan_low(P, AIR, ap, law, 0.5)
-    assert L.intersection(gap).area > 0.95 * gap.area
-    assert L.distance(AIR) >= 3.0 - 1e-6                     # the frontage stays high
-    assert H.area > 0.0
-    # a road leaving the lower level north over the block: one carriageway
-    ap.osm_ways = (_way([(150.0, 40.0), (150.0, 99.0)], lanes="2"),)
-    _H, L2, _S2, _r2 = plan_low(P, AIR, ap, law, 0.5)
-    assert L2.intersection(box(140.0, 80.0 + 7.0 + 3.5, 160.0, 100.0)).area < 1.0
-
-
-def test_a_block_piece_the_lower_level_cuts_off_the_frontage_is_low(law):
-    """#1291: a strip of the block between two low parts, fronting no
-    airside, is the lower level; the frontage block stays high."""
-    low = [_part(0.0, 0.0, 90.0, 80.0, -13.0), _part(110.0, 0.0, 200.0, 80.0, -13.0)]
-    # the island between the low parts is cut off from the frontage by a
-    # low part across its north end
-    low.append(_part(85.0, 70.0, 115.0, 82.0, -13.0))
-    H, L, _S, _r = plan_low(P, AIR, _airport(FRONT + low), law, 0.5)
-    assert L.intersection(box(92.0, 5.0, 108.0, 65.0)).area > 0.95 * 16.0 * 60.0
-    assert H.intersection(box(0.0, 95.0, 200.0, 100.0)).area > 0.9 * 200.0 * 5.0
+def test_a_piece_a_kept_floor_cuts_off_the_frontage_is_the_level(law):
+    """§19 S2: a piece of the host the level and another floor's ground (a
+    road kept at the main floor) cut off from the airside frontage grows
+    into the level (``low_level._with_orphans``)."""
+    from auto_patch_v2.geom.valid_area import valid_area
+    from auto_patch_v2.planar.low_level import _with_orphans
+    Pd = box(0.0, 0.0, 100.0, 100.0)
+    air = box(-40.0, 0.0, 0.0, 100.0)                    # the hall's airside frontage
+    L = box(60.0, 0.0, 100.0, 100.0)                     # the garage
+    road = box(30.0, 0.0, 40.0, 100.0)                   # kept at the main floor
+    grown = _with_orphans(L, Pd, air, road, 2.0, 3.0, 0.5, True)
+    aisle = box(43.0, 5.0, 57.0, 95.0)                   # between road and garage
+    assert grown.intersection(aisle).area > 0.95 * aisle.area
+    assert grown.intersection(road).area < 1e-6
+    assert grown.intersection(box(0.0, 0.0, 28.0, 100.0)).area < 1e-6  # the hall side stays
+    same = _with_orphans(L, Pd, air, None, 2.0, 3.0, 0.5, True)
+    assert valid_area(same).intersection(aisle).area < 1e-6  # no kept floor: one block

@@ -79,61 +79,6 @@ def _today(pm, airport, law, air, plans: dict) -> dict:
     return out
 
 
-def low_refusal(pm, airport, law, air, plan) -> list[str]:
-    """Why ``planar/low_level.plan_low`` minted no lower level on the held
-    pads under ``plan`` (a unit read a storey DOWN), per pad: ``conforming``,
-    the ``unit_base`` pre-gate of ``low_level_split`` (STEPPED only), then
-    what ``plan_low`` itself answers -- its ``refused`` reason (the ground
-    drop), no part fronting the airside, no part a storey under the top,
-    the level cut refused, or the level it WOULD mint past the pre-gate."""
-    from auto_patch_v2.airport.obj8_grade import STEPPED
-    from auto_patch_v2.law.tables import design as design_law
-    from auto_patch_v2.planar import low_level as ll
-    from auto_patch_v2.planar.pad_blocks import unit_base
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
-    grid = float(law.tables.emit.identity.min_distinct_spacing_m)
-    near = float(design_law(law).pad_frontage_m)
-    step = float(law.tables.structures.building_pad.low_level_min_step_m)
-    held = pm.registries.held
-    pads: dict = {}
-    for f in pm.faces.values():
-        if str(f.ref) in held:
-            pads.setdefault(str(f.ref), []).append(
-                Polygon([pm.vertices[v].xy for v in pm.ring_vertices(f.ring)]).buffer(0.0))
-    out = []
-    to_xy = airport.frame.entry()
-    for ref, gs in sorted(pads.items()):
-        P = unary_union(gs)
-        if P.intersection(plan).area < 0.25 * min(P.area, plan.area):
-            continue
-        h, why = held[ref], []
-        if h.get("conforming"):
-            why.append("conforming")
-        base = unit_base(P, airport)[0]
-        if base != STEPPED:
-            why.append(f"unit_base {base!r} is not STEPPED (low_level_split pre-gate)")
-        a = air.intersection(P.buffer(50.0))
-        got = ll.plan_low(P, a, airport, law, grid, None, why) if not a.is_empty else None
-        if got is not None:
-            why.append(f"plan_low WOULD mint y_lo {got[3]['y_lo']:+.2f} "
-                       f"({got[3]['area_m2']} m2, top {got[3]['top_y']:+.2f})")
-        elif not any(w.startswith("ground drop") for w in why):
-            parts = ll._unit_parts(P, airport, to_xy)
-            top = ll.top_level(parts, a, airport, law, to_xy, near) if parts else None
-            if not parts:
-                why.append("no unit parts on the pad")
-            elif top is None:
-                why.append("no part fronts the airside (top_level)")
-            else:
-                sm = 2.0 * ll._plane_band() if top[1] is not None else step
-                n = sum(1 for p, _xy in parts if p.base_y <= top[0] - sm)
-                why.append(f"top {top[0]:+.2f}: " + (f"no part {sm:g} m under it" if not n
-                                                     else f"{n} low parts, level cut refused"))
-        out.append(f"{ref} ({P.area:.0f} m2, {h.get('verdict')}): " + "; ".join(why))
-    return out
-
-
 def census(path: str) -> dict:
     """One capture's rows (module docstring)."""
     with open(path, "rb") as fh:
@@ -185,9 +130,6 @@ def census_of(cap: dict, path: str) -> dict:
                # step 2: whether the frontage law takes the record
                "frontage": bool(rec["block"] is not None and frontage_held(r, airport, law)
                                 and carried_by(r, unary_union(pads[rec["block"]])))}
-        if r.rise < 0.0 or any(a[0] > r.air_y for a in r.clues.get("air_planes", ())[:1]):
-            # a storey DOWN, or the airside's own objects above the floor read
-            row["low_refusal"] = low_refusal(pm, airport, law, air, plans[r.unit])
         rows.append(row)
     return {"icao": icao, "path": path, "rows": rows}
 
@@ -273,8 +215,6 @@ def main(argv=None) -> int:
         print(f"== {res['icao']} {path}: {len(res['rows'])} unit(s) ({time.time() - t:.0f} s)")
         for r in res["rows"]:
             print(_fmt(res["icao"], r))
-            for w in r.get("low_refusal", ()):
-                print(f"      plan_low: {w}")
         results.append(res)
     report(results)
     if a.json:

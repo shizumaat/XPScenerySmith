@@ -124,14 +124,13 @@ def test_the_kerb_stands_on_the_back_cuts_outer_edge_only_beside_groundside_grou
             assert all(abs(x - 45) < 1e-6 or abs(y - 35) < 1e-6 for x, y in line)
 
 
-def test_the_kerb_is_carved_before_the_level_strips():
-    """A2 (3): ``low_level._shell_split`` carves the kerb out of the pad
-    first (``<pad>#kerb#strip``, its records on the held pad), then splits
-    the rest at the storeys."""
+def test_the_kerb_is_carved_and_no_storey_is_minted():
+    """A2 (3): ``low_level._shell_kerb`` carves the kerb out of the pad
+    (``<pad>#kerb#strip``, its records on the held pad); the storeys are
+    the underside's (RULINGS 2026-12-04k): no ``/p<k>`` level is minted."""
     from auto_patch_v2.model.registries import Registries
     from auto_patch_v2.planar import low_level as LL
     from auto_patch_v2.planar.overlay import Region
-    from shapely.strtree import STRtree
     P = box(0, 0, 45, 30)
     K = box(44, 0, 45, 30)
     shell = _dc.replace(_record(box(40, 0, 45, 30), (3,)), kerb=K, kerbs=(
@@ -139,15 +138,14 @@ def test_the_kerb_is_carved_before_the_level_strips():
     reg = Registries()
     reg.held["blk"] = {"unit": "blk", "verdict": "storey_shell"}
     region = Region("building", "blk", P, None, None, "airside", "cell")
-    air = [box(0, -20, 45, 0)]
-    out = LL._shell_split("blk", [region], shell, air, STRtree(air), LAW, 0.5, reg, [region])
+    out = LL._shell_kerb("blk", [region], shell, 0.5, reg)
     kerb = [r.polygon for r in out if r.ref == "blk#kerb#strip"]
     assert sum(q.area for q in kerb) == pytest.approx(30.0)
-    assert {r.ref for r in out} >= {"blk", "blk/p1", "blk/p1#strip"}
+    assert {r.ref for r in out} == {"blk", "blk#kerb#strip"}
     assert all(not r.polygon.intersects(K.buffer(-1e-6)) for r in out
                if r.ref != "blk#kerb#strip")
     assert reg.held["blk"]["kerbs"][0]["height_m"] == 6.5
-    assert reg.landings["blk/p1"]["shell"] == "w"
+    assert not reg.landings
 
 
 def test_a_shell_levels_riser_is_a_declared_step_and_a_plain_upper_level_is_not():

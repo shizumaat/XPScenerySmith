@@ -540,8 +540,8 @@ class StageOne:
                    ) -> ConstraintSet:
         """``HoldPass.apply`` on the FULL map's set: the hold rows pass 1b
         derived on the ribbon-free map, carried by the join -- less every
-        carried row naming a vertex of ``free``, stage 2's own (a group's
-        lower level, ``constraints/group_level.stage_two_vertices``)."""
+        carried row naming a vertex of ``free``, stage 2's own (a generated
+        deck's carve, ``constraints/deck_floor_follow``)."""
         res = getattr(self.hold, "result", None)
         if self.hold is None or res is None:
             return cs_full
@@ -606,11 +606,10 @@ def stage_one_problem(cl, derive: _t.Callable[[_t.Any], tuple],
     cl0, cl_b, cl_r = split
     from ..constraints.door_pad import stage_one as _no_door_pads
     from ..model.stage_one import from_full
-    from ..planar.group_low import stage_one as _no_group_levels
     from . import capture_state as _cs
     saved = _cs.collect(caller) if caller is not None else None
     try:
-        with _no_door_pads(), _no_group_levels(), \
+        with _no_door_pads(), \
                 (from_full(full) if full is not None else contextlib.nullcontext()):
             pm0, cs0, strips0, hold0 = derive(cl0)
         state0 = _cs.collect(pm0.registries)

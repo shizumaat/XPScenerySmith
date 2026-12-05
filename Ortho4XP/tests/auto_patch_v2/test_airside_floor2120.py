@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import types
 
-import pytest
 from auto_patch_v2.airport import airside_floor as AF
 from auto_patch_v2.airport import obj8 as O8
 from shapely.geometry import box
@@ -160,77 +159,6 @@ def test_the_airside_is_in_the_partition_key():
     c = types.SimpleNamespace(pavements=[pv, page])
     assert PC._airside_digest(a) != PC._airside_digest(b)
     assert PC._airside_digest(a) == PC._airside_digest(c)      # a DSF page is no airside
-
-
-# ── R3: the frame's lower pad ────────────────────────────────────────────
-
-@pytest.fixture(scope="module")
-def law():
-    from auto_patch_v2.law import Law
-    return Law.for_airport("ZZZZ")
-
-
-def _seed_split(law, tmp_path, monkeypatch, conforming=(), extra=()):
-    from auto_patch_v2.model.registries import Registries
-    from auto_patch_v2.planar import low_level as LL
-    from auto_patch_v2.planar import pad_blocks
-    from auto_patch_v2.planar.low_extent import AirRegion
-    from auto_patch_v2.planar.overlay import Region
-    from test_two_pads1214 import _airport, _wall
-    monkeypatch.setattr(pad_blocks, "unit_base", lambda P, a: ("flat", "u"))
-    air = box(0.0, 100.0, 200.0, 130.0)
-    blk = box(0.0, 80.0, 200.0, 100.0)               # the concourse block on the apron
-    conc = [_wall(10.0 + 20.0 * i, 99.5, 25.0 + 20.0 * i, 100.0, 0.0, 30) for i in range(8)]
-    hall = [_wall(0.0, 0.0, 200.0, 60.0, -15.0, 300)]
-    A = _airport(conc + hall + [_wall(*e) for e in extra], tmp_path)
-    A.partition.units[0].members[0].floor_zero = True
-    reg = Registries()
-    reg.held["blk"] = {"unit": "blk"}
-    regions = [Region(role="building", ref="blk", polygon=blk, code_number=None,
-                      code_letter=None, side="airside", source="cell")]
-    for i, g in enumerate(conforming):
-        ref = f"conf{i}"
-        reg.held[ref] = {"unit": ref, "conforming": True}
-        regions.append(Region(role="building", ref=ref, polygon=g, code_number=None,
-                              code_letter=None, side="airside", source="cell"))
-    counts: dict = {}
-    out = LL.low_level_split(regions, [air], A, law, 0.5, counts, reg=reg,
-                             air_all=[AirRegion(air, "cell")])
-    return out, reg, counts
-
-
-def test_the_frame_seeds_its_lower_pad_at_the_objects_bottom(law, tmp_path, monkeypatch):
-    out, reg, counts = _seed_split(law, tmp_path, monkeypatch)
-    ext = {k: v for k, v in reg.landings.items() if v.get("extent_of")}
-    assert len(ext) == 1
-    (ref, rec), = ext.items()
-    assert rec["extent_of"] == "blk" and rec["witness"] == "airside_floor"
-    assert "seed" not in rec and rec["y_lo"] == pytest.approx(-15.0)
-    assert rec["deck"] is None                     # every landing record carries it
-    g = next(r.polygon for r in out if r.ref == ref)
-    assert g.area > 0.8 * 200.0 * 60.0
-    assert not any(k.endswith("#floor_seed") for k in reg.landings)
-
-
-def test_a_conforming_pad_of_the_frame_in_its_lower_footprint_is_absorbed(
-        law, tmp_path, monkeypatch):
-    inside = box(80.0, 10.0, 120.0, 45.0)            # holds the hall's centre
-    out, reg, counts = _seed_split(law, tmp_path, monkeypatch, conforming=(inside,))
-    (rec,) = [v for v in reg.landings.values() if v.get("extent_of")]
-    assert rec["absorbed"] == ["conf0"]
-    assert "conf0" not in reg.held and not any(r.ref == "conf0" for r in out)
-    ext = next(r.polygon for r in out if reg.landings.get(str(r.ref)) is rec)
-    assert ext.contains(inside.buffer(-1.0))
-
-
-def test_a_mezzanine_over_the_lower_floor_never_lifts_the_level(law, tmp_path, monkeypatch):
-    """The frame's lower floor is its level on every piece: walls standing
-    at -11 on the hall's structures (KATL Terminal F's curbs) cover more
-    of a piece than the hall's own at -15 and must not lift it."""
-    out, reg, _c = _seed_split(law, tmp_path, monkeypatch,
-                               extra=[(20.0, 5.0, 180.0, 55.0, -11.0, 400)])
-    recs = [v for v in reg.landings.values() if v.get("extent_of")]
-    assert recs and all(v["y_lo"] == pytest.approx(-15.0) for v in recs)
 
 
 def test_a_floor_zero_frame_mints_no_pier_fill():

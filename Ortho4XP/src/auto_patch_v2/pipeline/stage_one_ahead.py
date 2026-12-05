@@ -208,7 +208,6 @@ def _derive_stage_one(_state, task) -> dict:
     p = _pool.shared_object(spec)
     from ..constraints.door_pad import stage_one as _no_door_pads
     from ..model.stage_one import from_full
-    from ..planar.group_low import stage_one as _no_group_levels
     deriver, fc = _ahead.worker_deriver(p)
     if isinstance(p["full"], _LazyFull):
         def on_decks(got: dict) -> None:
@@ -216,7 +215,7 @@ def _derive_stage_one(_state, task) -> dict:
             _dem.take_over(deriver.airport.dem, got.get("tiles") or ())
         p["full"].on_decks = on_decks
     with _geos_memo.scope(_cuts.on(_cuts.GEOS_MEMO)), \
-            _no_door_pads(), _no_group_levels(), from_full(p["full"]):
+            _no_door_pads(), from_full(p["full"]):
         deriver(p["cl0"], p["cl_digest"])
     return _ahead.answer(deriver, fc, worker_s=time.perf_counter() - t0)
 

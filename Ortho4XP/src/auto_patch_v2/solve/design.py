@@ -303,9 +303,9 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         extra = seed_rep.pop("preferred_z", None)
         if extra:
             planar2 = _dc.replace(planar, preferred_z={**planar.preferred_z, **extra})
-        # #1302: the vertices the rewrite names as STAGE 2'S (a group's lower
-        # level, ``constraints/group_level.stage_two_vertices``) are no
-        # stage-1 constants and carry no stage-1 hold row (below)
+        # #1302: the vertices the rewrite names as STAGE 2'S (a generated
+        # deck's carve, ``constraints/deck_floor_follow``) are no stage-1
+        # constants and carry no stage-1 hold row (below)
         free2 = frozenset(seed_rep.pop("stage2_free", None) or ())
         if free2:
             fixed2 = {v: z for v, z in levels.items() if v not in free2}

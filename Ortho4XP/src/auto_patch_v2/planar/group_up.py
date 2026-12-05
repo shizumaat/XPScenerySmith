@@ -12,8 +12,7 @@ on the pad's cell (``classify/storey_edge.UPPER_Y_KEY`` / ``UPPER_FLOOR_KEY``
 to its arm (``storey_edge.arm_storeys``).
 
 THE LEVEL IS TIED TO THE UNIT'S BLOCK.  The nearest held, non-conforming
-block of the same unit (``low_level.unit_share``, as
-``planar/station_level``) carries the unit's datum column; the whole pad
+block of the same unit (``low_level.unit_share``) carries the unit's datum column; the whole pad
 (``low_level.level_cut`` with ``whole``: ``pad_frontage_m`` off the
 airside, a riser's width off the other pads, its ``#strip``) is minted
 ``<block>/p<k>`` and registered in ``Registries.landings`` with ``kind``
@@ -39,7 +38,7 @@ from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 from ..geom.parts import nonempty_polygon_parts
-from ..model.planar import STRIP_SUFFIX
+from ..model.planar import STRIP_SUFFIX, plane_ref
 from ..model.registries import GROUP_UP
 
 __all__ = ["GROUP_UP", "plan_group_up", "upper_pad_reads"]
@@ -71,6 +70,28 @@ def _refuse(counts: dict, ref: str, why: str) -> None:
     counts["upper_pads_refused"] = f"{got}; {ref}: {why}" if got else f"{ref}: {why}"
 
 
+def _block_top(B, airport, air_polys, tree, law, to_xy, R) -> "float | None":
+    """The held block ``B``'s TOP level (``covered_cut._top``, off the
+    reach ``R``): the floor its own share of its unit stands on."""
+    from ..law.tables import design as design_law
+    from .covered_cut import _top
+    from .low_level import unit_share
+    parts = unit_share(B, airport, to_xy)[1]
+    if not parts:
+        return None
+    air_b = unary_union([air_polys[int(j)] for j in
+                         tree.query(B.buffer(50.0), predicate="intersects")])
+    return _top(parts, air_b, airport, law, to_xy, float(design_law(law).pad_frontage_m), R)
+
+
+def _next_plane(block: str, reg) -> str:
+    """The block's next free plane ref ``<block>/p<k>``."""
+    k = 1
+    while plane_ref(block, k) in reg.landings:
+        k += 1
+    return plane_ref(block, k)
+
+
 def plan_group_up(out: list, upper: _t.Mapping[str, tuple], air_polys, tree, airport,
                   law, grid: float, counts: dict, reg, skip: _t.AbstractSet[str] = frozenset()
                   ) -> dict[str, list]:
@@ -80,7 +101,6 @@ def plan_group_up(out: list, upper: _t.Mapping[str, tuple], air_polys, tree, air
     pads another reading holds (the storey shells)."""
     from ..airport.split_level import BAND_M
     from .low_level import UP_KIND, level_cut, unit_share
-    from .station_level import block_top, next_plane
     if not upper or airport is None or getattr(airport, "frame", None) is None:
         return {}
     held = reg.held
@@ -105,7 +125,7 @@ def plan_group_up(out: list, upper: _t.Mapping[str, tuple], air_polys, tree, air
             _refuse(counts, ref, "no held block of its unit")
             continue
         block = min(cand, key=lambda k: (block_union[k].distance(P), k))
-        top = block_top(block_union[block], airport, air_polys, tree, law, to_xy, Polygon())
+        top = _block_top(block_union[block], airport, air_polys, tree, law, to_xy, Polygon())
         if top is None or abs(top - t) > BAND_M:
             _refuse(counts, ref, f"block {block} top {top} is not the unit's floor {t:+.2f}")
             continue
@@ -119,7 +139,7 @@ def plan_group_up(out: list, upper: _t.Mapping[str, tuple], air_polys, tree, air
             _refuse(counts, ref, "no level left off the airside")
             continue
         H, L, S = cut
-        lv = next_plane(block, reg)
+        lv = _next_plane(block, reg)
         tmpl = regs[0]
         done[ref] = ([_dc.replace(tmpl, polygon=q) for q in nonempty_polygon_parts(H)]
                      + [_dc.replace(tmpl, ref=lv, polygon=q) for q in nonempty_polygon_parts(L)]

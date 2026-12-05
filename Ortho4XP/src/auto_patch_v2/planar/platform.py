@@ -187,7 +187,7 @@ def _shell_held(pr, P, tree, air_polys, near: float, dem, slope_max: float, plat
 def platform_split(base_regions, pad_regions, law: Law,
                    grid: float = 0.0, dem=None, airport=None, *,
                    reg: Registries, storey: _t.Mapping[str, float] | None = None,
-                   seeds: _t.Sequence = (), shells: _t.Sequence = (),
+                   shells: _t.Sequence = (),
                    upper: _t.Mapping[str, tuple] | None = None, past=None,
                    seat=None) -> tuple[list, dict]:
     """THE BLOCK PLANNER (module docstring).  Returns ``(pad_regions,
@@ -375,13 +375,10 @@ def platform_split(base_regions, pad_regions, law: Law,
         # #1938: a structure face (a tunnel ramp, its walls) is no collar's
         structures=[r.polygon for r in base_regions if r.polygon is not None
                     and _is_structure(law, r.role)]))
-    # owner RULINGS 2026-10-19ai (#809): a held block whose unit carries
-    # its own one-storey step gets a second, LOWER level along it, tied to
-    # the block's datum (``planar/low_level``); after the landings, which
-    # clear the registry it is recorded in
-    from ..law.tables import is_structure_role
+    # the held blocks' covered cuts, storey shells' kerbs and upper levels
+    # (``planar/low_level``); after the landings, which clear the registry
+    # they are recorded in
     from .low_level import low_level_split
-    from .reach_after_pads import BEYOND
     from .unit_levels_read import publish_levels, read_levels
     # RULINGS 2026-11-25g: the units' two floors, read once (C7, C12)
     levels = read_levels(base_regions, air_polys, airport, law, shells)
@@ -389,20 +386,7 @@ def platform_split(base_regions, pad_regions, law: Law,
                           storey_lots=[(r.polygon, float(storey[str(r.ref)]))
                                        for r in base_regions if storey
                                        and str(r.ref) in storey and r.polygon is not None],
-                          air_all=[r for r in base_regions if r.polygon is not None
-                                   and not r.polygon.is_empty
-                                   and (_side(law, r.role) == "airside"
-                                        or is_structure_role(law, r.role))],
-                          beyond=[r.polygon for r in base_regions if r.polygon is not None
-                                  and BEYOND in str(r.ref)],
-                          # the pavement no aircraft reaches is offered to the
-                          # lower levels as their own ground (``beyond``), never
-                          # a lot one stands on fill above (MEASURED LFPG T2,
-                          # #1717: the corridor level lost 29-50 k m2 as "fill
-                          # along" its own unreachable apron)
-                          lots=[r.polygon for r in base_regions if r.polygon is not None
-                                and r.role in LOT_ROLES and BEYOND not in str(r.ref)],
-                          seeds=seeds, shells=shells, upper=upper, levels=levels, past=past)
+                          shells=shells, upper=upper, past=past)
     publish_levels(levels, out, reg, airport, counts)
     # RULINGS 2026-12-04f/k (spec one-seat-b2b C3, stage S1): each group's
     # lower underside levels slice its pads, after every registered level

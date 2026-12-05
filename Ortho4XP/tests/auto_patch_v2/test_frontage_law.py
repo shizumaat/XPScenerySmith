@@ -160,21 +160,6 @@ def test_the_minted_level_wins():
     assert _minted(reg, "other", -18.8) is None
 
 
-def test_held_down_skips_a_floor_zero_frame(monkeypatch):
-    from auto_patch_v2.planar import low_level as ll
-    rec = _rec()
-    member = types.SimpleNamespace(floor_zero=False, deck_kind="")
-    ap = types.SimpleNamespace(partition=types.SimpleNamespace(
-        units=[types.SimpleNamespace(members=[member])]),
-        frame=types.SimpleNamespace(entry=lambda: None))
-    monkeypatch.setattr(ll, "unit_share", lambda P, airport, to_xy: (0, []))
-    assert ll._held_down(box(0, 0, 10, 10), [rec], ap, LAW) is rec
-    assert ll._held_down(box(0, 0, 10, 10), [rec], ap, LAW,
-                         [types.SimpleNamespace(unit=0)]) is None
-    member.floor_zero = True
-    assert ll._held_down(box(0, 0, 10, 10), [rec], ap, LAW) is None
-
-
 def test_the_census_prices_a_band_vertex_off_its_floor():
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
     import check_grade as cg

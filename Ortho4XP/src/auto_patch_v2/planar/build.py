@@ -643,7 +643,7 @@ def build(airport: Airport, classification: Classification, law: Law,
     seat = seat_plan(types.SimpleNamespace(structures=tuple(tunnels), basins=tuple(basins),
                                            object_floors=tuple(floors)), airport, law)
     arr = build_arrangement(airport, classification, law, grid_m, level_b=level_b,
-                            level_seeds=seeds, shells=storeys, floors=floors,
+                            shells=storeys, floors=floors,
                             decks=tuple(decks), seat=seat)
     laps.lap("arrangement")
     stats = BuildStats(grid_m=arr.grid_m, dropped_faces=arr.dropped_faces,

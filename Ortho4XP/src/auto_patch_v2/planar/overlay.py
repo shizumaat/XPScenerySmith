@@ -320,7 +320,6 @@ def _yards_with_a_level(cells: tuple, reg: Registries, counts: dict) -> tuple:
 def build_arrangement(airport: Airport, classification: Classification,
                       law: Law, grid_m: float | None = None, *,
                       level_b: float | None = None,
-                      level_seeds: _t.Sequence = (),
                       shells: _t.Sequence = (),
                       floors: _t.Sequence = (),
                       decks: _t.Sequence = (),
@@ -329,11 +328,9 @@ def build_arrangement(airport: Airport, classification: Classification,
     registries its passes mint (:attr:`Arrangement.registries`).
     ``level_b``: the airport's object-stated level-B depth
     (``planar/level_depth.airport_level_b``), which arms the covered reach
-    read (``planar/reach_under_covers``); ``level_seeds`` the units whose
-    walls stand a storey under their zero (``planar/level_regions``), whose
-    lower levels take the unreachable pieces they touch; ``shells`` the
-    storey shells (``planar/storey_pad``), whose pads the block planner
-    holds and splits at their storeys; ``floors`` the object floors
+    read (``planar/reach_under_covers``); ``shells`` the storey shells
+    (``planar/storey_pad``), whose pads the block planner holds and carves
+    their kerbs from; ``floors`` the object floors
     (``airport/object_floor``), whose walled pits' open edges take a bank
     (``planar/pit_bank``); ``decks`` the hard decks, whose banks blend out
     over the ground round them (``planar/deck_skirt``); ``seat`` the one
@@ -568,7 +565,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                                             getattr(airport, "dem", None),
                                             airport=airport, reg=reg,
                                             storey=_storey_lots(cells),
-                                            seeds=level_seeds, shells=shells,
+                                            shells=shells,
                                             upper=upper_pad_reads(cells),
                                             past=past, seat=seat)
         _pad_clip.update(_plat)

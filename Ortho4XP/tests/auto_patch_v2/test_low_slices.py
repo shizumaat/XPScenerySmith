@@ -103,3 +103,49 @@ def test_small_and_sloped_pieces_join_the_lower_level():
     lv = flat_levels(c, slope_max=0.01, split_m=0.5)
     assert [round(x.y, 2) for x in lv] == [-4.0, 0.0]
     assert lv[0].area_m2 > 29 * 60                # the ramp joined the -4 level
+
+
+def test_no_row_spans_two_lower_levels_at_two_floors():
+    """Two lower levels of one block at two floors (two underside slices):
+    a road row naming both is withdrawn like one across a level's own riser
+    (``constraints/riser``); moved from the retired ``low_extent`` twin."""
+    import types
+
+    from auto_patch_v2.constraints import riser
+    from auto_patch_v2.model.constraints import Diff, Source
+
+    def face(i, ref, role, ring):
+        return types.SimpleNamespace(id=i, ref=ref, role=role, ring=ring, holes=())
+    faces = {0: face(0, "b", "building", (1, 2)), 1: face(1, "b/p1", "building", (3, 4)),
+             2: face(2, "b/p2", "building", (6, 7)), 3: face(3, "b/p1#strip", "building", (2, 3)),
+             4: face(4, "r", "service_road", (4, 5, 6))}
+    pm = types.SimpleNamespace(
+        faces=faces, registries=types.SimpleNamespace(landings={
+            "b/p1": {"block": "b", "kind": "low_level", "y_lo": -13.0},
+            "b/p2": {"block": "b", "kind": "low_level", "y_lo": -11.5}}),
+        ring_vertices=lambda ring: ring)
+    src = Source("g", "r")
+    rows = [Diff(4, 6, 0.01, 1.0, src),            # level to level: withdrawn
+            Diff(6, 7, 0.01, 1.0, src),            # inside the extension: kept
+            Diff(4, 5, 0.01, 1.0, src)]            # level to the road off it: kept
+    counts: dict = {}
+    assert riser.riser_exempt(rows, pm, counts) == rows[1:]
+    assert counts["riser_rows_withdrawn"] == 1
+
+
+def test_a_registered_region_on_the_block_does_not_hold_the_level(law):
+    """12-04k (2)/(3), stage S2: the reader is the only level source, so a
+    level whose area lies largely on a region a kept job registered on the
+    block (here a landing) is still read and cut on the root's own faces."""
+    e, _n = _grid()
+    reg = Registries()
+    reg.landings["building7/p9"] = {"kind": "landing", "block": "building7", "gid": 5}
+    pads = [Region("building", "building7", box(0, 0, 60, H), None, None, "groundside", "cell"),
+            Region("building", "building7/p9", box(60, 0, W, H), None, None, "groundside",
+                   "cell")]
+    counts: dict = {}
+    slice_pads(pads, [], _airport(np.where(e > 40.0, -4.0, 0.0)), law, 0.5, counts, reg=reg,
+               seat=_seat())
+    lows = {k: v for k, v in reg.landings.items() if v.get("source") == "underside"}
+    assert len(lows) == 1 and next(iter(lows.values()))["y_lo"] == -4.0
+    assert "low_level_underside_overlaps" not in counts

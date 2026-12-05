@@ -1,64 +1,32 @@
-"""THE LOWER LEVEL OF A STEPPED UNIT'S PAD (owner RULINGS 2026-10-19ai, #809;
-amends the flat-pad cut of 2026-09-30r; follows 2026-10-19y; spec
-``docs/specs/low-level-pad-spec.md``).
+"""THE LEVELS OF A HELD PAD THE UNDERSIDE DOES NOT READ, AND THE SHARED
+LEVEL CUT (owner RULINGS 2026-10-19ai, #809; 2026-12-04k: the underside
+reader, ``planar/low_slices``, is the ONLY source of a group's flat levels;
+the old lower-level sources were removed, not kept alongside).
 
-"Where an object carries its own one-storey step, its rigid pad gets a
-second, lower level along that step, tied to the airside level, and
-landside roads meet the lower level."  Measured KATL east terminal
-(33.641271, −84.416453): the terminal unit ``terminal_F`` stands on ONE
-held block (``building31/b0``, 79,176 m²) flat at the apron's 300.76 m
-while 71,302 m² of the unit's parts are authored a storey down (base
-y −13 against 0 at the apron) over ground whose DEM median is 289.5 m —
-the landside roads welded to the block's rim rode up 10 m with it.
+THE LEVEL CUT (:func:`level_cut`): a level region cut out of a held pad --
+closed by ``pad_frontage_m``, kept that distance off the airside and a
+riser's width off the other pads -- minted ``<block>/p<k>`` (the plane-pad
+grammar, ``model.planar.plane_ref``) with its RISER STRIP
+``<block>/p<k>#strip`` (a bank, skipped by every pad reader) of
+``max(identity spacing, 2 x grid)``.  The underside slicer, the covered
+cut and the upper levels cut through it.
 
-THE WITNESS IS THE OBJECT.  For each HELD block (or whole held unit) the
-pack unit standing on it (the plurality of part centres inside the pad)
-gives a TOP level ``t`` — the median authored base ``y`` of its parts at
-the welded frontage — and its LOW parts: base ``y <= t −
-[building_pad] low_level_min_step_m``.  Their plan footprints, inside the
-pad, closed by ``pad_frontage_m`` and kept off the airside by the same
-distance, are the LOW REGION.  Only a unit whose composed base reads
-STEPPED is read (``pad_blocks.unit_base``; RULINGS 2026-10-02aj (2)).
-The GROUND confirms it (#1115): the DEM median over the low region must lie
-at least ``low_level_min_step_m`` under the median over the high block —
-parts a storey under the frontage over level ground are a frontage raised
-a storey (EDDF Terminal 1's piers), not a stepped base.
-
-THE LEVEL IS TIED TO THE BLOCK.  The low region is minted as
-``<block>/p1`` (the plane-pad grammar, ``model.planar.plane_ref``) and
-registered in ``Registries.landings`` with ``kind = "low_level"``: it is an
-ordinary pad (flat), and ``constraints/platform.landing_rows`` HOLDS every
-vertex of it RIGID against the block's DATUM COLUMN at the object's own
-lower floor, ``z = D + y_lo`` (hard, after stage 1 -- the airside never
-follows it): ``y_lo`` the lowest low part, the floor the object's lower
-storey stands on (#1141: "the bottom road deck sits at ground level").
-``y_hi`` (= −``low_level_min_step_m``) and ``ground_z`` stay on the record
-as the mint's witnesses; the ground no longer places the level (KATL: it
-stood at the DEM median 289.45 m, 1.64 m over the object's floor at
-287.78, and buried the roadway's towers).  Between the two levels a
-RISER STRIP ``<block>/p1#strip`` (the block strip's spelling: a bank,
-skipped by every pad reader) of ``max(identity spacing, 2 x grid)`` — the base-profile spec's riser
-(§2 (3), Q2: the steepest cell, never a 1:3 bank under a building).
-
-The object stage never sees a second level: ``airport/placement_read``
-publishes the low pad and its strip under the BLOCK's ref at the block's
-plane (``model.planar.plane_origin_ref``), so the unit is seated as one
-body at the airside datum — the anchor of 19y.
-
-THE UPPER LEVEL, ITS MIRROR (owner answer 47, 2026-10-20, #1101: "the pad
-gets a second, UPPER rigid level, a storey above the airside level and
-tied to it; landside lots and roads meet it").  A lot §27 read as meeting
-the apron ACROSS a unit's storey (``classify.storey_edge``; it carries the
-storey's authored rise, and the classifier welded it to the pad) meets the
-held pad it touches at that storey: the pad's strip along the lot, of
-``pad_frontage_m``, kept the same distance off the airside, is minted
-``<block>/p<k>`` (``kind = "upper_level"``) with its riser strip, and
-registered with ``y`` = the rise — the LANDING's rigid row, ``z = D + y``
-(``constraints/platform.landing_rows``), so it stands a storey above the
-block and the lot comes to it.  MEASURED LPHR (38.521557, −28.716632): the
-terminal's floor at y 0 on the apron, its forecourt parapet, kerb columns
-and landside hall at +6.0; the forecourt sat at the pad's 28.6 m with the
-DEM at 34."""
+What :func:`low_level_split` still mints here: a COVERED CUTTING's level
+(``planar/covered_cut``, a cut into the terrain keeps its own seat, RULINGS
+2026-12-04a (6)), registered ``kind = "low_level"`` with its ``y_lo``; a
+storey shell's KERB; and THE UPPER LEVEL (owner answer 47, 2026-10-20,
+#1101: "the pad gets a second, UPPER rigid level, a storey above the
+airside level and tied to it; landside lots and roads meet it"): a lot §27
+read as meeting the apron ACROSS a unit's storey (``classify.storey_edge``)
+meets the held pad it touches at that storey -- the pad's strip along the
+lot, of ``pad_frontage_m``, kept the same distance off the airside, minted
+``<block>/p<k>`` (``kind = "upper_level"``) with its riser strip and
+registered with ``y`` = the rise, held ``z = D + y``
+(``constraints/platform.landing_rows``).  MEASURED LPHR (38.521557,
+-28.716632): the terminal's floor at y 0 on the apron, its forecourt
+parapet, kerb columns and landside hall at +6.0.  The underside does not
+read these levels (PHLI ``building11/p1`` +4.10: its parts there carry no
+ground feet), so they stay here until it does."""
 from __future__ import annotations
 
 import dataclasses as _dc
@@ -77,7 +45,7 @@ from ..geom.valid_area import valid_area
 from ..model.planar import STRIP_SUFFIX, plane_ref
 from ..model.registries import Registries
 
-__all__ = ["LOW_KIND", "UP_KIND", "level_cut", "low_level_split", "plan_low", "plan_up",
+__all__ = ["LOW_KIND", "UP_KIND", "level_cut", "low_level_split", "plan_up",
            "stand_floor", "top_level", "unit_share", "walled_feet"]
 
 #: the ``Registries.landings`` record kind of a lower level (a ramp
@@ -291,93 +259,6 @@ def _low_plane(ys: _t.Sequence[float], t: float) -> "float | None":
     return med if n >= need else None
 
 
-def plan_low(P, air, airport, law, grid: float, others=None, refused=None, down=None
-             ) -> "tuple[_t.Any, _t.Any, _t.Any, dict] | None":
-    """``(high, low, strip, record)`` for one held pad ``P`` (module
-    docstring), or ``None`` where its unit carries no lower storey — or
-    where the ground under the low region does not lie at least that
-    storey under the ground of the high block (#1115; the reason is
-    appended to ``refused``).
-
-    EVERY OPERAND IS A VALID AREA (#1098): a held pad, the apron or a
-    neighbour pad may arrive self-touching or on a fixed precision model,
-    and an overlay of the low region against it then raised ``side
-    location conflict`` and cost the airport its whole patch (EDDF).
-    ``geom/valid_area`` reads each one's area before it is cut.
-
-    ``down``: the unit's HELD two-floor record a storey DOWN
-    (``airport/unit_storey.UnitLevels``, RULINGS 2026-11-25g; spec
-    ``terminal-frontage-split-level-20261125.md`` §2 C7): the record is the
-    witness -- pack and ground already read (its verdict) -- so neither the
-    ``unit_base`` STEPPED pre-gate nor the ground drop is asked, the low
-    region need only be a pad's worth (``[building_pad] min_area_m2``: the
-    record's plan is the terminal-sized one), and the level stands at the
-    record's rise (G = D + rise).  The record's airside floor must be the
-    pad's top (doubt refuses).  MEASURED LDSP ``building1``: top +3.00
-    (the apron's objects), the landside hall's parts at -2.4 .. -2.9 over
-    2,927 m2, rise -5.70, ground 17.16 -> 11.41."""
-    P, air = valid_area(P), valid_area(air)
-    bp = law.tables.structures.building_pad
-    step_min = float(getattr(bp, "low_level_min_step_m", 0.0) or 0.0)
-    if step_min <= 0.0:
-        return None
-    from ..law.tables import design as design_law
-    near = float(design_law(law).pad_frontage_m)
-    pmin = float(bp.min_area_m2)
-    to_xy = airport.frame.entry()
-    parts = _unit_parts(P, airport, to_xy)
-    if not parts:
-        return None
-    top = top_level(parts, air, airport, law, to_xy, near)
-    if top is None:
-        return None
-    t, y_feet = top
-    if down is not None:
-        if abs(t - float(down.air_y)) > _plane_band():
-            if refused is not None:
-                refused.append(f"top {t:+.2f} is not the record's floor {down.air_y:+.2f}")
-            return None
-        y_feet = None
-    elif y_feet is not None:
-        step_min = 2.0 * _plane_band()
-    low_parts = [p for p, _xy in parts if p.base_y <= t - step_min]
-    if not low_parts:
-        return None
-    polys = [g for p in low_parts for rg in p.rings
-             if (g := _ring_poly(rg, to_xy)) is not None]
-    if not polys:
-        return None
-    cut = level_cut(P, unary_union(polys), air, others, law, grid, pmin, airport,
-                    unit_min=pmin if down is not None else None, frontage=down is not None)
-    if cut is None:
-        return None
-    H, L, S = cut
-    dem = getattr(airport, "dem", None)
-    g_lo, g_hi = _ground(L, dem, near), _ground(H, dem, near)
-    if down is None and y_feet is None and (g_lo is None or g_hi is None
-                                            or g_hi - g_lo < step_min):
-        # THE GROUND IS THE OTHER HALF OF THE WITNESS (#1115): a storey of
-        # the object stands a storey down only where its own ground does.
-        # MEASURED EDDF Terminal 1: frontage parts at y 6-17 (piers, decks)
-        # made the unit's ground-floor parts "low", over ground 0.1 m and
-        # -5.9 m from the block's — a lower level 3 m into level ground
-        # that relaxed 1,092 pad rows.  KATL ``terminal_F``: 11.7 m down.
-        if refused is not None:
-            refused.append(f"ground drop {_fmt(g_hi, g_lo)} < {step_min:g} m")
-        return None
-    # the lower storey's FLOOR: its walls' plane where the feet read it,
-    # else the lowest low part (KATL: both -13)
-    y_floor = (float(down.rise) if down is not None else
-               (y_feet if y_feet is not None else min(p.base_y for p in low_parts)) - t)
-    witness = "unit_levels" if down is not None else ("feet" if y_feet is not None
-                                                       else "frontage")
-    rec = {"witness": witness, "top_y": round(t, 3),
-           "y_lo": round(y_floor, 3), "y_hi": round(-step_min, 3),
-           "low_parts": len(low_parts), "area_m2": round(L.area, 1),
-           "ground_z": g_lo, "ground_high_z": g_hi}
-    return H, L, S, rec
-
-
 def top_level(parts, air, airport, law, to_xy, near: float
               ) -> "tuple[float, float | None] | None":
     """``(t, y_feet)``: the TOP level ``t`` a held pad's unit ``parts``
@@ -559,10 +440,6 @@ def _overlay(a, b, op: str, grid: float):
                                     shapely.set_precision(b, g), grid_size=g)
 
 
-def _fmt(g_hi, g_lo) -> str:
-    return "n/a" if g_hi is None or g_lo is None else f"{g_hi - g_lo:+.2f}"
-
-
 def plan_up(P, air, lots, rise: float, law, grid: float, others=None, floor=None
             ) -> "tuple[_t.Any, _t.Any, _t.Any, dict] | None":
     """``(high, upper, strip, record)`` for one held pad ``P`` touching the
@@ -628,38 +505,25 @@ def _ground(L, dem, step: float) -> "float | None":
 def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
                     law, grid: float, counts: dict, *, reg: Registries,
                     storey_lots: _t.Sequence = (),
-                    air_all: _t.Sequence | None = None,
-                    beyond: _t.Sequence = (),
-                    lots: _t.Sequence = (), seeds: _t.Sequence = (),
                     shells: _t.Sequence = (),
-                    upper: _t.Mapping[str, tuple] | None = None,
-                    levels: _t.Sequence = (), past=None) -> list:
-    """The pad regions ``out`` with every held block whose unit carries a
-    lower storey split into its high block, its low level ``<ref>/p1`` and
-    the riser strip (module docstring); each low level registered in
-    ``reg.landings``.  ``storey_lots`` — ``(polygon, rise)`` of the lots
-    met across a storey — give the held pads they touch an UPPER level.
-    Each lower level then extends over its group's lower footprint
-    (``planar/low_extent``, #1306/#1302), kept off ``air_all`` -- every
-    airside or structure REGION, the zones among them (default: ``air_polys`` as
-    pavement); ``beyond`` the apron pieces no aircraft reaches once the
-    pads stand (``planar/reach_after_pads``), which it takes in; ``lots``
-    the parking lots a level's fill band is cut along (``planar/low_fill``);
-    ``seeds`` the units whose walls stand a storey under their zero, whose
-    lower levels take the unreachable pieces they touch
-    (``planar/level_regions.seed_levels``, round 4); ``shells`` the storey
-    shells (``planar/storey_pad``, #2062), whose pads are split at their
-    own storeys through the same level / strip / landing grammar and read
-    by none of the readings above (their levels are never extended); ``upper``
-    the pads under a unit's upper storey (``planar/group_up``, #2068), taken
-    first, held or not, as their unit block's upper level; ``levels`` the
-    units' two-floor records (``airport/unit_storey.unit_levels``): a held
-    record a storey down is its block's witness (:func:`plan_low`'s
-    ``down``, spec 2026-11-25 §2 C7); ``past`` the floors and levels either
-    side of the units' retaining walls (``planar/upper_level.past_wall``)."""
-    from ..airport.obj8_grade import STEPPED
-    from .group_low import plan_group_low
-    from .pad_blocks import unit_base
+                    upper: _t.Mapping[str, tuple] | None = None, past=None) -> list:
+    """The pad regions ``out`` with every held block over a COVERED CUTTING
+    split into its high block, the cut's level ``<ref>/p1`` and the riser
+    strip (``planar/covered_cut``: a cut into the terrain keeps its own
+    seat, RULINGS 2026-12-04a (6)); each registered in ``reg.landings``.
+    A STOREY SHELL's pad (``planar/storey_pad``, #2062) has its KERB carved
+    out (:func:`_shell_kerb`).  ``storey_lots`` -- ``(polygon, rise)`` of
+    the lots met across a storey -- give the held pads they touch an UPPER
+    level; ``upper`` the pads under a unit's upper storey
+    (``planar/group_up``, #2068); ``past`` the floors and levels either side
+    of the units' retaining walls (``planar/upper_level.past_wall``).
+
+    EVERY LOWER LEVEL of a group is its underside's (owner RULINGS
+    2026-12-04k (2)/(3): the underside reader is the ONLY level source,
+    ``planar/low_slices``): the old lower-level sources (the unit's stepped
+    base, its two-floor record, the group's trench pads, the station's own
+    pad, the frame's airside floor and its extents, the level seeds and the
+    storey shells' storeys) are removed, not kept alongside."""
     if (airport is None or getattr(airport, "frame", None) is None
             or not air_polys):
         return out
@@ -672,14 +536,9 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
         if h is not None and r.polygon is not None:
             groups.setdefault(ref, []).append(r)
     done: dict[str, list | None] = {}
-    floor_of = _group_floors(airport, air_polys, tree, law)
-    from .covered_cut import covered_corridors, plan_covered, station_corridors
+    from .covered_cut import covered_corridors, plan_covered
     cov = covered_corridors(airport, law)
     cov_reach = covered_corridors(airport, law, widen=1.0) if cov is not None else None
-    # the station's own lower pad (RULINGS 2026-11-03b (6), #1739)
-    st = station_corridors(airport, law)
-    st_reach = station_corridors(airport, law, widen=1.0) if st is not None else None
-    st_open = station_corridors(airport, law, open_only=True) if st is not None else None
     cut_levels: dict[str, tuple] = {}
     by_pad = {str(sh.pad_ref): sh for sh in shells}
     from .group_up import plan_group_up
@@ -689,13 +548,12 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
         if ref in done:
             continue
         if ref in by_pad:
-            done[ref] = _shell_split(ref, regs, by_pad[ref], air_polys, tree, law, grid, reg,
-                                     out)
+            done[ref] = _shell_kerb(ref, regs, by_pad[ref], grid, reg)
             continue
-        if held[ref].get("conforming"):
+        if cov is None or held[ref].get("conforming"):
             continue
         P = unary_union([r.polygon for r in regs])
-        if P.is_empty:
+        if P.is_empty or not P.intersects(cov):
             continue
         air = unary_union([air_polys[int(j)] for j in
                            tree.query(P.buffer(50.0), predicate="intersects")])
@@ -706,46 +564,20 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
         P1 = P.buffer(1.0)
         others = unary_union([r.polygon for r in out if str(r.ref) != ref
                               and r.polygon is not None and r.polygon.intersects(P1)])
+        why: list = []
         try:
-            why: list = []
             # a covered cutting under the pad is its lower level at the
             # objects' bottom (``planar/covered_cut``, #1333)
-            got = (plan_covered(P, air, airport, law, grid, cov, others, why, cov_reach)
-                   if cov is not None and P.intersects(cov) else None)
-            if why:
-                k = "covered_cut_refused"
-                counts[k] = counts.get(k, 0) + 1
-                counts.setdefault(k + "_list", []).append(f"{ref}: {why[0]}")
-                why = []
-            if got is None and unit_base(P, airport)[0] == STEPPED:
-                got = plan_low(P, air, airport, law, grid, others, why)
-            if got is None and (down := _held_down(P, levels, airport, law, seeds)) is not None:
-                why = []
-                got = plan_low(P, air, airport, law, grid, others, why, down=down)
-            if got is None:
-                # a pad holding ONE level a storey under its group's floor
-                # is the group's lower level (``planar/group_low``, #1214
-                # round 7: LFPG T2's trench pads)
-                gwhy: list = []
-                got = plan_group_low(P, air, airport, law, grid, others, floor_of, gwhy)
-                if gwhy:
-                    k = "low_level_group_refused"
-                    counts[k] = counts.get(k, 0) + 1
-                    counts.setdefault(k + "_list", []).append(f"{ref}: {gwhy[0]}")
-                if got is not None:
-                    why = []
-                    counts["low_level_group"] = counts.get("low_level_group", 0) + 1
+            got = plan_covered(P, air, airport, law, grid, cov, others, why, cov_reach)
         except GEOSException as exc:
             # an overlay GEOS still refuses on valid areas: the block stays
-            # ONE level (the pre-#809 pad) and the refusal is counted, never
-            # a lost airport (#1098)
-            counts["low_level_refused"] = counts.get("low_level_refused", 0) + 1
-            counts.setdefault("low_level_refused_list", []).append(f"{ref}: {exc}")
-            continue
+            # ONE level and the refusal is counted, never a lost airport (#1098)
+            got, why = None, [str(exc)]
+        if why:
+            k = "covered_cut_refused"
+            counts[k] = counts.get(k, 0) + 1
+            counts.setdefault(k + "_list", []).append(f"{ref}: {why[0]}")
         if got is None:
-            if why:
-                counts["low_level_no_ground_step"] = counts.get("low_level_no_ground_step", 0) + 1
-                counts.setdefault("low_level_no_ground_step_list", []).append(f"{ref}: {why[0]}")
             continue
         H, L, S, rec = got
         tmpl = regs[0]
@@ -756,14 +588,7 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
                         for q in nonempty_polygon_parts(S)])
         reg.landings[low] = {"block": ref, "y": rec["y_lo"], "deck": None,
                              "kind": LOW_KIND, **rec}
-        if rec.get("witness") == "covered_cut":
-            cut_levels[low] = (L, ref, float(rec["y_lo"]))
-    if st is not None:
-        # a station on a pad that is not itself held (#1739): the level is
-        # its group's held block's (``planar/station_level``)
-        from .station_level import station_split
-        out = station_split(out, held, st, st_reach, st_open, air_polys, tree, airport,
-                            law, grid, counts, reg, cut_levels)
+        cut_levels[low] = (L, ref, float(rec["y_lo"]))
     _upper_split({r: g for r, g in groups.items() if r not in by_pad and not (
                      r in done and r in (upper or {}))}, done, out, tree,
                  air_polys, storey_lots, law, grid, reg, airport, past)
@@ -775,12 +600,8 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
                             + [r.polygon for rs in done.values() if rs for r in rs]
                             + list(air_polys))
         reg.landing_runouts.update(cut_runouts(cut_levels, held, airport, law, taken,
-                                               grid, counts,
-                                               rail=bool(counts.get("station_levels"))))
-    from .low_extent import AirRegion, extend_levels
-    air_all = air_all if air_all is not None else [AirRegion(g, "cell") for g in air_polys]
-    frames = _frame_seeds(groups, done, held, airport, law)
-    if not done and not seeds and not frames:
+                                               grid, counts))
+    if not done:
         return out
     res: list = []
     for r in out:
@@ -791,18 +612,6 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
                 done[ref] = None
             continue
         res.append(r)
-    res = extend_levels(res, reg, air_all, airport, law, grid, counts, beyond, frames)
-    res = _seeded(res, reg, seeds, air_all, airport, law, grid, counts, beyond, lots)
-    # one region, one depth (``planar/level_regions.region_depths``, round 4)
-    from .level_regions import region_depths
-    res = region_depths(res, reg, law, grid, counts)
-    # 28s (3) (#1572): a lower level's fill along a lot is cut off
-    from .low_fill import cut_fill_bands
-    res = cut_fill_bands(res, reg, lots, airport, law, grid, counts, LOW_KIND)
-    counts["low_levels"] = sum(1 for v in reg.landings.values() if v.get("kind") == LOW_KIND)
-    counts["low_level_list"] = "; ".join(
-        f"{k} on {v['block']} band [{v['y_lo']:+.2f}, {v['y_hi']:+.2f}] {v['area_m2']:g} m2"
-        for k, v in sorted(reg.landings.items()) if v.get("kind") == LOW_KIND)
     counts["covered_cut_levels"] = "; ".join(
         f"{k} on {v['block']} y {v['y_lo']:+.2f} {v['area_m2']:g} m2 (cut {v['cut_m2']:g} m2, "
         f"off {v.get('off_roads', 0)} roads {v.get('off_roads_m2', 0.0):g} m2, "
@@ -815,120 +624,27 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
     return res
 
 
-def _held_down(P, levels: _t.Sequence, airport, law, seeds: _t.Sequence = ()):
-    """The two-floor record a storey DOWN the frontage law takes
-    (``unit_storey.frontage_held``) of the unit standing on the pad ``P``
-    (:func:`unit_share`) and carried by it (``unit_storey.carried_by``),
-    or ``None`` -- never a ``floor_zero``
-    frame's (``_frame_seeds`` mints its level, KATL Terminal F) nor a seed
-    unit's (``planar/level_regions``)."""
-    from ..airport.unit_storey import carried_by, frontage_held
-    down = {r.unit: r for r in levels if r.rise < 0.0}
-    if not down:
-        return None
-    ui, _p = unit_share(P, airport, airport.frame.entry())
-    if ui is None or ui not in down or ui in {int(s.unit) for s in seeds}:
-        return None
-    if not carried_by(down[ui], P) or not frontage_held(down[ui], airport, law):
-        return None
-    if any(getattr(m, "floor_zero", False) for m in airport.partition.units[ui].members):
-        return None
-    return down[ui]
-
-
-def _frame_seeds(groups: _t.Mapping[str, list], done: _t.Mapping, held: _t.Mapping,
-                airport, law) -> list[dict]:
-    """THE LOWER PAD OF A FRAME READ AT ITS AIRSIDE FLOOR (spec 2120-F R3;
-    owner RULINGS 2026-11-16x): every held block, minted no level, whose
-    plurality unit (:func:`unit_share`) is a ``floor_zero`` frame
-    (``airport/airside_floor``) SEEDS its lower level -- a record of no
-    region (top ``y`` 0, the frame's zero standing on the apron; ``y_hi``
-    a storey down), which ``planar/low_extent.extend_levels`` extends over
-    the frame's own lower footprint at the frame's LOWER FLOOR ``y_feet``
-    (27h: the objects' bottom -- the lowest substantial plane of the
-    frame's walled feet a storey down, ``foot_planes.floor_plane``, the
-    plane ``airside_floor`` read as ``y_l``; KATL Terminal F: -15.00, its
-    curb and mezzanine walls at -11 / -8 stand on that floor's
-    structures)."""
-    part = getattr(airport, "partition", None)
-    if part is None or getattr(airport, "frame", None) is None:
-        return []
-    from ..geom.foot_planes import frame_floor
-    to_xy = airport.frame.entry()
-    step = float(law.tables.structures.building_pad.low_level_min_step_m)
-    out = []
-    for ref, regs in sorted(groups.items()):
-        if ref in done or held[ref].get("conforming"):
-            continue
-        ui, _p = unit_share(unary_union([r.polygon for r in regs]), airport, to_xy)
-        if ui is None or not any(getattr(m, "floor_zero", False)
-                                 for m in part.units[ui].members):
-            continue
-        y = frame_floor(part.units[ui], step,
-                        float(law.tables.structures.placement.chain_min_height_m))
-        if y is None:
-            continue
-        out.append({"kind": LOW_KIND, "block": ref, "deck": None, "top_y": 0.0,
-                    "y_hi": -step, "y_feet": y, "witness": "airside_floor", "seed": True})
-    return out
-
-
-def _shell_split(ref: str, regs: list, shell, air_polys, tree, law, grid: float,
-                 reg: Registries, pads: list) -> list:
-    """A storey shell's pad regions ``regs`` split at its storeys
-    (``planar/storey_pad.shell_levels``), each level registered in
-    ``reg.landings``; its KERB (``StoreyShell.kerb``, spec A2 (3)) carved
-    out first and minted ``<pad>#kerb#strip``, its wall records on the
-    pad's held record (``planar/foot_kerb``'s shape, read by
-    ``airport/riser_wall``).  ``pads`` the pad regions (the other pads the
-    levels keep a riser's width off)."""
+def _shell_kerb(ref: str, regs: list, shell, grid: float, reg: Registries) -> list:
+    """A storey shell's pad regions ``regs`` with its KERB
+    (``StoreyShell.kerb``, spec A2 (3)) carved out and minted
+    ``<pad>#kerb#strip``, its wall records on the pad's held record
+    (``planar/foot_kerb``'s shape, read by ``airport/riser_wall``).  The
+    shell's storeys are its underside's levels (``planar/low_slices``,
+    RULINGS 2026-12-04k): no level is minted here."""
     from ..model.planar import kerb_ref
-    from .storey_pad import shell_levels
     P = unary_union([r.polygon for r in regs])
-    air = unary_union([air_polys[int(j)] for j in
-                       tree.query(P.buffer(50.0), predicate="intersects")])
     K = valid_area(P.intersection(shell.kerb)) if shell.kerb is not None else Polygon()
     K = valid_area(unary_union([q for q in nonempty_polygon_parts(K)
                                 if q.area >= max(grid * grid, 1.0)]))
-    P1 = P.buffer(1.0)
-    others = unary_union([r.polygon for r in pads if str(r.ref) != ref
-                          and r.polygon is not None and r.polygon.intersects(P1)])
-    H, levels = shell_levels(valid_area(P.difference(K)), shell, air, law, grid, others)
     tmpl = regs[0]
-    out = [_dc.replace(tmpl, polygon=q) for q in nonempty_polygon_parts(H)]
-    if not K.is_empty:
-        out += [_dc.replace(tmpl, ref=kerb_ref(ref), polygon=q) for q in nonempty_polygon_parts(K)]
-        reg.held[ref] = {**reg.held[ref], "kerbs": [
-            k for k in shell.kerbs if Polygon(k["ring"]).intersects(K)]}
-    for lref, U, S, rec in levels:
-        out += [_dc.replace(tmpl, ref=lref, polygon=q) for q in nonempty_polygon_parts(U)]
-        out += [_dc.replace(tmpl, ref=lref + STRIP_SUFFIX, polygon=q)
-                for q in nonempty_polygon_parts(S)]
-        reg.landings[lref] = {"block": ref, "deck": None, **rec}
+    if K.is_empty:
+        return list(regs)
+    out = [_dc.replace(tmpl, polygon=q) for q in nonempty_polygon_parts(valid_area(
+        P.difference(K)))]
+    out += [_dc.replace(tmpl, ref=kerb_ref(ref), polygon=q) for q in nonempty_polygon_parts(K)]
+    reg.held[ref] = {**reg.held[ref], "kerbs": [
+        k for k in shell.kerbs if Polygon(k["ring"]).intersects(K)]}
     return out
-
-
-def _seeded(regs: list, reg: Registries, seeds, air_all, airport, law, grid: float,
-            counts: dict, beyond, lots=()) -> list:
-    """``regs`` with the seeds' lower levels (``planar/level_regions``)."""
-    if not seeds:
-        return regs
-    from .level_regions import seed_levels
-    return seed_levels(regs, reg, seeds, air_all, airport, law, grid, counts, beyond,
-                       lots=lots)
-
-
-def _group_floors(airport, air_polys, tree, law) -> _t.Callable[[int], _t.Any]:
-    """``ui -> group_low.group_floor`` of the partition unit, memoised per
-    split (one stand read, the airside about each unit)."""
-    from .group_low import group_floor
-    to_xy = airport.frame.entry()
-    stands = _stands_xy(airport, to_xy)
-    cache: dict = {}
-
-    def air_of(poly):
-        return unary_union([air_polys[int(j)] for j in tree.query(poly, predicate="intersects")])
-    return lambda ui: group_floor(ui, airport, air_of, stands, law, to_xy, cache)
 
 
 def _upper_split(groups, done, out, tree, air_polys, storey_lots, law,

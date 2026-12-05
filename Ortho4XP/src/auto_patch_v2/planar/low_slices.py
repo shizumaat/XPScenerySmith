@@ -27,9 +27,11 @@ seat_plan``: no routed group is sliced, seat before slice, 12-04a (0)):
    (the block's level on the ground line, C1): block-relative, so the seat
    pins it at its block's level + ``y_lo``.
 
-STAGE S1 IS ADDITIVE: a lower level whose region holds a registered level
-(the old level sources') is not cut and is listed
-(``low_level_underside_overlaps``); stage S2 replaces those sources.
+THE READER IS THE ONLY LEVEL SOURCE (12-04k (2)/(3), stage S2): the old
+lower-level sources are removed, so a level is read and cut wherever the
+root's cells stand; a region a kept job registered on the block (a covered
+cut, a ramp landing, an upper level) lies outside the root's own faces and
+``level_cut`` keeps the slice a riser off it.
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -49,11 +51,7 @@ from ..model.planar import STRIP_SUFFIX, plane_of, plane_ref
 from ..model.planar import level_pad_ref as _root
 from ..model.registries import Registries
 
-__all__ = ["OVERLAP_SHARE", "slice_pads"]
-
-#: a lower level with this share of its area on a registered level is that
-#: level's (S1 leaves it to the old source)
-OVERLAP_SHARE = 0.1
+__all__ = ["slice_pads"]
 #: the least cells that read the root's own level (``group_pads.LEVEL_CELLS_MIN``,
 #: the seat's own-level evidence)
 ROOT_CELLS_MIN = 50
@@ -185,7 +183,7 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     ground = [g for g in ground if g is not None and not g.is_empty]
     ground_tree = STRtree(ground) if ground else None
     done: dict[str, list] = {}
-    made, overlaps, refused, log = [], [], [], []
+    made, refused, log = [], [], []
     for i, key in enumerate(keys):
         cells = over.get(i)
         if not cells:
@@ -199,24 +197,10 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         if not lows:
             continue
         P = valid_area(unary_union([r.polygon for r in roots[key]]))
-        landed = list(by_block.get(key, ()))
-        L_reg = unary_union([r.polygon for r in landed]) if landed else None
-        # a registered level's region is listed for S2 before the root
-        # filter, so a level the root reads as its own is listed too
-        area0 = {id(lv): _cell_area(c.take(ix), lv.cells) for lv in lows}
-        held_by = set()
-        for lv in lows:
-            L0 = area0[id(lv)]
-            if L_reg is not None and L0.intersection(L_reg).area >= OVERLAP_SHARE * L0.area:
-                held_by.add(id(lv))
-                overlaps.append(f"{key} y {lv.y:+.2f} {lv.area_m2:g} m2 on "
-                                + ",".join(sorted({str(r.ref).split('#', 1)[0]
-                                                   for r in landed
-                                                   if r.polygon.intersects(L0)})))
-        lows = [lv for lv in _under_root(lows, c, ix, P, split, storey)
-                if id(lv) not in held_by]
+        lows = _under_root(lows, c, ix, P, split, storey)
         if not lows:
             continue
+        area0 = {id(lv): _cell_area(c.take(ix), lv.cells) for lv in lows}
         own = {id(r) for r in roots[key]}
         others = [all_regs[int(j)].polygon for j in all_tree.query(P.buffer(1.0),
                                                                    predicate="intersects")
@@ -265,7 +249,7 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                           "gid": int(g), "y_level": lv.y, "y_root": y0,
                           "witness": SOURCE}
         done[key] = regs
-    if not done and not overlaps and not refused:
+    if not done and not refused:
         return out
     cut = {id(r): k for k in done for r in roots[k]}
     res: list = []
@@ -281,7 +265,6 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     counts["low_level_underside_list"] = "; ".join(
         f"{k} on {v['block']} g{v['gid']} y {v['y_level']:+.2f} (y_lo {v['y_lo']:+.2f}) "
         f"{v['area_m2']:g} m2" for k, v in sorted(lands.items()) if v.get("source") == SOURCE)
-    counts["low_level_underside_overlaps"] = "; ".join(overlaps)
     counts["low_level_underside_refused"] = "; ".join(refused)
     if log:
         counts["low_level_underside_many"] = len(log)

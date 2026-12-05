@@ -395,13 +395,6 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     from .wall_zone import retaining_lines, split
     held = retaining_lines(walls)
     tops = _wall_levels(planar, held, xy)   # wall-slope ground at top / foot
-    # a wall that joins a lower level holds its foot strip at the level
-    # (``planar/low_extent._join_walls``, #1306): not at its foot, not at DEM
-    from .platform import landing_vertices
-    lands = getattr(getattr(planar, "registries", None), "landings", None) or {}
-    levelled = {v for r, vs in (landing_vertices(planar).items() if lands else ())
-                if lands[r].get("wall_strips") for v in vs}
-    tops = {v: t for v, t in tops.items() if v not in levelled}
     rep["zone_flat"] = 0
     pave = frozenset(r for r, spec in law.tables.precedence.roles.items()
                      if spec.value and spec.side == "airside")
@@ -473,8 +466,6 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
            if planar.vertices[v].dem_z is not None and v in xy}
     from .wall_zone import foot_ground
     for v, dz in sorted(foot_ground(dem, xy, held).items()):
-        if v in levelled:
-            continue
         bands.append(Band(v, dz, dz,
                           Source("wall_terrace", BEYOND_WALL_RULING, (f"vertex:{v}",))))
     rep["beyond_wall_ground"] = len(bands) - len(cs.bands)
@@ -677,13 +668,6 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # under its ground (``constraints/apron_shelf``)
     from .apron_shelf import shelf_release
     cs, rep["shelf_release"] = shelf_release(planar, law, cs, levels)
-    # #1214 round 7: a group's lower level is PINNED at its group's zero
-    # read on stage 1's airside (``constraints/group_level``)
-    from .group_level import group_level_rewrite
-    cs, rep["group_level"] = group_level_rewrite(planar, law, cs, levels)
-    free = rep["group_level"].pop("free", None)
-    if free:
-        rep["stage2_free"] = free
     # #2090 A4, LAST: the AGP groups' datum read on stage 1's levels; every
     # row a group's geometry minted moves by its delta (``constraints/agp_level``)
     from .agp_level import REPORT_KEY, datum_rewrite

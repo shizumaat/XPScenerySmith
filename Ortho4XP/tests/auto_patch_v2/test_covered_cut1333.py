@@ -132,20 +132,6 @@ def test_a_minted_level_keeps_its_cut_and_the_rest_is_trimmed():
     assert all(r.polygon.intersection(rest).area < 1e-6 for r in out)
 
 
-def test_a_covered_cut_level_does_not_extend_over_the_group():
-    from auto_patch_v2.planar.low_extent import extend_levels
-    from auto_patch_v2.planar.overlay import Region
-    ap = _airport(FRONT + TRENCH, [_way(100.0, -100.0, 250.0)])
-    reg = Registries()
-    reg.landings["building8/p1"] = {"block": "building8", "kind": "low_level",
-                                    "witness": CC.WITNESS, "top_y": 0.0, "y_hi": -2.0}
-    regs = [Region("building", "building8/p1", box(90, 0, 110, 250), None, None,
-                   "airside", "cell")]
-    from auto_patch_v2.planar.low_extent import AirRegion
-    got = extend_levels(regs, reg, [AirRegion(AIR, "cell")], ap, LAW, 0.5, {})
-    assert got == regs
-
-
 def test_a_pad_fill_never_takes_a_mapped_cutting(monkeypatch):
     """#1179 at the fills' mint (19ap): the plate over the corridor the
     pad lost is no landing there (LFLL: 16 fills at 239.3-239.8 m over the

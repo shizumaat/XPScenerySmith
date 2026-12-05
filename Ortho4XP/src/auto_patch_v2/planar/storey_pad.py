@@ -4,14 +4,10 @@ open sides are visible ... and all their wall bottoms are on terrain"; spec
 ``docs/specs/2062-storey-shell-spec.md`` §1, §3 R1, Amendment A1).
 
 A split-level building (``airport/split_level``) stands on ONE held,
-non-conforming ``building`` pad covering its plan, with one rigid level per
-storey: the BLOCK (the level the airside meets) is the pad's own face, at
-the pad's datum ``D``; every other level ``k`` is ``<pad>/p<k>`` in
-``Registries.landings``, held at ``z = D + y_k`` (``constraints/platform.
-landing_rows``), with its riser ``<pad>/p<k>#strip`` -- the grammar of the
-unit pad's lower and upper levels (``planar/low_level``); no new row, no
-new role.  The ground at every run of the building's outline is then the
-building's zero plus that run's foot: no open side, no wall in the air.
+non-conforming ``building`` pad covering its plan: the BLOCK (the level the
+airside meets) is the pad's own face, at the pad's datum ``D``.  Its other
+storeys are its underside's flat levels, sliced like any group's (owner
+RULINGS 2026-12-04k, ``planar/low_slices``): this module mints no level.
 
 THE PAD.  Its ref is the building cell under the plan with the most of it;
 its polygon the shell's plan with the rest of that cell, less the runway
@@ -76,7 +72,7 @@ from .fill_riser import _lines, riser_width
 from .split_level_pit import _largest, _road_under, _roads, back_band
 from .storey_floor import FloorCells, floor_scope, ground_datum, lowest_runs
 
-__all__ = ["read_storey_shells", "shells_key", "pit_skip", "storey_pads", "shell_levels"]
+__all__ = ["read_storey_shells", "shells_key", "pit_skip", "storey_pads"]
 
 
 def shells_key(cells, law) -> tuple:
@@ -368,43 +364,3 @@ def _floor_xy(sl: SplitLevel, floors: "FloorCells | None") -> "tuple[float, floa
         return None
     st = _stations(max(on, key=lambda r: r.length), centre)
     return (float(st[len(st) // 2][0]), float(st[len(st) // 2][1])) if st else None
-
-
-def shell_levels(P, shell: StoreyShell, air, law, grid: float, others=None
-                 ) -> tuple[_t.Any, list[tuple[str, _t.Any, _t.Any, dict]]]:
-    """``(block, [(level ref, level, riser strip, landing record)])``: the
-    held pad region ``P`` (its kerb carved out already) split at the
-    shell's levels (module docstring), the levels highest first, each kept
-    a riser's width off the airside ``air`` (the airside meets the block)
-    and off the other pads ``others`` (as ``low_level.plan_up``), carving
-    its riser out of the levels under it.  A level piece the riser could
-    not stand beside (under ``pad_frontage_m x 2 x riser``) stays in the
-    block."""
-    from ..law.tables import design as design_law
-    from .low_level import LOW_KIND, UP_KIND
-    near = float(design_law(law).pad_frontage_m)
-    w = riser_width(law, grid)
-    off = [g.buffer(w, join_style=2) for g in (air, others) if g is not None and not g.is_empty]
-    off = unary_union(off) if off else None
-    taken = Polygon()
-    levels = []
-    order = sorted((k for k in range(len(shell.levels)) if k != shell.block),
-                   key=lambda k: -shell.levels[k])
-    for k in order:
-        U = valid_area(valid_area(shell.level_regions[k]).intersection(P).difference(taken))
-        if off is not None:
-            U = valid_area(U.difference(off))
-        keep = [q for q in nonempty_polygon_parts(U) if q.area >= near * 2.0 * w]
-        if not keep:
-            continue
-        U = valid_area(unary_union(keep))
-        S = valid_area(P.intersection(U.buffer(w, join_style=2)).difference(U).difference(taken))
-        taken = valid_area(unary_union([taken, U, S]))
-        y = round(shell.y_of(k), 3)
-        rec = {"y": y, "area_m2": round(U.area, 1), "shell": shell.id}
-        if y < 0.0:
-            rec.update(y_lo=y, y_hi=y, ground_z=None)
-        rec["kind"] = UP_KIND if y > 0.0 else LOW_KIND
-        levels.append((shell.level_refs[k], U, S, rec))
-    return valid_area(P.difference(taken)), levels
-

@@ -53,27 +53,7 @@ def _terminal(low_y=-8.2):
     return front + conc + low
 
 
-def test_the_levels_are_the_seats_feet_not_the_frontage_mode(law, tmp_path):
-    """KMCI ``building26/b1``: the frontage parts' modal base (the
-    concourse, 0 / -1) read as the frontage cut the apron walls into a
-    level 12.7 m down; the stand-side floor is -5.8 and the lower storey's
-    walls stand 2.4 m under it -- under round 3's 3 m bar, the owner's
-    second pad all the same."""
-    A = _airport(_terminal(), tmp_path)
-    got = LL.plan_low(P, AIR, A, law, 0.5)
-    assert got is not None
-    H, L, S, rec = got
-    assert rec["witness"] == "feet"
-    assert rec["top_y"] == pytest.approx(-5.8)
-    assert rec["y_lo"] == pytest.approx(-8.2 + 5.8)
-    assert L.distance(AIR) >= 3.0 - 1e-6
-    assert L.area > 10_000 and H.area > 0.0 and S.area > 0.0
     # no ground veto: the owner's two pads are the object's (DEM level)
-
-
-def test_one_foot_level_is_one_pad(law, tmp_path):
-    parts = [p for p in _terminal() if p.base_y > -8.0]
-    assert LL.plan_low(P, AIR, _airport(parts, tmp_path), law, 0.5) is None
 
 
 def test_no_stands_keeps_the_round_3_reading(law, tmp_path):
@@ -81,26 +61,6 @@ def test_no_stands_keeps_the_round_3_reading(law, tmp_path):
     A.pack = types.SimpleNamespace(apt_dat_path="")
     assert LL.feet_levels(LL._unit_parts(P, A, lambda lo, la: (lo, la)), AIR, [], law,
                           lambda lo, la: (lo, la)) is None
-
-
-def test_a_block_keeps_its_lower_and_its_upper_level(law, tmp_path, monkeypatch):
-    """A two-level block touching a storey lot: the lower level ``/p1``
-    AND the upper level ``/p2`` (round 5's KMCI terminal kept only the
-    upper, ``building26/b1/p1``)."""
-    from auto_patch_v2.airport.obj8_grade import STEPPED
-    from auto_patch_v2.model.registries import Registries
-    from auto_patch_v2.planar import pad_blocks
-    monkeypatch.setattr(pad_blocks, "unit_base", lambda P, a: (STEPPED, "u"))
-    A = _airport(_terminal(), tmp_path)
-    reg = Registries()
-    reg.held["blk"] = {"unit": "blk"}
-    from auto_patch_v2.planar.overlay import Region
-    region = Region(role="building", ref="blk", polygon=P, code_number=None,
-                    code_letter=None, side="airside", source="cell")
-    lot = box(200.0, 75.0, 260.0, 95.0)               # a forecourt a storey up, east
-    LL.low_level_split([region], [AIR], A, law, 0.5, {}, reg=reg, storey_lots=[(lot, 4.8)])
-    kinds = {k: v["kind"] for k, v in reg.landings.items()}
-    assert kinds == {"blk/p1": LL.LOW_KIND, "blk/p2": LL.UP_KIND}
 
 
 def test_a_share_on_no_airside_stands_on_its_low_side():
