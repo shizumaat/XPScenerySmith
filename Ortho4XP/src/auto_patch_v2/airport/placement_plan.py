@@ -61,6 +61,7 @@ from . import anchor_rule as _ar
 from . import basin_ring as _br
 from . import line_object as _lo
 from . import obj8_split as _split
+from . import own_ground_coarsen as _ogc
 from . import placement_carrier as _pc
 from .placement_carrier import coarsen, is_elevated   # noqa: F401  (§9 / §13)
 # §2's RECORDS live next door (the 1,000-line law) and are re-exported:
@@ -1183,6 +1184,17 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             else:
                 st.own_ground.append(grp)
         for st in staged:
+            # §9 on the own-ground pieces of a placement made wholly of
+            # line parts (a vegetation object's canopy cards): one file per
+            # card hung X-Plane (``own_ground_coarsen``)
+            if (len(st.own_ground) > 1 and st.m.parts
+                    and all(p.line for p in st.m.parts)):
+                st.own_ground = _ogc.coarsen_own_ground(
+                    st.own_ground, lambda g, _s=st: _pc.ground_under(
+                        surface,
+                        _pc.foot_boxes([b for i in g for b in _s.part_boxes[i]]),
+                        _pc.hull_of(b for i in g for b in _s.part_boxes[i])),
+                    st.boxes, split_tol_m, coarsen_reach_m)
             st.carried = _pc.merge_rides(_rides_of.get(st.mi, {}), by_key,
                                          split_tol_m, st.boxes,
                                          coarsen_reach_m,

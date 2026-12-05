@@ -130,6 +130,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.object_pack",
     "auto_patch_v2.airport.one_building",
     "auto_patch_v2.airport.open_frame_seat",
+    "auto_patch_v2.airport.own_ground_coarsen",
     "auto_patch_v2.airport.pack",
     "auto_patch_v2.airport.pack_art",
     "auto_patch_v2.airport.pack_choice",

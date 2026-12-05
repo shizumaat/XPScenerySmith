@@ -295,6 +295,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.relief_skin",
         "auto_patch_v2.airport.file_verdict",
         "auto_patch_v2.airport.rider_floor",
+        "auto_patch_v2.airport.own_ground_coarsen",
         "auto_patch_v2.airport.riders",
         "auto_patch_v2.airport.ring_contact_batch",
         "auto_patch_v2.airport.road_ways",
@@ -634,6 +635,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.relief_skin",
         "auto_patch_v2.airport.file_verdict",
         "auto_patch_v2.airport.rider_floor",
+        "auto_patch_v2.airport.own_ground_coarsen",
         "auto_patch_v2.airport.riders",
         "auto_patch_v2.airport.ring_contact_batch",
         "auto_patch_v2.airport.road_bridge_ground",
@@ -1106,6 +1108,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.object_pack",
         "auto_patch_v2.airport.one_building",
         "auto_patch_v2.airport.open_frame_seat",
+        "auto_patch_v2.airport.own_ground_coarsen",
         "auto_patch_v2.airport.pack",
         "auto_patch_v2.airport.pack_art",
         "auto_patch_v2.airport.pack_choice",
@@ -1345,6 +1348,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.object_pack",
         "auto_patch_v2.airport.one_building",
         "auto_patch_v2.airport.open_frame_seat",
+        "auto_patch_v2.airport.own_ground_coarsen",
         "auto_patch_v2.airport.pack",
         "auto_patch_v2.airport.pack_art",
         "auto_patch_v2.airport.pack_choice",
@@ -1701,6 +1705,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.relief_skin",
         "auto_patch_v2.airport.file_verdict",
         "auto_patch_v2.airport.rider_floor",
+        "auto_patch_v2.airport.own_ground_coarsen",
         "auto_patch_v2.airport.riders",
         "auto_patch_v2.airport.ring_contact_batch",
         "auto_patch_v2.airport.road_ways",
@@ -2657,7 +2662,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.bridge_approach airport.deck_carry airport.deck_end_read airport.deck_riders
     airport.bridge_axis airport.bridge_witness airport.deck_surface geom.centreline
     airport.free_bridge_seat
-    airport.open_frame_seat airport.pad_level_group
+    airport.open_frame_seat airport.own_ground_coarsen airport.pad_level_group
     airport.placement_read airport.placement_record
     airport.placement_seams airport.placement_seat_tilt airport.placement_targets
     airport.pool airport.pool_memory airport.pool_slots airport.rebake_plan airport.deck_plane_ring
@@ -2812,7 +2817,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.bridge_approach airport.deck_carry airport.deck_end_read airport.deck_riders
     airport.bridge_axis airport.bridge_witness airport.deck_surface geom.centreline
     airport.free_bridge_seat
-    geom.lowest_face airport.open_frame_seat airport.pad_level_group
+    geom.lowest_face airport.open_frame_seat airport.own_ground_coarsen airport.pad_level_group
     airport.placement_read airport.placement_record airport.placement_seams
     airport.placement_seat_tilt airport.placement_targets airport.pool airport.pool_memory
     airport.pool_slots
@@ -2935,7 +2940,7 @@ CODE_MODULES["solve"] = _mods("""
      airport.entrance_seat airport.split_guard
     airport.bridge_approach airport.deck_end_read airport.deck_riders
     airport.deck_surface airport.free_bridge_seat
-    airport.open_frame_seat airport.pad_level_group
+    airport.open_frame_seat airport.own_ground_coarsen airport.pad_level_group
     airport.placement_read airport.placement_record airport.placement_seams
     airport.placement_seat_tilt airport.placement_targets airport.plate_frame
     airport.plate_ground airport.pool airport.pool_memory airport.pool_slots
@@ -3158,7 +3163,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
      airport.entrance_seat airport.split_guard
     airport.bridge_approach airport.deck_end_read airport.deck_riders
     airport.deck_surface airport.free_bridge_seat
-    airport.open_frame_seat airport.pad_level_group
+    airport.open_frame_seat airport.own_ground_coarsen airport.pad_level_group
     airport.placement_read airport.placement_record airport.placement_seams
     airport.placement_seat_tilt airport.placement_targets airport.plate_frame
     airport.plate_ground airport.pool airport.pool_memory airport.pool_slots
@@ -3406,7 +3411,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.bridge_approach airport.deck_carry airport.deck_end_read airport.deck_riders
     airport.bridge_axis airport.bridge_witness airport.deck_surface geom.centreline
     airport.free_bridge_seat
-    airport.open_frame_seat airport.pad_level_group
+    airport.open_frame_seat airport.own_ground_coarsen airport.pad_level_group
     airport.placement_read airport.placement_record
     airport.placement_seams airport.placement_seat_tilt airport.placement_targets
     airport.pool airport.pool_memory airport.rebake_plan airport.rebake_screen airport.riders
@@ -3595,7 +3600,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.bridge_approach airport.deck_carry airport.deck_end_read airport.deck_riders
     airport.bridge_axis airport.bridge_witness airport.deck_surface geom.centreline
     airport.free_bridge_seat
-    airport.open_frame_seat airport.pad_level_group
+    airport.open_frame_seat airport.own_ground_coarsen airport.pad_level_group
     airport.placement_read airport.placement_record
     airport.placement_seams airport.placement_seat_tilt airport.placement_targets
     airport.pool airport.pool_memory airport.pool_slots airport.rebake_plan airport.deck_plane_ring
