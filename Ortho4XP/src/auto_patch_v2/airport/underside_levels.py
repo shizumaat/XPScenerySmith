@@ -429,11 +429,13 @@ def _disk(r: int) -> np.ndarray:
 
 
 def _outline(m: np.ndarray, r: int) -> np.ndarray:
-    """``m`` closed by a disk of ``r`` cells, holes filled (12-04a (2))."""
+    """``m`` closed by a disk of ``r`` cells (two distance transforms),
+    holes filled (12-04a (2))."""
     from scipy import ndimage
-    if r > 0:
+    if r > 0 and m.any():
         p = np.pad(m, r + 1)
-        m = ndimage.binary_closing(p, structure=_disk(r))[r + 1:-r - 1, r + 1:-r - 1] | m
+        dil = ndimage.distance_transform_edt(~p) <= r + 0.5
+        m = (ndimage.distance_transform_edt(dil) > r + 0.5)[r + 1:-r - 1, r + 1:-r - 1] | m
     return ndimage.binary_fill_holes(m)
 
 
@@ -474,16 +476,33 @@ class _Sweep:
         self.rf = max(int(round(frontage_m / self.g.s)), 0)
         self.rn = max(int(round(0.5 * (narrow_m / self.g.s - 1.0))), 0)
         self.of = np.full(len(c.h), -1, dtype=np.int64)
+        self.yp = np.full(len(c.h), np.nan)           # per cell its piece's y, once swept
         self.own: list[list[np.ndarray]] = []     # per level its touch cells
         self.touch: list[float] = []
         self.foot: list = []                       # per level (window, mask) or None
+        self.seed: list[list] = []                 # per level its EDGE outlines
+        self.dirty: list[bool] = []                # per level: cells joined since read
+        self.read_y: list[float] = []              # per level: the y its footprint was read at
         self.wet = np.zeros(self.g.shape, dtype=bool)
 
-    def _footprint(self, k: int) -> tuple:
-        if self.foot[k] is None:
+    def _footprint(self, k: int, y: float = np.inf) -> tuple:
+        """Level ``k``'s footprint ``(window, mask)``: its cells closed by
+        ``frontage_m``, holes filled, with the outlines its EDGE pieces
+        founded (:meth:`_edge_outline`).  A footprint its later cells
+        changed is read again once the sweep has risen :data:`LEVEL_DZ`
+        past its last reading (one reading per height band)."""
+        if self.foot[k] is None or (self.dirty[k] and y > self.read_y[k] + LEVEL_DZ):
+            self.dirty[k], self.read_y[k] = False, y
             ix = np.nonzero(self.of == k)[0]
             win = self.g.window(ix, self.rf + 1)
-            self.foot[k] = (win, _outline(self.g.mask(ix, win), self.rf))
+            for (si, sj), _m in self.seed[k]:
+                win = (slice(min(win[0].start, si.start), max(win[0].stop, si.stop)),
+                       slice(min(win[1].start, sj.start), max(win[1].stop, sj.stop)))
+            m = self.g.mask(ix, win)
+            for (si, sj), sm in self.seed[k]:
+                m[si.start - win[0].start:si.stop - win[0].start,
+                  sj.start - win[1].start:sj.stop - win[1].start] |= sm
+            self.foot[k] = (win, _outline(m, self.rf))
         return self.foot[k]
 
     def _inside(self, ix: np.ndarray, y: float) -> np.ndarray:
@@ -493,7 +512,7 @@ class _Sweep:
         for k in sorted(range(len(self.touch)), key=lambda k: self.touch[k]):
             if self.touch[k] >= y - LEVEL_DZ:
                 continue
-            (si, sj), m = self._footprint(k)
+            (si, sj), m = self._footprint(k, y)
             i, j = self.g.gi[ix] - si.start, self.g.gj[ix] - sj.start
             ok = (i >= 0) & (i < m.shape[0]) & (j >= 0) & (j < m.shape[1])
             hit = np.zeros(len(ix), dtype=bool)
@@ -503,7 +522,7 @@ class _Sweep:
 
     def _join(self, ix: np.ndarray, k: int) -> None:
         self.of[ix] = k
-        self.foot[k] = None
+        self.dirty[k] = True
 
     def _carry(self, S: np.ndarray) -> tuple[np.ndarray, int, float]:
         """(b) CARRIED: ``(carried cells, |K|, g)`` of the SURFACE cells ``S``."""
@@ -547,6 +566,9 @@ class _Sweep:
         self.own.append([ix])
         self.touch.append(y)
         self.foot.append(None)
+        self.dirty.append(False)
+        self.read_y.append(-np.inf)
+        self.seed.append([])
         self.of[ix] = len(self.touch) - 1
         return len(self.touch) - 1
 
@@ -577,37 +599,30 @@ class _Sweep:
                     S = np.setdiff1d(S, car)
             if len(S):
                 cls.append(self._level(S, y, surf, kk))
+            self.yp[ix] = y
             rows.append((y, float(len(ix) * a), "surface" if surf else "edge",
                          "/".join(cls), kk, gg, -1, float(np.mean(c.e[ix])),
                          float(np.mean(c.n[ix]))))
         return rows, [pieces[k] for k in order]
 
-    def _edge_m2(self, S: np.ndarray, y: float) -> float:
-        """An EDGE piece's area: its outline closed and filled TOGETHER
-        with what already stands in the water around it (a slab's skirt
-        meets the lower walls it stands beside: the slab's outline), less
-        those wet cells and the lower levels' footprints, less its narrow
-        parts."""
-        g = self.g
-        win = g.window(S, self.rf + self.rn + 1)
-        wet = self.wet[win]
-        out = _outline(g.mask(S, win) | wet, self.rf) & ~wet & ~self._lower_in(win, y)
-        return float(_not_narrow(out, self.rn).sum()) * g.s * g.s
+    def _edge_outline(self, S: np.ndarray) -> tuple:
+        """``(window, mask)``: an EDGE piece's outline closed by
+        ``frontage_m``, holes filled (W3 (c): an EDGE piece is measured on
+        its closed, filled outline); the footprint an EDGE level founds."""
+        win = self.g.window(S, self.rf + 1)
+        return win, _outline(self.g.mask(S, win), self.rf)
 
-    def _lower_in(self, win: tuple[slice, slice], y: float) -> np.ndarray:
-        """The footprints of the levels lower than ``y`` over the window."""
-        (wi, wj) = win
-        out = np.zeros((wi.stop - wi.start, wj.stop - wj.start), dtype=bool)
-        for k in range(len(self.touch)):
-            if self.touch[k] >= y - LEVEL_DZ:
-                continue
-            (si, sj), m = self._footprint(k)
-            i0, i1 = max(si.start, wi.start), min(si.stop, wi.stop)
-            j0, j1 = max(sj.start, wj.start), min(sj.stop, wj.stop)
-            if i0 < i1 and j0 < j1:
-                out[i0 - wi.start:i1 - wi.start, j0 - wj.start:j1 - wj.start] |= \
-                    m[i0 - si.start:i1 - si.start, j0 - sj.start:j1 - sj.start]
-        return out
+    def _rim_of(self, S: np.ndarray, y: float) -> int:
+        """The level the cells next to ``S`` (8 neighbours) of a piece of
+        its own height (within :data:`LEVEL_DZ`) went to -- an EDGE along a
+        deck's side is that deck's rim -- else -1."""
+        from scipy import ndimage
+        win = self.g.window(S, 1)
+        ring = ndimage.binary_dilation(self.g.mask(S, win), structure=np.ones((3, 3), bool))
+        nb = self.g.at[win][ring]
+        nb = nb[nb >= 0]
+        nb = nb[(self.of[nb] >= 0) & (np.abs(self.yp[nb] - y) <= LEVEL_DZ)]
+        return _plurality(self.of[nb]) if len(nb) else -1
 
     def _same(self, y: float) -> int:
         """The level whose touch stands within :data:`LEVEL_DZ` of ``y`` (the
@@ -616,14 +631,15 @@ class _Sweep:
         near = [k for k in range(len(self.touch)) if abs(self.touch[k] - y) <= LEVEL_DZ]
         return min(near, key=lambda k: abs(self.touch[k] - y)) if near else -1
 
-    def _put(self, ix: np.ndarray, y: float) -> None:
-        """``ix`` touch cells of the level at ``y``: the same-height one, else new."""
+    def _put(self, ix: np.ndarray, y: float) -> int:
+        """``ix`` touch cells of the level at ``y``: the same-height one,
+        else new; its index."""
         k = self._same(y)
         if k < 0:
-            self._new(ix, y)
-        else:
-            self.own[k].append(ix)
-            self._join(ix, k)
+            return self._new(ix, y)
+        self.own[k].append(ix)
+        self._join(ix, k)
+        return k
 
     def _level(self, S: np.ndarray, y: float, surf: bool, kk: int) -> str:
         """(c) the cells ``S`` left: a SURFACE rest less its narrow parts
@@ -643,10 +659,18 @@ class _Sweep:
             ok = (float(len(ix)) * g.s * g.s >= self.min_m2 - 1e-9
                   and _flat(self.c.e[ix], self.c.n[ix], self.c.h[ix], self.slope))
         else:
+            k = self._rim_of(S, y)
+            if k >= 0:              # the rim of a surface of its own height
+                self._join(S, k)
+                return "rim"
             ix = S
-            ok = (self._edge_m2(S, y) >= self.min_m2 - 1e-9 and _level_spread(self.c.h[S]))
+            seed = self._edge_outline(S)
+            ok = (float(seed[1].sum()) * g.s * g.s >= self.min_m2 - 1e-9
+                  and _level_spread(self.c.h[S]))
         if ok:
-            self._put(ix, y)
+            k = self._put(ix, y)
+            if not surf:
+                self.seed[k].append(seed)
             return "level" if kk else ("unsupported" if surf else "edge")
         k = self._same(y)
         if k >= 0:
