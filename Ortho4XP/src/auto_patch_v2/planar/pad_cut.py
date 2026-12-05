@@ -544,6 +544,15 @@ def plateau_cut(base_regions, pad_regions, law, airport,
     for r in pad_regions:
         outl.setdefault(plane_origin_ref(r.ref), []).append(r.polygon)
     outline = {k: unary_union(v) for k, v in outl.items()}
+    # an underside slice's pieces BEYOND its pad are no outline of it
+    # (``planar/low_slices.BEYOND_RINGS``): a groundside level never
+    # re-shapes the plateau on its airside
+    from .low_slices import BEYOND_RINGS
+    for ref, rec in reg.landings.items():
+        k = plane_origin_ref(ref)
+        if rec.get(BEYOND_RINGS) and k in outline:
+            outline[k] = outline[k].difference(unary_union(
+                [Polygon(rg) for rg in rec[BEYOND_RINGS] if len(rg) >= 4]))
     held = [b for b in sorted(held_reg) if b in outline]
     if not held:
         return base_regions, counts
