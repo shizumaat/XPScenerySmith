@@ -17,6 +17,8 @@ import O4_File_Names as FNAMES
 import O4_Rebuild_Cache as REBUILD
 import O4_Text_Files as TEXT
 import O4_Geo_Utils as GEO
+import O4_Lidar_Shoreline as LIDAR_SHORE
+import O4_Rock_Mesh as ROCK_MESH
 import O4_Mesh_IO as MESH_IO
 import O4_Road_Bank as ROAD_BANK
 import O4_Mesh_Pins as MESH_PINS
@@ -2118,6 +2120,9 @@ def post_process_nodes_altitudes(tile):
     nodes = TRI_BIN.read_node(FNAMES.output_node_file(tile))
     nbr_pt = nodes.n_vertices
     vertices = numpy.ascontiguousarray(nodes.values[:, :6]).ravel()
+    # #2358: first of all, so every authority below keeps its say
+    ROCK_MESH.report(ROCK_MESH.apply_heights(
+        FNAMES.rock_heights_file(tile), tile, vertices))
     UI.vprint(1, "-> Post processing of altitudes according to vector data")
     water_bits = (
         VECT.Vector_Map.dico_attributes["WATER"]
@@ -2444,6 +2449,21 @@ def post_process_nodes_altitudes(tile):
                 f"   Patch pins: {len(stranded)} patch-pinned vertex(es) "
                 "touched no INTERP_ALT triangle and took their patch value "
                 "instead of the DEM (#2034).")
+        # ... and so does one the mesher inserted on such a ring (a cut's rim
+        # 55 m long between two nodes, #2356), as on every other ring
+        split = patch_segment_split_values(
+            tile, vertices, MESH_PINS.stranded_inserted(
+                TRI_IO.read_node_count(FNAMES.input_node_file(tile)),
+                len(vertices) // 6, interp_alt_tris, water_valued),
+            pins[0]) if pins[0] else None
+        for index, value in (split or {}).items():
+            vertices[6 * index + 2] = vertices[6 * index + 5] = value
+            vertices[6 * index + 3] = vertices[6 * index + 4] = 0
+        if split:
+            UI.vprint(
+                1,
+                f"   Patch rings: {len(split)} mesher-inserted vertex(es) on a ring "
+                "no INTERP_ALT triangle touches take the ring's value (#2356).")
     import itertools
     # THE ROAD'S SIDE BANKS (owner RULINGS 2026-11-18d, ``O4_Road_Bank``):
     # the free ground beside a levelled ribbon is cut / filled to it -- a
@@ -2815,6 +2835,7 @@ def build_mesh(tile):
                 ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile)
                 ELEVATION_LEVEL.bake_approach_rings_into_alt_dem(
                     tile, getattr(tile, "dico_airports", None) or {})
+                LIDAR_SHORE.fill_rock_holes(tile)
                 INSETS.bake_airport_insets_into_alt_dem(tile)
                 # owner RULINGS 2026-11-13k: and the terrain models' cut
                 # (#2077: and fill, never inside the patch coverage)
@@ -2843,15 +2864,11 @@ def build_mesh(tile):
     tri_verbosity = "Q" if UI.verbosity <= 1 else "V"
     output_poly = "P" if UI.cleaning_level else ""
     do_refine = "r" if tile.iterate else "A"
-    try:
-        max_tris = float(tile.limit_tris) * 1e6
-    except:
-        UI.vprint(1, "   Warning : limit_tris wrongly set, defaults to 5M.")
-        max_tris = 5e6
-    if max_tris <= 0 or max_tris >= 5e7:
-        max_tris = 5e6
-    max_steiner = max_tris / 1.9 - input_nodes
-    max_steiner = max(max_steiner, 5e5)
+    (max_vertices, floor) = ROCK_MESH.vertex_budget(tile.limit_tris)
+    # #2358: what the rocks add comes out of nobody's share, the airports'
+    # insets above all (O4_Rock_Mesh.SHARE bounds it)
+    added = ROCK_MESH.read(FNAMES.rock_heights_file(tile))["added"]
+    max_steiner = max(max_vertices - (input_nodes - added), floor)
 
     limit_tris = "S" + str(max_steiner)
     # ``b`` = BINARY exchange files (mesh-io-spec §4, RULINGS 2026-10-17a

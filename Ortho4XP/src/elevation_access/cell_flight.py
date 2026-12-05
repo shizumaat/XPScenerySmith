@@ -16,10 +16,15 @@ The coastline band, the approach rings and the tile overlay fetch their
   cell (a fetch no strip limited, and every cell older than the record).
 * A FINER HELD CELL of the same provider and rung answers a coarser one
   by a local warp (:func:`finer_held`), with no request.
+* TOO LITTLE DATA IS NO DATA, however the cell was obtained (#2315, #2351):
+  fetched, cut from a finer held cell or copied from another cache, a cell
+  that is ``sparse`` is never installed, and a near-empty held cell is not
+  a held one; that it covers the need is the provider's recorded answer.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -34,6 +39,7 @@ from elevation_access.base import TransientFetchError
 from elevation_access.downloads import _write_refused_by_armed_guard
 from elevation_access.gdal_support import gdal, has_gdal
 from elevation_access.needed_area import needing
+from elevation_access.provider_fill import carry_base_witness
 from elevation_access.warp import warp_vsicurl_sources_to_geotiff
 
 __all__ = ["AREA_ITEM", "CONSTANT", "NO_DATA", "OK", "RAISED", "finer_held",
@@ -93,9 +99,10 @@ def missing_area(path, needed, box):
     return None if missing.is_empty else missing
 
 
-def finer_held(path, needed, box):
+def finer_held(path, needed, box, sparse=None):
     """The coarsest held raster, finer than ``path``'s own resolution, of
-    the same cell, provider and rung that covers the need; or ``None``."""
+    the same cell, provider and rung that covers the need (and is not
+    ``sparse``); or ``None``."""
     folder = os.path.dirname(path)
     match = _CELL_NAME.match(os.path.basename(path))
     tile = next((os.path.basename(folder)[:-len(suffix)]
@@ -117,23 +124,25 @@ def finer_held(path, needed, box):
                 found.append((-float(other.group(2)),
                               os.path.join(sibling, name)))
     for (_metres, candidate) in sorted(found):
-        if missing_area(candidate, needed, box) is None:
+        if missing_area(candidate, needed, box) is None and not (
+                sparse is not None and sparse(candidate)):
             return candidate
     return None
 
 
 def obtain_cell(path, fetch, box, resolution_m, constant, needed=None,
-                refresh=False, partial=None):
+                refresh=False, partial=None, sparse=None):
     """Make the cell raster ``path`` present: ``(outcome, detail)``.
 
     ``fetch(destination)`` asks the provider (a provenance record, or
     ``None`` for no coverage); ``constant(raster)`` says a raster is one
-    value everywhere.  ``partial``: another cache's raster of this very
+    value everywhere.  ``sparse(raster)`` says it holds too little to answer
+    the need (no coverage, #2315).  ``partial``: another cache's raster of this very
     cell, the merge's start when ``path`` is not there.  ``detail`` of an
     ``OK`` is the provenance, or ``None`` when another flight wrote it."""
     def work(destination):
         return _fetch_missing(path, destination, fetch, box, resolution_m,
-                              constant, needed, refresh, partial)
+                              constant, needed, refresh, partial, sparse)
 
     if _write_refused_by_armed_guard(path):
         # A harness build is not a refresh event: what is held stands.
@@ -164,12 +173,13 @@ def obtain_cell(path, fetch, box, resolution_m, constant, needed=None,
 
     root = native_store.store_root()
     resource = DOWNLOADS.Resource(
-        os.path.abspath(path), "", path, is_valid=usable,
+        os.path.abspath(path), _question(needed), path, is_valid=usable,
         state_dir=os.path.join(root, "cells") if root else None)
     if not refresh:
         (outcome, at) = DOWNLOADS.last_outcome(resource)
         if (outcome == DOWNLOADS.INVALID and time.time() - at < NEGATIVE_S
-                and not os.path.isfile(path)):
+                and not os.path.isfile(path)
+                and DOWNLOADS.last_question(resource) == resource.url):
             return (NO_DATA, None)
     result = DOWNLOADS.fetch(resource, refresh=refresh, transfer=transfer,
                              should_stop=lambda: UI.red_flag)
@@ -185,7 +195,7 @@ def obtain_cell(path, fetch, box, resolution_m, constant, needed=None,
 
 
 def _fetch_missing(path, destination, fetch, box, resolution_m, constant,
-                   needed, refresh, partial):
+                   needed, refresh, partial, sparse=None):
     """The flight's work: the finer held cell, else what is missing from
     the provider, merged with what is held."""
     base = None
@@ -193,19 +203,25 @@ def _fetch_missing(path, destination, fetch, box, resolution_m, constant,
         base = next((held for held in (path, partial)
                      if held and held != destination
                      and os.path.isfile(held)), None)
-        finer = None if base else finer_held(path, needed, box)
+        finer = None if base else finer_held(path, needed, box, sparse)
         if finer and has_gdal:
             detail = _derive(finer, box, resolution_m, destination)
             if detail is not None:
-                return (OK, detail)
+                return _unless_sparse(destination, sparse, detail)
+        elif not base and finer_held(path, needed, box):
+            return (NO_DATA, None)      # asked at a finer size: nothing there
     area = missing_area(base, needed, box) if base else needed
     try:
         if base and area is None:             # held whole, in the other cache
             shutil.copyfile(base, destination)
-            return (OK, {"held_as": os.path.basename(base)})
+            return _unless_sparse(destination, sparse,
+                                  {"held_as": os.path.basename(base)})
         with needing(area) as need:
             detail = fetch(destination)
         if detail is None and base is None:
+            return (NO_DATA, None)
+        if base is None and sparse is not None and sparse(destination):
+            os.remove(destination)
             return (NO_DATA, None)
         fresh = (destination if detail is not None
                  and not constant(destination) else None)
@@ -217,9 +233,28 @@ def _fetch_missing(path, destination, fetch, box, resolution_m, constant,
         else:
             _merge(base, fresh, destination, area if need.limited
                    or fresh is None else None)
-        return (OK, detail or {"merged_from": os.path.basename(base)})
+        detail = detail or {"merged_from": os.path.basename(base)}
+        if base == partial and base != path:
+            return _unless_sparse(destination, sparse, detail)
+        return (OK, detail)      # ``path`` itself, with the area it now holds
     except Exception as error:
         return (RAISED, error)
+
+
+def _question(needed):
+    """What a flight asks for: a no-coverage over one shore strip does not
+    answer who needs another area of the same raster."""
+    return "" if needed is None else "area:" + hashlib.sha256(
+        needed.wkb).hexdigest()[:16]
+
+
+def _unless_sparse(destination, sparse, detail):
+    """``OK`` with ``detail``; ``NO_DATA``, the raster gone, when it holds
+    too little to answer the need."""
+    if sparse is None or not sparse(destination):
+        return (OK, detail)
+    os.remove(destination)
+    return (NO_DATA, None)
 
 
 def _derive(finer, box, resolution_m, destination):
@@ -227,6 +262,10 @@ def _derive(finer, box, resolution_m, destination):
     if not warp_vsicurl_sources_to_geotiff(
             [finer], box, resolution_m, destination, value_floor_m=-12000.0):
         return None
+    carry_base_witness(finer, destination)
+    held = _held_area(finer)
+    if held is not None:            # a strip's cut holds that strip, no more
+        _stamp(destination, held)
     UI.vprint(2, "   Elevation cell", os.path.basename(destination),
               "cut from the held", os.path.basename(finer))
     return {"derived_from": os.path.basename(finer),
@@ -267,6 +306,8 @@ def _merge(base, fresh, destination, area):
         written.SetMetadataItem(AREA_ITEM, None)
     written.FlushCache()
     written = None
+    if fresh is not None:
+        carry_base_witness(fresh, destination + ".merged")
     os.replace(destination + ".merged", destination)
     if area is not None and known is not None:
         _stamp(destination, known.union(area))

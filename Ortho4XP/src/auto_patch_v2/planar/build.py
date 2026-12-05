@@ -48,6 +48,9 @@ from .basins import RUNWAY_FAMILY, BasinStats, build_basins, read_objects
 from .object_floor_cells import floor_mouths, not_floors, object_floor_stage, pit_group
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
+from .cut_feet import footed
+from .water_deck import cut_water_decks, keep_off
+from .walled_cuts import walled_cuts
 from .structures import StructureStats, build_structures, ramp_targets
 from .covered_ground import CoveredGround, covered_cuts, covered_ground
 from .bridge_span import edge_bridges
@@ -62,7 +65,7 @@ from .deck_ring_cut import ring_cut
 from .deck_pack_cover import hidden_cells_off
 from .deck_takeover import (decide_crossings, full_hidden, roads_under, take_frames,
                              without_hidden)
-from .wing_cut import group_walled, wing_cuts
+from .wing_cut import WING_PAD, group_walled, wing_cuts
 from .level_depth import airport_level_b
 from .level_regions import level_seeds, seeds_key
 from .storey_pad import pit_skip, read_storey_shells, shells_key, storey_pads
@@ -346,7 +349,10 @@ def build(airport: Airport, classification: Classification, law: Law,
         if not takes:
             break
         objects, classification = objects_tk, cl_tk
-    classification = cl_ag
+    # #2156 / #2363: no ground under a pack's deck over water
+    classification, _wd_notes = cut_water_decks(cl_ag, airport, law)
+    for _n in _wd_notes:
+        print(f"[{airport.icao}] deck over water: {_n}")
     for _n in [*_tk_notes, *_ag_notes]:
         print(f"[{airport.icao}] hard deck: {_n}")
     tstats.refused.extend(pstats.refused)
@@ -476,7 +482,9 @@ def build(airport: Airport, classification: Classification, law: Law,
                                                        object_floors=floors,
                                                        grade_ends=tstats.grade_ends,
                                                        level_seeds=seeds, shells=shells,
-                                                       survey_deck=survey_deck)
+                                                       survey_deck=survey_deck, cache=cache)
+    # #2156: the structures' keep-outs replaced the decks over water's
+    classification = keep_off(classification, getattr(airport, "water_decks", ()) or ())
     sstats.hard_decks.extend(deck_notes)
     # a pack deck over a pack object cut frames that cut (owner 2026-11-05
     # §0.5, ``planar/cut_frame``): its floor at the deck's seated zero
@@ -487,6 +495,12 @@ def build(airport: Airport, classification: Classification, law: Law,
     sstats.object_floors.extend(mouth_notes)
     sstats.object_floors.extend(n for c in cuts for n in c.notes)
     decks = with_cuts(decks, tunnels)
+    # #2239: the floor runs under what stands in a deck's cut (``cut_feet``)
+    tunnels, feet_notes = footed(tunnels, objects, cache, law, decks)
+    sstats.hard_decks.extend(feet_notes)
+    # #2356 L4: the faces the pack draws along the cuts (``planar/walled_cuts``)
+    walled, walled_notes = walled_cuts(airport, objects, cache, law, tunnels, floors, decks)
+    sstats.hard_decks.extend(walled_notes)
     # #2239 (spec cyyz-decks-r3 R1): the ring of a pack deck with a cut under
     # it is the deck's -- the airside pavement inside it is cut, ending on
     # its end edges (``planar/deck_ring_cut``); deck_ground owns the rest
@@ -509,6 +523,9 @@ def build(airport: Airport, classification: Classification, law: Law,
     classification, wcuts, wing_notes = wing_cuts(airport, objects, cache, decks, tunnels,
                                                   classification, law)
     sstats.hard_decks.extend(wing_notes)
+    for _n in wing_notes:
+        if _n.startswith(WING_PAD):
+            print(f"[{airport.icao}] {_n}")
     # THE ROAD OVERPASSES, read ONCE before the solve too (owner RULINGS
     # 2026-10-30f (1) / (5), ``planar/overpass_deck``): the object stage
     # seats each deck's zero on the road beneath
@@ -595,8 +612,9 @@ def build(airport: Airport, classification: Classification, law: Law,
         sstats.hard_decks.append(f"airside run-out: {_n} cell(s) cut ({_rk.area:.0f} m2)")
     # RULINGS 2026-11-20o (#2194): under a pack bridge over a mapped road
     # the zones keep off: the ground there is the road's open cut
+    from ..airport.trench_objects import solids_over
     from .pinned_span import pinned_spans
-    _ps = pinned_spans(tunnels)
+    _ps = pinned_spans(tunnels, solids_over(objects, cache, law))
     if _ps:
         from shapely.geometry import Polygon as _Poly
         from shapely.ops import unary_union as _uu
@@ -678,7 +696,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                           region.ref, ring, holes,
                           region.code_number, region.code_letter, region.side,
                           bool(getattr(region, "road_by_proportions", False)),
-                          by_default)
+                          by_default, bool(getattr(region, "service_lane", False)))
         stats.faces_by_role[region.role] = stats.faces_by_role.get(region.role, 0) + 1
         stats.area_by_role_m2[region.role] = \
             stats.area_by_role_m2.get(region.role, 0.0) + poly.area
@@ -771,7 +789,8 @@ def build(airport: Airport, classification: Classification, law: Law,
                    agp_groups=tuple(getattr(airport, "agp_groups", ()) or ()),
                    decks=tuple(decks),
                    withheld_rings=tuple(tuple(tuple(q) for q in d.ring) for d in held_back),
-                   wing_cuts=tuple(wcuts),
+                   water_decks=tuple(getattr(airport, "water_decks", ()) or ()),
+                   wing_cuts=tuple(wcuts), walled_cuts=walled,
                    terrain_edges=tuple(tuple(ln.coords) for ln in arr.terrain_edges),
                    seam_band_rings=tuple(tuple(b.exterior.coords)
                                          for b in arr.seam_bands),

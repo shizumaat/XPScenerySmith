@@ -51,6 +51,27 @@ struct SettingCategory: Identifiable, Equatable {
 }
 
 enum SettingsLayout {
+    /// The settings read only under "Auto + coastline band", and the words a
+    /// row shows when one is set and that level is not chosen (#2311; Qt:
+    /// O4_Settings_Model.COASTLINE_BAND_ONLY, Setting.unused_note).
+    static let coastlineBandOnly: Set<String> = [
+        "coastline_detail_near_m", "coastline_detail_mid_m",
+        "coastline_detail_far_m", "elevation_coastline_band_km",
+        "coastline_elevation_level",
+    ]
+    static let coastlineBandUnused =
+        "Not used now: choose Auto + coastline band under “How detailed should the elevation be?” to use it."
+
+    /// Why `value` has no effect under `elevationLevel` (nil: it has one, or
+    /// it is the default and asks for nothing).
+    static func unusedNote(_ name: String, value: String, default standard: String,
+                           elevationLevel: String) -> String? {
+        guard coastlineBandOnly.contains(name), value != standard,
+              elevationLevel.trimmingCharacters(in: .whitespaces).lowercased() != "coastline"
+        else { return nil }
+        return coastlineBandUnused
+    }
+
     /// The Expert section's title, and the words of a row's secondary line
     /// (Qt: O4_Settings_Model.EXPERT_TITLE, RECOMMENDED_PREFIX,
     /// SECONDARY_SEPARATOR).

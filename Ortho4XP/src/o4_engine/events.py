@@ -956,8 +956,8 @@ class PackAdjust(EngineEvent):
       tiles a pack answer still owes a rebuild, one ``{"tile", "lat",
       "lon", "pack", "change", "id"}`` each; both apps rebuild them once
       per ``id``.  The rebuild's ``BuildDone.notes`` carries
-      ``rebuilt_to_match`` ("Tile X was built to match: terrain objects
-      hidden in …").
+      ``rebuilt_to_match`` (``tile_rebuild_pending.note``, severity
+      ``info``).
 
     Additive to the protocol; ``Sources/SceneryKit/OrthoEngineClient.swift``
     matches this class name as a STRING LITERAL (renaming it breaks the
@@ -1408,9 +1408,10 @@ class WorldTilesWaiting(EngineEvent):
     (``o4_engine.reload_offer``); the tile pane offers "Reload scenery".
     ``failed`` (#2226, additive): the built tiles that did NOT go into
     the World pack (``o4_engine.world_publish_failed``), one
-    ``BuildDone.warnings``-shaped entry each plus ``tile`` and ``utc``,
-    until the tile's next publish succeeds; the tile pane shows it and
-    each app raises it once in a run report.
+    ``BuildDone.warnings``-shaped entry each plus ``tile``, ``utc``
+    and ``badge``, until the tile's next publish succeeds; each app raises
+    it once in a run report, and shows ``badge`` in place of "built" (the
+    three sentences as its tooltip) on the Activity row, map and pane.
 
     ``Sources/SceneryKit/OrthoEngineClient.swift`` matches this class name
     as a STRING LITERAL (renaming it breaks the app silently).

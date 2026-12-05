@@ -25,7 +25,16 @@ most 3 m") is a second kind of item in the same list, :data:`Foot`
 (the foot's bottom band) is lowered a further ``drop``, so the pier
 lengthens down to the ground while its top stays with the deck.
 
-With no track and no foot every function here is the identity, so an unwarped body's
+A BENT LINE (RULINGS 2026-12-01g, ``airport/line_bend``) is a third kind,
+:data:`Line` ``("line", ((vertex, column, D), ...), ((column, column,
+((share, D), ...)), ...))``: the authored vertices of one fence or hedge
+component, each raised by its own plan column's ``D`` -- no other vertex of
+the file moves, whatever its plan position -- and the panels cut between two
+columns at ``share`` of the way, the new corner raised by its own ``D``.  A
+cut belongs to the column pair: every triangle on such an edge takes it, so
+the mesh stays closed (:meth:`Lines.pieces`).
+
+With no track, no foot and no line every function here is the identity, so an unwarped body's
 file is byte-identical to the pre-warp writer's.
 """
 from __future__ import annotations
@@ -36,13 +45,17 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Track", "Foot", "FOOT_REACH_M", "Field", "warp_digest", "warp_rows"]
+__all__ = ["Track", "Foot", "Line", "FOOT_REACH_M", "Field", "Lines",
+           "warp_digest", "warp_rows"]
 
 #: the deck's track: ``("track", ((x, z, D), ...))`` (module doc)
 Track = tuple[str, tuple[tuple[float, float, float], ...]]
 
 #: one pier foot: ``("foot", x, z, y_max, drop)`` (module doc)
 Foot = tuple[str, float, float, float, float]
+
+#: one bent line component (module doc)
+Line = tuple[str, tuple[tuple[int, int, float], ...], tuple]
 
 #: a foot's bottom vertices are those within this of its point in plan, m
 FOOT_REACH_M = 1.5
@@ -54,6 +67,10 @@ def _is_foot(item: _t.Any) -> bool:
 
 def _is_track(item: _t.Any) -> bool:
     return len(item) == 2 and item[0] == "track"
+
+
+def _is_line(item: _t.Any) -> bool:
+    return len(item) == 3 and item[0] == "line"
 
 
 #: the finite-difference step of the field's gradient, metres
@@ -111,6 +128,79 @@ class Field:
         return gx, gz
 
 
+class Lines:
+    """The bent lines of one body (module doc): the lift of each authored
+    vertex, and the triangles of a cut panel.  New corners are rows APPENDED
+    to the source's table (each interpolated once per edge and share,
+    ``obj8_band.Bands.corner_at``), so every original index keeps its row."""
+
+    def __init__(self, items: _t.Sequence[_t.Any], table: _t.Any) -> None:
+        #: the source's rows (``obj8_band.Bands``: ``corner_at``, ``point``)
+        self._table = table
+        self._d: dict[int, float] = {}
+        self._col: dict[int, tuple[int, int]] = {}
+        self._cuts: dict[tuple[int, int, int], tuple] = {}
+        for n, item in enumerate(q for q in items if _is_line(q)):
+            for v, c, d in item[1]:
+                self._d[v] = d
+                self._col[v] = (n, c)
+            for a, b, at in item[2]:
+                self._cuts[(n, a, b)] = at
+
+    def __bool__(self) -> bool:
+        return bool(self._d)
+
+    def row(self, v: int, row: str) -> str:
+        """The ``VT`` row ``v`` raised by its lift; a row of no line as it is."""
+        d = self._d.get(v)
+        if d is None:
+            return row
+        t = row.split()
+        t[2] = f"{float(t[2]) + d:.6f}"
+        return "\t".join(t)
+
+    def _edge(self, i: int, j: int) -> list[int]:
+        """The new corners along edge ``i`` -> ``j``, in that order."""
+        (n, a), (m, b) = self._col[i], self._col[j]
+        if n != m or a == b:
+            return []
+        fwd = a < b
+        out = []
+        for s, d in self._cuts.get((n, min(a, b), max(a, b)), ()):
+            v = self._table.corner_at(i, j, s if fwd else 1.0 - s)
+            self._d[v] = d
+            out.append(v)
+        return out if fwd else out[::-1]
+
+    def pieces(self, tri: tuple[int, int, int]) -> list[tuple[int, int, int]]:
+        """``tri`` cut at its edges' new corners, in the authored winding:
+        the ring of its corners clipped ear by ear, the shortest diagonal
+        first, never an ear of one edge."""
+        if not self._cuts or any(v not in self._col for v in tri):
+            return [tri]
+        ring: list[int] = []
+        for k in range(3):
+            ring += [tri[k], *self._edge(tri[k], tri[(k + 1) % 3])]
+        p = {v: self._table.point(v) for v in ring}
+        out: list[tuple[int, int, int]] = []
+        while len(ring) > 3:
+            best = None
+            for k, v in enumerate(ring):
+                a, b = ring[k - 1], ring[(k + 1) % len(ring)]
+                n = float(np.linalg.norm(np.cross(p[v] - p[a], p[b] - p[a])))
+                diag = float(np.linalg.norm(p[b] - p[a]))
+                if n > 1e-6 * max(diag, 1.0) and (best is None or diag < best[0]):
+                    best = (diag, k)
+            if best is None:
+                break
+            k = best[1]
+            out.append((ring[k - 1], ring[k], ring[(k + 1) % len(ring)]))
+            del ring[k]
+        if len(ring) == 3:
+            out.append((ring[0], ring[1], ring[2]))
+        return out or [tri]
+
+
 def warp_digest(items: _t.Sequence[_t.Any]) -> bytes:
     """The warp items as bytes (mm-rounded), for the file name's hash: two
     placements whose warps differ never share a file."""
@@ -122,17 +212,26 @@ def warp_digest(items: _t.Sequence[_t.Any]) -> bytes:
             h.update(b"T")
             for q in item[1]:
                 h.update(struct.pack("<3d", *(round(float(v), 3) for v in q)))
+        elif _is_line(item):
+            h.update(b"L")
+            for v, c, d in item[1]:
+                h.update(struct.pack("<2id", v, c, round(float(d), 3)))
+            for a, b, at in item[2]:
+                h.update(struct.pack("<2i", a, b))
+                h.update(b"".join(struct.pack("<2d", *(round(float(q), 4) for q in st))
+                                  for st in at))
     return h.digest()
 
 
-def warp_rows(rows: _t.Sequence[str], first: int, field: "Field | None",
+def warp_rows(rows: _t.Sequence[str], first: int, field: "Field | Lines | None",
               normal_at: int = -1) -> list[str]:
     """``rows`` (``VT`` / ``VLINE`` / ``VLIGHT``-shaped: three coordinates at
     token ``first``) with each position raised by the field, a normal at
     ``normal_at`` carried by the shear's inverse transpose.  Positions are
     printed to the micrometre (the split writer rounds them again to the
-    millimetre after its offset).  No field: the rows unchanged."""
-    if field is None or not field or not rows:
+    millimetre after its offset).  No field, or bent lines (which name their
+    own vertices): the rows unchanged."""
+    if field is None or isinstance(field, Lines) or not field or not rows:
         return list(rows)
     toks = [r.split() for r in rows]
     xs = np.zeros(len(rows))

@@ -61,6 +61,7 @@ from . import anchor_rule as _ar
 from . import basin_ring as _br
 from . import line_object as _lo
 from . import obj8_split as _split
+from . import own_ground_coarsen as _ogc
 from . import placement_carrier as _pc
 from .placement_carrier import coarsen, is_elevated   # noqa: F401  (§9 / §13)
 # §2's RECORDS live next door (the 1,000-line law) and are re-exported:
@@ -126,6 +127,7 @@ from . import cut_deck_seat as _cds  # noqa: E402
 from . import entrance_seat as _ens  # noqa: E402
 from . import split_guard as _sg  # noqa: E402
 from . import deck_plates as _dpl  # noqa: E402
+from . import cut_rise as _rise  # noqa: E402
 from . import drawn_anchor as _da  # noqa: E402
 from . import terrain_shaped as _tsh  # noqa: E402
 from .airside_deck_seat import (  # noqa: E402
@@ -444,7 +446,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         # (``deck_plates``), then (#2075) no body is anchored where X-Plane
         # drops it (``drawn_anchor``)
         r = _dpl.split_record(r, mm, fp, surface, counts)
-        return _da.drawn_as_placed(r, exclusions, surface, tile_box, counts)
+        r = _da.drawn_as_placed(r, exclusions, surface, tile_box, counts)
+        # #2356 row 21: no body drapes on a walled cut's rise (``cut_rise``)
+        return _rise.bodies_off_rise(r, getattr(surface, "rises", None), surface)
     counts: dict[str, int] = {"placements": 0, "split": 0, "kept": 0, "bodies": 0,
                               "files": 0, "one_body": 0, "anim": 0, "unparsable": 0,
                               "no_bodies": 0, "write_error": 0,
@@ -1180,6 +1184,17 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             else:
                 st.own_ground.append(grp)
         for st in staged:
+            # §9 on the own-ground pieces of a placement made wholly of
+            # line parts (a vegetation object's canopy cards): one file per
+            # card hung X-Plane (``own_ground_coarsen``)
+            if (len(st.own_ground) > 1 and st.m.parts
+                    and all(p.line for p in st.m.parts)):
+                st.own_ground = _ogc.coarsen_own_ground(
+                    st.own_ground, lambda g, _s=st: _pc.ground_under(
+                        surface,
+                        _pc.foot_boxes([b for i in g for b in _s.part_boxes[i]]),
+                        _pc.hull_of(b for i in g for b in _s.part_boxes[i])),
+                    st.boxes, split_tol_m, coarsen_reach_m)
             st.carried = _pc.merge_rides(_rides_of.get(st.mi, {}), by_key,
                                          split_tol_m, st.boxes,
                                          coarsen_reach_m,
@@ -1619,6 +1634,15 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         splits, _touch["deck_warp"] = _dpf.warp_decks(
             splits, plan, counts, law=deck_warp, surface=surface,
             cut_log=_cut_log, write=write, connectors=_touch.get("connectors", ()))
+    if line_ribbon is not None and splits:
+        # RULINGS 2026-12-01g: ONE pass over the final bodies, before the bar
+        from . import line_bend as _lbend
+        splits, _touch["line_bend"] = _lbend.bend_lines(
+            splits, plan, counts, surface=surface, cut_log=_cut_log, write=write,
+            law=_lbend.BendLaw(
+                _lbend.FreeLaw(_lo.LineLaw(line_ratio, line_max_h, line_ribbon),
+                               elevated_base_m, chain_min_height_m),
+                split_tol_m, authored_keep_tol_m, foot_band_m))
     if split_bar is not None and splits:
         # RULINGS 2026-11-19j: ONE pass over the final bodies, last
         from . import split_bar as _sb

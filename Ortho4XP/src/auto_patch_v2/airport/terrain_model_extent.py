@@ -46,6 +46,8 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import OBJECT_METRES, place
+
 __all__ = ["MAX_PLAN_AREA_M2", "MAX_GAP_M", "ModelBox", "nearby", "outline",
            "gates_key", "plan_boxes", "nearest", "admit"]
 
@@ -158,9 +160,7 @@ def _plan_box(points: _t.Sequence, lon: float, lat: float, heading: float
     an :func:`outline`, turned as ``terrain_model._world`` turns a cell)."""
     from ..geom.terrain_deck import CELL_M
     p = np.asarray(points, dtype=float)
-    h = math.radians(heading)
-    sn, c = math.sin(h), math.cos(h)
-    xs, ys = p[:, 0] * c - p[:, 1] * sn, -(p[:, 0] * sn + p[:, 1] * c)
+    xs, ys = place(OBJECT_METRES, heading, p[:, 0], p[:, 1])
     w, e = float(xs.min()) - CELL_M, float(xs.max()) + CELL_M
     s, n = float(ys.min()) - CELL_M, float(ys.max()) + CELL_M
     m_lon = _M_PER_DEG_LAT * math.cos(math.radians(lat))

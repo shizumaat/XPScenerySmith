@@ -41,7 +41,7 @@ from ..geom import exact
 from ..law import Law
 from ..law.tables import pavement_roles, role_side
 from ..model.airport import Airport
-from ..model.constraints import Row, Source
+from ..model.constraints import Linear, Row, Source
 from ..model.map_memo import per_map
 from ..model.planar import BEYOND, PlanarMap, is_bank_ref, pad_base_ref
 from .groundside import groundside_face_roles
@@ -73,6 +73,10 @@ STATS: dict[str, dict[str, int]] = {}
 HELD_PAIRS: dict[int, tuple[_t.Any, dict]] = {}
 #: the key of a map's held pairs in its :data:`HELD_PAIRS` memo
 _HELD = "held_pairs"
+#: the key of the LAND SIDES held only because they lie beyond any aircraft
+#: (11-10a (5)): ``{face id: [(pad id, pad ref, 0.0, front, pad rim)]}``,
+#: the frontage relation's own shape -- they step DOWN from the pad, never up
+_DOWN = "held_down"
 
 #: THE §28 FAMILY.  Its own generator name, so ``DesignReport.families`` and
 #: ``tools/v2_why_solve`` name the PAD holding a lot's edge rather than the pad
@@ -397,6 +401,7 @@ def groundside_frontage(planar: PlanarMap, law: Law
     front_rel = pad_frontage(planar, law)
     held = 0
     held_pairs: set[tuple[int, int]] = set()
+    down: dict[int, list[tuple[int, str, float, list[int], list[int]]]] = {}
     out: dict[int, list[tuple[int, str, float, list[int], list[int]]]] = {}
     for gid, _role, gref, gvs, gpoly in _groundside_geoms(planar, law):
         cand = (tree.query(gpoly, predicate="dwithin", distance=r) if r > 0.0
@@ -429,6 +434,14 @@ def groundside_frontage(planar: PlanarMap, law: Law
             if BEYOND in str(gref) or (step is not None and abs(step) > bound):
                 held += 1
                 held_pairs.add((gid, pid))
+                if not (step is not None and abs(step) > bound):
+                    # held only as a land side: it may step DOWN from the
+                    # pad and never stand above it (#2279, PHLI: held
+                    # free, pav58#apron1#beyond1 read its body's long-wave
+                    # trend 2.4-2.6 m over building20's pad on ground
+                    # 0.37 m under it)
+                    down.setdefault(gid, []).append(
+                        (pid, pref, 0.0, sorted(front), list(pgroup)))
                 continue
             length = 0.0
             for cyc in [vw.rings[gid], *vw.holes[gid]]:
@@ -442,6 +455,7 @@ def groundside_frontage(planar: PlanarMap, law: Law
             out[gid] = got
     STATS["groundside_frontage_level"] = {"pairs_held_as_terrace": held}
     per_map(HELD_PAIRS, planar)[_HELD] = held_pairs
+    per_map(HELD_PAIRS, planar)[_DOWN] = down
     return out
 
 
@@ -500,8 +514,6 @@ def groundside_frontage_level(planar: PlanarMap, law: Law, airport: Airport
     SENIOR and the junior row's residual IS the reported junior-edge step
     (the ``groundside_frontage`` family's line in ``DesignReport``)."""
     rel = groundside_frontage(planar, law)
-    if not rel:
-        return []
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
     rows: list[Row] = []
     for gid, fronted in sorted(rel.items()):
@@ -531,13 +543,42 @@ def groundside_frontage_level(planar: PlanarMap, law: Law, airport: Airport
                          (f"face:{gid}", gface.ref, f"pad:{pid}", ref_of[pid]))
             pgroup = rim[pid]
             for v in sorted(vs):
-                near = sorted((exact.hypot(xy[v][0] - xy[u][0],
-                                          xy[v][1] - xy[u][1]), u)
-                              for u in pgroup)[:_GS_LEADER_K]
-                inv = [1.0 / max(1e-3, dd) for dd, _u in near]
-                tot = sum(inv)
-                terms: dict[int, float] = {v: 1.0}
-                for (_dd, u), w in zip(near, inv):
-                    terms[u] = terms.get(u, 0.0) - w / tot
-                rows.extend(_two_sided(tuple(terms.items()), src, (v,)))
+                rows.extend(_two_sided(_edge_terms(v, pgroup, xy), src, (v,)))
+    rows.extend(_land_side_rows(planar, xy))
+    return rows
+
+
+def _edge_terms(v: int, pgroup: _t.Sequence[int], xy) -> tuple[tuple[int, float], ...]:
+    """``z[v]`` minus THE PAD'S OWN VALUE THERE: its nearest
+    ``_GS_LEADER_K`` rim vertices, inverse-distance weighted (§28 (1))."""
+    near = sorted((exact.hypot(xy[v][0] - xy[u][0], xy[v][1] - xy[u][1]), u)
+                  for u in pgroup)[:_GS_LEADER_K]
+    inv = [1.0 / max(1e-3, dd) for dd, _u in near]
+    tot = sum(inv)
+    terms: dict[int, float] = {v: 1.0}
+    for (_dd, u), w in zip(near, inv):
+        terms[u] = terms.get(u, 0.0) - w / tot
+    return tuple(terms.items())
+
+
+def _land_side_rows(planar: PlanarMap, xy) -> list[Row]:
+    """A LAND SIDE STEPS DOWN FROM ITS PAD, NEVER UP (owner RULINGS
+    2026-11-10a (5): "there could be a step there"; #2279).  A lot held
+    only because it lies beyond any aircraft keeps its own ground BELOW the
+    pad's edge -- one one-sided row per frontage vertex, ``z <= the pad's
+    value there``, one-way (the face follows).  Held free, PHLI's
+    ``pav58#apron1#beyond1`` read its bending body's long-wave trend and
+    stood 2.4-2.6 m over ``building20``'s pad on ground 0.37 m under it."""
+    down = per_map(HELD_PAIRS, planar).get(_DOWN) or {}
+    rows: list[Row] = []
+    for gid, held in sorted(down.items()):
+        gface = planar.faces[gid]
+        for pid, pref, _L, front, pgroup in held:
+            src = Source(GEN_GS, GS_LEVEL_RULING + f" ({gface.role}; owner "
+                         "2026-11-10a (5): the land side steps down from the "
+                         "pad, never up)", (f"face:{gid}", gface.ref,
+                                            f"pad:{pid}", pref))
+            for v in front:
+                rows.append(Linear(_edge_terms(v, pgroup, xy), None, 0.0, src,
+                                   follows=(v,)))
     return rows

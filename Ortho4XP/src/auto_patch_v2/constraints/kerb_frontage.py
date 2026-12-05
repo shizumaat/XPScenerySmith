@@ -168,8 +168,18 @@ def _derive(planar: PlanarMap, law: Law, recs) -> tuple[dict, set]:
             d = np.where(shapely.covers(plan, points([planar.vertices[v].xy for v in gv])),
                          0.0, d)
         half = 0.0 if rec.get("lot") is None else 0.5
-        for v, dv in zip(gv, d, strict=True):
-            if 0.0 < dv <= reach and _confirms(planar.vertices[v].dem_z, air_z, y, half):
+        # THE LEVEL PAST THE RETAINING WALL is one flat level (owner
+        # 2026-11-29T15:48Z; ``planar/upper_level``): the wall the pack draws
+        # is the storey's witness there, no vertex's own ground is asked
+        level = rec.get("level")
+        flat = (shapely.covers(level.buffer(back), points([planar.vertices[v].xy for v in gv]))
+                if level is not None else np.zeros(len(gv), dtype=bool))
+        if level is not None:
+            d = np.minimum(d, shapely.distance(level, points(
+                [planar.vertices[v].xy for v in gv])))
+        for v, dv, on in zip(gv, d, flat, strict=True):
+            if on or (0.0 < dv <= reach
+                      and _confirms(planar.vertices[v].dem_z, air_z, y, half)):
                 kerb.setdefault(v, (block, y))
     wall: set[int] = set()
     if kerb and plans:
@@ -265,11 +275,19 @@ def kerb_wall_exempt(rows: list[Row], planar: PlanarMap, law: Law
     ramp row (``constraints/road_ramp``: the road's target and ceiling off
     its DEM) all of whose vertices are kerb vertices — the kerb row is
     that vertex's level, the run-out's precedent
-    (``ramp_runout.runout_exempt``); and the count withdrawn."""
+    (``ramp_runout.runout_exempt``); and the count withdrawn.  A pairwise
+    row (a ``Diff``) spanning a vertex of the frontage block's LEVEL (its
+    landing at the record's rise) and a wall vertex off it goes too: the
+    level stands at ``z_D + rise`` by its landing rows, and no lot face
+    wrapping its riser ties it to the floor a storey off."""
+    from ..model.constraints import Diff
+    from .frontage_ramp import level_vertices
     from .road_ramp import GEN as _ROAD_RAMP
     kerb, wall = kerb_vertices(planar, law)
     if not kerb:
         return rows, 0
+    land = set(level_vertices(planar))
+    off = wall - land
     keep: list[Row] = []
     n = 0
     for r in rows:
@@ -277,7 +295,9 @@ def kerb_wall_exempt(rows: list[Row], planar: PlanarMap, law: Law
             vs = _row_vertices(r)
             on = [v in kerb for v in vs]
             if (any(on) and any(v in wall for v in vs)) or (
-                    r.source.generator == _ROAD_RAMP and vs and all(on)):
+                    r.source.generator == _ROAD_RAMP and vs and all(on)) or (
+                    isinstance(r, Diff) and any(v in land for v in vs)
+                    and any(v in off for v in vs)):
                 n += 1
                 continue
         keep.append(r)

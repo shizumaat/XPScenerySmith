@@ -16,6 +16,7 @@ import json
 import math
 import os
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -219,6 +220,27 @@ def test_zero_ft_cifp_is_a_placeholder_whatever_the_dem(law):
     assert [e.pin_source for e in rw.ends] == ["dem", "dem"]
     assert rw.ends[0].pin_flags == "d" and "rule (d)" in lines[0]
     assert {p.case for p in end_pin_cases(pm, law, airport).values()} == {CASE_FLAGGED}
+
+
+@pytest.mark.parametrize("other_m, flagged", [(0.0, True), (12.0, False), (None, False)])
+def test_a_zero_pair_is_a_placeholder_when_the_join_refused_one_end(law, other_m, flagged):
+    """#2353 (rule (d), RULINGS 2026-10-26j): the CIFP states 0 ft at both
+    ends but one record was refused by the join — the joined end is still
+    the placeholder; a real or absent other record leaves it standing."""
+    airport, pm = _site(law, _Lidar(0.0), (None, 0.0), elev=702.0)
+    published = {} if other_m is None else {
+        n: types.SimpleNamespace(elevation_m=z)
+        for n, z in zip((e.name for e in airport.runways[0].ends), (other_m, 0.0), strict=True)}
+    airport, recs, lines = EP.verify(_cifp_airport(airport), law, published=published)
+    ends = airport.runways[0].ends
+    if not flagged:
+        assert lines == [] and ends[1].threshold_elev_m == 0.0
+        return
+    assert ends[1].pin_source == "dem" and ends[1].threshold_elev_m is None
+    assert [r["flags"] for r in recs] == [[], ["d"]] and "rule (d)" in lines[0]
+    cases = end_pin_cases(pm, law, airport)
+    assert sorted(p.case for p in cases.values()) == sorted([CASE_FLAGGED, CASE_UNMATCHED])
+    assert all(p.z == pytest.approx(700.0, abs=0.3) for p in cases.values())
 
 
 def test_a_lone_cifp_end_at_the_field_elevation_off_the_dem_is_a_placeholder(law):

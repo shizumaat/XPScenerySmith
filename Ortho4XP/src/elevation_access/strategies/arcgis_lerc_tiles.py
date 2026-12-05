@@ -83,6 +83,55 @@ class ArcgisLercTileStrategy:
         target_resolution_m,
         destination_path,
     ):
+        """The covering tiles of the coarsest pyramid level still at or
+        under the resolution asked (#2335); a level the service does not
+        cache there answers with no tile, and the native one is asked."""
+        drop = self._levels_above(definition, target_resolution_m)
+        if drop:
+            try:
+                record = self._fetch_level(
+                    definition, bounding_box_wgs84, target_resolution_m,
+                    destination_path, drop)
+            except ProviderUnavailable as error:
+                if getattr(error, "declined_by_cap", False):
+                    raise
+                record = None
+            if record is not None:
+                return record
+        return self._fetch_level(
+            definition, bounding_box_wgs84, target_resolution_m,
+            destination_path, 0)
+
+    @staticmethod
+    def _tile_resolution(definition, level):
+        """Grid units per pixel of the definition's own ``tile_level``."""
+        return _parse_float(
+            definition.get("tile_resolution"),
+            2.0
+            * _WEB_MERCATOR_HALF_CIRCUMFERENCE
+            / (2 ** level)
+            / 256.0,
+        )
+
+    def _levels_above(self, definition, target_resolution_m):
+        """How many levels the pyramid can be climbed (each doubles the
+        pixel) without passing ``target_resolution_m``."""
+        target = _parse_float(target_resolution_m, 0.0) or 0.0
+        level = int(float(definition.get("tile_level", 15)))
+        resolution = self._tile_resolution(definition, level)
+        drop = 0
+        while drop < level and resolution * 2 ** (drop + 1) <= target:
+            drop += 1
+        return drop
+
+    def _fetch_level(
+        self,
+        definition,
+        bounding_box_wgs84,
+        target_resolution_m,
+        destination_path,
+        drop,
+    ):
         import shutil
         import subprocess
 
@@ -117,13 +166,8 @@ class ArcgisLercTileStrategy:
             definition.get("tile_origin_y"),
             _WEB_MERCATOR_HALF_CIRCUMFERENCE,
         )
-        resolution = _parse_float(
-            definition.get("tile_resolution"),
-            2.0
-            * _WEB_MERCATOR_HALF_CIRCUMFERENCE
-            / (2 ** level)
-            / 256.0,
-        )
+        resolution = self._tile_resolution(definition, level) * 2 ** drop
+        level -= drop
         tile_span = resolution * 256.0
         (grid_x_min, grid_y_min, grid_x_max, grid_y_max) = (
             transform_bounding_box_to_epsg(bounding_box_wgs84, tile_epsg)
@@ -282,4 +326,5 @@ class ArcgisLercTileStrategy:
             "fetch_date": datetime.date.today().isoformat(),
             "bounding_box_wgs84": list(bounding_box_wgs84),
             "resolution_m": target_resolution_m,
+            "tile_level": level,
         }

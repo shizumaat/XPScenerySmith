@@ -59,7 +59,11 @@ def _helipad_groups(planar: PlanarMap, law: Law) -> dict[str, tuple[int, ...]]:
 
 
 def pad_plane_rows(xy, group: tuple[int, ...], tilt: float, src: Source) -> list[Row]:
-    """ONE pad: every vertex on the basis plane, the plane within ``tilt``."""
+    """ONE pad: every vertex on the basis plane, the plane within ``tilt``.
+    A pad whose every vertex is the runway's or the taxi family's (an empty
+    group) states no row: those surfaces carry it (#2352)."""
+    if not group:
+        return []
     basis = _basis(xy, list(group)) if len(group) >= 3 else None
     if basis is None:                       # collinear: a chord at the cap
         a = group[0]

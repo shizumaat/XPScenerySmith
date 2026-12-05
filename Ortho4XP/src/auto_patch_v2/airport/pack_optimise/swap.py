@@ -52,6 +52,7 @@ import typing as _t
 
 import numpy as np
 
+from ...geom.place_matrix import XPLANE_EARTH_R
 from ..pack_health import light_records as _lr
 from ..pack_trees import name_words
 from . import shape as _sh
@@ -82,7 +83,7 @@ SQUARE = 1.15
 #: share of the other's
 PROFILE_DECISIVE = 0.8
 #: metres per degree on the sphere ``dsf_write``'s duplicate test reads
-_M_DEG = math.radians(1.0) * 6371008.8
+_M_DEG = math.radians(1.0) * XPLANE_EARTH_R
 
 def _class_of(path: str) -> tuple[str, tuple[str, ...]] | None:
     words = name_words(path)

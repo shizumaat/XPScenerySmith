@@ -196,6 +196,7 @@ from elevation_access.provider_fill import (
 from elevation_access.sentinel_smear import mask_sentinel_smear
 from elevation_access.partial_inset_coast import refuse_partial_coast
 from elevation_access.surface_model_refusal import refuse_surface_model_cells
+from elevation_access import tidal_water as TIDAL
 
 import O4_UI_Utils as UI
 import O4_File_Names as FNAMES
@@ -661,6 +662,9 @@ def initialize_elevation_providers_dict(providers_directory=None):
         # (exposed-flats lidar): visually a binary "flats" layer, so the
         # automatic paths prefer the free OpenStreetMap fallback and only
         # masks_use_DEM_too=True fetches them (spec section 4.5).
+        definition["maps_reefs"] = _parse_boolean(
+            definition.get("maps_reefs", "False")
+        )
         definition["intertidal"] = _parse_boolean(
             definition.get("intertidal", "False")
         )
@@ -1284,7 +1288,15 @@ def fetch_inset(
     # replaces building-contaminated pixels by interpolated ground; the
     # pass and its summary live with the fetch so every consumer of the
     # cached inset (composite source, bake, probes) sees corrected values.
+    # A raster of one value everywhere (open sea) has nothing to mask, and
+    # the footprints cost a read of the whole area's OSM buildings (#2331:
+    # minutes per sea cell off a metropolis).
     if provenance is not None and definition.get(
+        SURFACE_MODEL_BUILDING_MASKING
+    ) and geotiff_is_constant_value(destination_path):
+        provenance[SURFACE_MODEL_BUILDING_MASKING] = {
+            "skipped": "one value everywhere", "footprint_count": 0}
+    elif provenance is not None and definition.get(
         SURFACE_MODEL_BUILDING_MASKING
     ):
         provenance[SURFACE_MODEL_BUILDING_MASKING] = (
@@ -1308,11 +1320,13 @@ def _fetch_masking_provider_fill(strategy, definition, bounding_box_wgs84,
     approach-ring and coastline-band cells -- so the rule is one.  So is
     THE OUTAGE RECORD (#2306): a provider another build heard down is
     not asked (:mod:`elevation_access.provider_outage`)."""
-    with ea_provider_outage.asking_provider(definition.get("code")):
+    with ea_provider_outage.asking_provider(
+            ea_provider_outage.outage_code(definition)):
         provenance = strategy.fetch(definition, bounding_box_wgs84,
                                     target_resolution_m, destination_path)
     if provenance is not None:
-        record = mask_fetched_provider_fill(destination_path, definition)
+        record = mask_fetched_provider_fill(destination_path, definition,
+                                            fetch_base=True)
         if record is not None:
             provenance["provider_fill"] = record
         # Ellipsoidal sources (geoid_shift=, elevation_access.geoid_shift)
@@ -1323,10 +1337,17 @@ def _fetch_masking_provider_fill(strategy, definition, bounding_box_wgs84,
     return provenance
 
 
-def mask_fetched_provider_fill(raster_path, definition, label=None):
+def mask_fetched_provider_fill(raster_path, definition, label=None,
+                               fetch_base=False):
     """Mask ``definition``'s fill in ``raster_path`` (fresh or CACHED)
     and say so in one line; the masked record, or ``None`` when there was
     no fill.  Bathymetry is not judged: its 0 m is the waterline.
+
+    EVERY raster is also read against the base land on disk
+    (``O4_Land_Witness.base_heights``, #2337), whoever asks: the inset,
+    ring, band and overlay cell callers all pass here, so none can leave
+    the base out.  ``fetch_base`` (a fresh fetch, already online): the base
+    file the tile build reads next is fetched first where it is missing.
 
     The same pass masks the SENTINEL SMEAR (#1956,
     :mod:`elevation_access.sentinel_smear`): the rim an undeclared fill
@@ -1337,8 +1358,12 @@ def mask_fetched_provider_fill(raster_path, definition, label=None):
     if not os.path.isfile(raster_path):
         return None
     _mask_fetched_sentinel_smear(raster_path, definition, label)
+    import O4_Land_Witness as LAND
+
     record = mask_provider_fill(
         raster_path, declared_provider_fills(definition),
+        base_at=lambda lons, lats: LAND.base_heights(
+            lons, lats, fetch=fetch_base),
         before_write=lambda path: EXTWRITE.declare_external_write(
             path, writer="the provider-fill mask"))
     if record is not None:
@@ -2859,7 +2884,8 @@ def discover_inset(definition, bounding_box_wgs84):
     strategy_factory = ACCESS_STRATEGIES.get(definition.get("access_strategy"))
     if strategy_factory is None:
         return None
-    with ea_provider_outage.asking_provider(definition.get("code")):
+    with ea_provider_outage.asking_provider(
+            ea_provider_outage.outage_code(definition)):
         return strategy_factory().discover(definition, bounding_box_wgs84)
 
 
@@ -4520,7 +4546,7 @@ def ladder_recheck(lat, lon, icao, provider_code, bounding_box,
             continue
         try:
             with ea_provider_outage.asking_provider(
-                    rung_definition.get("code")):
+                    ea_provider_outage.outage_code(rung_definition)):
                 sources = factory().discover(rung_definition, bounding_box)
         except Exception as error:
             if ea_refusal_rest.is_refusal(error):
@@ -7951,6 +7977,30 @@ def _refuse_surface_model_cells(tile, inset_path, inset):
             "envelope) refused - the base DEM models them (#2280)."
             % (os.path.basename(inset_path), record["water"],
                record["blunder"], record["blunder_max_m"]))
+
+
+def plan_tidal_water(tile, dico_airports=None):
+    """#2363 R1w: the tile's TIDAL inland water read on the pure base
+    (:mod:`elevation_access.tidal_water`; cached water only)."""
+    dem = getattr(tile, "dem", None)
+    if dem is None or getattr(dem, "alt_dem", None) is None:
+        return
+    try:
+        import O4_Vector_Map as VMAP  # lazy: the vector map imports us
+        (sea, water) = VMAP.cached_tile_water(tile)
+        grounds = [a.get("boundary") for a in (dico_airports or {}).values()]
+        TIDAL.plan(dem, sea, water, [g for g in grounds if g is not None and not g.is_empty])
+    except Exception as error:                             # pragma: no cover
+        UI.vprint(1, "   [inset] tidal water unavailable (%s: %s)."
+                  % (type(error).__name__, error))
+
+
+def cap_tidal_water(tile):
+    """Cap the tidal water the finer layers raised; one line when any."""
+    capped = TIDAL.apply(tile.dem)
+    if capped:
+        UI.vprint(1, "   Tidal water: %d posting(s) of inland water that meets "
+                     "the sea take the base DEM's level (#2363)." % capped)
 
 
 def _bake_inset_raster(tile, inset_path):

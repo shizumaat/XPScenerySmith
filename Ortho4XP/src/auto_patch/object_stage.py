@@ -660,6 +660,8 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
                 _gd = _json.loads(_fh.read())
             pads, rims = _pp.pads_rims_from_graded_doc(_gd)
             decks = _pp.decks_from_graded_doc(_gd)                  # §49
+            from auto_patch_v2.airport.cut_rise import rises_from_graded_doc
+            _surface.rises = rises_from_graded_doc(_gd)             # #2356
             jetway_strips = tuple((_gd.get("provenance") or {})
                                   .get("jetway_strips") or ())
             # §17 (owner RULINGS 2026-09-12am (2)): the FACE ROLE under a

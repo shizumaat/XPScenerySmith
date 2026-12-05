@@ -38,7 +38,7 @@ from .below_grade_witness import placed_all as _placed_all
 __all__ = ["rim_tops", "open_edge_tops"]
 
 
-def rim_tops(outline, frame: _t.Sequence[tuple], cache, law, scale, zero: float,
+def rim_tops(outline, frame: _t.Sequence[tuple], cache, law, zero: float,
              ceiling: "float | None" = None) -> tuple:
     """``((x, y, dz), ...)``: the frame's top (module doc) every
     ``wall_sample_m`` along ``outline`` (the footprint's rim, a Polygon or
@@ -47,13 +47,13 @@ def rim_tops(outline, frame: _t.Sequence[tuple], cache, law, scale, zero: float,
     when nothing of the frame reaches the outline.  ``ceiling`` (absolute)
     replaces each placement's own zero as the top's cap: a walled pit's
     zero stands under its rim (#1949 R2), the rim is its author's ground."""
-    be, bn, hi, _ring = _tops(outline, frame, cache, law, scale, ceiling)
+    be, bn, hi, _ring = _tops(outline, frame, cache, law, ceiling)
     ok = np.isfinite(hi)
     return tuple((float(x), float(y), round(float(z) - zero, 3))
                  for x, y, z in zip(be[ok], bn[ok], hi[ok], strict=True))
 
 
-def open_edge_tops(outline, frame: _t.Sequence[tuple], cache, law, scale, zero: float,
+def open_edge_tops(outline, frame: _t.Sequence[tuple], cache, law, zero: float,
                    ceiling: float, lift: float, ground, floor) -> tuple:
     """#1949 R2 (owner RULINGS 2026-11-16l): a walled pit's ``rim_tops`` --
     only where its wall is LOWER than the ground behind it.  Along
@@ -73,7 +73,7 @@ def open_edge_tops(outline, frame: _t.Sequence[tuple], cache, law, scale, zero: 
     frame) -- nothing is stated and the rim stays as accepted.  ``dz`` is
     metres over ``zero + lift``."""
     ob = law.tables.structures.tunnel.object
-    be, bn, hi, ring = _tops(outline, frame, cache, law, scale, ceiling)
+    be, bn, hi, ring = _tops(outline, frame, cache, law, ceiling)
     if not len(be):
         return ()
     top = hi + lift
@@ -114,7 +114,7 @@ def _eased(be, bn, ring, src, slope: float) -> np.ndarray:
     return out
 
 
-def _tops(outline, frame, cache, law, scale, ceiling) -> tuple:
+def _tops(outline, frame, cache, law, ceiling) -> tuple:
     """``(xs, ys, top, ring)`` per :func:`_samples` point of ``outline``:
     the frame's top there (absolute; ``nan`` with no solid in reach)."""
     ob = law.tables.structures.tunnel.object
@@ -124,7 +124,7 @@ def _tops(outline, frame, cache, law, scale, ceiling) -> tuple:
         g = cache.geometry(p.resolved) if p.resolved else None
         if g is None or not len(g.solid):
             continue
-        F = _placed_all(p, g, z0, scale)
+        F = _placed_all(p, g, z0)
         k = len(F)
         V = F.reshape(-1, 3)
         P = _shape.edge_points(V, np.arange(3 * k).reshape(k, 3), 0.5 * step)

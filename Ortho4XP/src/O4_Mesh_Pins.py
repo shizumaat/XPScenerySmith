@@ -28,7 +28,7 @@ per-vertex test the INTERP_ALT copy applies.
 """
 from __future__ import annotations
 
-__all__ = ["pin_stranded_patch_vertices"]
+__all__ = ["pin_stranded_patch_vertices", "stranded_inserted"]
 
 
 def pin_stranded_patch_vertices(vertices, pinned, interp_alt_tris,
@@ -52,3 +52,14 @@ def pin_stranded_patch_vertices(vertices, pinned, interp_alt_tris,
         vertices[6 * v + 3] = 0
         vertices[6 * v + 4] = 0
     return stranded
+
+
+def stranded_inserted(first, count, interp_alt_tris, water_valued):
+    """Every vertex the mesher inserted (``first`` up to ``count``) that no
+    triangle of ``interp_alt_tris`` touches and no water levels, each as the
+    one-vertex triangle ``O4_Mesh_Utils.patch_segment_split_values`` reads: it
+    takes of them those on a patch ring's segment (a stand-alone
+    ``structure_rim``), which otherwise keep the DEM between two pinned ends."""
+    reached = {v for tri in interp_alt_tris for v in tri}
+    return [(v, v, v) for v in range(first, count)
+            if v not in reached and v not in water_valued]

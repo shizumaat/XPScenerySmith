@@ -72,6 +72,7 @@ from scipy import ndimage as _ndimage
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
+from ..geom.place_matrix import place
 from ..model.frame import XY, rotated_rectangle
 from . import frame_entry as _fe
 from . import obj8 as _obj8
@@ -953,10 +954,7 @@ def dominant_plate(cache: _obj8.ResourceCache, path: str, law, hard_only: bool =
 def _place_xz(o: _obj8.PlacedObject, xz: np.ndarray) -> np.ndarray:
     """Authored plan ``(x, z)`` → frame ``(east, north)`` for placement
     ``o`` — ``obj8._to_frame``, vectorised."""
-    h = math.radians(o.heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    x, z = xz[..., 0], xz[..., 1]
-    return np.stack([o.xy[0] + x * c - z * s, o.xy[1] - (x * s + z * c)], axis=-1)
+    return np.stack(place(o.xy, o.heading_deg, xz[..., 0], xz[..., 1]), axis=-1)
 
 
 def _cells_polygon(mask: np.ndarray, org: np.ndarray, cell: float):

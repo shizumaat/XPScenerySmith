@@ -24,7 +24,10 @@ one -- is held rigid by its own landing rows, its riser the object's
 storey: a row spanning it is withdrawn the same way (the lot's pavement
 ceiling and road grade rows read across a 6 m riser outranked the level's
 landing rows, MEASURED LPHR arm: 520 -> 145 relaxed hard rows).  A non-shell
-upper level (``planar/low_level`` ``plan_up``) is unchanged.  An UPPER PAD's level
+upper level (``planar/low_level`` ``plan_up``) is unchanged, but a level past a
+unit's retaining wall (``planar/upper_level``: its record carries ``past_wall``
+or ``split_at_wall``) is a declared step: the storey never tilts, the drop is
+at the wall (owner RULINGS 2026-12-01i (3) and Q3).  An UPPER PAD's level
 (``planar/group_up``, #2068: the pad under a unit's upper storey, held at
 its unit block's datum + the storey) is a level of the same kind, and its
 far side takes the road ARMS that climb to it too (the faces cut back
@@ -63,7 +66,7 @@ def riser_sets(planar: PlanarMap) -> "tuple[frozenset[int], frozenset[int], dict
     lands = getattr(planar.registries, "landings", {}) or {}
     lows = {ref: rec["block"] for ref, rec in lands.items()
             if rec.get("kind") == "low_level" or rec.get("shell")
-            or rec.get("witness") == GROUP_UP}
+            or rec.get("witness") == GROUP_UP or _at_wall(rec)}
     if not lows:
         return frozenset(), frozenset(), {}
     blocks = set(lows.values())
@@ -121,6 +124,14 @@ def riser_exempt(rows: list[Row], planar: PlanarMap, counts: dict) -> list[Row]:
     counts["riser_road_sites"] = len(sites)
     STATS["riser_road_sites"] = sorted(sites)
     return out
+
+
+def _at_wall(rec: _t.Mapping) -> bool:
+    """A level past a unit's retaining wall (``planar/upper_level``: a pad
+    wholly past it, or the piece of a pad split at it): its riser is the
+    wall's drop (owner RULINGS 2026-12-01i (3) and Q3: the storey stays
+    flat at the authored level and the airside floor does not reach it)."""
+    return bool(rec.get("past_wall") or rec.get("split_at_wall"))
 
 
 def upper_arm_sets(planar: PlanarMap) -> "tuple[frozenset[int], frozenset[int]]":

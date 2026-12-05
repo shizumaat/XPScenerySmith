@@ -417,11 +417,19 @@ def unchained_links(u: _t.Any, plan_wide: _t.Mapping[int, tuple],
     graph: it forms no body with what it touches and never joins two units
     into one group (owner RULINGS 2026-11-14a (2), restating 23e for lines;
     LOWS: the perimeter fence touching Terminal_42 and Terminal_35 glued a
-    1.1 km group into one height)."""
+    1.1 km group into one height).  Nor is an unchained FREE LINE of a mixed
+    file (``free_line``: a fence or a hedge; owner RULINGS 2026-12-01g,
+    #2266: MMUN, a gate of two 4 m panels put a terminal at 4.30 on the 5.52
+    floor of one 390 m away).  Every other unchained part joins as before:
+    a deck, a railing on one, a wall with its building beside it, anything
+    taller."""
     import math
 
     from shapely.geometry import Polygon
     from shapely.strtree import STRtree
+
+    from .free_line import free_line_pids
+    lines = free_line_pids(u, TOUCH_M)
     la0, lo0 = (float(q) for q in u.anchor)
     ml, mo = 111132.0, 111320.0 * math.cos(math.radians(la0))
     fid = str(getattr(u, "id", ""))
@@ -435,8 +443,8 @@ def unchained_links(u: _t.Any, plan_wide: _t.Mapping[int, tuple],
             if r is not None:
                 r = base.get(r, r)
                 size[r] = size.get(r, 0) + 1
-            if getattr(p, "line", False):
-                continue           # 14a (2): a line joins nothing
+            if getattr(p, "line", False) or (r is None and p.pid in lines):
+                continue           # 14a (2), 12-01g: a fence joins nothing
             for rg in getattr(p, "rings", ()) or ():
                 if len(rg) < 3:
                     continue

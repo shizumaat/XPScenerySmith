@@ -574,11 +574,20 @@ def _machine_ledger_is_per_test(monkeypatch, tmp_path_factory, request):
     (``~/.ortho4xp/machine_memory``, ``O4_Machine_Memory``) or reads the
     real builds there, and no test sees this machine's memory pressure or
     a running X-Plane: each test has its own ledger folder, the pressure
-    reads normal and no process is X-Plane.  The ledger twins set their
-    own.  The folder is only named here."""
+    reads normal, neither the compressor nor this machine's Python
+    processes are read (#2375), and no process is X-Plane.  The ledger
+    twins set their own.  The folder is only named here.
+
+    Nor does a test SWEEP the user's shared-memory records
+    (``O4_Machine_Shm``, #2354): under a test's stubbed ``os.kill`` every
+    living owner reads as gone.  The records are still WRITTEN there — a
+    killed suite's blocks are what the next engine or lane frees."""
     global _LEDGER_BASE
+    import O4_Machine_Compressor as COMPRESSOR
     import O4_Machine_Memory as MEMORY
+    import O4_Machine_Shm as BLOCKS
     import O4_Parallel_Utils as PARALLEL_UTILS
+    monkeypatch.setattr(BLOCKS, "sweep", lambda: 0)
     if _LEDGER_BASE is None:
         _LEDGER_BASE = str(tmp_path_factory.mktemp("machine_ledger"))
     slot = hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
@@ -589,6 +598,8 @@ def _machine_ledger_is_per_test(monkeypatch, tmp_path_factory, request):
     monkeypatch.setattr(PARALLEL_UTILS, "machine_memory_pressure",
                         lambda: "normal")
     monkeypatch.setattr(MEMORY, "XPLANE_NAMES", frozenset())
+    monkeypatch.setattr(COMPRESSOR, "read", COMPRESSOR.Reading)
+    monkeypatch.setattr(COMPRESSOR, "python_gigabytes", lambda table: None)
     yield
 
 
@@ -621,6 +632,18 @@ def _airport_solve_times_are_per_test(monkeypatch, tmp_path_factory):
     from o4_engine import airport_time_model as ATM
     monkeypatch.setattr(ATM, "STORE_DIRECTORY",
                         str(tmp_path_factory.mktemp("airport_times")))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _user_answers_are_per_test(monkeypatch, tmp_path_factory):
+    """No test reads or writes the user's answers (``~/.ortho4xp``, beside
+    the remembered data-root choice: ``pack_choice.store_path``).  A rebuild
+    the owner's pack answer still owed (``tile_rebuild_pending.json``) was
+    announced at the end of every stubbed run: an extra ``PackAdjust``."""
+    import O4_File_Names as FNAMES
+    monkeypatch.setattr(FNAMES, "data_root_pointer_file", str(
+        tmp_path_factory.mktemp("user_home") / ".ortho4xp" / "data_root.txt"))
     yield
 
 
@@ -1587,6 +1610,30 @@ def pytest_xdist_auto_num_workers(config):
         return None
 
 
+def _admit_suite(config, slots) -> None:
+    """THE SUITE TAKES ITS MEMORY FIRST (#2375): the controller of a dev
+    session (not a CI runner, not an xdist worker, not a suite a test
+    started — the outer one already holds the machine) waits on the
+    machine memory ledger, trims ``-n`` to the workers it admits
+    (``O4_Machine_Jobs._admit_suite_workers``) and holds their memory to
+    the end.
+    Runs before :data:`ENV_UNGATED` is set: the gate must see the machine."""
+    if (os.environ.get("CI") or os.environ.get("PYTEST_XDIST_WORKER")
+            or os.environ.get(slots.ENV_UNGATED)):
+        return
+    tx = list(getattr(config.option, "tx", None) or [])
+    workers = len(tx) if tx and all(t == "popen" for t in tx) else 1
+    try:
+        import O4_Machine_Jobs as _jobs
+        admitted = _jobs._admit_suite_workers(workers, XDIST_WORKER_GB)
+    except Exception:                      # noqa: BLE001 — the gate never fails a suite
+        return
+    if tx and admitted < workers:
+        print("Machine gate: -n %d trimmed to %d workers the machine admits now"
+              % (workers, admitted), flush=True)
+        config.option.tx = tx[:admitted]
+
+
 def pytest_configure(config):
     """Refuse the audit arm at SESSION START if it has nowhere to write.
 
@@ -1610,6 +1657,7 @@ def pytest_configure(config):
     # the gate or the measured capacity unset these themselves.  Same hook
     # rule as above: never at import.
     import O4_Machine_Slots as _slots
+    _admit_suite(config, _slots)
     os.environ[_slots.ENV_UNGATED] = "1"
     # #2103: nor is the disk's free-space floor (this machine's free
     # space must not hold a scheduling test); its twins unset it.
@@ -2295,7 +2343,7 @@ def median_wall(run, runs):
 
 
 @pytest.fixture(autouse=True)
-def _no_background_storage_scan(monkeypatch):
+def _no_background_storage_scan(monkeypatch, tmp_path_factory):
     """#2029: the engine session's background storage scan (it walks the
     whole data folder, the shared corpus through its links) never starts
     by itself in a test; a test of it drives ``storage_shared._work``."""
@@ -2305,6 +2353,9 @@ def _no_background_storage_scan(monkeypatch):
         yield
         return
     monkeypatch.setattr(SHARED, "refresh", lambda *args, **kwargs: False)
+    # #2161: nor is a test's scan kept for the next run of the app
+    monkeypatch.setattr(SHARED, "_kept_path", lambda: os.path.join(
+        str(tmp_path_factory.getbasetemp()), "no-kept-scan", str(os.getpid())))
     yield
 
 

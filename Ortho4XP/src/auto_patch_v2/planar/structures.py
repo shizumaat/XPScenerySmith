@@ -86,6 +86,7 @@ from shapely.strtree import STRtree
 from ..classify.pad_touch import without_pads
 from ..classify.roles import Cell, Classification, is_runway_shoulder
 from ..geom.deck_plan import wall_inset
+from ..geom.plates import plates_z
 from ..law import Law
 from .deck_lone import lone_decks, lone_floor
 from ..law.reference_code import ref_status, status_by_ref
@@ -134,7 +135,7 @@ from .structure_mouth import (PORTAL_YIELDS, STRIP_PORTAL, STRIP_REFUSED, edge_w
                               portal_mouth, portal_note, roof_back_mouth, strip_keepout)
 from .bridge_span import bridge_crossed, bridge_pin, edge_cut, edge_flat_s, far_back_s
 from .deck_bridge import (deck_banks, deck_cut, deck_edge_pavement, deck_mouth, deck_pin,
-                          deck_polygon, deck_seats, deck_side, deck_under,
+                          deck_polygon, deck_seats, deck_side, deck_under, is_walled,
                           walled_span_cuts)
 from .deck_bores import airside_stop, deck_bores, deck_lanes, lane_band, pad_rims, road_level
 from ..model.deck_bank import deck_bank_slope
@@ -148,6 +149,8 @@ from .structure_deck import (PavementDeck, deck_intervals, deck_witness_notes,
                              deck_items, decks_over_climb, emit_decks,
                              object_deck_intervals, pavement_deck_intervals)
 from .front_band import front_halves, halves_fn, lateral_fit
+from .bore_walls import to_deck, widened
+from .walled_cuts import Near, bore_faces
 from .ramp_carry import DeckReads, carry_of
 from .storey_floor import shell_level_s
 from .structure_stats import StructureStats
@@ -155,7 +158,7 @@ from .short_bore import bore_end, short_bore_refusal
 from .entrance_skirt import (entrance_skirt, entrance_top, face_front_mouth, is_entrance_face,
                              host_blade,
                              skirt_refs)
-from .mouth_opening import group_opening, opening_halves
+from .mouth_opening import group_opening, halves_with_road, opening_halves
 from .portal_level import level_to_s, off_road
 from .survey_cut import cutting_of
 from .survey_deck_cut import deck_survey_mouth
@@ -216,7 +219,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                      runs: _t.Mapping | None = None, level_b: float | None = None,
                      object_floors: _t.Sequence = (), grade_ends: _t.Sequence = (),
                      level_seeds: _t.Sequence = (), shells: _t.Sequence = (),
-                     survey_deck: _t.Sequence = ()
+                     survey_deck: _t.Sequence = (), cache=None
                      ) -> tuple[Classification, tuple[Tunnel, ...], StructureStats]:
     """The classification with the structures applied (cells cut, ramp /
     wall / deck cells added, the gaps as keep-outs), the tunnel records,
@@ -244,7 +247,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     (``airport/object_floor``, #1903): each owns the ground inside its
     footprint (``planar/object_floor_cells``); ``grade_ends`` the bore ends
     a roofed pack object stands over at grade (``portal_objects.GradeEnd``,
-    RULINGS 2026-11-07b (1)): the bore enters that building."""
+    RULINGS 2026-11-07b (1)): the bore enters that building; ``cache`` the
+    pack's resources (``None``: no face is read along a bore, #2238)."""
     args = (airport, classification, law, objects, corridors, extra_groups, plates, channels)
     run_limits = dict(run_limits or {})
     at_cap = dict(at_cap or {})
@@ -574,6 +578,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     osm_pts: dict[str, list] | None = None       # #1939 R1: the deck ways, by id
     under_decks: dict[str, tuple[Polygon, Polygon]] = {}   # #1939 R4: (band B, the K ramp)
     lone = lone_decks(groups, deck_of, edge_of)     # #2239 (``planar/deck_lone``)
+    near_objects = Near(objects) if cache is not None else None
+    far_faced: list[tuple] = []     # #2238: the cut beyond a faced lone deck's far edge
     for g in groups:
         members, mouth, inward, width, axis_path = g.members, g.mouth, g.inward, g.width, g.axis
         c = g.corridor
@@ -625,6 +631,12 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         # #1917: and it stands on the opening's EDGES, wherever the road runs in it
         span = opening_halves(axis_ln, getattr(pin, "opening_xy", ()) or ()) \
             if opening > 0.0 and deck is None else None
+        beside = None
+        if opening > 0.0 and span is None and getattr(pin, "back", ()) and edge is None:
+            # 30h (4): a road mapped beside a hung mouth's opening -- its ramp
+            # spans both at the face, then runs on the opening's width about it
+            span = (0.5 * opening, 0.5 * opening)
+            beside = halves_with_road(axis_ln, pin.opening_xy, 0.5 * width)
         if opening > 0.0:
             half = max(span) if span else 0.5 * opening
         if deck is not None:
@@ -640,7 +652,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             # RULINGS 2026-11-06c (3): an ENTRANCE face's ramp ends at its front
             axis_ln, moved = (edge_wall_mouth(axis_ln, inward, pin.edge_walls, half)
                               if edge is not None else
-                              face_front_mouth(axis_ln, inward, pin.face_plan, span or half)
+                              face_front_mouth(axis_ln, inward, pin.face_plan,
+                                               beside or span or half)
                               if is_entrance_face(pin) else
                               roof_back_mouth(axis_ln, inward, pin.face_plan)
                               if getattr(pin, "footed", False) else
@@ -865,10 +878,14 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             else dem_z_at(airport, cap_c))
         if k_sk is not None:
             mouth_dem = road_rd.cover        # #1939 R2: the cap stands at the survey's cover
+        if pin is not None and getattr(pin, "back", ()) and edge is None and deck is None:
+            # 30h (2): a hung mouth's cap stands on its back's own plates
+            mouth_dem = plates_z(pin.back, cap_c)
         if math.isnan(mouth_dem):
             stats.refused.append(f"{tid}: no DEM at the mouth")
             continue
-        if c is None and edge is None and deck is None and not face and road_rd is None:
+        if c is None and edge is None and deck is None and not face and road_rd is None \
+                and not getattr(pin, "back", ()):
             # (a mouth the credible survey decides keeps the survey's cover:
             # R1 measured it, #1938 N1 -- ``survey_mouth_note`` says so)
             # THE MOUTH CREST IS THE ROAD'S GROUND, NOT THE OVERBRIDGE'S
@@ -1203,7 +1220,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             # #2062 R3b C / R4: the FRONT FLOOR's target -- as wide as the
             # face's front wall for ``face_front_m``, one square step back
             # to the opening; the lateral fit below stands it clear
-            fh = front_halves(axis_ln, front_pins)
+            fh = beside or front_halves(axis_ln, front_pins)
             if fh is not None and (fh[0] > span[0] + grid or fh[1] > span[1] + grid):
                 front = (max(fh[0], span[0]), max(fh[1], span[1]))
                 # the step back to the opening: a 1:1 taper (a square step
@@ -1470,6 +1487,28 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                    edge_far[1] if edge_far is not None else ())
         banks = None
         road_own = ramp
+        # #2238: the faces the pack draws along a mapped bore (``bore_walls``)
+        faces = None
+        if c is None and edge is None and cache is not None and \
+                (deck is None or not (is_generated(deck) or is_walled(deck, w_inset))):
+            faces = bore_faces(airport, near_objects, cache, law, axis_ln, inward, s_top, half,
+                               mouth_z, climb_from, design_grade, deck, w_inset,
+                               id(deck) in lone)
+            out_f = None if faces is None else faces.rim if deck is None else \
+                faces.rim.difference(deck_polygon(deck))
+            hit_f = None if out_f is None or out_f.is_empty else max(
+                (_pad_hit(q, osm_stops, osm_tree, gap, carried) or "" for q in _parts(out_f)),
+                default="")
+            if hit_f:
+                stats.portal_mouths.append(f"{tid}: pack faces along {faces.length_m:.0f} m of "
+                                           f"the bore stand against {hit_f}: not cut to them")
+                faces = None
+        if faces is not None:
+            stats.portal_mouths.append(f"{tid}: cut to the pack's faces along "
+                                       f"{faces.length_m:.0f} m (#2238)")
+            if deck is None:
+                ramp = largest_polygon(unary_union([ramp, faces.floor])) or ramp
+                outer = largest_polygon(unary_union([outer, faces.rim])) or outer
         if deck is not None:
             # Q-A AS RULED: the road width, banked up to just short of the deck
             d_band = lane_band(deck, lane_cs.get((id(deck), deck_side(deck, members[0].inward)),
@@ -1501,13 +1540,27 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             banks = deck_banks(deck, axis_ln, gap, deck_next, d_band, d_run, d_uncut,
                                deck_roads, unary_union([ramp, road_own]), rim_inset=w_inset,
                                lone=id(deck) in lone)
+            if faces is not None:
+                # #2238: beyond the deck the cut runs face to face; under it the
+                # emitted rings go on to the faces (``emit/wall_weld``)
+                ramp, outer, beyond = widened(
+                    faces, deck, deck_paved, [
+                        LineString(q.points) for q in classification.cut_lines
+                        if q.kind == "taxi_centerline" and len(q.points) >= 2],
+                    w_inset, ramp, outer, id(deck) in lone)
+                if beyond[1] is not None:
+                    far_faced.append(beyond)
         if rt is not None and c is None and level_to is not None and \
                 (deck is None or deck_next is None):
             # the half ends at its own side of the run line, open to its partner
             side = run_side(rt, 0.5 * gap, 10.0 * (axis_ln.length + 1000.0))
             ramp = largest_polygon(ramp.intersection(side)) or ramp
             outer = largest_polygon(outer.intersection(side)) or outer
-        if c is not None and not g.capped and g.mouth_strip:
+        joined = None if c is None or g.capped else to_deck(
+            ramp, outer, (left[0], right[0]), inward, far_faced, w_inset)
+        if joined is not None:
+            ramp, outer = joined[:2]
+        elif c is not None and not g.capped and g.mouth_strip:
             # an OPEN mouth: a one-spacing strip beyond the mouth line
             # cuts the covering ground back (09-01c/e; 09-08a)
             a, b = left[0], right[0]
@@ -1589,6 +1642,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             wall_geom = wall_geom.difference(shell_wall)
         # §34 (12) (2): a corridor reaching the water ENDS AT THE SHORE
         # (``zones.shore_region``, the zone trim's own witness)
+        dry_ramp = ramp_geom
         if sea_cut is not None:
             ramp_geom = ramp_geom.difference(sea_cut)
             wall_geom = wall_geom.difference(sea_cut)
@@ -1600,8 +1654,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             outer = o_ if o_.geom_type == "Polygon" else (largest_polygon(o_) or outer)
         ramp_parts = _parts(ramp_geom)
         if sea_cut is not None and not ramp_parts:
-            stats.refused.append(f"{tid}: the whole ramp stands on the WATER — "
-                                 f"the corridor ends at the shore (§34 (12) (2))")
+            stats.refused.append(f"{tid}: " + _emptied(ramp, dry_ramp, decks, obj_ivals))
             continue
         # a door ramp is its own role (09-08b/c; since 09-12m both face caps
         # are the road 8 %, but the generation and oracle law differ); a
@@ -1620,7 +1673,9 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             outward=(-inward[0], -inward[1]))
         if skirt is not None:
             # (#1689 R5 S2: and the wings' piece, at their own level)
-            s_parts = list(zip(skirt_refs(tid), (skirt[0], skirt[1], *skirt[3:4]), strict=False))
+            hung = bool(getattr(pin, "back", ()))
+            s_parts = list(zip(skirt_refs(tid, hung), (skirt[0], skirt[1], *skirt[3:4]),
+                               strict=False))
             s_all = unary_union([geom_s for _r, geom_s in s_parts])
             wall_geom = wall_geom.difference(s_all)
             skirt_of[tid] = [q for q in _parts(s_all)]
@@ -1709,7 +1764,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                             tuple(pin.anchor_xy),
                                             2.0 * float(tn.object.bore_end_tolerance_m))
                     if skirt is not None:
-                        extra["entrance_skirt"] = (skirt[2], *skirt_refs(tid)[:2])
+                        extra["entrance_skirt"] = (skirt[2], *skirt_refs(tid, hung)[:2])
+                        extra["mouth_back"] = pin.back
                     top = entrance_top(pin)
                     if top:
                         extra["entrance_top"] = top
@@ -1793,6 +1849,15 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                          c.footprint.exterior.coords[:-1])
                          if c.footprint.geom_type == "Polygon" else (),
                          mouth_zone=mouth_zone_of(c))
+        # #2356: the outline the pack's faces are read along (``walled_cuts``)
+        if faces is not None or (c is not None and c.objects):
+            # (under a deck the airside's edge keeps the map's rim off them)
+            read_on = outer if joined is None else joined[2]
+            if faces is not None and deck is not None:
+                read_on = largest_polygon(unary_union([outer, faces.rim])) or outer
+            extra.update(outline=tuple((float(x), float(y))
+                                       for x, y in read_on.exterior.coords[:-1]),
+                         faced=faces is not None)
         tunnels.append(Tunnel(tid, tuple(i for m in members for i in m.ways),
                               tuple(axis), half, mouth_dem, mouth_z, s_top, climb_from,
                               tuple(ramp_refs), wall_ref, tuple(wall_path), tuple(decks),
@@ -1900,7 +1965,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                 deck_bridges=deck_bridges, runs=runs, level_b=level_b,
                                 object_floors=object_floors, grade_ends=grade_ends,
                                 level_seeds=level_seeds, shells=shells,
-                                survey_deck=survey_deck)
+                                survey_deck=survey_deck, cache=cache)
     if not all(keep):
         new_cells = [c for c in new_cells if _owner_kept(c, tunnels, keep)]
         tunnels = [t for t, k in zip(tunnels, keep) if k]
@@ -2043,6 +2108,18 @@ def _floor_under(mouth_z: float, grade: float, climb_from: float, _s0: float,
                  s1: float) -> float:
     """#2062 R5 E′1: the ramp floor's highest level under a deck's stretch."""
     return mouth_z + grade * max(0.0, s1 - climb_from)
+
+
+def _emptied(ramp, dry_ramp, decks: _t.Sequence, obj_ivals: _t.Sequence) -> str:
+    """What left a corridor no ramp (#2363: each was once named the WATER,
+    a kilometre from any)."""
+    if not dry_ramp.is_empty:
+        return ("the whole ramp stands on the WATER — "
+                "the corridor ends at the shore (§34 (12) (2))")
+    over = sorted({str(d.ref) for d in decks} | {str(o) for o, *_r in obj_ivals})
+    if ramp.is_empty or not over:
+        return "no ramp is left of the corridor"
+    return f"the whole ramp ({ramp.area:,.0f} m2) lies under the deck(s) {', '.join(over)}"
 
 
 def _carry_test(ref, probe, stops, *, obj_ivals, gap, floor_at, clearance, reads):

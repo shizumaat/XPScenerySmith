@@ -283,7 +283,10 @@ class _BakedTile:
                  overlay_provenance: dict | None = None,
                  flat_site_decisions: dict | None = None) -> None:
         self.lat, self.lon = lat, lon
-        self.alt = np.asarray(alt_dem, dtype=np.float64)
+        # a float32 raster stays float32 (a fine grid is 4 GB, its copy 8):
+        # every read widens the post exactly, so the sample's bits are the same
+        self.alt = (alt_dem if getattr(alt_dem, "dtype", None) == np.float32
+                    else np.asarray(alt_dem, dtype=np.float64))
         self.x0, self.x1, self.y0, self.y1 = x0, x1, y0, y1
         # THE CORE'S OWN RECORDS on the composed raster, kept for the
         # flat-site detector (RULINGS 2026-09-05k-2): the insets that
@@ -549,6 +552,7 @@ class ProductionDem:
         # the #1408 memo is derived from the frame and the witness too
         st.pop("_entered_water", None)
         st.pop("_fine_box_memo", None)
+        st.pop("_handed", None)                 # mapped pages, this process's
         return st
 
     def __setstate__(self, st: dict) -> None:
@@ -1098,11 +1102,21 @@ class ProductionDem:
 
     def tile(self, lat: int, lon: int) -> _BakedTile | None:
         key = (lat, lon)
+        if key not in self._tiles and key in (handed := self.__dict__.get("_handed", {})):
+            self._tiles[key], notes = handed[key]
+            self.provenance.update(notes)
         if key not in self._tiles:
             if self.__dict__.get("_seeded_only"):
                 return None                     # DEM prep: the host tile only
             self._tiles[key] = self._compose(lat, lon)
         return self._tiles[key]
+
+    def adopt_composed(self, tiles: "dict[tuple[int, int], tuple]") -> None:
+        """Tiles ANOTHER process of this build composed (``dem_shared.
+        hand_over``): each is taken at this DEM's first read of it, where it
+        would have been composed -- never earlier, so :meth:`warm_tiles` and
+        :meth:`water_tile_keys` answer as they always did (#2321)."""
+        self.__dict__.setdefault("_handed", {}).update(tiles)
 
     def _core_tile(self, lat: int, lon: int) -> _t.Any:
         """The core's ``Tile`` for one cell, its cfg read — the inset mode
@@ -1158,6 +1172,12 @@ class ProductionDem:
         # The install THIS build was handed: flat-site classification inside
         # the prep reads apt.dat/CIFP from it (a lane cfg ships both empty).
         tile.auto_patch_xplane_root = self.xplane_root
+        # #2321: the origin tiles this build holds were decided already; the
+        # flat-site pass of a neighbour reads those records instead of
+        # composing the whole origin tile again.
+        tile.flat_site_origin_decisions = {
+            k: t.flat_site_decisions for k, t in self._tiles.items()
+            if t is not None and t.flat_site_decisions}
         dico = {}
         if state["airports_layer_present"]:
             layer = OSM.OSM_layer()
@@ -1356,6 +1376,8 @@ class ProductionDem:
                     self.provenance[f"cfg:{k}"] = coast
         self._out(f"  [dem] production frame {stem}: {self.provenance[f'tile:{stem}']}")
         overlay = getattr(dem, "tile_overlay_provenance", None)
+        # a host's raster is copied: the host may still write to its own
+        arr = arr if tile is not None else arr.copy()
         return _BakedTile(lat, lon, arr, dem.x0, dem.x1, dem.y0, dem.y1,
                           inset_provenance=baked,
                           flat_site_provenance=list(

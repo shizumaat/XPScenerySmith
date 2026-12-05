@@ -399,7 +399,7 @@ def structure_records(airport, cl, law) -> dict:
                                             edge_bridges=bridges,
                                             trenches=tstats.trench_objects,
                                             object_floors=floors,
-                                            grade_ends=tstats.grade_ends)
+                                            grade_ends=tstats.grade_ends, cache=cache)
     from .cut_frame import frame_cuts
     tunnels, _frame_notes = frame_cuts(tunnels, objects, cache, cl, airport, law,
                                        tstats.shell_covers)

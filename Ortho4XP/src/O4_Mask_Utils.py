@@ -387,6 +387,8 @@ def build_masks(tile, for_imagery=False):
         / GEO.webmercator_pixel_size(tile.lat + 0.5, tile.mask_zl)
     )
 
+    mesh_tiles = [_mesh_degree_tile(name) for name in mesh_list]
+
     #################################
     def build_mask(til_x, til_y):
 
@@ -440,7 +442,7 @@ def build_masks(tile, for_imagery=False):
         if coarse_fill is not None:
             coarse_alpha = COARSE.square_alpha(
                 til_x, til_y, tile, coarse_fill, pre_mask == 0,
-                (pre_mask > 0) & (pre_mask < 255))
+                (pre_mask > 0) & (pre_mask < 255), mesh_tiles)
 
         if custom_extent_code:
             custom_array = build_custom_pre_mask(
@@ -636,6 +638,12 @@ def delete_old_masks_in_tile(tile, dest_dir):
 ################################################################################
     
 ################################################################################
+def _mesh_degree_tile(mesh_file_name):
+    """The (lat, lon) degree tile a mesh file's name carries."""
+    latlonstr = mesh_file_name.split(".mes")[-2][-7:]
+    return (int(latlonstr[0:3]), int(latlonstr[3:7]))
+
+
 def build_water_pre_mask(til_x, til_y, mesh_list, dico_sea, dico_inland,
                          sea_level, tile):
     (latm0, lonm0) = GEO.gtile_to_wgs84(til_x, til_y, tile.mask_zl)
@@ -648,9 +656,7 @@ def build_water_pre_mask(til_x, til_y, mesh_list, dico_sea, dico_inland,
     # 2) We fill it with white over the extent of each tile around for 
     # which we had a mesh available
     for mesh_file_name in mesh_list:
-        latlonstr = mesh_file_name.split(".mes")[-2][-7:]
-        lathere = int(latlonstr[0:3])
-        lonhere = int(latlonstr[3:7])
+        (lathere, lonhere) = _mesh_degree_tile(mesh_file_name)
         (px1, py1) = GEO.wgs84_to_pix(lathere, lonhere, tile.mask_zl)
         (px2, py2) = GEO.wgs84_to_pix(lathere, lonhere + 1, tile.mask_zl)
         (px3, py3) = GEO.wgs84_to_pix(

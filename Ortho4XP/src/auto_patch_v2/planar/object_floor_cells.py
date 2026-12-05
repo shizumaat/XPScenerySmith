@@ -174,7 +174,6 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
     shells = {o: (cover_of[c.id], _between_walls(c, law)) for c in corridors
               if c.id.startswith("object-cut:") and c.id in cover_of for o in c.objects}
     from ..airport.dem import dem_z_many
-    from ..model.frame import xplane_metre_scale
     from .pack_reads import held_read
     # a pack read: the same floors in every planar pass of a build (#1951)
     shell_key = tuple(sorted((o, cid, None if region is None else region.wkb)
@@ -183,7 +182,6 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
                               lambda: read_object_floors(
                                   objects, cache, law, msl, shells=shells,
                                   ground=lambda xs, ys: dem_z_many(airport.dem, xs, ys),
-                                  scale=xplane_metre_scale(airport.frame.origin[0]),
                                   bores=_bores(airport, law)))
     floors, notes = list(floors), list(notes)
     floors, deck_notes = floor_decks(floors, objects, cache, classification, airport, law)
@@ -193,7 +191,6 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
     more, p_notes = read_portal_floors(
         getattr(tstats, "portals", ()) or (), objects, cache, law,
         ground=lambda xs, ys: dem_z_many(airport.dem, xs, ys),
-        scale=xplane_metre_scale(airport.frame.origin[0]),
         taken={pid for f in floors for pid, _r, _z in f.seats})
     floors = list(floors) + more
     notes.extend(p_notes)
@@ -226,8 +223,7 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
         tstats.shell_claimed = tuple(sorted(set(tstats.shell_claimed) | floor_ids))
     tstats.refused.extend(n for n in notes if not n.startswith("object floor"))
     tstats.portals = floor_portals(tstats.portals, floors)
-    cuts = visible_cuts(floors, objects, cache, law,
-                        scale=xplane_metre_scale(airport.frame.origin[0]))
+    cuts = visible_cuts(floors, objects, cache, law)
     return floors, list(corridors), cuts
 
 

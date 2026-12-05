@@ -33,6 +33,7 @@ __all__ = [
     "_source_holds_data_over_bbox",
     "inset_carries_no_relief",
     "inset_valid_fraction",
+    "valid_fraction_within",
     "warp_vsicurl_sources_to_geotiff",
 ]
 
@@ -433,14 +434,20 @@ def _geotiff_has_valid_data(geotiff_path):
         dataset = gdal.Open(geotiff_path)
         band = dataset.GetRasterBand(1)
         nodata = band.GetNoDataValue()
-        values = band.ReadAsArray()
+        if nodata is None:
+            return band.ReadAsArray(0, 0, 1, 1) is not None
+        # band by band of rows, up to the first that holds data
+        rows = max(256, band.GetBlockSize()[1])
+        for top in range(0, band.YSize, rows):
+            values = band.ReadAsArray(
+                0, top, band.XSize, min(rows, band.YSize - top))
+            if values is None:
+                return False
+            if (values != nodata).any():
+                return True
     except Exception:
         return False
-    if values is None:
-        return False
-    if nodata is None:
-        return True
-    return bool((values != nodata).any())
+    return False
 
 
 # The fraction is estimated from a DECIMATED read (GDAL nearest sampling
@@ -490,6 +497,37 @@ def inset_valid_fraction(inset_path):
             fraction = 1.0
     _inset_valid_fraction_cache[key] = fraction
     return fraction
+
+
+def valid_fraction_within(path, area_wgs84):
+    """Fraction of an EPSG:4326 raster's samples inside ``area_wgs84`` that
+    hold data, on a decimated read; ``1.0`` when the read holds no sample
+    of the area (nothing is said about it)."""
+    import shapely
+
+    (longitudes, latitudes, valid) = valid_samples(path)
+    shapely.prepare(area_wgs84)
+    inside = shapely.contains_xy(
+        area_wgs84, *numpy.meshgrid(longitudes, latitudes))
+    if not inside.any():
+        return 1.0
+    return float(valid[inside].mean())
+
+
+def valid_samples(path, columns=None, rows=None):
+    """``(longitudes, latitudes, valid)`` of an EPSG:4326 raster read
+    decimated to ``columns`` x ``rows`` (none given: the valid-fraction
+    rule's own decimation)."""
+    dataset = gdal.Open(path)
+    (x0, dx, _rx, y0, _ry, dy) = dataset.GetGeoTransform()
+    band = dataset.GetRasterBand(1)
+    (width, height) = (dataset.RasterXSize, dataset.RasterYSize)
+    columns = columns or min(_INSET_VALID_SAMPLES_PER_AXIS, width)
+    rows = rows or min(_INSET_VALID_SAMPLES_PER_AXIS, height)
+    values = band.ReadAsArray(buf_xsize=columns, buf_ysize=rows)
+    return (x0 + (numpy.arange(columns) + 0.5) * dx * width / columns,
+            y0 + (numpy.arange(rows) + 0.5) * dy * height / rows,
+            numpy.isfinite(values) & (values != band.GetNoDataValue()))
 
 
 #: THE FLAT-FILL RULE (#1171).  Valid samples spanning less than this

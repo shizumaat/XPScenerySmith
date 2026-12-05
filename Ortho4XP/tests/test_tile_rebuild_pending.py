@@ -36,7 +36,10 @@ def store(tmp_path, monkeypatch):
                         lambda name: str(tmp_path / "prefs" / name))
     cut = {"recorded": ["dsf:obj7"], "live": ["dsf:obj7"]}
     monkeypatch.setattr(SR, "committed_entry", lambda tile, step: {
-        "inputs": {"terrain_cut": cut["recorded"]}} if step == "vector" else {})
+        "inputs": {"terrain_cut": SR._terrain_cut(TILE)
+                   if cut["recorded"] is None else cut["recorded"]}} if step == "vector" else {})
+    monkeypatch.setattr(TC, "perimeter_records", lambda folder: [
+        {"icao": "XXXX", "row": 3}])
     monkeypatch.setattr(TC, "cut_records", lambda folder, icaos=None: [
         {"id": i} for i in cut["live"]])
     return cut
@@ -54,9 +57,73 @@ def test_a_mark_is_pending_until_a_build_matches(store):
     [paid] = TRP.resolve(TILE)
     assert TRP._pending() == []
     note = TRP.note(paid)
-    assert note["what"] == ("Tile -23-044 was built to match: terrain "
-                            "objects hidden in “Pack”.")
-    assert note["severity"] == "info"
+    assert note["what"] == ("Tile -23-044 was rebuilt with terrain objects "
+                            "hidden in “Pack”."), "no plan read: no claim"
+    assert note["severity"] == "info" and note["problem"] is False
+
+
+@pytest.mark.parametrize("rec, hides, clear", [
+    ({"seat": "hidden shell"}, True, True),
+    ({"seat": "terrain model", "cut": {"file": "x"}}, False, True),
+    ({"seat": "terrain model", "cut": {"file": "x"}}, True, False),
+    ({"seat": "terrain model", "shell": {}, "fill_z0": 3.0}, True, False),
+])
+def test_the_ground_is_called_plain_only_where_the_plan_says_so(
+        store, tmp_path, monkeypatch, rec, hides, clear):
+    import json
+
+    import O4_File_Names as FNAMES
+    pack = str(tmp_path / "Pack")
+    monkeypatch.setattr(FNAMES, "patch_dir", lambda lat, lon: str(tmp_path))
+    monkeypatch.setattr(TC, "_hidden", lambda r, root: hides)
+    (tmp_path / "o4_v2_rebake_XXXX.json").write_text(json.dumps(
+        {"pack_root": pack, "authored_seats": [rec]}), encoding="utf-8", newline="\n")
+    TRP.mark(-23, -44, pack, "Pack", (False,), (True,))
+    store["recorded"] = store["live"] = []
+    [paid] = TRP.resolve(TILE)
+    note = TRP.note(paid)
+    plain = ("Tile -23-044: the hidden terrain objects in “Pack” no longer "
+             "shape the ground.")
+    assert (note["what"] == plain) == clear
+    assert (note["why"] == "The ground there is now the plain elevation data, "
+            "with no cut or fill for those objects.") == clear
+
+
+def test_objects_shown_again_shape_the_ground(store):
+    note = TRP.note({"tile": "-23-044", "pack": "Pack", "change": "shown"})
+    assert note["what"].endswith("in “Pack” shape the ground again.")
+    assert "cut and filled" in note["why"]
+
+
+def test_a_run_over_a_mesh_that_already_matched_raises_no_note(store, monkeypatch):
+    from o4_engine.session import EngineSession
+    session = EngineSession()
+    monkeypatch.setattr(session, "tile_build_dir", lambda lat, lon: "/b")
+    TRP.mark(-23, -44, "/cs/Pack", "Pack", (False,), (True,))
+    store["recorded"] = store["live"] = []      # the last build had them hidden
+    session._settle_rebuilds([(-23, -44)])
+    assert TRP._pending() == []
+    built = session.with_paid_rebuilds(EV.BuildDone(lat=-23, lon=-44, ok=True))
+    assert built.notes == []
+    # one the mesh does not match yet is still owed, and noted when paid
+    TRP.mark(-23, -44, "/cs/Pack", "Pack", (False,), (True,))
+    store["recorded"] = ["dsf:obj7:abc"]
+    session._settle_rebuilds([(-23, -44)])
+    assert len(TRP._pending()) == 1
+
+
+def test_the_debt_clears_with_a_terrain_cut_still_recorded(store):
+    """The vector step's record names each cut as ``id:content``, with the
+    perimeter rows beside them: another pack's cut on the tile must not
+    keep the debt open for ever."""
+    TRP.mark(-23, -44, "/cs/Pack", "Pack", (False,), (True,))
+    store["recorded"], store["live"] = None, ["dsf:obj7", "dsf:obj9@-23-045"]
+    assert len(SR._terrain_cut(TILE)) == 3
+    held = SR._terrain_cut(TILE)
+    store["recorded"], store["live"] = held, ["dsf:obj7"]
+    assert TRP.resolve(TILE) == [], "another answer: still owed"
+    store["live"] = ["dsf:obj7", "dsf:obj9@-23-045"]
+    assert len(TRP.resolve(TILE)) == 1 and TRP._pending() == []
 
 
 def test_an_answer_back_to_the_built_state_drops_the_debt(store):

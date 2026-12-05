@@ -13,11 +13,16 @@ has been running should have everything already populated").
   once (``scan`` None before the first), its age and whether a refresh
   is running; Settings ▸ Storage shows it immediately, with a quiet
   "Updating…" while a refresh runs (both apps).
+* the result is KEPT in the data folder's ``logs`` (#2161): before this
+  run's first scan the command answers the last run's, with its age, and
+  the scan that replaces it runs behind it.  Only for showing: a decision
+  (``storage_room``) asks with ``kept=False``.
 
 No tile or airport is named here.
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Any, Callable, Dict, Optional
@@ -37,10 +42,32 @@ _LOCK = threading.Lock()
 _STATE: Dict[str, Any] = {"scan": None, "at": 0.0, "running": False}
 
 
+def _kept_path() -> str:
+    import O4_File_Names as FNAMES
+    return os.path.join(FNAMES.data_path("logs"), "storage_scan.json")
+
+
+def _last_kept() -> "tuple[Optional[dict], float]":
+    """The scan an earlier run kept of THIS data folder, and when it was
+    measured; ``(None, 0.0)`` when there is none."""
+    import O4_File_Names as FNAMES
+
+    from .storage_installed import _read_cache
+    kept = _read_cache(_kept_path())
+    scan, at = kept.get("scan"), kept.get("at")
+    if (not isinstance(scan, dict) or not isinstance(at, (int, float))
+            or scan.get("root") != FNAMES.current_data_root()):
+        return None, 0.0
+    return scan, float(at)
+
+
 def remember(scan: dict) -> None:
-    """``scan`` (a ``storage_scan`` result) is the shared one now."""
+    """``scan`` (a ``storage_scan`` result) is the shared one now, and the
+    one the next run opens with."""
+    from .storage_installed import write_json
     with _LOCK:
         _STATE["scan"], _STATE["at"] = scan, time.time()
+        write_json(_kept_path(), {"scan": scan, "at": _STATE["at"]})
 
 
 def _work(busy: Optional[Callable[[], bool]], delay_s: float) -> None:
@@ -84,13 +111,16 @@ def watch(session: Any, delay_s: float = STARTUP_DELAY_S) -> None:
     refresh(busy, delay_s)
 
 
-def storage_scan_cached(**_ignored) -> Dict[str, Any]:
+def storage_scan_cached(kept: bool = True, **_ignored) -> Dict[str, Any]:
     """ENGINE COMMAND ``storage_scan_cached``: ``{"scan" (the shared
-    ``storage_scan`` result, None before the first), "age_s" (None
-    before), "updating"}``; a scan is started when there is none."""
+    ``storage_scan`` result; before this run's first the last run's, when
+    ``kept``, else None), "age_s" (None before), "updating"}``; a scan is
+    started when this run has none."""
     with _LOCK:
         scan, at, running = _STATE["scan"], _STATE["at"], _STATE["running"]
     if scan is None and not running:
         running = refresh()
+    if scan is None and kept:
+        scan, at = _last_kept()
     return {"scan": scan, "age_s": (time.time() - at) if scan else None,
             "updating": bool(running)}

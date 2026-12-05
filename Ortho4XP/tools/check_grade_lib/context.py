@@ -251,6 +251,9 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     # #2239 / #2241: trench floor vertices pinched to a deck -- LAW INPUT for
     # ``deck_floor_pinch``
     "deck_floor_pinch": "deck_floor_pinch",
+    # #2356: each walled cut edge's true lines -- LAW INPUT for
+    # ``wall_face_step`` (NOT MEASURED without the key)
+    "wall_lines": "wall_lines",
     # issue #623 THE GROUND ENVELOPE: ``[lowest, highest]`` lawful elevation
     # of the map (``auto_patch_v2/solve/ground_band.py``) — LAW INPUT for
     # ``sentinel_elevation``.  A patch with no key is read against its own
@@ -750,6 +753,7 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     ctx["pack_bridge_under_deck"] = [*(data.get("pack_bridge_under_deck") or ()),
                                      *written_pack_records(osm_path)] or None
     ctx["deck_floor_pinch"] = data.get("deck_floor_pinch") or None
+    ctx["wall_lines"] = data.get("wall_lines") or None
     ctx["ground_envelope"] = data.get("ground_envelope") or None
     ctx["crown_centerline_ll"] = data.get("crown_centerline") or None
     ctx["pair_caps_ll"] = data.get("pair_caps") or None

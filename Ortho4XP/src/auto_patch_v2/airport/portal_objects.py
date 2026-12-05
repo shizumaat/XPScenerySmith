@@ -40,6 +40,7 @@ import numpy as np
 from shapely.geometry import Point
 from shapely.strtree import STRtree
 
+from ..geom.place_matrix import place, unplace
 from ..model.frame import XY
 from . import frame_entry as _fe
 from . import obj8 as _obj8
@@ -134,6 +135,11 @@ class Portal:
     #: (``constraints/airside_top``); a ROOFED portal's roof plan (#1689 R2
     #: A2: the reach its seat leads its frame within); ``None`` otherwise
     top_plan: object = None
+    #: RULINGS 2026-11-30h: a mouth HUNG from its scene's datum -- its back
+    #: plates' triangles ``((x, y, z) x 3, ...)`` in the airport frame,
+    #: absolute (``airport/hung_face``): the ground behind the mouth welds to
+    #: their rear edge (``planar/mouth_back``); ``()`` for any other pin
+    back: tuple = ()
     #: #1689 R3: a ROOFED portal's OWN FOOTPRINT -- the plan of its genuine
     #: solids, roof, walls and wings (frame metres): the frame its seat
     #: leads stands in it (``terrain_shaped.portal_frame_records``) and a
@@ -391,13 +397,10 @@ def _wing_plan(o: _obj8.PlacedObject, g: _obj8.ObjGeometry, roof, local, top_y: 
 
 def _in_frame(v: np.ndarray, q: _obj8.PlacedObject, o: _obj8.PlacedObject) -> np.ndarray:
     """``q``'s authored vertices ``v`` in ``o``'s authored frame (``(x, z)``
-    through the airport frame; ``y`` kept): a placement affine is its own
-    inverse (a reflection), so ``o``'s takes the frame point home."""
-    a, b, d, e, xo, yo = _obj8.placement_affine(q.xy, q.heading_deg)
-    A, B, D, E, XO, YO = _obj8.placement_affine(o.xy, o.heading_deg)
-    px, py = a * v[:, 0] + b * v[:, 2] + xo - XO, d * v[:, 0] + e * v[:, 2] + yo - YO
+    through the airport frame; ``y`` kept)."""
+    px, py = place(q.xy, q.heading_deg, v[:, 0], v[:, 2])
     out = v.copy()
-    out[:, 0], out[:, 2] = A * px + B * py, D * px + E * py
+    out[:, 0], out[:, 2] = unplace(o.xy, o.heading_deg, px, py)
     return out
 
 

@@ -75,7 +75,9 @@ import scipy.sparse as sp
 
 from ..law import Law
 from ..law.tables import design as design_law
+from ..model import speed_cuts as _cuts
 from ..model.planar import PlanarMap
+from . import small_ipm as _ipm
 from .rows import _law_sides, _one_matrix, _Reduction, _Side, _violation
 
 __all__ = ["ProjectionReport", "ZoneClampReport", "ZONE_GENERATOR",
@@ -274,6 +276,10 @@ _DROPPED_BOUND = 1.0e6
 #: never reach the QP (their projections are "held by the solve").  A
 #: solver constant, not a law value; deterministic (never a wall clock).
 _QP_ITERATIONS_MAX = 10_000
+#: a QP of at least this many rows goes to the interior point first
+#: (``solve/small_ipm``, #2206): below it HiGHS answers in milliseconds.
+#: A solver constant, not a law value.
+_IPM_ROWS_MIN = 5_000
 #: the status word :func:`_qp` returns when the budget stopped it — the
 #: caller's memo reads it to stop the next pass paying the same budget
 OVER_BUDGET = "over the projection's QP budget"
@@ -281,9 +287,14 @@ OVER_BUDGET = "over the projection's QP budget"
 
 def _qp(A: sp.csr_matrix, rhs: np.ndarray, x0: np.ndarray, w: np.ndarray,
         verbose: bool = False) -> tuple[np.ndarray, str]:
-    """``min Σ w (x − x0)²  s.t.  A x ≤ rhs`` through HiGHS's QP, held to
+    """``min Σ w (x − x0)²  s.t.  A x ≤ rhs`` — a large one through the
+    interior point when it closes, else through HiGHS's QP, held to
     :data:`_QP_ITERATIONS_MAX`.  Returns ``(x, "optimal")`` or
     ``(x0, status word)``; a budget stop's word starts :data:`OVER_BUDGET`."""
+    if A.shape[0] >= _IPM_ROWS_MIN and _cuts.on(_cuts.PROJECTION_IPM):
+        got = _ipm.solve(A, rhs, x0, w, _PRIMAL_TOL)
+        if got is not None:
+            return got, "optimal"
     import highspy
     inf = highspy.kHighsInf
     h = highspy.Highs()

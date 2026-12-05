@@ -283,6 +283,10 @@ SIDECAR_KEYS: tuple[str, ...] = (
     # authored ``y`` there and the solved level
     # (``pipeline/publication._landings``).  EVIDENCE, not law input.
     "landings",
+    # #2356 (RULINGS 2026-12-01b): per walled cut edge the foot of the pack's
+    # face and the line its rise ends on (``emit/wall_weld.wall_lines``) --
+    # LAW INPUT for ``wall_face_step``
+    "wall_lines",
 )
 
 #: Feature class of a hole ring (v1 vocabulary the census and mesh read).

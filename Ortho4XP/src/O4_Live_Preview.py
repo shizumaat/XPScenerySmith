@@ -102,6 +102,11 @@ _HEADERS: dict = {}
 _HEADERS_MAX = 200_000
 
 
+#: a terrain file's texture: its name up to the suffix (``_sea_overlay``)
+_TER_STEM = re.compile(r"^(\d+_\d+_[A-Za-z0-9]+?(?:1\d|20))(?:_[a-z_]+)?\.ter$",
+                       re.IGNORECASE)
+
+
 def _lat(y: float, n: int) -> float:
     return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
 
@@ -185,6 +190,52 @@ def tile_squares(folders) -> "list[dict]":
     return list(found.values())
 
 
+def _terrain_stems(folder: str) -> "frozenset[str]":
+    """The texture names (lower case, no ``.dds``) the terrain files beside
+    ``folder`` draw: ``<pack>/terrain/<tile>`` for the World pack's
+    ``textures/<tile>``, ``<tile pack>/terrain`` for a tile's own
+    ``textures``; empty when there are none to ask."""
+    parent = os.path.dirname(folder.rstrip("/\\"))
+    base = os.path.basename(folder.rstrip("/\\"))
+    where = (os.path.join(parent, "terrain") if base == "textures" else
+             os.path.join(os.path.dirname(parent), "terrain", base))
+    stems = set()
+    try:
+        names = os.listdir(where)
+    except OSError:
+        return frozenset()
+    for name in names:
+        m = _TER_STEM.match(name)
+        if m:
+            stems.add(m.group(1).lower())
+    return frozenset(stems)
+
+
+def _drawn(tile: "list[dict]") -> "list[dict]":
+    """Only the squares X-Plane draws (a rebuild with another source leaves
+    the old source's textures in the folder): where a folder's terrain
+    files name any of its textures, one they do not name is dropped;
+    otherwise, one square per place, the newest file."""
+    stems: dict = {}
+    named: "set[str]" = set()
+    for sq in tile:
+        folder = os.path.dirname(sq["path"])
+        if folder not in stems:
+            stems[folder] = _terrain_stems(folder)
+        if sq["name"][:-4].lower() in stems[folder]:
+            named.add(folder)
+    newest: dict = {}
+    for sq in tile:
+        folder = os.path.dirname(sq["path"])
+        if folder in named:
+            if sq["name"][:-4].lower() not in stems[folder]:
+                continue
+        at = (sq["zl"], sq["row"], sq["col"])
+        if at not in newest or sq["mtime"] > newest[at]["mtime"]:
+            newest[at] = sq
+    return list(newest.values())
+
+
 def _installed_width(path: str, stamp: str) -> int:
     """The DDS's width from its header, read once per (path, stamp)."""
     key = (path, stamp)
@@ -255,7 +306,7 @@ def squares(south: float, west: float, north: float, east: float,
             marks.append({"lat": lat, "lon": lon, "state": state})
         if state == "own":
             continue                    # X-Plane does not draw ours here
-        tile = tile_squares(folders_of(lat, lon))
+        tile = _drawn(tile_squares(folders_of(lat, lon)))
         covered = _covered(tile)
         # the tile's coarsest squares on screen: while they show, so does
         # every finer square with no coarser one under it

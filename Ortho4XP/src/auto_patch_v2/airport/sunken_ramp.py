@@ -58,12 +58,13 @@ may not import this layer) read that one value.
 """
 from __future__ import annotations
 
-import math as _math
 import typing as _t
 
 import numpy as np
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
+
+from ..geom.place_matrix import OBJECT_METRES, place, xplane_m_per_deg
 
 __all__ = ["sunken_ramp_shades", "attach_sunken_ramps", "member_vertices", "SUNKEN"]
 
@@ -95,11 +96,10 @@ def _poly(ring, to_xy) -> "Polygon | None":
 
 def _local_frame(to_xy, lat: float, lon: float):
     """``(x0, y0, J)``: the frame at ``(lat, lon)`` and its Jacobian per
-    metre east / north — a footprint a few hundred metres across is
+    object metre east / north — a footprint a few hundred metres across is
     placed by it to well under a centimetre, without projecting every
     vertex through the scalar entry projection."""
-    from .rebake_plan import _mpd
-    ml, mo = _mpd(lat)
+    ml, mo = xplane_m_per_deg(lat)
     x0, y0 = to_xy(lon, lat)
     xe, ye = to_xy(lon + 100.0 / mo, lat)
     xn, yn = to_xy(lon, lat + 100.0 / ml)
@@ -145,10 +145,7 @@ def member_vertices(m, origin, to_xy, cache=None):
     if g is None or not len(g.solid):
         return None
     v = g.vertices
-    h = _math.radians(float(m.heading_deg))
-    s0, c0 = _math.sin(h), _math.cos(h)
-    e = v[:, 0] * c0 - v[:, 2] * s0
-    n = -v[:, 0] * s0 - v[:, 2] * c0
+    e, n = place(OBJECT_METRES, float(m.heading_deg), v[:, 0], v[:, 2])
     x0, y0, J = _local_frame(to_xy, float(origin[0]), float(origin[1]))
     xy = np.column_stack([x0 + J[0, 0] * e + J[0, 1] * n,
                           y0 + J[1, 0] * e + J[1, 1] * n])

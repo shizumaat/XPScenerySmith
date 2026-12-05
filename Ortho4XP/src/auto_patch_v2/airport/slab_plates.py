@@ -37,6 +37,8 @@ import typing as _t
 from shapely.geometry import Polygon, shape
 from shapely.ops import unary_union
 
+from ..geom.place_matrix import anchor_at
+
 __all__ = ["PlatePart", "thin_plates", "deck_floors"]
 
 
@@ -102,7 +104,7 @@ def thin_plates(u, m, to_xy, lw, q: float = 0.0) -> list[PlatePart]:
     org = getattr(m, "origin", None) or getattr(u, "anchor", None)
     if not path or org is None:
         return []
-    ox, oy = to_xy(float(org[1]), float(org[0]))
+    at = anchor_at(to_xy, float(org[0]), float(org[1]))
     own_rings = []
     for part in m.parts:
         for r in getattr(part, "rings", ()) or ():
@@ -110,7 +112,7 @@ def thin_plates(u, m, to_xy, lw, q: float = 0.0) -> list[PlatePart]:
                 g = Polygon([to_xy(lo, la) for la, lo in r])
                 own_rings.append(g if g.is_valid else g.buffer(0.0))
     own = unary_union(own_rings) if own_rings else None
-    if not _uncovered_plane(m, lw, (ox, oy), own, q):
+    if not _uncovered_plane(m, lw, at, own, q):
         return []
     got = _components(path)
     if got is None:
@@ -127,10 +129,10 @@ def thin_plates(u, m, to_xy, lw, q: float = 0.0) -> list[PlatePart]:
         local = _plan_union(v, c.tris.reshape(-1, 3))
         if local is None or local.is_empty or local.area < lw.min_m2:
             continue
-        g = _placed(local, (ox, oy), float(m.heading_deg or 0.0), q)
+        g = _placed(local, at, float(m.heading_deg or 0.0), q)
         if g is None or g.is_empty:
             continue
-        box = _ll_box(g, (float(org[0]), float(org[1])), (ox, oy))
+        box = _ll_box(g, (float(org[0]), float(org[1])), at)
         out.append(PlatePart(i, y0, h, float(g.area), box,
                              ((0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3]), y0),), g))
     return out
@@ -149,7 +151,7 @@ def deck_floors(u, m, to_xy, lw, q: float = 0.0) -> list:
     org = getattr(m, "origin", None) or getattr(u, "anchor", None)
     if elev <= 0.0 or org is None:
         return []
-    origin_xy = to_xy(float(org[1]), float(org[0]))
+    origin_xy = anchor_at(to_xy, float(org[0]), float(org[1]))
     out = []
     for p in (getattr(m, "base_profile", None) or {}).get("planes", ()) or ():
         if abs(float(p.get("y", 99.0))) >= elev or float(p.get("area_m2", 0.0)) < lw.min_m2:

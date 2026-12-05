@@ -21,7 +21,11 @@ ONE derivation, at load, on the Airport every reader takes:
   (c) CROSS-CHECK — a cached open-data source disagrees with a CIFP end
       by more than a few feet (``airport/runway_refs``);
   (d) ZERO PLACEHOLDER (owner RULINGS 2026-10-26j) — both CIFP ends read
-      0 ft (92 runways in the census, 08VA: DEM 311.7 / 296.7 m).
+      0 ft (92 runways in the census, 08VA: DEM 311.7 / 296.7 m).  The
+      pair judged is the one the CIFP PUBLISHES for the runway (``published``):
+      a record the join refused still states its 0 ft, so the runway's one
+      joined end is the same placeholder (#2353, OR81: 07's record lies
+      31 m off the centreline; 25 was pinned at 0 m on 58 m ground).
   (e) LONE PLACEHOLDER (owner 2026-10-30, #1679) — the runway's CIFP is
       joined at ONE end only (the other record refused or absent), that
       end equals the field elevation, and the DEM there disagrees with it
@@ -220,7 +224,8 @@ def _misfit(vals: dict[int, float], dem: list[float | None]) -> float:
 
 
 def _flags(rw: Runway, field_m: float, cifp: dict[int, float], dem_pin, refs,
-           t, klass) -> tuple[list[str], dict[str, dict[str, float]]]:
+           t, klass, published: _t.Mapping[str, _t.Any]
+           ) -> tuple[list[str], dict[str, dict[str, float]]]:
     """The verification flags that fire on runway ``rw`` and the cross-check
     values each source states for its CIFP ends."""
     flags: list[str] = []
@@ -228,8 +233,12 @@ def _flags(rw: Runway, field_m: float, cifp: dict[int, float], dem_pin, refs,
     noise, tol = t.dem_noise_m.of(klass), t.grade_disagree_m.of(klass)
     # (d) ZERO PLACEHOLDER (owner RULINGS 2026-10-26j): every end 0 ft is
     # untrusted whatever the DEM says — no DEM is needed to refuse it
-    if len(cifp) == 2 and all(abs(z) <= t.zero_placeholder_ft * FT + 1e-6
-                              for z in cifp.values()):
+    stated = dict(cifp)
+    for k, e in enumerate(rw.ends):          # an end the join refused (#2353)
+        if k not in stated and (r := match_designator(e.name, published)) is not None:
+            stated[k] = float(r.elevation_m)
+    if len(stated) == 2 and all(abs(z) <= t.zero_placeholder_ft * FT + 1e-6
+                                for z in stated.values()):
         flags.append("d")
     if (klass is not None and len(cifp) == 2 and dem_pin[0] is not None
             and dem_pin[1] is not None):
@@ -272,10 +281,13 @@ def _field_vouches(flags: list[str], cifp: dict[int, float], field_m: float, t) 
 
 
 def verify(airport: Airport, law: Law, refs: _t.Sequence = (),
-           klass: str | None = "") -> tuple[Airport, list[dict], list[str]]:
+           klass: str | None = "", published: _t.Mapping[str, _t.Any] | None = None
+           ) -> tuple[Airport, list[dict], list[str]]:
     """THE RULE (module docstring) on ``airport``: the airport with every
     CIFP end resolved, one record per runway end, and the loud lines.
-    ``refs`` is ``runway_refs.lookup``'s list (``()``: DEM-only rules).
+    ``refs`` is ``runway_refs.lookup``'s list (``()``: DEM-only rules);
+    ``published`` is the CIFP file's records by designator, joined or not
+    (rule (d) reads the pair they state).
 
     ``klass`` is the DEM's source class; ``""`` reads it off the sampler
     (``law/inset_class.dem_source_class``).  A sampler that states NO
@@ -301,7 +313,8 @@ def verify(airport: Airport, law: Law, refs: _t.Sequence = (),
         dem_pin = [_unvoid(_dem_at(airport.dem, rw, k, e.pin_along(), win), field_m, det)
                    for k, e in enumerate(rw.ends)]
         dem_end = [_unvoid(_dem_at(airport.dem, rw, k, 0.0, win), field_m, det) for k in range(2)]
-        flags, seen = _flags(rw, field_m, cifp, dem_pin, refs, t, klass) if cifp else ([], {})
+        flags, seen = (_flags(rw, field_m, cifp, dem_pin, refs, t, klass, published or {})
+                       if cifp else ([], {}))
         vouched = bool(flags) and _field_vouches(flags, cifp, field_m, t)
         judged = {f for f in flags if not (vouched and f == "b")}
         read.append((rw, cifp, dem_pin, dem_end, flags, seen, vouched, judged))

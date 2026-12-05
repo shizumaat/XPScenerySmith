@@ -375,6 +375,10 @@ class Face:
     #: (``model/lot_ground``); where pavement STANDS (a landing's cut, a
     #: mouth's host edge) it is still read as the plate it is
     default_road: bool = False
+    #: an airside SERVICE LANE at apron level (owner RULINGS 2026-12-02b (3):
+    #: the baggage-cart lane along a terminal's retaining wall): an ``apron``
+    #: face in every law, labelled ``class=airside_service_road`` in the patch
+    service_lane: bool = False
 
 
 def face_edge_ids(face) -> set[int]:
@@ -527,6 +531,10 @@ class PlanarMap:
     #: (ref ``object_floor:<id>``) ``constraints/object_floor`` pins to the
     #: floor surface.
     object_floors: tuple = ()
+    #: THE CUTS THE PACK'S WALLS LINE (#2356 L4, additive): every object floor
+    #: and tunnel with faces read along it (``model/structures.WalledCut``;
+    #: a basin carries its own); the emitted rings go onto their lines.
+    walled_cuts: tuple = ()
     #: THE ROAD OVERPASSES (owner RULINGS 2026-10-30f (1) / (5), #1692,
     #: additive): every pack hard deck over a mapped road no airside
     #: pavement crosses (``planar/overpass_deck._Overpass``), read before
@@ -569,6 +577,10 @@ class PlanarMap:
     #: map WITHHOLDS (stage 1's, ``planar/deck_airside``) -- bridge windows
     #: every trend over it reads blind (``constraints/deck_anchor.deck_holes``)
     withheld_rings: tuple = ()
+    #: #2156 / #2363 THE DECKS OVER WATER (``Airport.water_decks``, whole):
+    #: windows every trend is blind in, their landfalls held at the plate's
+    #: top (``constraints/water_deck``)
+    water_decks: tuple = ()
     #: #2099 R2 THE WING CUTS (``planar/wing_cut``; ``model/wing_cut.WingCut``):
     #: the ground beside a grouped mouth's wings, held on their feet by
     #: ``constraints/wing_cut``

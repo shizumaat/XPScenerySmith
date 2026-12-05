@@ -7812,6 +7812,7 @@ from check_grade_lib.families import road_coverage_join as _fam_road_coverage_jo
 from check_grade_lib.families import deck_end_flush as _fam_deck_end_flush  # noqa: E402,I001
 from check_grade_lib.families import pack_bridge_under_deck as _fam_pack_bridge  # noqa: E402,I001
 from check_grade_lib.families import deck_floor_pinch as _fam_deck_pinch  # noqa: E402,I001
+from check_grade_lib.families import wall_face_step as _fam_wall_face  # noqa: E402,I001
 
 
 #: §37 (11) (5): the ``out_of_scope`` stamp of a ``sea_wall`` row.  The
@@ -8768,7 +8769,7 @@ _HAIRLINE_IDENTITY_DP = 11
 
 
 def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
-                         spacing_m: float) -> List[Violation]:
+                         spacing_m: float, wall_lines=None) -> List[Violation]:
     """§39 (2) NO EDGE BESIDE ANOTHER — the ``hairline_pair`` family,
     ANGLE-FREE and VERTEX-SUBJECT (owner RULINGS 2026-09-13bk, amended
     13bt (1') and 13bu (i)).
@@ -8870,6 +8871,7 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
         return v
 
     out: List[Violation] = []
+    drops = _fam_wall_face.drop_rings(wall_lines, nodes, ways, feature_ways)
     # (1)/(2) THE VERTEX against every foreign edge, and against its own
     # endpoints — one pass, worst foreign feature per vertex
     vertex_of: Dict[Tuple[float, float], Way] = {}
@@ -8886,6 +8888,8 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
                     fa, fb, fw = foreign[i]
                     if fw is w or p == fa or p == fb:
                         continue          # its OWN way, or it IS the vertex
+                    if _fam_wall_face.one_drop(drops, p, fa, fb):
+                        continue          # the two ends of one wall's drop (#2356)
                     pa, pb = fxy[i]
                     gap = d_pt_seg(q, pa, pb)
                     if gap > spacing:
@@ -8901,7 +8905,7 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
     for a, b, w in segs:
         pa, pb = xy(a), xy(b)
         length = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
-        if length < spacing:
+        if length < spacing and not _fam_wall_face.one_drop(drops, a, b):
             out.append(_row(w, w, a[0], a[1], length, "short"))
     # THE ADJUDICATION (instruments report, the law adjudicates): a row
     # above the DEGENERATE FLOOR is ordinary layout - measured, printed,
@@ -11178,6 +11182,7 @@ LAW_FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     *_fam_deck_end_flush.LAW_FAMILY_ROWS,
     *_fam_pack_bridge.LAW_FAMILY_ROWS,
     *_fam_deck_pinch.LAW_FAMILY_ROWS,
+    *_fam_wall_face.LAW_FAMILY_ROWS,
     # §37 (11) (5) THE SEA WALL (owner RULINGS 2026-09-15f item 2): the
     # emitted edges standing ON the declared shore, named with their
     # drop, level and length.  Reported, NEVER adjudicated — a wall is
@@ -12815,6 +12820,7 @@ def run_checks(
     deck_anchors: Optional[list] = None,
     pack_bridge_under_deck: Optional[list] = None,
     deck_floor_pinch: Optional[list] = None,
+    wall_lines: Optional[list] = None,
     ground_envelope: Optional[list] = None,
     crown_centerline_ll: Optional[list] = None,
     pair_caps_ll: Optional[list] = None,
@@ -13352,6 +13358,19 @@ def run_checks(
         "carries the deck's end-edge weld holds the floor at the deck)", pinch, top_n)
     within = within + pinch
 
+    _rims = open_features.get("structure_rim", [])
+    walls = _fam("wall_face_step", _fam_wall_face.check_wall_face_step(
+        wall_lines, nodes, ways, _rims, ll_to_m))
+    _wall_why = _fam_wall_face.not_measured(wall_lines, _rims)
+    if family_out is not None and _wall_why:
+        family_out["_wall_face_step"] = _wall_why
+    if _wall_why and not quiet:
+        print(f"  wall_face_step {_wall_why}")
+    else:
+        _pv("CUT'S DROP outside the pack's WALL (#2356: floor edge 0 to 2 s behind the "
+            "face, rim on the wall's outside line)", walls, top_n)
+    within = within + walls
+
     renode = _fam("pad_airside_renode",
                   _check_pad_airside_renode(pad_airside_renode_ll, nodes))
     _pv("AIRSIDE CELL VERTEX minted or deleted BY THE PAD STAGE (§16g "
@@ -13484,7 +13503,7 @@ def run_checks(
                     _check_hairline_pair(
                         shore_edges_ll, nodes, ways,
                         [w for v in open_features.values() for w in v],
-                        proximity_m))
+                        proximity_m, wall_lines))
     _pv("EMITTED VERTEX laid BESIDE a foreign constrained edge or vertex, "
         "or an emitted SEGMENT under the identity spacing (owner RULINGS "
         "2026-09-13bk/13bt/13bu §39, ANGLE-FREE: LEMD's bank foot 0.06 mm "
@@ -13650,14 +13669,20 @@ def run_checks(
         # interior endpoint; a ring-only population would report each of
         # them as a LOST measurement (the round-3 lattice/station
         # precedent, same reason).
+        # (#2356: and a walled cut's rim -- a node only the rim carries is the
+        # rim's, not the floor's on the other side of the wall)
         [w for cls in _NO_STEP_POLYLINE_FEATURES
-         for w in open_features.get(cls, [])],
+         for w in open_features.get(cls, [])]
+        + _fam_wall_face.walled_rims(wall_lines, nodes, _rims),
         ways, nodes, ll_to_m, weld_nodes=_weld_nodes)
     no_step_rate_rows, n_ns_st, n_ns_ways = _check_airside_no_step_rate(
         ways,
         [w for cls in _NO_STEP_POLYLINE_FEATURES
          for w in open_features.get(cls, [])],
         nodes, ll_to_m, terrace_joints_m=terrace_joints_m)
+    # (#2356: the step across a walled drop is the wall's own)
+    _across = _fam_wall_face.across_wall(wall_lines, ll_to_m)
+    no_step_rows = [r for r in no_step_rows if not _across(r.pt_a, r.pt_b)]
     no_step_all = no_step_rows + no_step_rate_rows
     _fam("airside_no_step", no_step_all)
     _pv("AIRSIDE NO-STEP: a pair over cap x DIRECT distance, or a "
@@ -13818,11 +13843,11 @@ def run_checks(
         f"percentiles — RULINGS 2026-09-13 / issue #623, cap 0)", sentinel, top_n)
     within = within + sentinel
 
-    cross = _fam("cross_shape", _check_cross_shape_proximity(
+    cross = _fam("cross_shape", [r for r in _check_cross_shape_proximity(
         vertices, ways, proximity_m, max_grade,
         terrace_joints_m=terrace_joints_m, basin_declared=basin_declared,
         late_unknown=_late_unknown, late_floor_m=_late_floor_m,
-        weld_nodes=_weld_nodes))
+        weld_nodes=_weld_nodes) if not _across(r.pt_a, r.pt_b)])
     _pv(f"CROSS-SHAPE proximity (≤ {proximity_m}m) "
         f"grade > {max_grade_pct}%",
         cross, top_n)
@@ -13845,14 +13870,16 @@ def run_checks(
         near_miss, top_n)
     cross = cross + near_miss
 
-    steps = _fam("vertex_to_edge_step", _check_vertex_to_edge_step(
+    def _not_across(got):
+        return [r for r in got if not _across(r.vert_pt, r.proj_pt)]
+    steps = _fam("vertex_to_edge_step", _not_across(_check_vertex_to_edge_step(
         vertices, edges, ways, edge_search_m, edge_step_m,
         terrace_joints_m=terrace_joints_m,
-        basin_declared=basin_declared))
-    mid_steps = _fam("mid_edge_step", _check_edge_midpoint_step(
+        basin_declared=basin_declared)))
+    mid_steps = _fam("mid_edge_step", _not_across(_check_edge_midpoint_step(
         edges, ways, edge_search_m, edge_step_m,
         terrace_joints_m=terrace_joints_m,
-        basin_declared=basin_declared))
+        basin_declared=basin_declared)))
     # The step split went with the rest of the break machinery (§2): a
     # step near a solver-declared break node used to be dropped from both
     # step checks (at a 2.0 m tolerance, wider than the vertex-pair

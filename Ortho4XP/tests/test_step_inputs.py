@@ -184,3 +184,31 @@ def test_a_session_run_survives_the_node_vanishing_mid_mesh(
     assert ran == ["vector", "mesh", "vector", "mesh"]
     done = [e for e in events if isinstance(e, EV.BuildDone)]
     assert len(done) == 1 and done[0].ok is True
+
+
+def test_a_masks_disk_error_runs_the_step_once_more(tile):
+    """#2226: one bounded rerun; the user's causes (a full disk) and the
+    steps that may download fail at once."""
+    import errno
+    _write(*STEP_INPUTS.required_inputs(tile, "masks"))
+    ran = []
+
+    def run(code, good_at):
+        def step(name):
+            ran.append(name)
+            if len(ran) < good_at:
+                raise OSError(code, "disk error")
+            return 1
+        ran.clear()
+        return step
+
+    def fed(code, good_at, name="masks"):
+        return STEP_INPUTS.run_fed(run(code, good_at), tile, name,
+                                   lambda: None)
+    assert fed(errno.EIO, 2) == 1 and ran == ["masks", "masks"]
+    for code, good_at, name, times in ((errno.EIO, 9, "masks", 2),
+                                       (errno.ENOSPC, 9, "masks", 1),
+                                       (errno.EIO, 9, "imagery", 1)):
+        with pytest.raises(OSError):
+            fed(code, good_at, name)
+        assert len(ran) == times

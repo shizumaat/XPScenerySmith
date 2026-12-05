@@ -141,6 +141,15 @@ print(f"Object stage code digest: "
 v2_law_datas = v2_law_datas + [
     (_object_stage_digest_file, ".")]
 
+# THE DDS CACHE'S CODE DIGEST — the in-process encoder's modules, bundled
+# beside the module that reads it (``_internal/dds_code.sha256``).
+_dds_digest_file = _runpy.run_path(
+    os.path.join("src", "O4_DDS_Code.py")
+)["write_freeze_digest"]("src", os.path.join("build", "o4_dds_code"))
+print(f"DDS encoder code digest: "
+      f"{open(_dds_digest_file, encoding='ascii').read().strip()}")
+v2_law_datas = v2_law_datas + [(_dds_digest_file, ".")]
+
 # THE TILE STEPS' CODE DIGESTS (issue #836) — the same mechanism, one
 # digest per reusable tile step (vector, mesh, masks: each step's own
 # import closure and the law tables), one ``step digest`` line each,

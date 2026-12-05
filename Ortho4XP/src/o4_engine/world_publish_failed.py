@@ -34,12 +34,15 @@ import O4_Tile_Failures as FAIL
 
 from .storage_installed import write_json
 
-__all__ = ["RETRY_AFTER_S", "FILE_NAME", "note", "clear", "entries"]
+__all__ = ["RETRY_AFTER_S", "FILE_NAME", "BADGE", "note", "clear", "entries"]
 
 #: Seconds before the one automatic second publish of a failed tile.
 RETRY_AFTER_S = 10.0
 #: The record under ``logs/`` (tile name -> wire entry).
 FILE_NAME = "world_publish_failed.json"
+#: What both apps call such a tile in place of "Built" (an entry's
+#: ``badge``): its Activity row, map badge and tile pane.
+BADGE = "Built, not installed"
 
 # The plain-words cause, by what refused the tile.
 _REASONS = {
@@ -117,5 +120,5 @@ def entries() -> tuple:
     """Every recorded failure, by tile name (``WorldTilesWaiting.failed``)."""
     with _LOCK:
         data = _read()
-    return tuple(data[name] for name in sorted(data)
+    return tuple({**data[name], "badge": BADGE} for name in sorted(data)
                  if isinstance(data[name], dict))

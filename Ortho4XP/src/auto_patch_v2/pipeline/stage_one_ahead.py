@@ -47,8 +47,11 @@ import tempfile
 import time
 import typing as _t
 
+from ..airport import dem_shared as _dem
 from ..airport import pool as _pool
 from ..airport import stage_cache as _store
+from ..geom import geos_memo as _geos_memo
+from ..model import speed_cuts as _cuts
 from . import derive_ahead as _ahead
 
 __all__ = ["start", "start_early", "warm"]
@@ -155,8 +158,8 @@ class _LazyFull:
     — ``decks``, ``deck_anchors`` and ``vertices`` (:class:`FullView`'s),
     each read waiting for its hand-over file, at most ``stall_s``; the
     build's abort, or no file by then, raises (the build derives here).
-    ``on_decks(placed)``: the worker's hook for the pack readings handed with
-    the decks, called once, before the decks are read."""
+    ``on_decks(got)``: the worker's hook for the pack readings and the DEM
+    tiles handed with the decks, called once, before the decks are read."""
 
     def __init__(self, folder: str, stall_s: float) -> None:
         self.folder, self.stall_s = folder, float(stall_s)
@@ -180,7 +183,7 @@ class _LazyFull:
             with open(path, "rb") as f:
                 got = pickle.load(f)
             if name == "decks" and self.on_decks is not None:
-                self.on_decks(got.get("placed") or {})
+                self.on_decks(got)
             self._got[name] = got
         return self._got[name]
 
@@ -208,8 +211,12 @@ def _derive_stage_one(_state, task) -> dict:
     from ..planar.group_low import stage_one as _no_group_levels
     deriver, fc = _ahead.worker_deriver(p)
     if isinstance(p["full"], _LazyFull):
-        p["full"].on_decks = lambda placed: _ahead.adopt_reads(deriver, placed)
-    with _no_door_pads(), _no_group_levels(), from_full(p["full"]):
+        def on_decks(got: dict) -> None:
+            _ahead.adopt_reads(deriver, got.get("placed") or {})
+            _dem.take_over(deriver.airport.dem, got.get("tiles") or ())
+        p["full"].on_decks = on_decks
+    with _geos_memo.scope(_cuts.on(_cuts.GEOS_MEMO)), \
+            _no_door_pads(), _no_group_levels(), from_full(p["full"]):
         deriver(p["cl0"], p["cl_digest"])
     return _ahead.answer(deriver, fc, worker_s=time.perf_counter() - t0)
 
@@ -232,6 +239,9 @@ class Ahead:
         self.outcome = ""
         #: :func:`start_early`'s hand-over folder, and the decks handed
         self.folder, self._decks = folder, None
+        #: the DEM tiles the worker's payload carried (:meth:`hand_decks`
+        #: hands the rest, #2321)
+        self._dem_tiles = _dem.composed_keys(derive.airport.dem)
         #: the clock (#2206 step 0): started, the wait at the take, the
         #: worker's own seconds (payload to answer)
         self._t0, self.waited_s, self.worker_s = time.perf_counter(), None, None
@@ -250,7 +260,9 @@ class Ahead:
             return
         self._decks = tuple(decks)
         try:
-            self._hand("decks", {"decks": self._decks,
+            self._hand("decks", {"decks": self._decks, "tiles": _dem.hand_over(
+                                     self.derive.airport.dem, self.folder,
+                                     _hand_name("tile_"), self._dem_tiles),
                                  "placed": _ahead.shipped_reads(self.derive)})
         except Exception as exc:                   # the worker waits, then raises
             self.refused = f"the decks were not handed ({type(exc).__name__}: {exc})"

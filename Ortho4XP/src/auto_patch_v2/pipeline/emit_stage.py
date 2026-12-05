@@ -42,6 +42,7 @@ from ..emit.osm_adapter import (
     write_rendered,
 )
 from ..emit.terrain_edge import with_terrain_edges
+from ..emit.wall_weld import wall_welded
 from ..geom.water_level import shore_edge_records
 from ..law import Law
 from ..model import pulse as _pulse
@@ -516,6 +517,11 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # weld, whose projection can itself bring two vertices together.
     surf_out = merge_sub_spacing(surf_out, law, wrep)
     out(wrep.line(icao))
+    # THE DROP IS INSIDE THE WALL (#2356, RULINGS 2026-12-01b): the rings of
+    # a walled cut onto the pack's own lines, after the merge that would
+    # fold their short edges
+    walled = wall_welded(surf_out, pm, airport, law, out)
+    surf_out = walled.surface
     # THE EMITTED RING IS SIMPLE (issue #1275): the mesh drops a closed way
     # that is not a valid polygon, so a folded ring is read HERE, on the
     # rings as written; the verify stage fails the airport on one
@@ -558,14 +564,15 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
         _to_ll = airport.frame.transformers()[1]
         pub["natural_shore"] = [[list(_to_ll(x, y)) for x, y in ring]
                                 for ring in wedges]
-    patch = render_patch_files(surf_out, law, pub, face_tags(pm, law, airport))
+    pub_out = walled.published(pub)
+    patch = render_patch_files(surf_out, law, pub_out, face_tags(pm, law, airport))
     pieces = None
     if pm.seam_vertices:
-        pieces = tuple(render_tile_pieces(surf_out, law, pub,
+        pieces = tuple(render_tile_pieces(surf_out, law, pub_out,
                                           face_tags(pm, law, airport)).items())
     rebake = _rebake(icao, pm, law, surf, airport, objects_out, patch, pieces, wall,
                      agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY))
-    published = {k: (len(v) if hasattr(v, "__len__") else v) for k, v in pub.items()}
+    published = {k: (len(v) if hasattr(v, "__len__") else v) for k, v in pub_out.items()}
     return Emitted(patch, pieces, tuple(lines), report, published, rebake,
                    _shas(Emitted.bodies(patch, pieces, rebake)),
                    pickle.dumps((surf, pub), protocol=5)), (surf, pub)

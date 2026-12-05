@@ -82,6 +82,17 @@ def _verts(xy):
     return {v: types.SimpleNamespace(xy=p) for v, p in xy.items()}
 
 
+def test_a_pad_with_no_vertex_of_its_own_states_no_row():
+    """#2352: every vertex of the pad is the taxi family's too."""
+    faces = {1: _face("helipad:H1", "apron", (1, 2, 3)),
+             2: _face("pav3", "stub", (1, 2, 3))}
+    pm = types.SimpleNamespace(faces=faces, ring_vertices=lambda ring: list(ring),
+                               vertices=_verts({1: (0, 0), 2: (12, 0), 3: (12, 12)}))
+    law = Law.for_airport("KASE")
+    assert H._helipad_groups(pm, law) == {"helipad:H1": ()}
+    assert H.helipad_level(pm, law, None) == []
+
+
 def test_each_pad_is_its_own_plane_and_leaves_the_taxi_edge_out():
     faces = {1: _face("helipad:H1", "apron", (1, 2, 3, 4)),
              2: _face("helipad:H1#1", "apron", (4, 5, 6)),

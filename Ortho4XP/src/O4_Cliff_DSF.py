@@ -32,16 +32,19 @@ import O4_Cliff_Bands as BANDS
 import O4_Cliff_Faces as FACES
 import O4_Cliff_Library as LIBRARY
 import O4_Cliff_Photos as PHOTOS
+import O4_Cliff_Rocks as ROCKS
 import O4_Cliff_Shade as SHADE
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
+import O4_Lidar_Shoreline as LIDAR_SHORE
 import O4_Overlay_Utils as OVL
 import O4_Tile_Staging as STAGING
 import O4_UI_Utils as UI
+import O4_Vector_Utils as VECT
 import O4_World_Pack as WP
 
 __all__ = ["ARMS", "BLEND_TEXTURE", "UV_RANGE", "add_cliff_band",
-           "tile_arm", "emit_cliff_overlays"]
+           "tile_arm", "emit_cliff_overlays", "patch_tris"]
 
 #: ``cliff_textures`` values that draw the overlay (``xpface`` is the
 #: default since 2026-11-15, owner: "add it to the app to be used on all
@@ -174,13 +177,15 @@ def _exemplar_tris(lonlat_all, slope, land, foot, lat0):
 def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
                         idx_node_to_idx_pool, pool_param, point_pools,
                         band_base, pool_nbr, dico_customzl, textured_tris,
-                        dico_terrains, overlay_terrains, arm="synth"):
+                        dico_terrains, overlay_terrains, arm="synth",
+                        patch=None):
     """Add the cliff overlay patches; return ``(bTERT bytes, plan)``.
 
     ``arm`` ``xplane`` draws them with the default landclass terrain
     (``O4_Cliff_Library``; no texture to make, so no region cap and an
     empty plan).
 
+    ``patch`` marks the mesh's airport triangles (:func:`patch_tris`).
     ``nodes`` is the (n, 5) node array (lon, lat, elev, nx, ny) the DSF is
     built from, ``tri_idx`` (m, 3), ``tri_types`` (m,) with 0 = land.  The
     plan has one dict per region: ``texture`` (file name), ``ortho`` (the
@@ -198,16 +203,18 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
                              tile.lat, tile.lon)
     land = numpy.asarray(tri_types) == 0
     try:
+        on_rock = (_on_rock(tile, nodes, tri_idx) if arm == "xpface"
+                   else None)
         layout: FACES.CliffLayout = FACES.find_cliff_layout(
-            xyz, tri_idx, land, params)
+            xyz, tri_idx, land, params, on_rock=on_rock)
     except Exception as error:      # nothing added yet: the tile as off
         UI.vprint(1, "-> Cliff faces: off for this tile (0 region(s)): "
                      "the face search failed (%s)." % (error,))
         return b"", []
     extra = None
-    if arm == "xpface" and len(layout.tris):
+    if arm == "xpface" and (len(layout.tris) or on_rock is not None):
         layout, extra = _over_shadow(tile, layout, xyz, nodes, tri_idx,
-                                     land, params, dico_customzl)
+                                     land, params, dico_customzl, on_rock)
     UI.vprint(1, "-> Cliff faces: %d region(s), %d overlay triangle(s), "
                  "%d chart(s); %d small region(s) left to the photo."
               % (len(layout.region_area), len(layout.tris),
@@ -229,12 +236,13 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
                 point_pools, band_base)
         terrains = (dico_terrains, overlay_terrains, textured_tris)
         bTERT, cliff_alpha = b"", None
+        on_patch = _on_patch(patch, len(tri_idx))
         if extra is not None:
             bTERT, cliff_alpha = _slope_band_layers(
                 tile, emit, lonlat_all, slope, land, params, extra,
-                terrains)
+                terrains, on_patch)
         tert, region_terrain, repeats = _xplane_face_terrains(
-            tile, layout, lonlat_all, *terrains)
+            tile, layout, lonlat_all, *terrains, on_patch=on_patch)
         _emit_charts(*emit, region_terrain, textured_tris, repeats,
                      alpha=cliff_alpha)
         return bTERT + tert, plan
@@ -263,28 +271,88 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
     return bTERT, plan
 
 
+def patch_tris(tri_attributes):
+    """(m,) bool: airport ground -- an airport patch or a levelled way
+    values the triangle (the mesh's ``INTERP_ALT`` marker), or it is marked
+    as pavement or hangar; read from the mesh file's own attributes, before
+    they become land / water."""
+    marks = VECT.Vector_Map.dico_attributes
+    ground = sum(marks[name] for name in (
+        "INTERP_ALT", "RUNWAY", "TAXIWAY", "APRON", "HANGAR"))
+    return (numpy.asarray(tri_attributes) & ground) > 0
+
+
+def _on_patch(tris, count):
+    """``tris`` (:func:`patch_tris`) for the ``count`` triangles the water
+    recut left: it cuts no land triangle, and what it adds comes last."""
+    return None if tris is None else numpy.pad(
+        tris, (0, max(0, count - len(tris))))[:count]
+
+
+def _on_rock(tile, nodes, tri_idx):
+    """(m,) bool: the triangle has a node inside a rock in the sea (a ring
+    of this build's shoreline product, spec lidar-shoreline section 6: the
+    rock itself, whether or not a flat shelf joins it to the mainland's
+    mesh); None on a tile without one."""
+    product = LIDAR_SHORE._load_product(tile)
+    if product is None or not product["rings"]:
+        return None
+    xy = nodes[:, :2] - (tile.lon, tile.lat)
+    inside = numpy.zeros(len(xy), dtype=bool)
+    for ring in product["rings"]:
+        inside |= ROCKS.inside_ring(ring, xy)
+    return inside[tri_idx].any(axis=1)
+
+
 def _over_shadow(tile, layout, xyz, nodes, tri_idx, land, params,
-                 dico_customzl):
+                 dico_customzl, on_rock=None):
     """``(layout, extra)``: ``layout`` carried over the photo's shadow next
-    to its regions (``O4_Cliff_Shade``) and the carried node opacity, or
-    ``(layout, None)`` when no region touches dark photo or the read fails
-    (the DSF is then the bytes without it)."""
-    try:
-        extra, stats = SHADE.shadow_alpha(
-            layout, xyz, nodes[:, :2], tri_idx, land,
-            PHOTOS.photo_lookup(dico_customzl, tile.mesh_zl),
-            PHOTOS.photo_reader(tile),
-            PHOTOS.photo_reader(tile, fetch=False))
-        if extra is not None or stats.rock_regions:
-            layout = FACES.find_cliff_layout(
-                xyz, tri_idx, _without_rock(land, layout, stats), params,
-                extra_alpha=extra)
-    except Exception as error:
-        UI.vprint(1, "-> Cliff faces over shadow: not read (%s); the "
-                     "overlay ends at the slope ramp." % (error,))
-        return layout, None
-    UI.vprint(1, "-> Cliff faces over shadow: " + stats.line())
+    to its regions (``O4_Cliff_Shade``) and over the rocks the photo does
+    not show (``O4_Cliff_Rocks``), and the carried node opacity, or
+    ``(layout, None)`` when there is neither or the read fails (the DSF is
+    then the bytes without it)."""
+    extra, rest = None, land
+    if len(layout.tris):
+        try:
+            extra, stats = SHADE.shadow_alpha(
+                layout, xyz, nodes[:, :2], tri_idx, land,
+                PHOTOS.photo_lookup(dico_customzl, tile.mesh_zl),
+                PHOTOS.photo_reader(tile),
+                PHOTOS.photo_reader(tile, fetch=False))
+            rest = _without_rock(land, layout, stats)
+            UI.vprint(1, "-> Cliff faces over shadow: " + stats.line())
+        except Exception as error:
+            UI.vprint(1, "-> Cliff faces over shadow: not read (%s); the "
+                         "overlay ends at the slope ramp." % (error,))
+    rocks = whole = None
+    if on_rock is not None:
+        rocks, whole = _over_rocks(tile, nodes, tri_idx, land, dico_customzl)
+    if rocks is not None:
+        extra = rocks if extra is None else numpy.maximum(extra, rocks)
+        rest = rest | (land & whole)
+    if extra is not None or rest is not land:
+        layout = FACES.find_cliff_layout(
+            xyz, tri_idx, rest, params, extra_alpha=extra, on_rock=on_rock,
+            whole=whole)
     return layout, extra
+
+
+def _over_rocks(tile, nodes, tri_idx, land, dico_customzl):
+    """``(alpha, tris)`` (``O4_Cliff_Rocks.rock_alpha``) of the rocks in
+    the sea whose photo shows only water; ``(None, None)`` without one."""
+    product = LIDAR_SHORE._load_product(tile)
+    xy = nodes[:, :2] - (tile.lon, tile.lat)
+    try:
+        rings = ROCKS.photoless_rocks(
+            tile, product, xy[tri_idx[~land]], dico_customzl, tile.mesh_zl,
+            PHOTOS.luma_reader(tile))
+    except Exception as error:
+        UI.vprint(1, "-> Rocks the photo does not show: not read (%s); all "
+                     "of them keep the photo." % (error,))
+        rings = []
+    if not rings:
+        return None, None
+    return ROCKS.rock_alpha(rings, xy, nodes[:, 2], tri_idx)
 
 
 def _without_rock(land, layout, stats):
@@ -300,12 +368,12 @@ def _without_rock(land, layout, stats):
 
 
 def _xplane_face_terrains(tile, layout, lonlat_all, dico_terrains,
-                          overlay_terrains, textured_tris):
+                          overlay_terrains, textured_tris, on_patch=None):
     """``xpface``: one terrain per X-Plane cliff texture and landclass
     material; per region its terrain index (None: its landclass has no
     cliff texture) and ``(contour, fall line)`` metres per repeat."""
     textures, placed = _placed_face_textures(tile, lonlat_all,
-                                             layout.region_tris)
+                                             layout.region_tris, on_patch)
     bTERT, region_terrain, repeats = _face_terrains(
         tile, textures, placed, "cliff_", dico_terrains, overlay_terrains,
         textured_tris)
@@ -347,7 +415,7 @@ def _face_terrains(tile, textures, placed, prefix, dico_terrains,
 
 
 def _slope_band_layers(tile, emit, lonlat_all, slope, land, params, extra,
-                       terrains):
+                       terrains, on_patch=None):
     """Over the carried part of the overlay, the landclass's base and hill
     textures under its cliff texture, faded in by slope
     (``O4_Cliff_Bands``); returns the base and hill terrains' ``bTERT``
@@ -358,7 +426,7 @@ def _slope_band_layers(tile, emit, lonlat_all, slope, land, params, extra,
     n = len(xyz)
     try:
         bands = LIBRARY.region_slope_bands(tile, lonlat_all,
-                                           layout.region_tris)
+                                           layout.region_tris, on_patch)
     except Exception as error:
         UI.vprint(1, "-> Cliff faces: slope bands not read (%s)." % (error,))
         bands = []
@@ -413,7 +481,7 @@ def _face_terrain_name(texture, material, prefix="cliff_"):
     return name
 
 
-def _placed_face_textures(tile, lonlat_all, region_tris):
+def _placed_face_textures(tile, lonlat_all, region_tris, on_patch=None):
     """Per region the X-Plane cliff texture (``_CliffTexture``) its
     terrain is drawn with, or None -- no landclass cliff texture, a DDS
     the install lacks, or one that could not be placed in
@@ -422,7 +490,7 @@ def _placed_face_textures(tile, lonlat_all, region_tris):
     raises: a failure to read the install leaves every region None."""
     try:
         textures = LIBRARY.region_cliff_textures(tile, lonlat_all,
-                                                 region_tris)
+                                                 region_tris, on_patch)
     except Exception as error:
         UI.vprint(1, "-> Cliff faces: X-Plane's cliff textures could not "
                      "be read (%s); the regions are left to the photo."

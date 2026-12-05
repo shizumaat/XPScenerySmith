@@ -51,6 +51,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import as_placed, place
 from ..geom.terrain_deck import CELL_M, DeckGrid, TerrainFit
 from . import dsf as _dsf
 
@@ -216,10 +217,8 @@ def fit(grid: DeckGrid, xy: tuple[float, float], heading_deg: float,
     """``(z0, follow)`` -- THE RIGID FIT of one placement of ``grid`` (module
     doc), or ``None`` with no DEM under the deck."""
     ii, jj = np.nonzero(grid.covered)
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    x, z = grid.x0 + CELL_M * ii, grid.z0 + CELL_M * jj
-    dem = np.asarray(dem_many(xy[0] + x * c - z * s, xy[1] - (x * s + z * c)), dtype=float)
+    dem = np.asarray(dem_many(*place(xy, heading_deg, grid.x0 + CELL_M * ii,
+                                     grid.z0 + CELL_M * jj)), dtype=float)
     ok = np.isfinite(dem)
     if not ok.any():
         return None
@@ -245,7 +244,7 @@ def placement_fits(placements: _t.Iterable[tuple],
     resource's :class:`DeckGrid` or ``None``."""
     from .msl_feet import origin_key
     from .obj8 import is_stock_library_resource
-    rows = [(str(p[0]), str(p[1]), (float(p[2][0]), float(p[2][1])), float(p[3]))
+    rows = [(str(p[0]), str(p[1]), as_placed(p[2]), float(p[3]))
             for p in placements]
     frames: dict[tuple, int] = {}
     for _i, _d, xy, hdg in rows:

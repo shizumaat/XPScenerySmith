@@ -268,6 +268,7 @@ if _HARNESS_DIR not in sys.path:
 # so the request is read off argv here — as ``__main__`` only, never when a
 # twin imports this module.
 import corpus_snapshot as CS                             # noqa: E402
+import code_trace as CT                                  # noqa: E402
 _SNAPSHOT_DIR = (CS.arm_snapshot_env(sys.argv[1:])
                  if __name__ == "__main__" else None)
 import artifact_ledger as AL                             # noqa: E402
@@ -4496,7 +4497,7 @@ def build_patch_v2(icao: str, root: Path, out_dir: Path, tag: str,
     # the dump lands in the LANE-LOCAL mod-cache overlay armed above.
     from auto_patch.engine_v2 import airport_tiles as v2_airport_tiles  # noqa: E402
     from auto_patch.engine_v2 import fresh_pack_dumps           # noqa: E402
-    from auto_patch.engine_v2 import stage_cache_enabled        # noqa: E402
+    from auto_patch.engine_v2 import speed_cuts_off, stage_cache_enabled  # noqa: E402
     # THE APP'S PROGRESS WIRING, the same object (issue #136): the step
     # banners and the >=60 s heartbeat print LIVE here through
     # ``UI.lvprint``, exactly as the app's driver prints them.
@@ -4554,8 +4555,8 @@ def build_patch_v2(icao: str, root: Path, out_dir: Path, tag: str,
                 v2p.line(ln)
             # the stage cache (#843) as the app runs it: on unless
             # ``O4_V2_STAGE_CACHE=0`` (records land in the lane-local overlay)
-            res = build(icao, inputs, v2_dir, Config(stage_cache=stage_cache_enabled()),
-                        law, out=_out)
+            cfg = Config(stage_cache=stage_cache_enabled(), cuts_off=speed_cuts_off())
+            res = build(icao, inputs, v2_dir, cfg, law, out=_out)
         dt = time.time() - t0
         for ln in lines:
             prog.note(f"  [v2] {ln}")
@@ -5169,6 +5170,10 @@ def main(argv=None) -> int:
                     help="record every corpus/install file this build OPENS "
                          "(audit hook) into FILE — the read set "
                          "corpus_snapshot.py cut derives a snapshot from")
+    ap.add_argument("--trace-code", default=None, metavar="DIR",
+                    help="record every code object under src this build "
+                         "runs, workers included (code_trace.py), one file "
+                         "per process in DIR")
     ap.add_argument("--allow-private-data", action="store_true",
                     help="build against a PRIVATE data corpus instead of "
                          "the shared repo, KNOWINGLY (recorded); its "
@@ -5379,6 +5384,8 @@ def main(argv=None) -> int:
             CS.SHARED_DATA_REPO_DEFAULT,
             (man.get("source_corpus") or {}).get("install_root")]).start()
     trace = CS.ReadTrace().start() if args.trace_reads else None
+    if args.trace_code:
+        CT.start(args.trace_code, str(root / "src"))
     if trace is not None:
         CS.ACTIVE_TRACE.append(trace)
 
@@ -6193,6 +6200,9 @@ def main_releasing_refused_tags(argv=None, *, run=None) -> int:
         _release_claimed_tags()
         raise
 
+
+if __name__ == "__mp_main__":       # a spawned worker of a traced build
+    CT.start_from_env(str(Path(__file__).resolve().parents[2] / "src"))
 
 if __name__ == "__main__":
     sys.exit(main_releasing_refused_tags())

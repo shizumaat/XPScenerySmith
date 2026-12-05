@@ -54,6 +54,7 @@ def test_a_tile_refused_twice_is_noted_and_reaches_the_wire(world, tmp_path):  #
     assert entry["why"].startswith("Files its scenery names were missing")
     assert entry["remedy"].startswith("Build the tile again.")
     assert "BI16.dds" in entry["detail"]
+    assert entry["badge"] == FAILED.BADGE == "Built, not installed"
     log = open(os.path.join(os.path.dirname(WORLD.staging_root()), "logs",
                             WORLD.LOG_NAME), encoding="utf-8").read()
     assert '"publish_retry": "+45+007"' in log

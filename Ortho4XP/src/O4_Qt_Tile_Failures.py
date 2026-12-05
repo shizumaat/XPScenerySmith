@@ -27,8 +27,9 @@ from O4_Tile_Failures import SEVERITY_LABELS
 __all__ = ["AIRPORT_FAILED_LINE", "REPORT_BUTTON", "SAVE_REPORT_BUTTON",
            "console_lines", "report_phrase", "box_texts", "tile_report",
            "REMOVE_LINK_BUTTON", "REQUEUED_LINE", "BUILD_AGAIN_BUTTON",
-           "removable_links", "issues_box", "severity_label",
-           "BUILT_WITH_WARNINGS", "REOPEN_TOOLTIP", "publish_failure_events"]
+           "removable_links", "issues_box", "severity_label", "has_problem",
+           "BUILT_WITH_WARNINGS", "REOPEN_TOOLTIP", "publish_failure_events",
+           "not_installed"]
 
 # --- copy (identical to the mac app's O4TileFailureCopy) ----------------
 REPORT_BUTTON = "Report this problem"
@@ -69,6 +70,14 @@ def _entries(event) -> list:
             + [("note", n) for n in getattr(event, "notes", None) or []])
 
 
+def has_problem(event) -> bool:
+    """The tile was not built, or was built with warnings: a message whose
+    ``problem`` key is False (``tile_rebuild_pending.note``) is neither
+    -- no warning icon, count or report buttons (the mac app's
+    ``O4TileIssues.hasProblem``)."""
+    return any(entry.get("problem", True) for _kind, entry in _entries(event))
+
+
 def severity_label(is_warning, entry) -> str:
     """The entry's severity as both apps label it (#853): the wire's
     ``severity`` (protocol 1.13), else the list it came in (an older
@@ -98,8 +107,7 @@ def report_phrase(event) -> str:
     """The end-of-run report's reason for one tile: why it failed, or
     ``"with warnings"`` for a tile built without an airport patch."""
     if getattr(event, "ok", False):
-        return "with warnings" if (getattr(event, "warnings", None)
-                                   or getattr(event, "notes", None)) else ""
+        return "with warnings" if has_problem(event) else ""
     failures = getattr(event, "failures", None) or []
     if not failures:
         return getattr(event, "error", "") or ""
@@ -119,7 +127,7 @@ def box_texts(events, requeued=()) -> tuple:
     failed = sum(1 for event in events if not getattr(event, "ok", False)
                  and id(event) not in requeued)
     warned = sum(1 for event in events if getattr(event, "ok", False)
-                 and _entries(event))
+                 and has_problem(event))
     parts = []
     if failed:
         parts.append("%d tile%s not built"
@@ -175,6 +183,23 @@ def publish_failure_events(failed, seen: set) -> list:
         except ValueError:
             continue
         out.append(BuildDone(lat=lat, lon=lon, ok=True, warnings=[entry]))
+    return out
+
+
+def not_installed(failed) -> dict:
+    """#2226: ``WorldTilesWaiting.failed`` by tile, each a ``(badge,
+    tooltip)``: what the Activity row and the map show in place of "done"
+    (Mac: ``BuildModel.notInstalled``)."""
+    import O4_World_Pack as WP
+    import O4_World_State_Text as TEXT
+    out = {}
+    for entry in tuple(failed or ()):
+        name = entry.get("tile", "") if isinstance(entry, dict) else ""
+        try:
+            out[WP.parse_tile(name)] = (TEXT.not_installed(name, failed),
+                                        TEXT.waiting_note(name, (), (), failed))
+        except ValueError:
+            continue
     return out
 
 
@@ -257,16 +282,17 @@ def issues_box(events, parent=None, app_version="", on_remove_link=None,
 
     (title, body, detail) = texts
     box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Warning)
+    with_issues = [event for event in events if has_problem(event)]
+    box.setIcon(QMessageBox.Warning if with_issues else QMessageBox.Information)
     box.setWindowTitle(title)
     box.setText(title[:1].upper() + title[1:] + ".")
     box.setInformativeText(body)
     if detail:
         box.setDetailedText(detail)
     box.setWindowModality(Qt.NonModal)
-    with_issues = [event for event in events if _entries(event)]
-    for (label, action) in ((REPORT_BUTTON, _report),
-                            (SAVE_REPORT_BUTTON, _save)):
+    for (label, action) in (((REPORT_BUTTON, _report),
+                             (SAVE_REPORT_BUTTON, _save))
+                            if with_issues else ()):
         button = box.addButton(label, QMessageBox.ActionRole)
         # An action button closes its box by default: these two act and
         # leave the messages on screen.

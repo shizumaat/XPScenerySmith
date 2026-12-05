@@ -35,6 +35,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import xplane_m_per_deg
 from ..model.agp_group import AgpGroup, AgpPlate
 from .agp_foot_pads import road_corridors, with_foot_pads
 from .agp_gap_plates import with_gap_plates
@@ -46,8 +47,7 @@ def _frame_tris(tris: np.ndarray, lat0: float, lon0: float, crs: str) -> np.ndar
     """``(k, 3, 3)`` local east / north / y triangles in the frame's x / y."""
     from pyproj import Transformer
 
-    from .anchor_rule import _m_per_deg
-    ml, mo = _m_per_deg(lat0)
+    ml, mo = xplane_m_per_deg(lat0)
     fwd = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     x, y = fwd.transform(lon0 + tris[:, :, 0] / mo, lat0 + tris[:, :, 1] / ml)
     return np.stack([np.asarray(x, float), np.asarray(y, float), tris[:, :, 2]], axis=2)

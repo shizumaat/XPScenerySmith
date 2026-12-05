@@ -13,6 +13,9 @@
 # stays that.
 
 role=base
+
+# One service, one outage record (#2306): FABDEM reads the same archive.
+outage_code=FABDEM
 access_strategy=degree_cog_base_tile
 cell_strategy=degree_zipped_cog
 display_name=FABDEM (bare-earth GLO-30)

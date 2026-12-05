@@ -26,6 +26,7 @@ from ..model.airport import Airport
 from ..model.constraints import Band, ConstraintSet, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
 from .edge_floor import seat_pair
+from .mouth_back import road_climb
 from .public_road_release import contact_cap, steep_vertex_caps
 
 __all__ = ["GEN", "RULING", "RULING_CEILING", "JOIN_RULING",
@@ -143,8 +144,12 @@ def road_ramp_rows(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         return []
     vis = float(law.tables.emit.cockpit.visual_m)
     rows: list[Row] = []
+    # RULINGS 2026-11-30h (3): a road crossing a tunnel mouth's top climbs to it
+    climb, governed = road_climb(planar, law)
     for v in sorted(targets):
-        t = float(targets[v])
+        if v in governed:
+            continue
+        t = max(float(targets[v]), climb.get(v, -math.inf))
         ref = next((planar.faces[f].ref for f in planar.vertices[v].incident_faces
                     if planar.faces[f].ref), "")
         src = Source(GEN, RULING, (f"vertex:{v}", ref))
@@ -648,6 +653,11 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     carries the seed's keys and the between-levels report under
     ``between_levels``."""
     cs, rep = _reach_seed(planar, law, cs, levels)
+    # spec 2026-11-25 §3.2 (step 3): a road meeting a two-floor unit's
+    # frontage ramps from its groundside floor (``constraints/frontage_ramp``)
+    from .frontage_ramp import REPORT_KEY as _FR
+    from .frontage_ramp import frontage_ramp_rewrite
+    cs, rep[_FR] = frontage_ramp_rewrite(planar, law, cs, levels)
     # 10-03b BEFORE 29x: a ribbon vertex between two pavements at different
     # levels still takes the LOWER one (rule 8 of 30aa: 29x stands)
     cs, rep["terrace"] = terrace_rewrite(planar, law, cs, levels)

@@ -14,15 +14,18 @@ import time
 import typing as _t
 from pathlib import Path
 
+from ..airport import pack_local as _pack_local
 from ..airport.load import Inputs, load_with_report
 from ..classify import classify, load_rules
 from ..constraints.routes import RIDGE_KIND  # noqa: F401
 from ..constraints.runway_profile import RUNWAY_FAMILY  # noqa: F401
 from ..constraints.taxi_trend import TaxiTrendReport
 from ..emit.osm_adapter import PatchPaths
+from ..geom import geos_memo as _geos_memo
 from ..law import Law
 from ..model import clocks as _clocks
 from ..model import pulse as _pulse
+from ..model import speed_cuts as _cuts
 from ..model.constraints import ConstraintSet
 from ..model.planar import PlanarMap
 from ..planar.pack_reads import pool_report as _pack_read_pool
@@ -89,6 +92,9 @@ class Config:
     #: reads ``O4_V2_STAGE_CACHE`` (``0`` = off) and sets it; off by default
     #: here, so a direct caller (a tool, a twin) writes no record.
     stage_cache: bool = False
+    #: THE SPEED CUTS THIS BUILD RUNS WITHOUT (``model/speed_cuts``, #2206):
+    #: a schema flag, read by ``auto_patch/engine_v2.speed_cuts_off``.
+    cuts_off: frozenset[str] = frozenset()
 
 
 @_dc.dataclass
@@ -392,6 +398,11 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     _say("  " + _ground_shell.log_line(icao, (r[2] for r in airport.terrain_models)), out)
     from ..airport import relief_skin as _relief_skin
     _say("  " + _relief_skin.log_line(icao, (r[2] for r in airport.terrain_models)), out)
+    # #2156 / #2363: the pack's hard plates over the water are decks, never ground
+    from ..airport import water_deck as _water_deck
+    airport, _wd = _water_deck.attach_water_decks(airport, ocache, law)
+    for _ln in _water_deck.log_lines(icao, airport.water_decks, _wd):
+        _say("  " + _ln, out)
     # RULINGS 2026-11-03 (answer 4, #1738): a companion terrain mesh's cuts
     # are a portal witness (``airport/terrain_mesh_witness``)
     from ..airport import terrain_mesh_witness as _tmw
@@ -413,6 +424,10 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     elif _ground:
         lrep.pack_ground_no_mesh = _pack_ground.notice(
             icao, _ground, getattr(airport.pack, "name", "") or "")
+    # #2274: the buildings the pack's .agp rows drape, seated by their ground
+    from ..airport import fixed_body as _fixed_body
+    airport = _fixed_body.attach_fixed_bodies(airport, law, ocache)
+    _say("  " + _fixed_body.log_line(icao, airport.fixed_bodies), out)
     # issue #516: the sunken ramps' ground, beside the clusters it trims
     from ..airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law, ocache)
@@ -525,12 +540,23 @@ def build(icao: str, inputs: Inputs, out_dir: str | Path,
     prefix beside the load, partition and classify; classify's end hands it
     its payload (``stage_one_ahead.start_early``).  Closed on every exit."""
     from . import stage_one_ahead as _s1_ahead
+    _cuts.install((config or Config()).cuts_off)
     warm = _s1_ahead.warm(out=lambda m: _say(f"[{icao}] {m}", out))
     try:
-        return _build(icao, inputs, out_dir, config, law, out, warm)
+        with _geos_memo.scope(_cuts.on(_cuts.GEOS_MEMO)), _pack_local.per_build():
+            res = _build(icao, inputs, out_dir, config, law, out, warm)
+            if _geos_memo.stats():
+                _say(f"[{icao}] GEOS memo (#2206): {_geos_memo.stats()}", out)
+            return res
     finally:
         if warm is not None:
             warm.close()
+
+
+def _cuts_bypass() -> str | None:
+    """A build without the projection's interior point may answer another
+    millimetre, so it neither serves nor writes a stage record."""
+    return None if _cuts.on(_cuts.PROJECTION_IPM) else "projection_ipm off"
 
 
 def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None,
@@ -631,7 +657,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
                            pack=(pack_objects, pack_report),
                            # the release gate measures the programme (§7):
                            # every record reports ``bypass: xplat``
-                           bypass="xplat" if cfg.xplat_dump else None)
+                           bypass="xplat" if cfg.xplat_dump else _cuts_bypass())
     airport = fc.airport(airport)
     fc.window(True)
     t = time.perf_counter()

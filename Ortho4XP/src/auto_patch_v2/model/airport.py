@@ -554,6 +554,11 @@ class Airport:
     #: on-ground ``.agp`` rows an authored connector floor joins, their
     #: provisional governor and predicted datums.  Empty = none.
     agp_groups: tuple = ()
+    #: #2274 THE FIXED-ON-GROUND BUILDINGS (``airport/fixed_body``,
+    #: read at the pack stage): the walled bodies the pack's ``.agp`` rows
+    #: drape, with the plane each was authored to stand on
+    #: (``geom/pad_base_slope``).  Empty = none (or an older capture).
+    fixed_bodies: tuple = ()
     #: issue #1633 round 3 THE RETAINING WALLS READ AS TWO LEVELS
     #: (``airport/wall_sides.WallSides``: footprint, upper and lower side
     #: bands, smear, the object's top): a road is never on both sides of
@@ -579,6 +584,10 @@ class Airport:
     #: reading: written ``OBJECT_MSL`` at the model's no-float seat
     #: (``terrain_model.seat_records``).  Empty = none.
     terrain_models: tuple = ()
+    #: #2156 / #2363 THE DECKS OVER WATER (``model.water_deck.WaterDeck``,
+    #: ``airport/water_deck``): a pack's hard plates standing over the water,
+    #: no ground built under them.  Empty = none (or an older capture).
+    water_decks: tuple = ()
     #: RULINGS 2026-11-25m: THE UNDERSIDE HEIGHT MAPS, one per footprint
     #: unit (``airport/unit_underside``; ``geom.underside_map.UndersideMap``)
     #: keyed by its sorted placement row ids.  A REPORT in step 1 (spec

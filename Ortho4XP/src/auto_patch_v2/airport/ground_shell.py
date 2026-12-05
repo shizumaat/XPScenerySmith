@@ -71,11 +71,11 @@ never raises the patch, so the rim there would float).
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import as_placed, unplace
 from ..geom.terrain_deck import DeckGrid
 from . import terrain_model as _tm
 from . import terrain_shaped as _ts
@@ -199,7 +199,7 @@ def placement_shells(placements: _t.Sequence[tuple],
         shape = shapes[dpath]
         if shape is None:
             continue
-        xy2 = (float(xy[0]), float(xy[1]))
+        xy2 = as_placed(xy)
         got = verdict(shape.grid, xy2, float(heading), dem_many)
         if got is None:
             continue
@@ -265,10 +265,7 @@ def airside_capped(models: _t.Sequence[tuple], surface: _t.Any, to_xy,
         if shape is None:
             continue
         grid = shape.grid
-        h = math.radians(m.heading)
-        s, c = math.sin(h), math.cos(h)
-        dx, dy = px - m.xy[0], py - m.xy[1]
-        i, j, ok = grid.cell_of(dx * c - dy * s, -dx * s - dy * c)
+        i, j, ok = grid.cell_of(*unplace(m.xy, m.heading, px, py))
         if not ok.any():
             continue
         over = float(np.min(pz[ok] - (m.z0 + grid.top[i[ok], j[ok]])))

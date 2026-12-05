@@ -218,6 +218,16 @@ def cell_text(world) -> str:
     return " · ".join(p for p in parts if p)
 
 
+def not_installed(tile: str, failed) -> str:
+    """The badge of tile ``tile`` when the World pack refused it (#2226),
+    the engine's ``badge`` word of its ``WorldTilesWaiting.failed`` entry;
+    ``""`` for none.  Mac: ``O4WorldTilesWaiting.badge``."""
+    for entry in tuple(failed or ()):
+        if isinstance(entry, dict) and entry.get("tile") == tile:
+            return entry.get("badge", "")
+    return ""
+
+
 def waiting_note(tile: str, waiting, reload, failed=()) -> str:
     """The tile pane's note for tile ``tile`` (``+41-088``) from a
     ``WorldTilesWaiting``'s ``waiting`` and ``reload`` names; ``""`` for

@@ -86,6 +86,7 @@ from ..model.structures import (SKIRT_ROLE, UNDERPASS_NOTE, Basin, Tunnel, deck_
                                 is_deck_apron_ref, profile_z)
 from .airside_top import TOP_FLUSH, top_seat, top_seats
 from .entrance_skirt import skirt_pins
+from .mouth_back import strip_rows
 from .edge_floor import DECK_FLOOR, edge_seats_of, seat_pair, sloped_floor_rows
 from .airside_floor import lead, off_airside
 from .precedence import view
@@ -442,6 +443,7 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
             skirt_pins(planar, airport, law, tn, faces_by_ref, vw.vertex_faces,
                        (*structure_roles, SKIRT_ROLE), shared, pin, inputs,
                        held=None if top_at is None else held)
+            rows.extend(strip_rows(planar, law, tn, inputs))
             for v in held:
                 pins.pop(v, None)
                 rows.extend(seat_pair(v, (top_at[0], 0.0), Source(GEN, TOP_FLUSH, inputs)))
@@ -571,7 +573,10 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
             # mouth on a ridge of the smoothed DEM tops BELOW its datum
             # (``ramp_top``'s descend-to case) and is monotone downward, so
             # the row never contradicts the pins the generator already set.
-            st = [(s, lead(vs, air)) for s, vs in groups_climb if lead(vs, air) is not None]
+            # (#2239: a floor that runs under what stands in the cut slopes
+            # with it, either way)
+            st = [(s, lead(vs, air)) for s, vs in groups_climb if lead(vs, air) is not None
+                  and not (tn.feet and s <= tn.climb_from_s + _STATION_CLUSTER_M)]
             if len(st) > 1:
                 za = _dem_at(airport, *tn.axis[-1])
                 down = not math.isnan(za) and za < tn.mouth_z - 1e-9
@@ -632,10 +637,17 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                     zf = deck_floor_z(tn, s_g, tunnels)
                     for v in vs_g:
                         pin(v, zf, src_mouth, senior=True)
-            elif len(group) > 1 and not sloped:
+            elif len(group) > 1 and not sloped and not (tn.feet and len(seats) == 1):
                 rows.append(Flat(group, src_mouth))
             if ladder:
                 pass                # pinned above: no seat row
+            elif tn.feet and len(seats) == 1:
+                # #2239: under what stands in the cut (``planar/cut_feet``)
+                s0, l0, s1, l1 = tn.feet
+                (seat, depth), = seats
+                rows.extend(sloped_floor_rows(datum_groups, ((seat, depth - l0),
+                                                             (seat, depth - l1)),
+                                              (s0, s1), src_mouth))
             elif sloped:
                 # A TRENCH TWO EDGE BRIDGES SHARE runs linearly from each
                 # one's own bottom to the other's (owner RULINGS 2026-10-28u

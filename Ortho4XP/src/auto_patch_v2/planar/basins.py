@@ -181,6 +181,7 @@ from . import basin_author_ground as _author_ground
 from . import basin_datum as _basin_datum
 from . import basin_floor_width as _floor_width
 from . import basin_rim as _basin_rim
+from . import cut_lines as _cut_lines
 from .basin_geometry import (_floors, _floors_inside, _outer, _ramp_axis, _region_floor,
                              _renode, _rim, _snap_ring, shell_thickness_m)
 from .cell_knife import knife_cells
@@ -893,6 +894,11 @@ def build_basins(airport: Airport, classification: Classification, law: Law,
                        else "— re-seated onto its floor plate")
                     + f" (authored_rim_tol_m {bl.authored_rim_tol_m}, object-placement §18 (3))"]
                    if rim_cut is not None else [])]
+        # #2356: the faces the pack draws along the cut's edges; the emitted
+        # rings go onto their lines (``emit/wall_weld``)
+        outline, faces = _cut_lines.cut_faces(airport, ring, objects, cache, law, floor_z)
+        if faces:
+            notes.append(_cut_lines.note(faces))
         if ring.area < bl.min_area_m2:
             notes.append(f"under the diagnostic min_area_m2 {bl.min_area_m2:.0f} (admitted, 04i)")
             stats.small_regions.append(f"{bid} {ring.area:.0f} m2 at {site}")
@@ -911,7 +917,8 @@ def build_basins(airport: Airport, classification: Classification, law: Law,
                                   for f in ramp_floors),
                             tuple(tuple(_lonlat(airport, q[0], q[1]) + (q[2],) for q in t)
                                   for t in ramp_faces),
-                            rim_cut_m=None if rim_cut is None else float(rim_cut)))
+                            rim_cut_m=None if rim_cut is None else float(rim_cut),
+                            faces=tuple(faces), outline=tuple(outline) if faces else ()))
     _record_grade(stats, cache, bl)
     return _apply_pits(classification, cells, polys,
                        *_split_pits(airport, classification, law, objects, cache, polys,

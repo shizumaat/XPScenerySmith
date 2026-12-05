@@ -94,7 +94,7 @@ def test_a_tilted_body_keeps_its_drawn_geometry():
     import numpy as np
 
     from auto_patch_v2.airport import obj8_split as S
-    from auto_patch_v2.airport.anchor_rule import _m_per_deg
+    from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
     grad = (0.02, -0.01)
     seat = types.SimpleNamespace(applied=True, grad=grad)
     plat, plon, hdg = 47.495, -122.215, 30.0
@@ -106,7 +106,7 @@ def test_a_tilted_body_keeps_its_drawn_geometry():
     nb = D.drawn_as_placed(_split(plat, plon, b, heading=hdg), [BOX],
                            lambda la, lo: 10.0, TILE).bodies[0]
     R = S.tilt_matrix(grad)
-    ml, mo = _m_per_deg(plat)
+    ml, mo = xplane_m_per_deg(plat)
     h = np.radians(hdg)
 
     def world(anchor_ll, row, off, v):

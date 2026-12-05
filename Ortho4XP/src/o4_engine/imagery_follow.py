@@ -104,6 +104,7 @@ from .imagery_follow_ahead import merge as merge_ahead
 from .imagery_follow_core import DepartureCore, waiting_status
 from .imagery_follow_house import ROWS_EVERY_S, SWEEP_EVERY_S, FollowHouse
 from .imagery_follow_land import SquareGone
+from .imagery_follow_late import LateSquares
 
 __all__ = ["MAX_FAILURES", "OFFLINE_AFTER", "OFFLINE_PAUSE_S", "FollowJob",
            "ROWS_EVERY_S", "SWEEP_EVERY_S", "paused", "held_tiles",
@@ -251,6 +252,7 @@ class FollowJob:
         self.reloader = reloader
         self.renamer = renamer
         self.spawn = SPAWN.SpawnWatch()
+        self.late = LateSquares()
         self.ahead = page_ahead if page_ahead is not None else PageAhead()
         self._pos_at = -math.inf                # the last ``pos`` line
         self._read_at: float | None = None      # the last good position
@@ -483,6 +485,7 @@ class FollowJob:
             self._mark_near(now)
         self._run(fetches, now)
         self._settle_spawn(now, lat, lon)
+        self._offer_late(now, lat, lon)
         self._status(now)
 
     def _run(self, fetches, now: float) -> None:
@@ -622,6 +625,8 @@ class FollowJob:
             is_local=getattr(self.lander, "local", None), agl_m=agl_m,
             tiles=self._tiles)
         if episode is not None:
+            if kind != "jump":              # X-Plane read its textures again
+                self.late.read_again()
             self._log({"spawn": kind, "core": len(episode.wants),
                        "local": len(episode.local),
                        "window_s": round(episode.window_end - now, 1)})
@@ -647,6 +652,22 @@ class FollowJob:
                    "missed": len(episode.missed), "stale": len(stale),
                    "reload": "sent" if sent else "no",
                    **({"error": error} if error else {})})
+
+    def _offer_late(self, now: float, lat: float, lon: float) -> None:
+        """A reload offered for the squares that landed late in flight and
+        still show coarse (#2320); an open episode offers its own."""
+        if self.spawn.episode is not None or self.reloader is None:
+            return
+        seen = self.late.due(self._rows, lat, lon, now, bool(_pending_offer()))
+        if not seen:
+            return
+        try:
+            sent = bool(self.reloader())
+        except Exception:                   # X-Plane gone: no reload
+            sent = False
+        self.counts["reloads"] += sent
+        self._log({"late_waiting": len(seen),
+                   "reload": "offered" if sent else "no"})
 
     # ------------------------------------------------------------- plan
 
@@ -860,6 +881,8 @@ class FollowJob:
         tier = item.fetch.tier
         if self.spawn.episode is not None:
             self.spawn.episode.note_landed(key, tier, now)
+        if late and key not in getattr(self.spawn.episode, "wants", ()):
+            self.late.note(key, was)
         if facts.get("network", True):      # a download's time, not a link's
             self._fetch_s[tier] = 0.7 * self._fetch_s[tier] + 0.3 * seconds
         self._fail_streak = 0

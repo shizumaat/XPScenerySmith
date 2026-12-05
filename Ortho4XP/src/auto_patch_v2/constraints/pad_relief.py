@@ -92,7 +92,7 @@ from shapely.geometry import Point
 from shapely.strtree import STRtree
 
 from ..geom import exact
-from ..geom.pad_base_slope import SlopeField, sloped_pads
+from ..geom.pad_base_slope import SlopeField, has_bases, sloped_pads
 from ..law import Law
 from ..law.tables import role_side
 from ..model.airport import Airport
@@ -148,8 +148,8 @@ def _sloped_groups(planar: PlanarMap, law: Law, airport: Airport | None
     grouping :func:`pad_slope_offsets` and :func:`pad_slope_pair_caps`
     read."""
     from .pads import _pad_polys  # one derivation
-    if (airport is None or not getattr(airport, "clusters", None)
-            or float(law.tables.structures.base_profile.sloped_pad_rms_m) <= 0.0):
+    if not has_bases(airport) or float(
+            law.tables.structures.base_profile.sloped_pad_rms_m) <= 0.0:
         return {}
     pads = _pad_polys(planar, law)
     fields = sloped_pads([(ref, poly) for _f, ref, _g, poly in pads], airport, law)
@@ -182,6 +182,14 @@ def pad_slope_offsets(planar: PlanarMap, law: Law, airport: Airport | None
             x, y = planar.vertices[v].xy
             out[v] = f.offset(x, y)
     return out
+
+
+def pad_slope_feet(planar: PlanarMap, law: Law, airport: Airport | None
+                   ) -> dict[str, SlopeField]:
+    """``{pad ref: its plane}`` of the pads a fixed-on-ground body founds
+    (#2274): the pad's plane keeps that body's feet (``SlopeField.feet``)."""
+    return {ref: f for ref, (f, _vs) in _sloped_groups(planar, law, airport).items()
+            if f.feet}
 
 
 def pad_slope_pair_caps(planar: PlanarMap, law: Law, airport: Airport | None

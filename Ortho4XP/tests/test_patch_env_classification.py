@@ -47,8 +47,10 @@ NOT_VARIABLES = {
     "O4_VERTICAL_UNIT_APPLIED",
     # raster metadata key (``elevation_access.geoid_shift``)
     "O4_GEOID_SHIFT_APPLIED",
-    # raster metadata keys (``sentinel_smear``, ``cell_flight``)
+    # raster metadata keys (``sentinel_smear``, ``cell_flight``,
+    # ``O4_Coastline_Band_Fill``)
     "O4_NEEDED_AREA",
+    "O4_FILLS_HOLE",
 }
 
 

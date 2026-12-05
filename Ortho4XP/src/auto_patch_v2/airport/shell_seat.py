@@ -51,6 +51,8 @@ import typing as _t
 import numpy as np
 
 from ..geom import shape_class as _sc
+from ..geom.place_matrix import OBJECT_METRES
+from ..geom.place_matrix import place as plan_place
 from ..geom.water_level import SEA_LEVEL_M
 
 __all__ = ["CELL_M", "WATER_TOL_M", "placed", "place", "stations", "seat_one", "edge_depth",
@@ -108,16 +110,14 @@ def placed(rec: _t.Mapping[str, _t.Any]) -> "_Placed | None":
 def place(file: str, heading: float, to_xy: _t.Callable, to_ll: _t.Callable,
           model: str = "", resource: str = "", z0: float = 0.0) -> "_Placed | None":
     """The shell of OBJ8 ``file`` at ``heading`` placed in the frame of
-    ``to_xy`` / ``to_ll`` (``(lon, lat) <-> (east, north)`` of its anchor),
+    ``to_xy`` / ``to_ll`` (``(lon, lat) <-> (east, north)`` OBJECT metres of its anchor),
     its frame zero ``z0``; ``None`` where the file cannot be read."""
     from . import terrain_model as _tm
     tris = _tm.plan_solid(file)
     if tris is None or not len(tris):
         return None
-    h = math.radians(heading)
-    s, co = math.sin(h), math.cos(h)
-    x, y, z = tris[..., 0], tris[..., 1], tris[..., 2]
-    p = np.stack([x * co - z * s, -(x * s + z * co), y], axis=-1)
+    e, n = plan_place(OBJECT_METRES, heading, tris[..., 0], tris[..., 2])
+    p = np.stack([e, n, tris[..., 1]], axis=-1)
     a, b = p[:, 1, :2] - p[:, 0, :2], p[:, 2, :2] - p[:, 0, :2]
     p = p[0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) > 1e-3]
     r = _sc.rasterise(p, max_cells=10 ** 9, min_step=CELL_M)

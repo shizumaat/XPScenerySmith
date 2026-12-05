@@ -174,6 +174,8 @@ TAXI_YIELD_REF_TAG = "o4_grade_law_cap_taxi_yield_ref"
 #: grade would leave rows the ruling calls lawful.  The value rides so a
 #: report (and an attribution) can name the design; no reader prices it.
 LIFTED_CAP_TAG = "o4_grade_law_cap_lifted"
+#: RULINGS 2026-12-02b (3): the mark of an airside service lane's way
+SERVICE_LANE_TAG = "o4_service_lane"
 
 #: The ramp roles a corridor emits (``planar/structure_geometry.
 #: ramp_targets``'s own set — one list, two readers).
@@ -354,6 +356,11 @@ def face_tags(planar: PlanarMap, law: Law, airport: Airport | None = None
         kind = kinds.get(f.ref)
         if kind:
             out.setdefault(fid, {})["o4_edge"] = kind
+        # RULINGS 2026-12-02b (3): an airside service lane is priced as the
+        # apron it is graded with, and NAMED for what it is
+        if getattr(f, "service_lane", False):
+            from ..classify.storey_edge import SERVICE_LANE_KIND
+            out.setdefault(fid, {}).update({"class": SERVICE_LANE_KIND, SERVICE_LANE_TAG: "1"})
     return out
 
 

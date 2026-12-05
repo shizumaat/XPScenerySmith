@@ -12,9 +12,9 @@ needs the member's parsed OBJ8) stays with the cutter.
 """
 from __future__ import annotations
 
-import math
 import typing as _t
 
+from ..geom.place_matrix import authored_ll
 from ..model.rebake import Part
 from . import anchor_rule as _ar
 from . import line_object as _lo                        # noqa: F401
@@ -192,13 +192,7 @@ def plan_box_of_tris(self, tris) -> "tuple | None":
     import numpy as np
     v = self._geom.vertices
     p = v[np.asarray(tris, dtype=np.int64).reshape(-1)]
-    ml, mo = _ar._m_per_deg(self.lat)
-    h = math.radians(self.m.heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    e = p[:, 0] * c - p[:, 2] * s
-    n = -(p[:, 0] * s + p[:, 2] * c)
-    la = self.lat + n / ml
-    lo = self.lon + e / mo
+    la, lo = authored_ll(self.lat, self.lon, self.m.heading_deg, p[:, 0], p[:, 2])
     return (float(la.min()), float(lo.min()),
             float(la.max()), float(lo.max()))
 

@@ -129,9 +129,11 @@ class Body:
         if self.warp:
             # #2144: the track's displacement range and the feet stretched
             # (the plan geometry stays in the file)
-            ds = [float(q[2]) for t in self.warp if t[0] == "track" for q in t[1]]
+            ds = [float(q[2]) for t in self.warp if t[0] in ("track", "line") for q in t[1]]
             d["warp"] = {"d": [round(min(ds), 3), round(max(ds), 3)] if ds else [],
-                         "feet": sum(1 for t in self.warp if t[0] == "foot")}
+                         "feet": sum(1 for t in self.warp if t[0] == "foot"),
+                         **({"lines": n} if (n := sum(1 for t in self.warp
+                                                      if t[0] == "line")) else {})}
         if self.anchor.isolated:
             d["isolated_of"] = self.anchor.isolated      # §9a
         return d

@@ -87,6 +87,29 @@ def test_a_floor_under_its_own_roof_is_a_building(tmp_path):
     assert floors == [] and any("a building, not a pit" in n for n in notes), notes
 
 
+def test_a_roofed_floor_at_the_ground_is_a_buildings_ground_floor(tmp_path):
+    """#2380 (CYYZ ``Terminal1_Parte29``: apron plates 0.33 m under the DEM,
+    the terminal's walls 9 m over them, roofed 65 %, the whole shell sunk
+    8.55 m): walls round a floor half under a roof at their rim, the floor
+    0.3 m under the ground -- a building's ground floor, no pit, no lift.
+    The same floor 0.3 m under the ground with no roof is still a walled pit
+    (OMDB ``duong_2``, 0.11 m under the DEM), and a roofed one a pit's depth
+    under it still reads."""
+    objs = _pit(tmp_path)
+    walls = [_box(-0.5, 0.0, 0.5, 40.0, 12.0), _box(60.0, 0.0, 0.5, 40.0, 12.0),
+             _box(0.0, -0.5, 60.0, 0.5, 12.0), _box(0.0, 40.0, 60.0, 0.5, 12.0),
+             _box(0.0, 0.0, 60.0, 20.0, 0.3, y0=12.0)]
+    roofed = [_at(_write(tmp_path / "roofed.obj", walls), "dsf:obj1"), objs[1]]
+    floors, notes = _read(roofed, 100.5)
+    assert floors == [] and any("a building's ground floor, not a pit" in n
+                                for n in notes), notes
+    deep, notes = _read(roofed, 105.0)
+    assert [f.object_id for f in deep] == ["dsf:obj2"], notes
+    open_, notes = _read(objs, 100.5)
+    assert [f.object_id for f in open_] == ["dsf:obj2"], notes
+    assert open_[0].lift < -11.0, notes
+
+
 def test_the_frames_placements_in_the_pit_move_with_it_and_the_rest_keep_their_seats(tmp_path):
     """The pit's lamps (a lights-only object over it) move with the frame;
     a co-placed building far from it keeps its own seat."""
@@ -264,26 +287,63 @@ def test_a_pit_with_a_roof_over_its_floor_is_no_open_trench_and_states_no_rim(tm
     assert any("no open trench" in n for n in f.notes), f.notes
 
 
-def test_a_plate_standing_on_walls_hanging_under_it_is_a_roof_and_states_no_rim(tmp_path):
-    """#1949 rule 7 (LEMD ``Cargo-tej2``: a roof object's low roof read as the
-    floor of its own facades, which hang 6 m under it; the rim brought down
-    25.7 m): a plate whose walls hang more than ``cover_flush_m`` under it
-    along its outline is a ROOF -- the floor the walls stand on lies under
-    it -- so it states no open edge, however low a wall stands."""
-    def frame(y0):
-        walls = [_box(-0.5, 0.0, 0.5, 40.0, 12.0 - y0, y0=y0),
-                 _box(60.0, 0.0, 0.5, 40.0, 12.0 - y0, y0=y0),
-                 _box(0.0, -0.5, 60.0, 0.5, 12.0 - y0, y0=y0),
-                 _box(0.0, 40.0, 60.0, 0.5, 6.0 - y0, y0=y0)]
-        floor = _write(tmp_path / f"plate{y0}.obj", [_box(0.0, 0.0, 60.0, 40.0, 0.2, y0=3.0)])
-        return [_at(_write(tmp_path / f"facades{y0}.obj", walls), "dsf:obj1"),
-                _at(floor, "dsf:obj2")]
-    open_, _ = _read(frame(3.0), 105.0)
+def _raised(tmp_path, tag, y0, floor_y=3.0, under=None):
+    """A 60 x 40 m plate at ``floor_y`` in facades from ``y0`` to y 12 (one
+    to y 6); with ``under`` a co-placed lower storey's walls from y
+    ``under`` up to the plate, which end at it."""
+    def walls(a, tops):
+        return [_box(-0.5, 0.0, 0.5, 40.0, tops[0] - a, y0=a),
+                _box(60.0, 0.0, 0.5, 40.0, tops[1] - a, y0=a),
+                _box(0.0, -0.5, 60.0, 0.5, tops[2] - a, y0=a),
+                _box(0.0, 40.0, 60.0, 0.5, tops[3] - a, y0=a)]
+    floor = _write(tmp_path / f"plate{tag}.obj", [_box(0.0, 0.0, 60.0, 40.0, 0.2, y0=floor_y)])
+    objs = [_at(_write(tmp_path / f"facades{tag}.obj", walls(y0, (12.0, 12.0, 12.0, 6.0))),
+                "dsf:obj1"), _at(floor, "dsf:obj2")]
+    if under is not None:
+        low = _write(tmp_path / f"low{tag}.obj", walls(under, (floor_y + 0.1,) * 4))
+        objs.append(_at(low, "dsf:obj3"))
+    return objs
+
+
+def test_a_plate_standing_on_walls_hanging_under_it_is_a_roof_not_a_pit(tmp_path):
+    """#1949 rule 7, now rule 5 (#2302; LEMD ``Cargo-tej2``: a roof object's
+    low roof read as the floor of its own facades, which hang 6 m under it):
+    a plate over its zero whose walls hang under it along its outline is a
+    ROOF -- the floor the walls stand on lies under it -- and no pit."""
+    open_, _ = _read(_raised(tmp_path, "a", 3.0), 105.0)
     assert [f.object_id for f in open_] == ["dsf:obj2"] and open_[0].rim_tops
-    floors, notes = _read(frame(-2.0), 105.0)
+    floors, notes = _read(_raised(tmp_path, "b", -2.0), 105.0)
+    assert floors == [] and any("an upper storey or a roof of its group" in n
+                                for n in notes), notes
+
+
+def test_a_storey_on_its_groups_lower_walls_is_no_pit_under_a_far_datum(tmp_path):
+    """#2302 (LEMD T4): a terminal hung off a shared origin 2 km away, whose
+    ground reads 20 m under the terminal's.  The pier's floor stands 4 m over
+    the zero inside its upper walls -- "under the ground" only because the far
+    datum is -- and the walls of ANOTHER object, the hall's lower storey,
+    carry it: the group's ground is at their feet.  No floor, no cut, no row
+    seated at the far datum; the same plate with nothing under it is a pit."""
+    objs = _raised(tmp_path, "s", 4.0, floor_y=4.0, under=-0.3)
+    floors, notes = _read(objs, 120.0)
+    assert floors == [] and any("an upper storey or a roof of its group" in n
+                                for n in notes), notes
+    assert OF.seat_records(floors) == []
+    assert len(_read(objs[:2], 120.0)[0]) == 1
+
+
+def test_a_floor_at_its_zero_is_a_pit_though_walls_hang_under_it(tmp_path):
+    """The rule reads a floor standing OVER its zero: a pit floor authored at
+    the zero (OMDB ``hamnen``; OTHH ``TerminalRoads_02_000``, -0.21, its walls
+    6 m under it) keeps its cut whatever the walls under it."""
+    floors, notes = _read(_raised(tmp_path, "z", -6.0, floor_y=0.0), 105.0)
     assert [f.object_id for f in floors] == ["dsf:obj2"], notes
-    assert floors[0].rim_tops == () and not floors[0].rim_banks, notes
-    assert any("no open trench" in n for n in floors[0].notes), floors[0].notes
+    # OMDB ``duong_2``: a floor at y 8 of a row drawn at AGL -8 is at the ground
+    objs = _raised(tmp_path, "agl", 2.0, floor_y=8.0)
+    for o in objs:
+        o.kind, o.agl_m = "OBJECT_AGL", -8.0
+    floors, notes = _read(objs, 105.0)
+    assert [f.object_id for f in floors] == ["dsf:obj2"], notes
 
 
 def test_a_flush_rim_states_no_open_edge(tmp_path):

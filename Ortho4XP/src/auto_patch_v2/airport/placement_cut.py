@@ -22,6 +22,7 @@ import math
 import os as _os
 import typing as _t
 
+from ..geom.place_matrix import authored_ll
 from ..model.rebake import Member, Part, Unit
 from . import anchor_rule as _ar
 from . import basin_ring as _br
@@ -54,12 +55,7 @@ def authored_latlon(x: float, z: float, placement_lat: float,
     The map ``(e, n) -> (x, z)`` of ``authored_offset`` is a REFLECTION
     (its determinant is −1), so it is its own inverse — the same two
     lines, read the other way."""
-    h = math.radians(heading_deg)
-    s, c = math.sin(h), math.cos(h)
-    e = x * c - z * s
-    n = -x * s - z * c
-    ml, mo = _ar._m_per_deg(placement_lat)
-    return (placement_lat + n / ml, placement_lon + e / mo)
+    return authored_ll(placement_lat, placement_lon, heading_deg, x, z)
 
 
 class _LineCutter:
@@ -417,12 +413,8 @@ class _LineCutter:
         v = self._geom.vertices
         xs = v[tris, 0].mean(axis=1)
         zz = v[tris, 2].mean(axis=1)
-        h = math.radians(self.m.heading_deg)
-        sn, cs = math.sin(h), math.cos(h)
-        e = xs * cs - zz * sn
-        n = -(xs * sn + zz * cs)
-        tla = (self.lat + n / ml) * ml
-        tlo = (self.lon + e / mo) * mo
+        la, lo = authored_ll(self.lat, self.lon, self.m.heading_deg, xs, zz)
+        tla, tlo = la * ml, lo * mo
         fla = np.array([f[0] for f in pick]) * ml
         flo = np.array([f[1] for f in pick]) * mo
         of_foot = np.empty(len(pick), dtype=np.int64)
@@ -528,15 +520,7 @@ class _LineCutter:
         v = self._geom.vertices
         xs = v[tris, 0].mean(axis=1)
         zs = v[tris, 2].mean(axis=1)
-        # the authored (x, z) -> (lat, lon) map of :func:`authored_latlon`,
-        # vectorised: one reflection and one rotation, no per-triangle call
-        ml, mo = _ar._m_per_deg(self.lat)
-        h = math.radians(self.m.heading_deg)
-        s, c = math.sin(h), math.cos(h)
-        e = xs * c - zs * s
-        n = -(xs * s + zs * c)
-        la = self.lat + n / ml
-        lo = self.lon + e / mo
+        la, lo = authored_ll(self.lat, self.lon, self.m.heading_deg, xs, zs)
         who = np.full(tris.shape[0], -1, dtype=np.int64)
         for k, boxes in enumerate(carrier_boxes):
             free = who < 0
@@ -567,14 +551,10 @@ class _LineCutter:
                 continue
             sub = tris[sel]
             ids = np.unique(np.asarray(sub).reshape(-1))
-            # the same reflection, VECTORISED: the per-vertex call cost
+            # VECTORISED: the per-vertex call cost
             # 2.8 M invocations and 3.5 s of the LEMD plan stage
-            vx = v[ids, 0]
-            vz = v[ids, 2]
-            ve = vx * c - vz * s
-            vn = -(vx * s + vz * c)
-            pla = self.lat + vn / ml
-            plo = self.lon + ve / mo
+            pla, plo = authored_ll(self.lat, self.lon, self.m.heading_deg,
+                                   v[ids, 0], v[ids, 2])
             out.append((k, tuple(tuple(int(q) for q in row)
                                  for row in np.asarray(sub).tolist()),
                         (float(pla.min()), float(plo.min()),
@@ -697,12 +677,7 @@ class _LineCutter:
         zs = v[t, 2].mean(axis=1)
         ys = v[t, 1].min(axis=1)
         ml, mo = _ar._m_per_deg(self.lat)
-        h = math.radians(self.m.heading_deg)
-        s, c = math.sin(h), math.cos(h)
-        e = xs * c - zs * s
-        n = -(xs * s + zs * c)
-        la = self.lat + n / ml
-        lo = self.lon + e / mo
+        la, lo = authored_ll(self.lat, self.lon, self.m.heading_deg, xs, zs)
         # ONE POINT PER CELL, the LOWEST triangle in it: a roof of 40,000
         # panels says nothing 40,000 times, and the reading the census
         # makes (the ground under this patch, the thing standing lowest

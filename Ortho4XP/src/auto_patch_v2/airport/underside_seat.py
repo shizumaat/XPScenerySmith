@@ -44,7 +44,7 @@ import numpy as np
 from .terrain_shaped import UNDERSIDE_SEAT as SEAT
 from .underside_admission import COHERENT_M, admit
 
-__all__ = ["SEAT", "ADMITTED", "contact_samples", "seat_records", "log_line"]
+__all__ = ["SEAT", "ADMITTED", "DECK_KINDS", "contact_samples", "seat_records", "log_line"]
 
 #: the verdicts written whole (S3 (b), (c)); (a) coherent stays on today's
 #: path: its zero is today's by definition
@@ -54,7 +54,7 @@ SAMPLES_MAX = 64
 #: the least share of a rider's plan box inside the unit's plan (S2)
 RIDER_SHARE = 0.5
 #: the deck kinds of a deck family (S5: never written whole by a building)
-_DECK_KINDS = ("flag", "signature")
+DECK_KINDS = ("flag", "signature")
 
 
 def contact_samples(m: _t.Any, airside: bool = True) -> tuple[np.ndarray, np.ndarray]:
@@ -207,7 +207,7 @@ def _whole_refusal(m: _t.Any, rows: _t.Sequence[str], by_id: _t.Mapping[str, _t.
             return "library object"
         if r in taken or str(getattr(o, "path", "")) in taken:
             return "row seated by another rule"
-        if str(getattr(o, "deck_kind", "") or "") in _DECK_KINDS:
+        if str(getattr(o, "deck_kind", "") or "") in DECK_KINDS:
             return "deck family"
         if getattr(o, "walled_plate", None) is not None:
             return "walled plate"
@@ -263,7 +263,7 @@ def _library(o: _t.Any, pack_root: str) -> bool:
 def _rides(o: _t.Any) -> bool:
     """Whether row ``o`` may ride a unit written whole: no deck of a deck
     family, no walled plate, no converted ``OBJECT_MSL`` zero."""
-    return not (str(getattr(o, "deck_kind", "") or "") in _DECK_KINDS
+    return not (str(getattr(o, "deck_kind", "") or "") in DECK_KINDS
                 or getattr(o, "walled_plate", None) is not None
                 or float(getattr(o, "zero_y", 0.0) or 0.0) != 0.0)
 

@@ -34,7 +34,8 @@ import numpy as np
 from . import obj8 as _obj8
 
 __all__ = ["component_shape", "is_line_shaped", "is_line_object", "LineLaw", "RibbonLaw",
-           "line_law", "ribbon_law", "Segment", "farthest_point_stations", "segment_by_station"]
+           "columns_of", "ground_ribbon", "line_law", "ribbon_law", "Segment",
+           "farthest_point_stations", "segment_by_station"]
 
 
 @_dc.dataclass(frozen=True)
@@ -67,7 +68,7 @@ def component_shape(geom: _obj8.ObjGeometry, comp: _obj8.Component,
     panel), which is the strongest line reading there is.
 
     The height is the y extent, except for a zero-width sheet that is a
-    GROUND RIBBON (spec 2068 A3 R4, :func:`_ground_ribbon` under
+    GROUND RIBBON (spec 2068 A3 R4, :func:`ground_ribbon` under
     ``ribbon`` and the line height ``max_h``), whose height is its
     tallest COLUMN: a fence climbing a slope on 3.5 m panels is 3.5 m
     high, not the panel plus the climb.  With no ``ribbon`` law the
@@ -82,7 +83,7 @@ def component_shape(geom: _obj8.ObjGeometry, comp: _obj8.Component,
                         float(pts[:, 2].max() - pts[:, 2].min()))
     width = (plan_area / length) if length > 0.0 else 0.0
     if width <= 0.0 and ribbon is not None:
-        tallest = _ground_ribbon(v, t, ribbon, max_h)
+        tallest = ground_ribbon(v, t, ribbon, max_h)
         if tallest is not None:
             return length, width, tallest
     return length, width, float(comp.max_y - comp.min_y)
@@ -93,7 +94,22 @@ def component_shape(geom: _obj8.ObjGeometry, comp: _obj8.Component,
 _COLUMN_GRID_M = 0.01
 
 
-def _ground_ribbon(v: np.ndarray, t: np.ndarray, law: RibbonLaw,
+def columns_of(v: np.ndarray, t: np.ndarray) -> tuple:
+    """The plan COLUMNS of the triangles ``t`` (into the vertices ``v``):
+    ``(vertex ids, the column of each, the columns' plan positions, their
+    lowest and their highest y)``."""
+    idx = np.unique(t.reshape(-1))
+    keys = np.round(v[idx][:, [0, 2]] / _COLUMN_GRID_M).astype(np.int64)
+    u, inv = np.unique(keys, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    lo = np.full(len(u), np.inf)
+    hi = np.full(len(u), -np.inf)
+    np.minimum.at(lo, inv, v[idx][:, 1])
+    np.maximum.at(hi, inv, v[idx][:, 1])
+    return idx, inv, u.astype(float) * _COLUMN_GRID_M, lo, hi
+
+
+def ground_ribbon(v: np.ndarray, t: np.ndarray, law: RibbonLaw,
                    max_h: float) -> "float | None":
     """The tallest column of the vertical sheet ``t`` (triangles into
     ``v``) when it is a GROUND RIBBON, else ``None``.  All five (spec 2068
@@ -103,16 +119,9 @@ def _ground_ribbon(v: np.ndarray, t: np.ndarray, law: RibbonLaw,
     triangle joins, neither foot nor head climbs steeper than
     ``law.slope_max``; (5) the lowest foot is at or under
     ``law.foot_max_m`` over the file's zero."""
-    idx = np.unique(t.reshape(-1))
-    if idx.size == 0:
+    if t.size == 0:
         return None
-    keys = np.round(v[idx][:, [0, 2]] / _COLUMN_GRID_M).astype(np.int64)
-    u, inv = np.unique(keys, axis=0, return_inverse=True)
-    inv = inv.reshape(-1)
-    lo = np.full(len(u), np.inf)
-    hi = np.full(len(u), -np.inf)
-    np.minimum.at(lo, inv, v[idx][:, 1])
-    np.maximum.at(hi, inv, v[idx][:, 1])
+    idx, inv, xy, lo, hi = columns_of(v, t)
     panel = hi - lo
     if not (float(panel.min()) > law.min_panel_m and float(panel.max()) < max_h   # (1)-(3)
             and float(lo.min()) <= law.foot_max_m):                                # (5)
@@ -123,7 +132,6 @@ def _ground_ribbon(v: np.ndarray, t: np.ndarray, law: RibbonLaw,
     pairs = np.vstack([c[:, [0, 1]], c[:, [1, 2]], c[:, [0, 2]]])
     pairs = pairs[pairs[:, 0] != pairs[:, 1]]
     if pairs.size:                                                              # (4)
-        xy = u.astype(float) * _COLUMN_GRID_M
         d = np.hypot(*(xy[pairs[:, 0]] - xy[pairs[:, 1]]).T)
         rise = np.maximum(np.abs(lo[pairs[:, 0]] - lo[pairs[:, 1]]),
                           np.abs(hi[pairs[:, 0]] - hi[pairs[:, 1]]))
@@ -148,6 +156,17 @@ def is_line_shaped(geom: _obj8.ObjGeometry, comp: _obj8.Component, rb,
     if width <= 0.0:
         return True
     return length / width > rb.line_object_ratio
+
+
+def is_line_outline(outline, height_m: float, rb) -> bool:
+    """:func:`is_line_shaped` read off a part's plan OUTLINE (a shapely
+    polygon in metres, ``Part.rings``) and its height, for a caller holding
+    no OBJ8 triangles.  The outline is simplified OUTWARD, so it reads a
+    line as wider than it is, never a body as a line."""
+    if rb.line_object_ratio <= 0.0 or not 0.0 < height_m < rb.line_object_max_h:
+        return False
+    x0, y0, x1, y1 = outline.bounds
+    return (x1 - x0) ** 2 + (y1 - y0) ** 2 > rb.line_object_ratio * outline.area
 
 
 def is_line_object(cache: _obj8.ResourceCache, resolved: str, rb,

@@ -391,6 +391,17 @@ solver    = "construction"
 # deck's level is a wedge across the road under it.
 cockpit   = "keepout"
 
+[wall_face_step]
+measures  = "a cut's floor edge standing in front of the pack wall's face (or over 2 s behind it), or its rim off the wall's outside line (published per wall in the sidecar `wall_lines`)"
+parameter = "structures.cutout.ring_floor_m"
+roles     = ["tunnel_ramp", "tunnel_trench", "retaining_wall"]
+pairs     = "within"
+ruling    = "2026-12-01b"
+solver    = "construction"
+# #2356.  "keepout": PRESENCE in plan, not a height -- ground in front of a
+# face the pack draws hides the face.
+cockpit   = "keepout"
+
 [pack_bridge_under_deck]
 measures  = "a pack placement still drawing a deck-level top under a GENERATED deck's footprint after the one decision per crossing (published per deck in the sidecar `pack_bridge_under_deck`)"
 parameter = "structures.deck_gen.min_area_m2"

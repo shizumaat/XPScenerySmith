@@ -64,7 +64,10 @@ struct PatchInspector: View {
             note("\(meshNodes.formatted()) nodes: elevation from the mesh.")
         }
         if doc.stale {
-            note("The engine, elevation or airport data has changed since this ground shape was edited. The automatic shape would now be different, but your edited shape is still used.",
+            // #2312: nobody edited an automatic shape; the next build remakes it.
+            note(doc.source == .auto
+                 ? "The engine or airport data has changed since this ground shape was built. The next build of this tile builds it again."
+                 : "The engine, elevation or airport data has changed since this ground shape was edited. The automatic shape would now be different, but your edited shape is still used.",
                  color: MapCanvasView.badgeStopped)
                 .help(doc.staleInputs.joined(separator: ", "))
         }

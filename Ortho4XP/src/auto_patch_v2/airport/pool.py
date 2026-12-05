@@ -115,12 +115,14 @@ import numpy as np
 from multiprocessing import connection as _mpc
 from multiprocessing import shared_memory as _shm
 
+import O4_Machine_Shm as _shm_records
 import O4_Machine_Slots as _slots
 
 from . import frame_entry as _fe
 from . import pool_memory as _mem
 from . import pool_slots as _ps
 from ..model import pulse as _pulse
+from ..model import speed_cuts as _cuts
 
 __all__ = ["WorkPool", "Pending", "SharedArrays", "attach", "budget", "budget_bound",
            "physical_ram_gb", "PARENT_RESERVE_GB", "WORKER_ALLOWANCE_GB", "configure",
@@ -423,7 +425,7 @@ def _unlink_attached() -> None:
             pass
 
 
-def _boot(setup, setup_args, dump_dir: str = "") -> None:
+def _boot(setup, setup_args, dump_dir: str = "", cuts_off=()) -> None:
     """Worker initializer: die with the parent; no pool inside a pool; the
     build's offender dump armed here as it is there
     (``frame_entry.set_offender_dump_dir`` — a union that falls to a rung
@@ -432,6 +434,7 @@ def _boot(setup, setup_args, dump_dir: str = "") -> None:
     exit_with_parent()
     _explicit[0] = 1
     _fe.set_offender_dump_dir(dump_dir)
+    _cuts.install(cuts_off)
     _STATE[0] = setup(*setup_args) if setup is not None else None
 
 
@@ -529,7 +532,8 @@ class WorkPool:
             self._ex = _cf.ProcessPoolExecutor(
                 max_workers=self.workers, mp_context=_mp.get_context("spawn"),
                 initializer=_boot,
-                initargs=(self._setup, self._args, _fe.offender_dump_dir()))
+                initargs=(self._setup, self._args, _fe.offender_dump_dir(),
+                          _cuts.installed()))
         except Exception as e:            # no semaphores, no fork budget, …
             self._give_up(f"could not start ({type(e).__name__}: {e})")
             return False
@@ -826,6 +830,7 @@ class SharedArrays:
                 arr = np.ascontiguousarray(arr)
                 blk = _shm.SharedMemory(create=True, size=max(1, arr.nbytes))
                 self._blocks.append(blk)
+                _shm_records.note(blk.name)    # before its data (#2354)
                 np.ndarray(arr.shape, arr.dtype, buffer=blk.buf)[...] = arr
                 self.spec[name] = (blk.name, arr.dtype.str, tuple(arr.shape), serial)
                 self.nbytes += arr.nbytes
@@ -845,11 +850,17 @@ class SharedArrays:
         if names.intersection(attached()):
             detach()                       # this process read them itself (one core)
         for blk in blocks:
-            for step in (blk.close, blk.unlink):
-                try:
-                    step()
-                except Exception:
-                    pass
+            try:
+                blk.close()
+            except Exception:
+                pass
+            try:
+                blk.unlink()
+            except FileNotFoundError:      # a worker's: already unlinked
+                pass
+            except Exception:
+                continue                   # its record stays for the sweep
+            _shm_records.drop(blk.name)
 
 
 #: counts the array sets THIS process has shared (``SharedArrays.spec``)

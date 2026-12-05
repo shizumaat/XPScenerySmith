@@ -143,3 +143,127 @@ to_land 17,710,015 -> 0 m² (no product; OSM stands).  Of the 285 mesh
 vertices over 12 m above every neighbour (#2338's window), on land: 284
 before, 27 after (257 stood in `to_land`).  No mesh was rebuilt: whether
 the 27 stay spikes, and what the 258 become, is not measured.
+
+## 6. Rocks (#2351 causes C, D, E; RULINGS 2026-12-01a)
+
+`O4_Coast_Rocks` (the rule, pure arrays), called from this product's one
+derivation site. A ROCK is a separate body in the sea: ground above 2.5 m
+on at least 100 m2, top at 4 m or more, 90th-percentile slope 0.5 or more.
+It is judged at the cell's decimated posting over every shore-setting
+member of the band, with a margin, so a rock on a cell edge is one rock; a
+body cut by the edge of that ground, or joined above 2.5 m to anything
+that reaches it, is not known to be separate and keeps sections 1-5.
+
+1. **Land at any distance (C).** A rock wholly in OSM's sea: its footprint
+   above 2.5 m joins `to_land`, whatever the reach and the 400 m2 floor.
+2. **A hole (D).** Nodata of every shore-setting member that is a rock BY
+   ITSELF in the 10 m coast survey, on a body the SURVEY sees separate, no
+   larger than 0.3 km2, with only sea or the reach of the coastline around
+   it (so a cliff the survey draws some metres seaward of the lidar's is
+   none: measured on +21-160, ten false strips gone, none of the true). It is
+   land and takes the survey's height, stored in the product (`fills`)
+   and written into the raster over the band and the approach rings,
+   under the airport insets (`fill_rock_holes`); speckle (under 100 m2) keeps the shore fill.
+   The survey is `O4_Bathymetry_Band.coast_survey_cells`: the masks
+   pass's settled cells on disk from a provider at 10 m or finer, neither
+   tidal flats nor a surface model. Nothing is downloaded for it. The
+   prefetch of the same process is joined first (census row 15), and only
+   a SETTLED pass answers, so early, late or finished it gives the same
+   cells; unsettled or absent, holes stay holes.
+3. **Height in the mesh (E).** Every small rock, and every mapped islet
+   (OSM island of 0.3 km2 or less) as high and as wide, gets the working
+   grid's nodes inside its footprint as free nodes of the vector map
+   (`insert_rock_points`, after the weld), half a posting clear of every
+   constrained edge and outside the patch coverage.  Section 7 gives them
+   a finer lattice and heights of their own.
+
+Why (E): measured with Triangle4XP on +45-124's own `.alt`, western 0.1
+degree. 72 % of a sample of the tile's triangles still fail the curvature
+test: the mesh is out of vertices, and a rock's small triangles lose to
+inland's big ones. 45.2223 N, data 14.8 m: built 7.2, reproduced 7.4 with
+the same vertex budget, 12.7 without one, 13.3 with the points and the
+same budget (8,552 points, 0.4 % of the tile's vertices).
+
+Readers (census of the report, rows 12-16): the shore rings reach the
+mesh, the seawall, the water witness, the masks, the sea-leak guard and
+DSF water through the one coastline (section 1); the filled heights reach
+them through the one raster, under the airport insets; `product_identity` (the patch's DEM row) takes the fills, not the
+rings. A product without a rock has no new row: same bytes, same key. The
+bathymetry band is read, never written.
+
+False rocks: `tests/test_coast_rocks.py` holds sand, pier, shoal,
+speckle and survey edge.
+
+## 7. A rock's own heights (#2358; `O4_Rock_Mesh`)
+
+Why: the mesh of a rock was the `.alt` at its own nodes, a 5 m sample. On
++45-124 (2 m band, 1 m lidar on disk) rms 1.3-3.6 m, tops up to 5 m low.
+
+1. **Points.** Inside every ring a 2 m lattice, 3 m when 2 m is too many,
+   today's grid nodes (and heights) when 3 m is.  Too many: more than 1.6 %
+   of the triangle cap's vertices over the grid nodes, or so many that the
+   mesher's floor of 500,000 no longer fits under the cap.  Nothing else
+   decides it (same inputs, same lattice, all rings alike).  A quarter
+   spacing clear of every constrained edge (corners on the shore are 0: a
+   small rock's top is in the points just inside), outside the patches.
+2. **The cap.** What the rocks add is not taken from the mesher's own
+   vertices (`build_mesh`): charged to them, the airports lost 1-2 % of
+   theirs (measured).
+3. **Heights.** The finest raster HELD in the coastline band's folder at
+   5 m or finer that sets the shore (section 3.5's test: never a surface
+   model), in this build's band or not, bilinear; its voids read the next
+   coarser one, then, in a hole of section 6.2, the coast survey, bilinear.
+   Where nothing answers, the `.alt`.  Nothing is downloaded.
+4. **In the mesh.** The heights stand beside the `.poly`
+   (`Data<tile>.rock_heights.json`) and every vertex strictly inside a ring
+   takes them, the mesher's own included, with the slope they give.
+5. **The fill** of a lidar hole in the `.alt` is bilinear (was: the nearest
+   cell).
+
+### Consumer census (RULINGS 2026-08-30l)
+
+| # | Reader of a node's height or of the `.alt` | What it reads now |
+|---|---|---|
+| 1 | Triangle4XP: curvature test, column 2, normals | the `.alt`, unchanged; no curvature split under an `.alt` cell, so 2 m points are not split again |
+| 2 | `.node` z / column 5 | the rock's height; read back only at INTERP_ALT corners and patch pins, never a rock's (outside the patch coverage) |
+| 3 | `post_process_nodes_altitudes`: water and sea levelling, smoothing, `unfill_water`, `refill_land`, INTERP_ALT copy, patch pins, bank blend, road banks, `hold` | all after the rocks' heights, so each keeps its say; none resamples the `.alt` for a free vertex, so none undoes them |
+| 4 | shore vertices | still 0: corners of sea triangles, and not strictly inside the ring |
+| 5 | sea-leak guard, hairline pre-flight, min-angle retries | plan geometry: free nodes, no edge added; the pre-flight reads constrained nodes only |
+| 6 | `.alt` readers: patches, flat site, terrain cuts, airport smoothing and insets, masks' depth, bathymetry band | unchanged but for the bilinear fill (5) |
+| 7 | ground a later authority wrote (airport insets and smoothing, terrain cuts) | its height: `_rock_ground` is the raster before them, and a lattice point that reads a moved node has no height of its own |
+| 8 | `.mesh` readers: DSF, masks' triangles, cliff faces, object seating, `mesh_sampler` | the new heights: an object on a rock seats on the rock as drawn |
+| 9 | `O4_Patch_Fast_Path` (height-only edit) | rewrites patch nodes' z; the rocks' record is of the ring, unchanged |
+| 10 | step reuse | the record is a vector output (stales the mesh step) and `limit_tris` a vector input, only on a tile with a ring; a bundle leaves the record out (its mesh is done) |
+| 11 | `product_identity` (patch DEM row) | changes only on a tile with a fill (the fill's `.alt` heights moved) |
+| 12 | `iterate` refinement | reads the same record |
+
+A tile without a ring: no record, no row, no vertex, the same bytes.
+
+### Measured (+45-124, the installed tile's own `.node`/`.poly`/`.alt`, the whole tile through Triangle4XP and the mesh step; the control gives the installed `.mesh` byte for byte)
+
+| Rock | triangles | rms m | top drawn / truth m |
+|---|---|---|---|
+| Haystack | 1,176 -> 4,891 | 2.86 -> 0.65 | 78.6 -> 80.6 / 80.8 |
+| Jockey Cap | 279 -> 1,271 | 3.25 -> 0.71 | 35.2 -> 36.7 / 36.9 |
+| Arch Cape stack | 210 -> 846 | 2.16 -> 0.55 | 29.7 -> 33.2 / 33.5 |
+| 45.9463 | 493 -> 2,145 | 2.45 -> 1.11 | 43.3 -> 47.2 / 47.3 |
+| Chief Kiwanda | 2,489 -> 11,070 | 1.98 -> 0.55 | 102.4 -> 103.4 / 103.5 |
+| Three Arch E | 2,624 -> 11,668 | 1.26 -> 0.36 | 85.9 -> 86.3 / 86.3 |
+| Lookout 1 / 2 | 554 -> 2,522 / 273 -> 1,202 | 1.76 -> 0.89 / 1.64 -> 0.98 | 40.6 -> 40.9 / 40.9; 28.4 -> 29.6 / 30.1 |
+| Lookout 3 | 27 -> 133 | 3.59 -> 1.41 | 12.4 -> 16.1 / 17.4 |
+| Meares pillar | 262 -> 1,058 | 1.77 -> 0.74 | 32.4 -> 32.8 / 32.8 |
+| Meares W (filled) | 462 -> 2,139 | 0.97 -> 0.51 | 38.0 -> 38.6 / 38.7 |
+| Castle Rock (filled) | 444 -> 2,119 | 0.97 -> 0.54 | 23.8 -> 25.1 / 25.7 |
+| Twin N / S (filled) | 209 -> 947 / 249 -> 1,133 | 1.23 -> 0.66 / 1.65 -> 0.73 | 12.6 -> 13.1 / 13.4; 18.4 -> 21.0 / 21.0 |
+
+All 76: 41,447 points (8,504 before), mesh 4,115,987 -> 4,181,861 triangles
+(+65,874, 1.6 %), no top lower; 65 tops were over 0.5 m low, now none.
+Outside the rings the count of vertices is the same (2,053,090 ->
+2,052,892), no dry vertex both meshes have moved; inland water levels move
+with the order the mesher numbers triangles in, as on any change of its
+input. Hairline readings and min angle unchanged. Points and heights 0.8 s.
+Filled rocks are judged against the survey's own cells, not the band VRT
+(which resamples them to the nearest). What is left is the shore: corners at
+0 on a flank the coastline cuts (45.9463, Lookout 3).
+
+Not done: the shore itself (the shelf, the cut flanks), 2 m `.alt`.

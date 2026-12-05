@@ -82,6 +82,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import as_placed, place, unplace
 from ..geom.terrain_deck import CELL_M, DeckGrid
 
 __all__ = ["MIN_PLAN_M", "MIN_RELIEF_M", "MAX_PHOTO_SPREAD", "MIN_CORR", "MAX_PEAK_ERR",
@@ -410,10 +411,7 @@ def outer_rim(covered: np.ndarray) -> np.ndarray:
 def _world(grid: DeckGrid, ii: np.ndarray, jj: np.ndarray, xy: tuple[float, float],
            heading: float) -> tuple[np.ndarray, np.ndarray]:
     """Frame metres of plan cells (``terrain_shaped.fit``'s rotation)."""
-    h = math.radians(heading)
-    s, c = math.sin(h), math.cos(h)
-    x, z = grid.x0 + CELL_M * ii, grid.z0 + CELL_M * jj
-    return xy[0] + x * c - z * s, xy[1] - (x * s + z * c)
+    return place(xy, heading, grid.x0 + CELL_M * ii, grid.z0 + CELL_M * jj)
 
 
 def match(shape: Shape, xy: tuple[float, float], heading: float,
@@ -600,7 +598,7 @@ def placement_models(placements: _t.Sequence[tuple],
         shape = shapes[dpath]
         if shape is None:
             continue
-        xy2 = (float(xy[0]), float(xy[1]))
+        xy2 = as_placed(xy)
         datum = float(elev) if kind == "OBJECT_MSL" and elev is not None else None
         fill_z0 = None
         if shape.rock and kind != "OBJECT_MSL":
@@ -637,11 +635,7 @@ def _in_plan(m: TerrainModel, xy: _t.Any) -> bool:
     if shape is None:
         return False
     g = shape.grid
-    h = math.radians(m.heading)
-    s, c = math.sin(h), math.cos(h)
-    e, n = float(xy[0]) - m.xy[0], float(xy[1]) - m.xy[1]
-    # the inverse of :func:`_world`
-    x, z = e * c - n * s, -(e * s + n * c)
+    x, z = unplace(m.xy, m.heading, float(xy[0]), float(xy[1]))
     i, j = int(round((x - g.x0) / CELL_M)), int(round((z - g.z0) / CELL_M))
     return 0 <= i < g.covered.shape[0] and 0 <= j < g.covered.shape[1] and bool(g.covered[i, j])
 

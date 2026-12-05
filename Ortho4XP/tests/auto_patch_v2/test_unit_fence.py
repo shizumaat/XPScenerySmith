@@ -14,6 +14,7 @@ import pytest
 from auto_patch_v2.airport import unit_fence as uf
 from auto_patch_v2.airport.rebake_plan import _mpd
 from auto_patch_v2.classify.rules import load_rules
+from auto_patch_v2.geom.place_matrix import xplane_metre_scale
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import EdgeLine
 
@@ -74,9 +75,10 @@ def test_a_u_fence_reads_one_run_with_its_foot(tmp_path):
     (el,) = a.edge_lines
     assert el.unit == 0 and el.id == "unit:0:dsf:obj1#0" and not el.closed
     assert len(el.points) == len(U)
-    # heading 0: authored x is east, authored -z is north
+    # heading 0: authored x is east, authored -z is north, in X-Plane's metres
+    se, sn = xplane_metre_scale(0.0)
     got = sorted(zip(el.points, el.base_ys, strict=True))
-    want = sorted(((x, -z), b) for x, z, b in U)
+    want = sorted(((x * se, -z * sn), b) for x, z, b in U)
     for (p, b), (q, c) in zip(got, want, strict=True):
         assert p == pytest.approx(q, abs=0.05) and b == pytest.approx(c)
     assert el.panel_m == pytest.approx(3.5) and el.half_width_m == 0.0

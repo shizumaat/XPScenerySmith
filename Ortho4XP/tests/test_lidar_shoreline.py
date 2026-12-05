@@ -278,7 +278,8 @@ def _band_of(tmp_path, monkeypatch, names):
     monkeypatch.setattr(VMAP, "sea_area_from_coastline",
                         lambda *a: geometry.box(0.0, 0.975, 1.0, 1.0))
     monkeypatch.setattr(INSETS, "elevation_providers_dict", PROVIDERS)
-    return LS._derive(types.SimpleNamespace(lat=10, lon=20), vrt)
+    product = LS._derive(types.SimpleNamespace(lat=10, lon=20), vrt)
+    return None if product is None else product[:2]
 
 
 def test_a_surface_model_band_derives_no_product(tmp_path, monkeypatch):

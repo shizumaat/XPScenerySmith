@@ -46,6 +46,7 @@ __all__ = [
 
 #: Never digested.  ``name -> why it cannot change an emitted patch``.
 RUN_ENVIRONMENT: dict[str, str] = {
+    "O4_TRACE_CODE_DIR": "where the harness writes its executed-code trace",
     # ── who is running the build ────────────────────────────────────────
     "O4_PARENT_PROCESS_ID":
         "the pid the parent-death watchdog probes (the app's, or the "
@@ -111,6 +112,15 @@ RUN_ENVIRONMENT: dict[str, str] = {
         "whether the v2 airport build may serve a stage from its content-"
         "keyed record (#843); a hit is byte-identical to the build that "
         "wrote it (RULINGS 2026-10-18d)",
+    "O4_V2_GEOS_MEMO":
+        "whether a build serves repeated GEOS calls from a content memo "
+        "(#2206); byte-identical either way",
+    "O4_V2_PACK_MEMO":
+        "whether a build asks the disk once per pack resource (#2206); "
+        "byte-identical either way",
+    "O4_V2_BUFFER_THREADS":
+        "whether the road buffers take up to 8 threads or 4 (#2206); "
+        "byte-identical either way",
     "O4_OBJECT_STAGE_REUSE":
         "whether the object stage after the mesh may serve an airport from "
         "its content-keyed record (#879); it runs after the patch is on "
@@ -228,7 +238,7 @@ SETTINGS_OUTSIDE_CONFIG: frozenset[str] = frozenset({
     # the two cache roots that hold what the build READS (#346)
     "O4_DSF_CACHE_DIR", "O4_AIRPORT_MOD_CACHE_DIR",
     # the v2 build
-    "O4_V2_XPLAT_QUANTISE_M", "O4_V2_XPLAT_DIGEST", "O4_FRAME_ENTRY_DUMP",
+    "O4_V2_PROJECTION_IPM", "O4_V2_XPLAT_QUANTISE_M", "O4_V2_XPLAT_DIGEST", "O4_FRAME_ENTRY_DUMP",
     # the object stage and its readers
     "O4_BASIN_OPEN_PIT_DECK_KEY", "O4_BRIDGE_FALLBACK_MAX_DECK_AREA_M2",
     "O4_BRIDGE_FALLBACK_MAX_DECK_LENGTH_M",

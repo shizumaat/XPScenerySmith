@@ -87,6 +87,7 @@ from ..model.structures import DECK_GROUND_REF, DeckBridge, deck_reach
 from .deck_end_top import EDGE_M, line_tops, slab_faces
 from .deck_route import carried_route
 from .deck_walls import inner_faces, wall_faces, wall_strip
+from .upper_level import on_upper_level, upper_levels
 
 __all__ = ["DeckBridge", "deck_polygon", "from_full", "full_map", "with_cuts",
            "deck_bridges", "deck_under", "deck_mouth", "deck_seats", "deck_side",
@@ -102,10 +103,13 @@ def with_cuts(decks: _t.Sequence[DeckBridge], tunnels) -> tuple[DeckBridge, ...]
     """``decks`` with ``cut`` read off the corridors once they are cut: a
     deck whose end line a trench seats on (``Tunnel.edge_seats``, its own
     deck's or the one it runs on under) is cut — ``walls`` (its frame
-    models walls under it) or ``bank``; every other is ``none``."""
+    models walls under it) or ``bank``; every other is ``none``.  And ``faced``
+    where the corridor under it runs between faces the pack draws (``planar/
+    bore_walls``): it stands on no bank (``model/deck_bank``)."""
     cut = {tuple(tuple(p) for p in st) for t in tunnels if getattr(t, "deck_bridge", "")
            for _o, st, _d in getattr(t, "edge_seats", ()) or ()}
-    return tuple(_dc.replace(db, cut=("walls" if db.walls else "bank")
+    faced = {t.deck_bridge for t in tunnels if getattr(t, "faced", False)}
+    return tuple(_dc.replace(db, faced=db.object_id in faced, cut=("walls" if db.walls else "bank")
                              if tuple(tuple(p) for p in db.seats_a) in cut else "none")
                  for db in decks)
 
@@ -338,6 +342,7 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
         ground = ground_of(airport, objects, cache, law)
     step = float(law.tables.structures.bridge.abutment_sample_step_m)
     tol = float(law.tables.structures.tunnel.object.cover_placement_tol_m)
+    upper = upper_levels(classification.cells, airport, law)
     roles = CellRoles(classification, airport)
     surface = types.SimpleNamespace(roles=roles)
     to_xy, to_ll = airport.frame.transformers()
@@ -373,6 +378,9 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
                              _routes_across(airport, piece) if len(pairs) > 1 else ())
             if pair is None:
                 notes.append(f"{where}: no pavement runs across it (RULINGS 2026-10-27c)")
+                continue
+            if not walled and (why := on_upper_level(upper, d.id, piece, bottom)):
+                notes.append(f"{where}: {why}")
                 continue
             if _beside_a_building(frame, piece, roles):
                 notes.append(f"{where}: a building stands beside it in its frame (22n)")
@@ -899,7 +907,11 @@ def deck_cut(db: DeckBridge, axis: LineString, ramp, outer, inset: float,
         # a rim the floor merely comes NEAR is a rim too: the floor stops
         # ``rim_off`` short of it (LFPG Building53: 0.6 m off, welded on)
         outer = outer.difference(uncut)
-        ramp = ramp.difference(uncut.buffer(rim_off, join_style="mitre"))
+        # an input GEOS left invalid is repaired first (LFPG under #2356's
+        # placement: "side location conflict")
+        ramp, off = (q if q.is_valid else q.buffer(0.0)
+                     for q in (ramp, uncut.buffer(rim_off, join_style="mitre")))
+        ramp = ramp.difference(off)
     if roads is not None and not roads.is_empty:
         # a road BESIDE the cut, never the cut's own carriageway (round 2,
         # KIAH obj24551: the road ran on through the bank to the deck's

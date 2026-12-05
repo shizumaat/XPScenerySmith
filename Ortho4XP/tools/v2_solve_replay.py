@@ -698,6 +698,10 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     from auto_patch_v2.airport import unit_underside as _under
     airport, (_us, _ust) = _under.attach_undersides(airport, law, ocache, cached=False)
     print(_under.log_line(icao, airport.undersides, _us, _ust))
+    # #2274: the buildings the pack drapes
+    from auto_patch_v2.airport import fixed_body as _fixed_body
+    airport = _fixed_body.attach_fixed_bodies(airport, law, ocache)
+    print(_fixed_body.log_line(icao, airport.fixed_bodies))
     from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law)       # issue #516
     from auto_patch_v2.airport.entrance_shade import entrance_pins
@@ -745,6 +749,11 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     print(_bridged_ground.log_line(icao, (r[2] for r in airport.terrain_models)))
     from auto_patch_v2.airport import ground_shell as _ground_shell
     print(_ground_shell.log_line(icao, (r[2] for r in airport.terrain_models)))
+    # #2156 / #2363: the decks over water, as ``pipeline/build.pack_stage``
+    from auto_patch_v2.airport import water_deck as _water_deck
+    airport, _wd = _water_deck.attach_water_decks(airport, ocache, law)
+    for _ln in _water_deck.log_lines(icao, airport.water_decks, _wd):
+        print(_ln)
     # RULINGS 2026-11-03 (answer 4, #1738): the companion terrain mesh, read
     # as the build's ``pipeline/build.pack_stage`` reads it
     from auto_patch_v2.airport import terrain_mesh_witness as _tmw
@@ -1224,6 +1233,9 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     surf_out = weld_to_shore(surf_out, law, shore, wrep)
     surf_out = merge_sub_spacing(surf_out, law, wrep)
     print("    " + wrep.line(icao))
+    from auto_patch_v2.emit.wall_weld import wall_welded
+    walled = wall_welded(surf_out, pm, airport, law, lambda ln: print("    " + ln))
+    surf_out = walled.surface
     # issue #1275: the emitted rings the mesh would drop, as the build reads them
     from auto_patch_v2.emit.ring_fold import ring_folds
     _folds = ring_folds(surf_out)
@@ -1273,7 +1285,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                                 for ring in wedges]
     header = {"o4_apt_dat": airport.pack.apt_dat_path, "o4_pack": airport.pack.name,
               "o4_replay": "v2_solve_replay"}
-    paths = write_patch(surf_out, law, emit_dir, pub, header, face_tags(pm, law, airport))
+    paths = write_patch(surf_out, law, emit_dir, walled.published(pub), header,
+                        face_tags(pm, law, airport))
     print(f"    emitted {paths.patch} ({paths.ways} ways, {paths.nodes} nodes) in "
           f"{time.perf_counter() - t:.1f} s")
     if objects:
@@ -2420,11 +2433,15 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         # #2099 F2 P4a: the entrance pins, then the wall re-seats, the wall
         # class (issue #1633) and the unit fences (spec 2068 A2 F1), under the
         # current tree, in the build's order
+        from auto_patch_v2.airport import fixed_body as _fixed_body
         from auto_patch_v2.airport.entrance_shade import entrance_pins
         from auto_patch_v2.airport.unit_fence import attach_unit_fences
         from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
         from auto_patch_v2.airport.wall_shade import attach_wall_shade
         from auto_patch_v2.classify import load_rules as _load_rules
+        # #2274: the draped buildings, under the current tree
+        airport = _fixed_body.attach_fixed_bodies(airport, law, _ocache)
+        print(_fixed_body.log_line(airport.icao, airport.fixed_bodies))
         _epins = entrance_pins(airport, _objs, _ocache, law)
         airport = attach_wall_reseats(airport, _epins)
         airport = attach_wall_shade(airport, _load_rules().service)
@@ -3587,6 +3604,10 @@ def main() -> int:
                          "matched pair (e.g. --probe-arm solver=fixed_point "
                          "--probe-arm solver=qp).  Default: the shipped law alone")
     a = ap.parse_args()
+    # the speed cuts' kill switches (#2206), as the build reads them
+    from auto_patch.engine_v2 import speed_cuts_off
+    from auto_patch_v2.model import speed_cuts as _cuts
+    _cuts.install(speed_cuts_off())
     # THE ARM TABLE (issue #321, ``tools/replay_arms.py``): every arm flag
     # either takes effect in this run and is NAMED, or the run REFUSES —
     # before any pickle is read.  A flag a mode never reads was dropped in

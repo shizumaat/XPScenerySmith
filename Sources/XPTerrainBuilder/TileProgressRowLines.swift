@@ -22,6 +22,8 @@ struct TileProgressRowLines<Bar: View, Trailing: View>: View {
     var compact = false
     /// Non-nil: the status reopens the tile's end-of-build messages.
     var onStatusTap: (() -> Void)?
+    /// The tooltip of that button.
+    var statusHelp = O4TileFailureCopy.reopenHelp
     /// The row's steps (#825); nil shows none (a legacy-driver build).
     var strip: O4StepStrip?
     /// The progress bar sits right under the title (owner 2026-10-24), so
@@ -114,7 +116,7 @@ struct TileProgressRowLines<Bar: View, Trailing: View>: View {
             // the row's select-and-zoom (#816).
             Button(action: onStatusTap) { label }
                 .buttonStyle(.plain)
-                .help(O4TileFailureCopy.reopenHelp)
+                .help(statusHelp)
         } else {
             label
         }

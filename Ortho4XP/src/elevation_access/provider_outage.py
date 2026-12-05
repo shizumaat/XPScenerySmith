@@ -23,7 +23,9 @@ by itself.  A rate limit (429) is not an outage: :mod:`elevation_access.
 rate_limit` waits that out over fewer connections.
 
 The record is per provider code: every query path names the provider by
-its code, and the queries of one provider share its service.
+its code, and the queries of one provider share its service.  Two
+definitions reading ONE service (FABDEM as an inset and as a base tile)
+share one record: :func:`outage_code`.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ __all__ = [
     "ProviderOutage",
     "asking_provider",
     "is_outage",
+    "outage_code",
     "outage_recorded",
 ]
 
@@ -80,6 +83,13 @@ def is_outage(error) -> bool:
     return (500 <= status <= 599
             or bool(getattr(error, "timed_out", False))
             or bool(getattr(error, "unreadable", False)))
+
+
+def outage_code(definition):
+    """The code ``definition``'s outages are recorded under: its own, or
+    the provider its ``outage_code=`` names (the same service)."""
+    return (definition.get("outage_code")
+            or definition.get("code"))
 
 
 def outage_recorded(code, now=None) -> bool:

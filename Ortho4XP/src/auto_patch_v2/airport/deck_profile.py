@@ -121,6 +121,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.place_matrix import ll_authored
 from .open_frame_seat import GROUP_REASON, unit_root
 from .placement_file import named_body
 from .placement_targets import _zero
@@ -692,14 +693,11 @@ def _grade(track: np.ndarray) -> float:
 def _ll_frame(rec: _t.Any) -> _t.Callable:
     """``(lat, lon)`` -> the placement's authored ``(x, z)``
     (``placement_file.authored_offset``'s map)."""
-    from .anchor_rule import _m_per_deg
-    ml, mo = _m_per_deg(float(rec.lat))
-    h = math.radians(float(rec.heading))
-    s, c = math.sin(h), math.cos(h)
+    at = (float(rec.lat), float(rec.lon), float(rec.heading))
 
     def f(la: float, lo: float) -> tuple[float, float]:
-        e, n = (lo - float(rec.lon)) * mo, (la - float(rec.lat)) * ml
-        return (round(e * c - n * s, 4), round(-e * s - n * c, 4))
+        x, z = ll_authored(*at, la, lo)
+        return round(x, 4), round(z, 4)
     return f
 
 

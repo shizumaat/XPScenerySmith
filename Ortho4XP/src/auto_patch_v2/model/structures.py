@@ -309,6 +309,15 @@ class Tunnel:
     #: stations stand outside it by the identity spacing, whichever side
     #: of the outer face the trench rim is on; empty for an OSM bore.
     footprint: tuple[XY, ...] = ()
+    #: #2356: the cut's outline (frame) where the pack may draw faces along it
+    #: (``planar/walled_cuts``), ``()`` for any other; ``faced`` a mapped bore
+    #: cut face to face (``planar/bore_walls``, #2238)
+    outline: tuple[XY, ...] = ()
+    faced: bool = False
+    #: #2239: the levels of what stands IN the cut of a pack deck's corridor
+    #: over the frame's bottom, ``(s0, lift0, s1, lift1)`` along the axis
+    #: (``planar/cut_feet``): the floor runs under it, so it never floats
+    feet: tuple[float, ...] = ()
     #: THE MOUTH ZONE (#2239 R3, owner 2026-11-27T04:08Z): the square
     #: strip beyond a covered shell's mouths, between its cover's prolonged
     #: sides, that its cut owns past the object's wall line
@@ -367,6 +376,10 @@ class Tunnel:
     #: top z, its ref)``: held at that top as the level piece is at the
     #: cover's (``constraints/entrance_skirt``); ``()`` otherwise
     entrance_wing: tuple = ()
+    #: RULINGS 2026-11-30h: a HUNG mouth's back -- its plates' triangles
+    #: ``((x, y, z) x 3, ...)``, absolute: the skirt's level piece is held on
+    #: them (``planar/mouth_back``); ``()`` otherwise
+    mouth_back: tuple = ()
     #: #1737: an ENTRANCE face's TOP -- ``(its top plan's rings, top y, top
     #: y - bottom y)`` (``Portal.top_plan``): where airside pavement abuts the
     #: plan, the top is flush with that pavement's SOLVED level, the floor that
@@ -485,6 +498,10 @@ class DeckAnchor:
     #: ``stations``, where the slab falls along the end line
     #: (``constraints/deck_lines.EndLine.tops``); ``()``: ``top_y`` at every one
     station_tops: tuple[float, ...] = ()
+    #: #2156 a DECK OVER WATER's landfall (``constraints/water_deck``): the
+    #: plate's seat is MSL and stated, so EVERY station is pinned at its own
+    #: top, whatever the family, and no solve sets the level
+    absolute: bool = False
 
 
 @_dc.dataclass(frozen=True)
@@ -592,6 +609,9 @@ class DeckBridge:
     #: (``planar/deck_bridge._beyond_stretches``): its floor is the piece's,
     #: its mouth where the frame's floor ends.  ``()`` for every other deck
     beyond: tuple = ()
+    #: #2238: the corridor under it runs between faces the pack draws
+    #: (``planar/bore_walls``), no bank
+    faced: bool = False
     #: #2181 item 1: the generated road bridges (``Airport.road_bridges``
     #: ids) a GENERATED deck carries on its edge (``planar/deck_gen_pairs.
     #: riders``) -- built as part of the deck, never on their own
@@ -612,6 +632,11 @@ class DeckBridge:
     #: line_tops``): a slab that falls along its end line is welded station
     #: by station; ``()`` reads ``top_a`` / ``top_b`` at every station
     station_tops: tuple = ()
+    #: #2239 W5: the wings of the deck's mouth group (``planar/wing_cut.
+    #: group_walled``), ``(placement id, its zero over the deck's)`` each: the
+    #: object stage seats a wing at the mouth's zero plus the mouth's floor y
+    #: (``airport/mouth_group``), so a reader of its walls reads it there
+    wings: tuple = ()
 
     @property
     def depth_a(self) -> float:
@@ -837,6 +862,47 @@ class Channel:
 
 
 @_dc.dataclass(frozen=True)
+class CutFace:
+    """A stretch of a cut's outline along which the pack draws a face (#2356;
+    ``planar/cut_lines``): the outline places ``t0`` .. ``t1`` of its first
+    and last station (counter-clockwise; past the start when ``t1 < t0``),
+    ``closed`` the whole way round; the lines ``face``, ``low`` and ``high``
+    (frame metres, the wall on their RIGHT; a closed line repeats its first
+    point); the wall's least and median thickness (0 a single face), and how
+    far its top stops under the ground at worst."""
+
+    t0: float
+    t1: float
+    closed: bool
+    face: tuple[XY, ...]
+    low: tuple[XY, ...]
+    high: tuple[XY, ...]
+    thickness_min_m: float = 0.0
+    thickness_m: float = 0.0
+    uncovered_m: float = 0.0
+    #: a walled cut's: the parts of ``high`` along which the wall's top reaches
+    #: the ground, ``(t0, t1, line)`` each; the rim goes onto no other part
+    flush: tuple[tuple[float, float, tuple[XY, ...]], ...] | None = None
+    #: the wall's outer top edge, ``(x, y, z)`` in order; none where a station
+    #: has none (a solid) or a building's rim stays
+    crest: tuple[tuple[float, float, float], ...] = ()
+
+
+@_dc.dataclass(frozen=True)
+class WalledCut:
+    """A cut of another class than the basins along whose edges the pack
+    draws faces (#2356 L4; ``planar/walled_cuts``): the refs of its floor and
+    rim faces (a tunnel's are shared: the ``outline`` tells its own), its
+    outline (frame, counter-clockwise, open) and the faces' places on it."""
+
+    id: str
+    floor_ref: str
+    wall_ref: str
+    outline: tuple[XY, ...]
+    faces: tuple[CutFace, ...]
+
+
+@_dc.dataclass(frozen=True)
 class Basin:
     """A below-grade FACILITY derived from the pack's own objects
     (RULINGS 2026-08-26; 2026-09-06b (1)/(3); ``structures.toml [basin]``,
@@ -944,6 +1010,10 @@ class Basin:
     #: the outer rings (frame) of the car park in front of its upper walls,
     #: void faces of ``wall_ref`` whose bare vertices stand at the upper floor
     forecourt: tuple[tuple[XY, ...], ...] = ()
+    #: THE FACES THE PACK DRAWS ALONG THE CUT (#2356, ``planar/cut_lines``),
+    #: and the outline (frame, counter-clockwise) their places run along
+    faces: tuple[CutFace, ...] = ()
+    outline: tuple[XY, ...] = ()
 
     def clearance(self, law_clearance_m: float) -> float:
         """The plate clearance this basin states (:attr:`clearance_m`, else

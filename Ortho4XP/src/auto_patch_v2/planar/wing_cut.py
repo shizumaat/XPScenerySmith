@@ -55,11 +55,16 @@ from ..airport.wall_lines import Station, wall_line, wall_line_feet
 from ..classify.roles import Cell
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
 from ..geom.parts import polygon_parts_with_area
+from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import airside_stage_roles, is_structure_role, is_value_role, role_side
 from ..model.wing_cut import WING_CUT_REF, WallLine, WingCut
+from .cut_feet import at_mouth
 from .deck_bridge import co_placed, deck_polygon
 
-__all__ = ["wing_cuts", "wall_line_feet", "group_walled"]
+#: the head of a note on a pad over a mouth wing (SPEC-L0c W3)
+WING_PAD = "wing wall pad: "
+
+__all__ = ["wing_cuts", "wall_line_feet", "group_walled", "WING_PAD"]
 
 XY = tuple[float, float]
 
@@ -147,8 +152,9 @@ def group_walled(decks, airport, objects, cache, law) -> tuple[tuple, list[str]]
     """``(decks, notes)``: each hard deck carries the road through it
     (``DeckBridge.road``, :func:`_mouth_roads`) and, where its mouth group has
     walls, their stations ``(x, y, foot)`` (``DeckBridge.group_feet``, R3 D6)
-    -- the walls its ramps are planned on (``deck_bridge.deck_pin``).  Formed
-    before the structure pass: the decks exist then."""
+    -- the walls its ramps are planned on (``deck_bridge.deck_pin``) -- and
+    its wings with their zero over its own (``DeckBridge.wings``, #2239 W5).
+    Formed before the structure pass: the decks exist then."""
     if not decks:
         return tuple(decks), []
     roads = _mouth_roads(airport, law, decks)
@@ -167,8 +173,10 @@ def group_walled(decks, airport, objects, cache, law) -> tuple[tuple, list[str]]
             for _ln, st in wall_line_feet(by_id[wid], cache, law, read[0]):
                 feet.setdefault(gr.mouth.object_id, []).extend(
                     (round(s[0], 3), round(s[1], 3), round(s[6], 3)) for s in st)
-    out = tuple(_dc.replace(db, group_feet=tuple(feet[str(db.object_id)]))
-                if str(db.object_id) in feet else db for db in decks)
+    lifts = {gr.mouth.object_id: tuple((wid, gr.mouth.floor_y + gr.offset(wid))
+                                       for wid, _res in gr.wings) for gr in groups}
+    out = tuple(_dc.replace(db, group_feet=tuple(feet.get(str(db.object_id), db.group_feet)),
+                            wings=lifts.get(str(db.object_id), db.wings)) for db in decks)
     return out, [f"{k}: its group's walls plan its ramps, {len(v)} station(s) (#2099 R3 D6)"
                  for k, v in sorted(feet.items())] + list(notes)
 
@@ -337,6 +345,8 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
     if not groups:
         return classification, (), []
     tn_law = law.tables.structures.tunnel
+    by_id = {str(o.id): o for o in objects}
+    classification, wnotes = _without_wing_pads(classification, groups, by_id, cache, law)
     cells = list(classification.cells)
     polys = [Polygon(c.ring, c.holes) for c in cells]
     stage1 = airside_stage_roles(law)
@@ -360,10 +370,9 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
         solid=unary_union([p for p, c in zip(polys, cells, strict=True)
                            if c.role == "building" or (c.role in law.tables.precedence.roles
                                                         and is_structure_role(law, c.role))]))
-    by_id = {str(o.id): o for o in objects}
     deck_of = {str(db.object_id): db for db in decks}
     cuts: list[WingCut] = []
-    notes: list[str] = list(gnotes)
+    notes: list[str] = [*gnotes, *wnotes]
     for gr in groups:
         frame = _mouth_frame(gr.mouth, deck_of, tunnels)
         mo = by_id.get(gr.mouth.object_id)
@@ -381,6 +390,12 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
                     or str(getattr(t, "portal", "")) == gr.mouth.object_id), default=0.0)
         read_lines = [(wid, st) for wid, _res in gr.wings if wid not in gr.ramps
                       for _ln, st in wall_line_feet(by_id[wid], cache, law, mplan)]
+        db = deck_of.get(gr.mouth.object_id)
+        least = at_mouth(tunnels, gr.mouth.object_id, db.members if db is not None else ())
+        if least is not None:
+            # #2239: the mouth sets the deepest part of the cut
+            read_lines = [(wid, [(*q[:6], max(q[6], least(q[0], q[1])), q[7]) for q in st])
+                          for wid, st in read_lines]
         got = _cut(gr.mouth.object_id, read_lines, LineString(coords), half, env,
                    floor_y=float(gr.mouth.floor_y), **frame[1])
         if got is not None:
@@ -400,6 +415,39 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
     classification, minted = _cells(classification, cuts, law, env.spacing)
     notes.extend(minted)
     return classification, tuple(cuts), notes
+
+
+def _without_wing_pads(classification, groups, by_id, cache, law) -> tuple:
+    """``(classification less the pads that are a wing's own walls, notes)``: a
+    pad most of which lies on a group's wing wall (grown by a lattice) and no
+    wider, square to the wall, than a wall (``wall_face_max_thickness_m``) and a
+    lattice is that wall's footprint read as a building (it floats over the
+    cut's own DEM, ``geom/slope_pad``): the cut beside the wall would yield to
+    it and rise to the wall's top (CYYZ #2239).  A wider pad on a wing is a
+    building's, and stays (SPEC-L0c W3).  Each one is named, with its area and
+    width, in a note starting :data:`WING_PAD`."""
+    grow = float(law.tables.emit.identity.min_distinct_spacing_m)
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m) + grow
+    reads = [_mg._solids(by_id[w], cache, law) for gr in groups for w, _res in gr.wings
+             if w in by_id]
+    walls = unary_union([r[0] for r in reads if r is not None]).buffer(grow)
+    gone, notes = set(), []
+    for c in classification.cells:
+        if c.role != "building":
+            continue
+        p = Polygon(c.ring, c.holes).buffer(0.0)
+        if 2.0 * p.intersection(walls).area <= p.area:
+            continue
+        wide = rectangle_axes(p)[2]
+        if wide <= thick:
+            gone.add(id(c))
+        notes.append(f"{WING_PAD}{c.ref} " + ("removed, the wall's own" if wide <= thick
+                                               else "kept, a building's")
+                     + f" ({p.area:.1f} m2, {wide:.2f} m wide)")
+    if not gone:
+        return classification, notes
+    return (_dc.replace(classification, cells=tuple(c for c in classification.cells
+                                                    if id(c) not in gone)), notes)
 
 
 def _ramp_cut(rid: str, floor_y: float, delta: float, o, mplan, airport, cache, law, env,

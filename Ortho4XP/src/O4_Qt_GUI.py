@@ -1056,6 +1056,9 @@ class MainWindow(QMainWindow):
         self._run_issue_events = []
         # #2226: the World-pack refusals already raised (``tile|utc``).
         self._raised_publish_failures = set()
+        # ... and the tiles it keeps out now: (badge, tooltip) by tile.
+        self._not_installed = {}
+        self._publish_failures = ()
         # #695: fixable failures, asked one at a time as each tile fails;
         # the open choice; the run's box held while a choice is on screen.
         self._link_fixes = QTLINK.LinkFixQueue()
@@ -2218,6 +2221,7 @@ class MainWindow(QMainWindow):
             self.refresh_tiles()
         # #2226: a built tile that did not go in is raised once -- in the
         # run's box when a run is on, else a box of its own.
+        self._show_not_installed(getattr(event, "failed", ()))
         fresh = QTFAIL.publish_failure_events(
             getattr(event, "failed", ()), self._raised_publish_failures)
         for failed in fresh:
@@ -2226,6 +2230,16 @@ class MainWindow(QMainWindow):
             self._run_issue_events.extend(fresh)
         elif fresh:
             self._show_issues_box(fresh)
+
+    def _show_not_installed(self, failed):
+        """#2226: the tiles the World pack refused read the engine's badge
+        in place of "done" (row and map) until their publish succeeds."""
+        self._publish_failures = tuple(failed or ())
+        before, self._not_installed = (self._not_installed,
+                                       QTFAIL.not_installed(failed))
+        self.map.set_not_installed(self._not_installed)
+        for tile in set(before) | set(self._not_installed):
+            self._paint_row_state(tile)
 
     def _on_flight_notice(self, event):
         """One ``FlightNotice`` (lane F2): a system notification and the
@@ -5111,11 +5125,15 @@ class MainWindow(QMainWindow):
     def _reopen_tile_issues(self, tile):
         """#1341: a finished row's status was clicked — show that tile's
         end-of-build messages again, with the report buttons."""
-        event = self._row_issues.get(tile)
-        if event is None:
+        events = [self._row_issues[tile]] if tile in self._row_issues else []
+        if tile in self._not_installed:         # #2226, last in the box
+            events += QTFAIL.publish_failure_events(
+                [f for f in self._publish_failures
+                 if QTFAIL.not_installed([f]).keys() == {tile}], set())
+        if not events:
             return
         box = QTFAIL.issues_box(
-            [event], parent=self, app_version=O4_Version.version,
+            events, parent=self, app_version=O4_Version.version,
             on_remove_link=self._remove_link_and_build)
         if box is None:
             return
@@ -5340,10 +5358,13 @@ class MainWindow(QMainWindow):
             detail.setVisible(bool(text))
         finished = ACTORDER.is_finished(state, label)
         has_issues = finished and tile in self._row_issues
+        warned = has_issues and QTFAIL.has_problem(self._row_issues[tile])
+        badge, badge_why = (self._not_installed.get(tile, ("", ""))
+                            if state == "done" else ("", ""))
         if state == "done":
             bar.setValue(100)
-            status.setText(QTFAIL.BUILT_WITH_WARNINGS if has_issues
-                           else "done ✓")
+            status.setText(badge or (QTFAIL.BUILT_WITH_WARNINGS if warned
+                                     else "done ✓"))
         elif state == "error":
             status.setText("failed")
         elif state == "stopped":
@@ -5358,8 +5379,9 @@ class MainWindow(QMainWindow):
             bar.setValue(int(pct))
             status.setText(label or "queued")
         status.setStyleSheet("color: %s;" % TONE_COLORS[
-            ACTORDER.status_tone(state, label, has_issues)])
-        status.set_clickable(has_issues, QTFAIL.REOPEN_TOOLTIP)
+            ACTORDER.status_tone(state, label, warned or bool(badge))])
+        status.set_clickable(has_issues or bool(badge),
+                             badge_why or QTFAIL.REOPEN_TOOLTIP)
         title = row_widget.findChild(QLabel, "tile_title")
         compact = ACTORDER.section(state) == ACTORDER.COMPLETED
         if title is not None:
