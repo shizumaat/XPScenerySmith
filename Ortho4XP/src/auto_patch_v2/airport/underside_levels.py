@@ -16,7 +16,8 @@ in.  A map whose parts are mostly ADAPTED (``group_routing._adapted_pids``,
 seat (``skip``) owns no map.
 
 THE CONTACTS (:func:`group_contacts`): a group's ground-contact cells (the
-plan ``P`` with a ``tread``, else a ``foot``), each with its contact height
+plan ``P`` with a ``tread``, else a ``foot``; one per plan cell, the lowest
+where two of its maps stack, :func:`_lowest`), each with its contact height
 ``h`` (authored ``y``, the group's one frame: a group is rigid, 12-04b (1)),
 whether it is FLOORED (a ``tread``: a near-horizontal surface the ground
 meets; a wall's foot has none) and its cell side.
@@ -137,8 +138,24 @@ def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int,
         cells = _map_cells(maps[key])
         if cells is not None:
             got.setdefault(gid, []).append(cells)
-    return {g: _Contacts(*(np.concatenate(a) for a in zip(*cs, strict=True)))
+    return {g: _lowest(_Contacts(*(np.concatenate(a) for a in zip(*cs, strict=True))))
             for g, cs in got.items()}
+
+
+def _lowest(c: _Contacts) -> _Contacts:
+    """ONE GROUND PER PLAN CELL: where two of a group's maps read a contact
+    in one cell (a deck its own cluster stands on, stacked over another --
+    MEASURED KATL Terminal F: the road loop's upper deck at -8 over its
+    lower road at -11 on one plan), the ground meets the LOWEST; the
+    group is rigid, so the upper one stands on the lower."""
+    s = float(np.max(c.step)) if len(c.step) else 1.0
+    key = np.floor(c.e / s).astype(np.int64) * (1 << 32) + np.floor(c.n / s).astype(np.int64)
+    order = np.lexsort((c.h, key))
+    first = np.ones(len(order), dtype=bool)
+    first[1:] = key[order][1:] != key[order][:-1]
+    keep = np.zeros(len(key), dtype=bool)
+    keep[order[first]] = True
+    return c if keep.all() else c.take(keep)
 
 
 def _pieces(e: np.ndarray, n: np.ndarray, step: float) -> np.ndarray:
@@ -255,7 +272,7 @@ def flat_levels(c: _Contacts, *, slope_max: float, split_m: float,
         if below:
             joined.setdefault(max(below, key=lambda k: lv[k][0]), []).append(ix)
     out = []
-    for k, (y, ar, ix) in enumerate(lv):
+    for k, (y, _ar, ix) in enumerate(lv):
         extra = joined.get(k, [])
         cells = np.concatenate([ix, *extra]) if extra else ix
         out.append(_Level(round(float(y), 3), round(float((c.step[cells] ** 2).sum()), 1),

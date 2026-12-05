@@ -27,6 +27,19 @@ seat_plan``: no routed group is sliced, seat before slice, 12-04a (0)):
    (the block's level on the ground line, C1): block-relative, so the seat
    pins it at its block's level + ``y_lo``.
 
+THE SLICES FOLLOW THE GROUP'S OWN FOOTPRINT, NOT THE PAD OUTLINE (owner
+answer Q1 to stage S2, 2026-12-04; 12-04b (1), 12-04f (1)): a group's
+contact cells standing on no region (no pad, no base region, no airside --
+MEASURED KATL Terminal F: its road decks and garage at -8 and -11 m lie
+almost wholly outside its layout pad, 29k m2 against 39 cells inside) join
+the cells of the group's NEAREST root pad (:func:`_free_cells`).  A lower
+level's cells beyond the root's regions are its slice too
+(:func:`_beyond`): closed by ``pad_frontage_m``, kept a riser's width off
+every other region and level, ``pad_frontage_m`` off the airside and off the
+retaining walls' footprints (``Airport.wall_shade``), each piece of
+``LEVEL_MIN_M2`` or more, with a riser strip ``#strip`` along the regions
+it faces.  The slice anchors to its own side of the object (12-04f (2)).
+
 THE READER IS THE ONLY LEVEL SOURCE (12-04k (2)/(3), stage S2): the old
 lower-level sources are removed, so a level is read and cut wherever the
 root's cells stand; a region a kept job registered on the block (a covered
@@ -131,6 +144,126 @@ def _under_root(lows: list, c: _t.Any, ix: np.ndarray, P, split: float, storey: 
     return [lv for lv in lows if lv.y < top - split]
 
 
+def _free_cells(contacts: _t.Mapping[int, _t.Any], taken: _t.Sequence, roots: _t.Sequence,
+                owners: _t.Sequence["int | None"]) -> dict[int, dict[int, np.ndarray]]:
+    """``root index -> gid -> indices of the group's FREE cells``: its
+    contact cells on none of the polygons ``taken`` (every region and the
+    airside), each given to the nearest root (``roots``) the group owns
+    (``owners``, per root) -- the group's footprint beyond its pads (module
+    doc)."""
+    import shapely
+    tree = STRtree(list(taken)) if taken else None
+    out: dict[int, dict[int, np.ndarray]] = {}
+    for gid in sorted(set(o for o in owners if o is not None)):
+        mine = [i for i, o in enumerate(owners) if o == gid]
+        c = contacts.get(gid)
+        if c is None or not len(c.e) or not mine:
+            continue
+        pts = shapely.points(c.e, c.n)
+        free = np.ones(len(c.e), dtype=bool)
+        if tree is not None:
+            free[np.unique(tree.query(pts, predicate="within")[0])] = False
+        ix = np.nonzero(free)[0]
+        if not len(ix):
+            continue
+        near = STRtree([roots[i] for i in mine]).query_nearest(pts[ix], all_matches=False)
+        for k in np.unique(near[1]):
+            out.setdefault(mine[int(k)], {})[gid] = ix[near[0][near[1] == k]]
+    return out
+
+
+def _beyond(L0, own, keep, air, shade, near: float, w: float, pmin: float):
+    """``(level, strip)``: the level region ``L0`` beyond the root's own
+    regions ``own`` (module doc) -- closed by ``near``, ``w`` off the
+    regions ``keep``, ``near`` off the airside ``air`` and the walls'
+    ``shade``, pieces of ``pmin`` or more -- and its riser strip along
+    ``keep`` (``w`` wide, on no region)."""
+    E = valid_area(L0.buffer(near, join_style=2).buffer(-near, join_style=2))
+    E = valid_area(E.difference(own))
+    if E.is_empty:
+        return Polygon(), Polygon()
+    off = [keep.buffer(w, join_style=2), air.buffer(near, join_style=2), shade]
+    E = valid_area(E.difference(valid_area(unary_union([g for g in off if not g.is_empty]))))
+    E = valid_area(unary_union([q for q in nonempty_polygon_parts(E) if q.area >= pmin]))
+    if E.is_empty:
+        return E, Polygon()
+    S = valid_area(E.buffer(w, join_style=2).intersection(keep.buffer(1.5 * w, join_style=2)))
+    S = valid_area(S.difference(unary_union([E, keep, own, air, shade])))
+    return E, S
+
+
+class _Cut:
+    """The cutting of one root pad at its lower levels (module doc, 3.):
+    inside the root by ``low_level.level_cut``, beyond it by
+    :func:`_beyond`; every region, the airside and the base regions read
+    once for the whole pass (``ext`` the pieces cut beyond so far)."""
+
+    def __init__(self, law, grid: float, airport, regs: list, tree, air: list, air_tree,
+                 ground: list, ground_tree) -> None:
+        from ..law.tables import design as design_law
+        self.law, self.grid, self.airport = law, float(grid), airport
+        self.regs, self.tree, self.air, self.air_tree = regs, tree, air, air_tree
+        self.ground, self.ground_tree = ground, ground_tree
+        self.pmin = float(law.tables.structures.building_pad.min_area_m2)
+        self.near = float(design_law(law).pad_frontage_m)
+        self.w = max(float(law.tables.emit.identity.min_distinct_spacing_m), 2.0 * self.grid)
+        ws = getattr(airport, "wall_shade", None)
+        self.shade = valid_area(ws) if ws is not None and not ws.is_empty else Polygon()
+        self.ext: list = []
+
+    def _near(self, G, own: set, pad: "_t.Any | None" = None) -> list:
+        """The regions (not ``own``) and the base regions (less ``pad``) near ``G``."""
+        out = [self.regs[int(j)].polygon for j in self.tree.query(G, predicate="intersects")
+               if id(self.regs[int(j)]) not in own]
+        if self.ground_tree is not None:
+            out += [q for j in self.ground_tree.query(G, predicate="intersects")
+                    for q in [valid_area(self.ground[int(j)].difference(pad)) if pad is not None
+                              else self.ground[int(j)]] if not q.is_empty]
+        return out + [q for q in self.ext if q.intersects(G)]
+
+    def _air(self, G):
+        if self.air_tree is None:
+            return Polygon()
+        return unary_union([self.air[int(j)] for j in self.air_tree.query(
+            G, predicate="intersects")]) or Polygon()
+
+    def root(self, key: str, regs: list, P, lows: list, area0: dict, refused: list
+             ) -> tuple[_t.Any, list]:
+        """``(H, [(level, L, S, E, SE)])``: the root ``P``'s block left and
+        each lower level's slice inside it (``L`` / strip ``S``) and beyond
+        it (``E`` / strip ``SE``), largest level first."""
+        from ..airport.underside_levels import LEVEL_MIN_M2
+        from .low_level import level_cut
+        own = {id(r) for r in regs}
+        others = self._near(P.buffer(1.0), own, P)
+        air = self._air(P.buffer(50.0))
+        H, pieces, mine = P, [], []
+        for lv in sorted(lows, key=lambda lv: -lv.area_m2):
+            L0 = area0[id(lv)]
+            try:
+                got = level_cut(H, L0, air, unary_union([*others, *pieces]), self.law,
+                                self.grid, self.pmin, self.airport, grow=False,
+                                unit_min=LEVEL_MIN_M2, piece_min=LEVEL_MIN_M2)
+                if got is not None:
+                    H, L, S = got
+                else:
+                    L = S = Polygon()
+                G = L0.buffer(self.near + self.w)
+                keep = valid_area(unary_union([*self._near(G, own), H, *pieces]))
+                E, SE = _beyond(L0, P, keep, self._air(G), self.shade, self.near, self.w,
+                                LEVEL_MIN_M2)
+            except GEOSException as exc:
+                refused.append(f"{key} y {lv.y:+.2f} {lv.area_m2:g} m2: {exc}")
+                continue
+            if L.is_empty and E.is_empty:
+                refused.append(f"{key} y {lv.y:+.2f} {lv.area_m2:g} m2: no level past the cut")
+                continue
+            pieces += [L, S, E, SE]
+            self.ext += [g for g in (E, SE) if not g.is_empty]
+            mine.append((lv, L, S, E, SE))
+        return H, mine
+
+
 def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                grid: float, counts: dict, *, reg: Registries, seat: _t.Any,
                ground: _t.Sequence = ()) -> list:
@@ -141,13 +274,12 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     the pad keeps its own level and the riser stays inside the pad."""
     from ..airport.airside_group_seat import storey_m
     from ..airport.underside_levels import (
-        LEVEL_MIN_M2,
         SOURCE,
         flat_levels,
         group_contacts,
         map_groups,
     )
-    from .low_level import LOW_KIND, level_cut
+    from .low_level import LOW_KIND
     if seat is None or not getattr(airport, "undersides", None) or not out:
         return out
     contacts = group_contacts(airport, map_groups(airport, seat.groups, seat.skip,
@@ -175,23 +307,29 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     pl = law.tables.structures.placement
     split = float(pl.floor_split_m)
     slope = float(law.tables.emit.within_shape.pad_slope_max)
-    pmin = float(law.tables.structures.building_pad.min_area_m2)
     storey = storey_m(law)
     air_tree = STRtree(list(air_polys)) if air_polys else None
-    all_tree = STRtree([r.polygon for r in out if r.polygon is not None])
     all_regs = [r for r in out if r.polygon is not None]
+    all_tree = STRtree([r.polygon for r in all_regs])
     ground = [g for g in ground if g is not None and not g.is_empty]
     ground_tree = STRtree(ground) if ground else None
+    ix0 = np.zeros(0, dtype=np.int64)
+    owners = [None if not over.get(i) else
+              (lambda g, ix: g if len(ix) >= OWN_CELLS_MIN else None)(
+                  *max(over[i].items(), key=lambda kv: (len(kv[1]), -kv[0])))
+              for i in range(len(keys))]
+    free = _free_cells(contacts, [*(r.polygon for r in all_regs), *air_polys, *ground],
+                       full, owners)
+    cut = _Cut(law, float(grid), airport, all_regs, all_tree, list(air_polys), air_tree,
+               ground, ground_tree)
     done: dict[str, list] = {}
     made, refused, log = [], [], []
     for i, key in enumerate(keys):
-        cells = over.get(i)
-        if not cells:
-            continue
-        gid, ix = max(cells.items(), key=lambda kv: (len(kv[1]), -kv[0]))
-        if len(ix) < OWN_CELLS_MIN:
+        gid = owners[i]
+        if gid is None:
             continue
         c = contacts[gid]
+        ix = np.unique(np.concatenate([over[i][gid], free.get(i, {}).get(gid, ix0)]))
         lows = [lv for lv in flat_levels(c.take(ix), slope_max=slope, split_m=split, log=log)
                 if lv.y <= -split + 1e-9]
         if not lows:
@@ -201,52 +339,27 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         if not lows:
             continue
         area0 = {id(lv): _cell_area(c.take(ix), lv.cells) for lv in lows}
-        own = {id(r) for r in roots[key]}
-        others = [all_regs[int(j)].polygon for j in all_tree.query(P.buffer(1.0),
-                                                                   predicate="intersects")
-                  if id(all_regs[int(j)]) not in own]
-        if ground_tree is not None:
-            others += [q for j in ground_tree.query(P.buffer(1.0), predicate="intersects")
-                       for q in [valid_area(ground[int(j)].difference(P))]
-                       if not q.is_empty]
-        air = (unary_union([air_polys[int(j)] for j in air_tree.query(P.buffer(50.0),
-                                                                      predicate="intersects")])
-               if air_tree is not None else Polygon())
-        H, pieces = P, []
-        for lv in sorted(lows, key=lambda lv: -lv.area_m2):
-            L0 = area0[id(lv)]
-            try:
-                got = level_cut(H, L0, air, unary_union([*others, *pieces]), law, float(grid),
-                                pmin, airport, grow=False, unit_min=LEVEL_MIN_M2,
-                                piece_min=LEVEL_MIN_M2)
-            except GEOSException as exc:
-                got, why = None, str(exc)
-            else:
-                why = "no level past the cut"
-            if got is None:
-                refused.append(f"{key} y {lv.y:+.2f} {lv.area_m2:g} m2: {why}")
-                continue
-            H, L, S = got
-            pieces += [L, S]
-            made.append((key, gid, lv, L, S))
-        mine = [m for m in made if m[0] == key]
+        H, mine = cut.root(key, roots[key], P, lows, area0, refused)
         if not mine:
             continue
+        made += mine
         y0 = _root_level(c, ix, H, storey)
         k0 = _next_plane(key, [*lands, *(str(r.ref) for r in out)])
         tmpl = roots[key][0]
         regs = [_dc.replace(r, polygon=q) for r in roots[key]
                 for q in nonempty_polygon_parts(valid_area(r.polygon.intersection(H)))]
-        for n, (_k, g, lv, L, S) in enumerate(mine):
+        for n, (lv, L, S, E, SE) in enumerate(mine):
             ref = plane_ref(key, k0 + n)
             y_lo = round(lv.y - y0, 3)
-            regs += [_dc.replace(tmpl, ref=ref, polygon=q) for q in nonempty_polygon_parts(L)]
-            regs += [_dc.replace(tmpl, ref=ref + STRIP_SUFFIX, polygon=q)
-                     for q in nonempty_polygon_parts(S)]
+            regs += [_dc.replace(tmpl, ref=ref, polygon=q) for g in (L, E)
+                     for q in nonempty_polygon_parts(g)]
+            regs += [_dc.replace(tmpl, ref=ref + STRIP_SUFFIX, polygon=q) for g in (S, SE)
+                     for q in nonempty_polygon_parts(g)]
             lands[ref] = {"block": key, "y": y_lo, "deck": None, "kind": LOW_KIND,
                           "y_lo": y_lo, "y_hi": y_lo, "top_y": 0.0,
-                          "area_m2": round(float(L.area), 1), "source": SOURCE,
-                          "gid": int(g), "y_level": lv.y, "y_root": y0,
+                          "area_m2": round(float(L.area + E.area), 1),
+                          "beyond_m2": round(float(E.area), 1), "source": SOURCE,
+                          "gid": int(gid), "y_level": lv.y, "y_root": y0,
                           "witness": SOURCE}
         done[key] = regs
     if not done and not refused:
@@ -264,7 +377,9 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     counts["low_level_underside"] = sum(1 for v in lands.values() if v.get("source") == SOURCE)
     counts["low_level_underside_list"] = "; ".join(
         f"{k} on {v['block']} g{v['gid']} y {v['y_level']:+.2f} (y_lo {v['y_lo']:+.2f}) "
-        f"{v['area_m2']:g} m2" for k, v in sorted(lands.items()) if v.get("source") == SOURCE)
+        f"{v['area_m2']:g} m2" + (f" ({v['beyond_m2']:g} beyond the pad)"
+                                  if v.get("beyond_m2") else "")
+        for k, v in sorted(lands.items()) if v.get("source") == SOURCE)
     counts["low_level_underside_refused"] = "; ".join(refused)
     if log:
         counts["low_level_underside_many"] = len(log)

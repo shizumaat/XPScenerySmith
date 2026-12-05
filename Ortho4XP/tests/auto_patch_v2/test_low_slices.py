@@ -149,3 +149,50 @@ def test_a_registered_region_on_the_block_does_not_hold_the_level(law):
     lows = {k: v for k, v in reg.landings.items() if v.get("source") == "underside"}
     assert len(lows) == 1 and next(iter(lows.values()))["y_lo"] == -4.0
     assert "low_level_underside_overlaps" not in counts
+
+
+def _wide_airport(tread: np.ndarray, extra: "np.ndarray | None" = None) -> SimpleNamespace:
+    """One unit over a 140 x 60 m grid at the origin (the pad covers its
+    west 80 m); ``extra`` a second map of the same unit's group (a deck
+    stacked on the first)."""
+    def one(t):
+        nan = np.full(t.shape, np.nan)
+        return SimpleNamespace(unit="u1", plan=np.isfinite(t),
+                               layers=Layers(0.0, 0.0, 1.0, np.zeros(t.shape), nan, nan, nan, t))
+    maps = {("k",): one(tread)}
+    if extra is not None:
+        maps[("k2",)] = one(extra)
+    return SimpleNamespace(undersides=maps, clusters=[SimpleNamespace(id="u1", pids=(1,))])
+
+
+def test_a_lower_level_beyond_the_pad_is_its_slice(law):
+    """Owner answer Q1 (S2b): the slice follows the group's own footprint --
+    a lower level standing almost wholly outside the layout pad is sliced
+    there, a riser off the pad (MEASURED KATL Terminal F, -11 m)."""
+    jj, ii = np.meshgrid(np.arange(140), np.arange(H))
+    e = jj + 0.5
+    t = np.where(e < 76.0, 0.0, -11.0)
+    reg = Registries()
+    counts: dict = {}
+    out = slice_pads(_pad(), [], _wide_airport(t), law, 0.5, counts, reg=reg, seat=_seat())
+    lows = {k: v for k, v in reg.landings.items() if v.get("source") == "underside"}
+    assert list(lows) == ["building7/p1"]
+    rec = lows["building7/p1"]
+    assert rec["y_lo"] == -11.0 and rec["beyond_m2"] > 50 * H
+    level = [r.polygon for r in out if r.ref == "building7/p1"]
+    assert max(g.bounds[2] for g in level) > 130.0          # out to the group's edge
+    pad = [r.polygon for r in out if r.ref == "building7"]
+    assert all(g.distance(p) > 0.4 for g in level if g.bounds[0] >= 80.0 for p in pad)
+
+
+def test_a_stacked_deck_stands_on_the_lower_ground():
+    """One ground per plan cell: a deck at -8 over a road at -11 on one plan
+    (two maps of one group) reads -11 there, -8 only where it is alone."""
+    from auto_patch_v2.airport.underside_levels import group_contacts
+    jj, _ii = np.meshgrid(np.arange(140), np.arange(H))
+    e = jj + 0.5
+    low = np.where(e < 100.0, -11.0, np.nan)
+    deck = np.full(low.shape, -8.0)
+    c = group_contacts(_wide_airport(low, deck), {("k",): 5, ("k2",): 5})[5]
+    assert len(c.h) == 140 * H
+    assert np.all(c.h[c.e < 100.0] == -11.0) and np.all(c.h[c.e > 100.0] == -8.0)
