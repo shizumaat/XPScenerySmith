@@ -21,6 +21,11 @@ nothing; one capture at a time.
     venv/bin/python tools/underside_census.py --registered [--icao ICAO ...]
     venv/bin/python tools/underside_census.py --pack ICAO [...]
     venv/bin/python tools/underside_census.py ... --unit firestation --unit pool_5
+    venv/bin/python tools/underside_census.py CAP.pkl --water [--unit TEXT] [--gid N] [--json OUT]
+
+``--water`` (spec one-seat-s2c S0): every seat group's water-line levels and
+pieces (``airport/underside_levels.group_water``), the map seconds with and
+without the water layers.
 
 ``--registered`` reads the newest capture per ICAO in ``docs/frames.jsonl``
 (``tools/sunk_census.registered``); ``--unit`` prints every unit whose
@@ -290,6 +295,139 @@ def perimeter_lines(res: dict, units: "list[str]" = ()) -> list[str]:
     return out
 
 
+def water_of(path: str, units: "list[str]" = (), gids: "list[int]" = ()) -> dict:
+    """``--water`` (spec one-seat-s2c S0): every seat group's water-line read
+    (``airport/underside_levels.group_water``) over one capture, the
+    clusters and their water maps re-derived under the current tree as
+    ``v2_solve_replay --from classify`` does; the groups ``seat_plan``
+    reads off the captured planar map.  Per group its levels and pieces
+    (y, m2, class, K, g), lat/lon; the groups ``units`` (resource text) or
+    ``gids`` name are printed whole."""
+    import dataclasses as _dc
+
+    from auto_patch_v2.airport import frame_entry as _fe
+    from auto_patch_v2.airport import unit_underside as _under
+    from auto_patch_v2.airport.group_routing import seat_plan
+    from auto_patch_v2.airport.obj8 import ResourceCache
+    from auto_patch_v2.airport.underside_levels import group_water
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.cluster import clusters as _clusters
+    with open(path, "rb") as fh:
+        cap = pickle.load(fh)
+    icao, airport, pm = cap["icao"], cap["airport"], cap["pm"]
+    del cap
+    law = Law.for_airport(icao)
+    airport = _dc.replace(airport, clusters=tuple(_clusters(airport, law)))
+    cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
+    t0 = time.perf_counter()
+    airport, _w = _under.attach_undersides(airport, law, cache, cached=False)
+    cold = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    _under.attach_undersides(airport, law, cache, cached=False)
+    warm = time.perf_counter() - t0
+    saved = _under._wl.rasterise_water
+    _under._wl.rasterise_water = lambda *a, **k: None
+    try:
+        t0 = time.perf_counter()
+        _under.attach_undersides(airport, law, cache, cached=False)
+        maps_only = time.perf_counter() - t0
+    finally:
+        _under._wl.rasterise_water = saved
+    seat = seat_plan(pm, airport, law)
+    log: list = []
+    t0 = time.perf_counter()
+    got = group_water(airport, law, seat, log)
+    sweep = time.perf_counter() - t0
+    to_ll = airport.frame.transformers()[1]
+    pid_res = {p.pid: str(m.resource) for u in airport.partition.units for m in u.members
+               for p in m.parts}
+    res_of: dict[int, set] = {}
+    for p, g in seat.groups.items():
+        if p in pid_res:
+            res_of.setdefault(g, set()).add(pid_res[p].rsplit("/", 1)[-1])
+    pads = _pad_of(pm, got)
+    groups = []
+    for gid, (c, rd) in sorted(got.items()):
+        ll = lambda e, n: [round(v, 6) for v in to_ll(float(e), float(n))]  # noqa: E731
+        lv = [{"y": x.y, "touch": x.touch, "m2": x.area_m2, "root": x.root,
+               "at": ll(np.mean(c.e[x.cells]), np.mean(c.n[x.cells]))} for x in rd.levels]
+        pcs = [{"y": q.y, "m2": q.m2, "kind": q.kind, "cls": q.cls, "k": q.k,
+                "g": None if q.g != q.g else q.g, "level": q.level, "at": ll(q.e, q.n)}
+               for q in rd.pieces]
+        groups.append({"gid": gid, "cells": int(len(c.h)), "pad": pads.get(gid),
+                       "res": sorted(res_of.get(gid, ()))[:6], "levels": lv, "pieces": pcs})
+    return {"icao": icao, "seconds_maps": round(maps_only, 2), "seconds_with_water":
+            round(warm, 2), "seconds_with_parse": round(cold, 2), "seconds_sweep":
+            round(sweep, 2), "many": log, "groups": groups, "units": list(units),
+            "gids": list(gids)}
+
+
+def _pad_of(pm, got: dict) -> dict:
+    """``gid -> the building pad ref (its root) most of its cells stand on``
+    in the captured planar map ``pm`` (``None`` off every pad)."""
+    import shapely
+    from shapely.geometry import Polygon
+    from shapely.strtree import STRtree
+
+    from auto_patch_v2.model.planar import level_pad_ref
+    polys, refs = [], []
+    for f in pm.faces.values():
+        k = level_pad_ref(str(f.ref)) if getattr(f, "role", "") == "building" else None
+        xy = [pm.vertices[v].xy for v in pm.ring_vertices(f.ring)] if k else ()
+        if len(xy) >= 3:
+            polys.append(Polygon(xy).buffer(0.0))
+            refs.append(str(k))
+    if not polys:
+        return {}
+    tree = STRtree(polys)
+    out = {}
+    for gid, (c, _rd) in got.items():
+        pi, ki = tree.query(shapely.points(c.e, c.n), predicate="within")
+        if len(ki):
+            vals, cnt = np.unique(np.asarray(refs)[ki], return_counts=True)
+            out[gid] = str(vals[int(np.argmax(cnt))])
+    return out
+
+
+def water_lines(res: dict, min_m2: float = 50.0) -> list[str]:
+    """The ``--water`` report of :func:`water_of`: timings, per group with a
+    level above its root every level, the unsupported pieces, and the
+    named groups whole."""
+    out = [f"== {res['icao']}: {len(res['groups'])} group(s); maps {res['seconds_maps']} s, "
+           f"with water {res['seconds_with_water']} s (x"
+           f"{res['seconds_with_water'] / max(res['seconds_maps'], 1e-9):.2f}), sweep "
+           f"{res['seconds_sweep']} s" + (f"; {len(res['many'])} many" if res['many'] else "")]
+    up = uns = 0
+    for g in res["groups"]:
+        named = (g["gid"] in res["gids"]
+                 or any(u in r for u in res["units"] for r in [*g["res"], g["pad"] or ""]))
+        root = next((x for x in g["levels"] if x["root"]), None)
+        above = [x for x in g["levels"] if root and not x["root"] and x["y"] > root["y"]]
+        below = [x for x in g["levels"] if root and not x["root"] and x["y"] < root["y"]]
+        un = [q for q in g["pieces"] if q["cls"].endswith("unsupported") and q["level"] >= 0
+              and not g["levels"][q["level"]]["root"]]
+        up += len(above)
+        uns += len(un)
+        if not (named or above or below or un):
+            continue
+        out.append(f"  g{g['gid']} pad {g['pad']} cells {g['cells']} {','.join(g['res'])[:70]}")
+        for x in g["levels"]:
+            out.append(f"    LEVEL y {x['y']:+.2f} touch {x['touch']:+.2f} {x['m2']:,.0f} m2"
+                       f"{' ROOT' if x['root'] else ''} @{x['at'][0]},{x['at'][1]}")
+        for q in un:
+            out.append(f"    UNSUPPORTED y {q['y']:+.2f} {q['m2']:,.0f} m2 -> level {q['level']}"
+                       f" @{q['at'][0]},{q['at'][1]}")
+        if named:
+            for q in g["pieces"]:
+                if q["m2"] >= min_m2 or q["cls"] not in ("edge", "joined", "provisional",
+                                                           "ignored"):
+                    out.append(f"    piece y {q['y']:+.2f} {q['m2']:>9,.0f} m2 {q['kind']:<7} "
+                               f"{q['cls']:<24} K {q['k']:>5} g {q['g']} lev {q['level']} "
+                               f"@{q['at'][0]},{q['at'][1]}")
+    out.append(f"  TOTAL levels above a root {up}; unsupported levels {uns}")
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("captures", nargs="*")
@@ -306,7 +444,21 @@ def main(argv=None) -> int:
     ap.add_argument("--perimeter-plan", default=None, metavar="REBAKE.json",
                     help="with --perimeter: the build's own perimeter records (the "
                          "replay's --emit --rebake-plan o4_v2_rebake_<ICAO>.json)")
+    ap.add_argument("--water", action="store_true",
+                    help="spec one-seat-s2c S0: every seat group's water-line levels "
+                         "and pieces over the CAPTURES (airport/underside_levels)")
+    ap.add_argument("--gid", action="append", type=int, default=[],
+                    help="with --water: print this group's pieces whole")
     a = ap.parse_args(argv)
+    if a.water:
+        results = []
+        for path in a.captures:
+            res = water_of(path, a.unit, a.gid)
+            print("\n".join(water_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        return 0
     if a.perimeter:
         results = []
         for path in a.perimeter:

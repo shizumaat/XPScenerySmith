@@ -356,7 +356,7 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
                 _dc.replace(airport, partition=_part, clusters=clusters), law, ocache,
                 write_cache=write_cache)
             _sub["undersides"] = time.perf_counter() - _t
-            return got.undersides, st
+            return got.undersides, st, got.water
         if _cached_clusters is not None:
             _clusters = _cached_clusters
             _maps = _undersides(_clusters)
@@ -378,7 +378,7 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     finally:
         _wpool.close()
     airport = _dc.replace(airport, partition=_part, groups=_groups,
-                          clusters=_clusters, undersides=_maps[0])
+                          clusters=_clusters, undersides=_maps[0], water=_maps[2])
     _say("  " + _under.log_line(icao, _maps[0], _sub.get("undersides", 0.0), _maps[1]), out)
     # owner RULINGS 2026-10-27t/u (#1201): the walled plates the pack reading
     # recognised travel on the airport to the end area, the ground and the seat

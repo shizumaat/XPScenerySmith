@@ -64,7 +64,7 @@ import numpy as np
 __all__ = ["CELL_M", "MAX_CELLS", "SKIN_M", "SHEET_STEP_M", "BEHIND_M", "WALL_M",
            "SKIRT_M", "FLOOR_SUNKEN_MIN_M", "ROOFED_COVER_MIN", "FLAT_M",
            "KINDS", "Layers", "UndersideMap", "rasterise_layers",
-           "compose", "ground_sheet", "interior_cells",
+           "cell_samples", "compose", "plan_grid", "ground_sheet", "interior_cells",
            "relief", "underside"]
 
 #: the plan grid (m); a grid that would exceed :data:`MAX_CELLS` coarsens
@@ -177,6 +177,62 @@ def _grid(lo: np.ndarray, hi: np.ndarray, step: float, max_cells: int
     return e0, n0, step, int((hi[0] - e0) // step) + 1, int((hi[1] - n0) // step) + 1
 
 
+def plan_grid(p: np.ndarray, feet: "np.ndarray | None" = None, step: float = CELL_M,
+              max_cells: int = MAX_CELLS, max_samples: "float | None" = MAX_SAMPLES
+              ) -> tuple[float, float, float, int, int]:
+    """``(e0, n0, step, ncol, nrow)``: the grid :func:`rasterise_layers`
+    reads the triangles ``p`` (and the ``feet``) on -- :func:`_grid` over
+    their plan box, coarsened by THE SAMPLE BUDGET: each triangle samples
+    its box's cells, so a plan of wide ground plates coarsens until
+    ``max_samples`` cells are read."""
+    xy = p[:, :, :2].reshape(-1, 2)
+    if feet is not None and len(feet):
+        xy = np.concatenate([xy, feet[:, :2]])
+    lo, hi = xy.min(0), xy.max(0)
+    e0, n0, step, ncol, nrow = _grid(lo, hi, step, max_cells)
+    ext = p[:, :, :2].max(1) - p[:, :, :2].min(1)
+    need = float(np.sum((ext[:, 0] / step + 1.0) * (ext[:, 1] / step + 1.0)))
+    if max_samples is not None and need > max_samples:
+        e0, n0, step, ncol, nrow = _grid(lo, hi, step * math.sqrt(need / max_samples),
+                                         max_cells)
+    return e0, n0, step, ncol, nrow
+
+
+def cell_samples(p: np.ndarray, e0: float, n0: float, step: float, ncol: int, nrow: int,
+                 sel: "np.ndarray | None" = None, chunk: int = 4_000_000
+                 ) -> _t.Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """THE ONE SAMPLER of :func:`rasterise_layers` (and ``geom/water_line``):
+    ``(triangle, flat cell, y)`` of every cell centre inside a triangle of
+    ``p`` ``(n, 3, 3)`` (``sel``: the triangle indices read, default all),
+    in chunks of at most ``chunk`` candidate cells."""
+    x, y, z = p[:, :, 0], p[:, :, 1], p[:, :, 2]
+    d = (y[:, 1] - y[:, 2]) * (x[:, 0] - x[:, 2]) + (x[:, 2] - x[:, 1]) * (y[:, 0] - y[:, 2])
+    c0 = np.maximum(np.ceil((x.min(1) - e0) / step - 0.5).astype(np.int64), 0)
+    c1 = np.minimum(np.floor((x.max(1) - e0) / step - 0.5).astype(np.int64), ncol - 1)
+    r0 = np.maximum(np.ceil((y.min(1) - n0) / step - 0.5).astype(np.int64), 0)
+    r1 = np.minimum(np.floor((y.max(1) - n0) / step - 0.5).astype(np.int64), nrow - 1)
+    nc, nr = c1 - c0 + 1, r1 - r0 + 1
+    ok = (np.abs(d) > 1e-12) & (nc > 0) & (nr > 0)
+    live = np.flatnonzero(ok) if sel is None else np.asarray(sel, np.int64)[ok[sel]]
+    cnt = (nc * nr)[live]
+    starts = np.r_[0, np.cumsum(cnt)]
+    k0 = 0
+    while k0 < len(live):
+        k1 = max(int(np.searchsorted(starts, starts[k0] + chunk, side="right")) - 1, k0 + 1)
+        t = np.repeat(live[k0:k1], cnt[k0:k1])
+        off = np.arange(len(t)) - np.repeat(starts[k0:k1] - starts[k0], cnt[k0:k1])
+        cc = c0[t] + off % nc[t]
+        rr = r0[t] + off // nc[t]
+        cx, cy = e0 + (cc + 0.5) * step, n0 + (rr + 0.5) * step
+        w1 = ((y[t, 1] - y[t, 2]) * (cx - x[t, 2]) + (x[t, 2] - x[t, 1]) * (cy - y[t, 2])) / d[t]
+        w2 = ((y[t, 2] - y[t, 0]) * (cx - x[t, 2]) + (x[t, 0] - x[t, 2]) * (cy - y[t, 2])) / d[t]
+        inn = (w1 >= -1e-9) & (w2 >= -1e-9) & (1.0 - w1 - w2 >= -1e-9)
+        t, w1, w2 = t[inn], w1[inn], w2[inn]
+        zz = w1 * z[t, 0] + w2 * z[t, 1] + (1.0 - w1 - w2) * z[t, 2]
+        yield t, (rr * ncol + cc)[inn], zz
+        k0 = k1
+
+
 def rasterise_layers(p: np.ndarray, floor_ok: np.ndarray, foot_max: np.ndarray,
                      step: float = CELL_M, max_cells: int = MAX_CELLS,
                      max_samples: "float | None" = MAX_SAMPLES,
@@ -193,48 +249,14 @@ def rasterise_layers(p: np.ndarray, floor_ok: np.ndarray, foot_max: np.ndarray,
     terminal never holds 10^8 samples at once)."""
     if not len(p):
         return None
-    xy = p[:, :, :2].reshape(-1, 2)
-    if feet is not None and len(feet):
-        xy = np.concatenate([xy, feet[:, :2]])
-    lo, hi = xy.min(0), xy.max(0)
-    e0, n0, step, ncol, nrow = _grid(lo, hi, step, max_cells)
-    # THE SAMPLE BUDGET: each triangle samples its box's cells, so a plan of
-    # wide ground plates coarsens until :data:`MAX_SAMPLES` cells are read
-    ext = p[:, :, :2].max(1) - p[:, :, :2].min(1)
-    need = float(np.sum((ext[:, 0] / step + 1.0) * (ext[:, 1] / step + 1.0)))
-    if max_samples is not None and need > max_samples:
-        e0, n0, step, ncol, nrow = _grid(lo, hi, step * math.sqrt(need / max_samples),
-                                         max_cells)
+    e0, n0, step, ncol, nrow = plan_grid(p, feet, step, max_cells, max_samples)
     size = nrow * ncol
     top = np.full(size, -np.inf)
     low = np.full(size, np.inf)
     flo = np.full(size, np.inf)
     foot = np.full(size, np.inf)
     tread = np.full(size, -np.inf)
-    x, y, z = p[:, :, 0], p[:, :, 1], p[:, :, 2]
-    d = (y[:, 1] - y[:, 2]) * (x[:, 0] - x[:, 2]) + (x[:, 2] - x[:, 1]) * (y[:, 0] - y[:, 2])
-    c0 = np.maximum(np.ceil((x.min(1) - e0) / step - 0.5).astype(np.int64), 0)
-    c1 = np.minimum(np.floor((x.max(1) - e0) / step - 0.5).astype(np.int64), ncol - 1)
-    r0 = np.maximum(np.ceil((y.min(1) - n0) / step - 0.5).astype(np.int64), 0)
-    r1 = np.minimum(np.floor((y.max(1) - n0) / step - 0.5).astype(np.int64), nrow - 1)
-    nc, nr = c1 - c0 + 1, r1 - r0 + 1
-    live = np.flatnonzero((np.abs(d) > 1e-12) & (nc > 0) & (nr > 0))
-    cnt = (nc * nr)[live]
-    starts = np.r_[0, np.cumsum(cnt)]
-    k0 = 0
-    while k0 < len(live):
-        k1 = max(int(np.searchsorted(starts, starts[k0] + chunk, side="right")) - 1, k0 + 1)
-        t = np.repeat(live[k0:k1], cnt[k0:k1])
-        off = np.arange(len(t)) - np.repeat(starts[k0:k1] - starts[k0], cnt[k0:k1])
-        cc = c0[t] + off % nc[t]
-        rr = r0[t] + off // nc[t]
-        cx, cy = e0 + (cc + 0.5) * step, n0 + (rr + 0.5) * step
-        w1 = ((y[t, 1] - y[t, 2]) * (cx - x[t, 2]) + (x[t, 2] - x[t, 1]) * (cy - y[t, 2])) / d[t]
-        w2 = ((y[t, 2] - y[t, 0]) * (cx - x[t, 2]) + (x[t, 0] - x[t, 2]) * (cy - y[t, 2])) / d[t]
-        inn = (w1 >= -1e-9) & (w2 >= -1e-9) & (1.0 - w1 - w2 >= -1e-9)
-        t, w1, w2 = t[inn], w1[inn], w2[inn]
-        zz = w1 * z[t, 0] + w2 * z[t, 1] + (1.0 - w1 - w2) * z[t, 2]
-        cell = (rr * ncol + cc)[inn]
+    for t, cell, zz in cell_samples(p, e0, n0, step, ncol, nrow, chunk=chunk):
         np.maximum.at(top, cell, zz)
         np.minimum.at(low, cell, zz)
         fl = floor_ok[t]
@@ -243,7 +265,6 @@ def rasterise_layers(p: np.ndarray, floor_ok: np.ndarray, foot_max: np.ndarray,
         np.minimum.at(foot, cell[ft], zz[ft])
         ft &= fl
         np.maximum.at(tread, cell[ft], zz[ft])
-        k0 = k1
     if feet is not None and len(feet):
         fc = np.clip(np.floor((feet[:, 0] - e0) / step).astype(np.int64), 0, ncol - 1)
         fr = np.clip(np.floor((feet[:, 1] - n0) / step).astype(np.int64), 0, nrow - 1)

@@ -594,6 +594,11 @@ class Airport:
     #: ``underside-height-map-20261125.md`` §7): nothing seats or grades by
     #: it yet.  ``None`` = not derived (an older capture).
     undersides: "dict | None" = None
+    #: RULINGS 2026-12-05b/d (spec one-seat-s2c W1): THE WATER LINE of EVERY
+    #: cluster (``geom.water_line.WaterLayers``, footless ones included),
+    #: keyed as :attr:`undersides`; the seat groups' levels are read off it
+    #: (``airport/underside_levels.water_levels``).  ``None`` = not derived.
+    water: "dict | None" = None
     #: RULINGS 2026-11-03 (answer 4 to Q-D, #1738): an installed COMPANION
     #: TERRAIN MESH's below-grade regions (``airport/terrain_mesh_witness``),
     #: read at load from the pre-build dump.  ``None`` = none installed (or a

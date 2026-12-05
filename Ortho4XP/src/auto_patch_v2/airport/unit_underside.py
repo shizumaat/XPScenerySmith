@@ -38,7 +38,12 @@ partition, the clusters, the airside and this code, so they are kept
 beside the partition's cache file (:data:`SUFFIX`) and written only when
 the partition is; a build that HITs reads them, a MISS derives them.
 
-A REPORT in step 1: nothing seats, levels or grades by the maps yet."""
+THE WATER LINE (owner RULINGS 2026-12-05b/d, spec one-seat-s2c W1): every
+cluster -- footless ones too, every static solid part, no feet gate -- gets
+its ``geom/water_line`` layers on its map's grid (``Airport.water``, keyed
+as the maps); the seat groups' levels are read off them
+(``airport/underside_levels.water_levels``).  The maps themselves are
+unchanged."""
 from __future__ import annotations
 
 import hashlib
@@ -48,6 +53,7 @@ import time
 import numpy as np
 
 from ..geom import underside_map as _um
+from ..geom import water_line as _wl
 from ..geom.place_matrix import anchor_at, place
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
@@ -57,7 +63,7 @@ __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
 AIRSIDE_NEAR_M = 3.0
 #: the companion cache's suffix beside the partition's file; bump the
 #: number when the record's shape changes
-SUFFIX = ".under1"
+SUFFIX = ".under2"
 LABEL = "undersides"
 
 
@@ -303,7 +309,7 @@ def _derive(airport, law, cache) -> dict:
     from .footprint_unit import _wall_base
     part = getattr(airport, "partition", None)
     if part is None or getattr(airport, "frame", None) is None:
-        return {"maps": {}, "sets": {}}
+        return {"maps": {}, "sets": {}, "water": {}}
     ny, band, storey, wall_min = _law(law)
     placer = _Placer(cache, airport.frame.entry(), ny, band)
     near = _near_airside(airport)
@@ -311,19 +317,29 @@ def _derive(airport, law, cache) -> dict:
     parts = {q: mp[1] for q, mp in by_pid.items()}
     feet = _feet_of(airport, by_pid)
     out: dict = {}
+    water: dict = {}
     for key, cid, pids in unit_population(airport):
-        if not any(getattr(parts[q], "feet", ()) for q in pids):
-            continue            # FOOTLESS: no map; today's carriers seat it (spec §1)
-        fq = [feet[q] for q in sorted(pids) if q in feet]
-        layers = _layers([placer.placed(*by_pid[q]) for q in sorted(pids)],
-                         feet=np.concatenate(fq) if fq else None)
+        got = [placer.placed(*by_pid[q]) for q in sorted(pids)]
+        got = [g for g in got if g is not None]
+        if not got:
+            continue
+        tris, floor_ok = np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got])
+        layers = None
+        if any(getattr(parts[q], "feet", ()) for q in pids):
+            fq = [feet[q] for q in sorted(pids) if q in feet]
+            layers = _layers(got, feet=np.concatenate(fq) if fq else None)
+        # FOOTLESS: no underside map (today's carriers seat it, spec §1); its
+        # water line is read all the same (spec one-seat-s2c W1)
+        w = _wl.rasterise_water(tris, floor_ok, band, cid, base=layers)
+        if w is not None:
+            water[key] = w
         if layers is None:
             continue
         m = _um.underside(layers, key, cid, near, storey)
         base = _wall_base(un := SimpleNamespace(id=cid, pids=pids), (un,), parts, wall_min, {})
         out[key] = _with(m, base=float(base))
     unit_of = {str(c.id): str(c.unit) for c in getattr(airport, "clusters", None) or ()}
-    return {"maps": out, "sets": _set_layers(part, out, unit_of, placer)}
+    return {"maps": out, "sets": _set_layers(part, out, unit_of, placer), "water": water}
 
 
 def _with(m, **kw):
@@ -350,7 +366,7 @@ def _cached(airport, law, cache, write: bool) -> tuple[dict, str]:
     key = _digest(airport, law)
     slot = _pcache.companion(root, icao, SUFFIX, key)
     got = _pcache.read(*slot) if slot is not None else None
-    if isinstance(got, dict) and "maps" in got:
+    if isinstance(got, dict) and "maps" in got and "water" in got:
         _pcache.companion_note(LABEL, "HIT", f"{slot[0]} ({len(got['maps'])} map(s))")
         return got, "HIT"
     maps = _derive(airport, law, cache)
@@ -373,13 +389,14 @@ def attach_undersides(airport, law, cache, *, write_cache: bool = False,
     from .underside_composite import join
     t0 = time.perf_counter()
     if getattr(airport, "partition", None) is None:
-        return _dc.replace(airport, undersides={}), (0.0, "OFF")
+        return _dc.replace(airport, undersides={}, water={}), (0.0, "OFF")
     if cached:
         got, state = _cached(airport, law, cache, write_cache)
     else:
         got, state = _derive(airport, law, cache), "OFF"
     maps = join(airport, law, got["maps"], got["sets"])
-    return _dc.replace(airport, undersides=maps), (time.perf_counter() - t0, state)
+    return (_dc.replace(airport, undersides=maps, water=got["water"]),
+            (time.perf_counter() - t0, state))
 
 
 def log_line(icao: str, maps: "dict | None", seconds: float = 0.0, state: str = "") -> str:
