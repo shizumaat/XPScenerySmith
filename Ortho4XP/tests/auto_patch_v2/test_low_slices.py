@@ -179,11 +179,6 @@ def test_a_lower_level_beyond_the_pad_is_its_slice(law):
     assert list(lows) == ["building7/p1"]
     rec = lows["building7/p1"]
     assert rec["y_lo"] == -11.0 and rec["beyond_m2"] > 50 * H
-    # the pieces beyond are recorded, so the plateau never reads them as the
-    # block's outline (airside is king, ``pad_cut.plateau_cut``)
-    from auto_patch_v2.planar.low_slices import BEYOND_RINGS
-    from shapely.geometry import Polygon
-    assert abs(sum(Polygon(rg).area for rg in rec[BEYOND_RINGS]) - rec["beyond_m2"]) < 1.0
     level = [r.polygon for r in out if r.ref == "building7/p1"]
     assert max(g.bounds[2] for g in level) > 130.0          # out to the group's edge
     pad = [r.polygon for r in out if r.ref == "building7"]

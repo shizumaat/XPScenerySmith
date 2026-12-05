@@ -39,11 +39,6 @@ every other region and level, ``pad_frontage_m`` off the airside and off the
 retaining walls' footprints (``Airport.wall_shade``), each piece of
 ``LEVEL_MIN_M2`` or more, with a riser strip ``#strip`` along the regions
 it faces.  The slice anchors to its own side of the object (12-04f (2)).
-Its pieces beyond the pad are recorded (:data:`BEYOND_RINGS`) so the stand
-line's plateau never reads them as the block's outline: a groundside level
-never re-shapes the airside (MEASURED KMCI, C7: the retired extension's
-pieces grew ``building28``'s outline 7.9k m2, moved a 270 m2 apron face
-out of its plateau and 660 airside vertices up to 0.04 m).
 
 THE READER IS THE ONLY LEVEL SOURCE (12-04k (2)/(3), stage S2): the old
 lower-level sources are removed, so a level is read and cut wherever the
@@ -69,11 +64,7 @@ from ..model.planar import STRIP_SUFFIX, plane_of, plane_ref
 from ..model.planar import level_pad_ref as _root
 from ..model.registries import Registries
 
-__all__ = ["BEYOND_RINGS", "slice_pads"]
-#: the landing record's key holding a slice's pieces BEYOND its root pad
-#: (frame xy rings): the airside never reads them as the block's outline
-#: (``planar/pad_cut.plateau_cut``, airside is king)
-BEYOND_RINGS = "beyond_rings"
+__all__ = ["slice_pads"]
 #: the least cells that read the root's own level (``group_pads.LEVEL_CELLS_MIN``,
 #: the seat's own-level evidence)
 ROOT_CELLS_MIN = 50
@@ -368,8 +359,6 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                           "y_lo": y_lo, "y_hi": y_lo, "top_y": 0.0,
                           "area_m2": round(float(L.area + E.area), 1),
                           "beyond_m2": round(float(E.area), 1), "source": SOURCE,
-                          BEYOND_RINGS: [[(round(x, 3), round(y, 3)) for x, y in q.exterior.coords]
-                                         for q in nonempty_polygon_parts(E)],
                           "gid": int(gid), "y_level": lv.y, "y_root": y0,
                           "witness": SOURCE}
         done[key] = regs
