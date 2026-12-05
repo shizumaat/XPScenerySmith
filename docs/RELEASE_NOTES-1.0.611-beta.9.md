@@ -1,4 +1,4 @@
-# XPTerrainBuilder 1.0.610-beta.9
+# XPTerrainBuilder 1.0.611-beta.9
 
 **Beta 9 — a prerelease for outside testers.** Beta 9 is mostly about
 **speed and reliability**: airports auto-patch several times faster, the app
@@ -8,7 +8,7 @@ rocks also look much better. What needs testing most is building and flying
 the airports you know, especially large ones with custom scenery packs, and
 telling us whether anything got worse than in Beta 8. Read *Known issues*
 first, and the
-[testing guide](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.610-beta.9/docs/TESTING-GUIDE.md)
+[testing guide](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.611-beta.9/docs/TESTING-GUIDE.md)
 for a first build, step by step.
 
 ## What this is
@@ -61,6 +61,10 @@ It is a fork and derivative of
 
 - **Builds that used to fail now complete:** LEMO, GCXO, GCLA, OR81, 17S and
   KMCI #2298 #2296 #2297 #2353 #2352 #2378
+- **Packages with many vegetation objects load again.** Tree and plant
+  cards that sit on the same ground are written as one object file instead
+  of one file each; MMUN's package went from about 21,000 object files,
+  which X-Plane could not finish loading, to about 3,800 #2382
 - **Terrain models in airport packages** (hills modelled as objects, as at
   LXGB): the app hides them where its own terrain matches, or tucks the
   ground under their rim, so they no longer float or sit in a moat. Adjust…
@@ -149,9 +153,9 @@ It is a fork and derivative of
 
 | Platform | Artifact |
 | --- | --- |
-| macOS 14+, **Apple Silicon only** | `XPTerrainBuilder-1.0.610-beta.9-mac.zip` |
-| Windows 10/11 x64 | `XPTerrainBuilder-1.0.610-beta.9-win.zip` |
-| Linux x86_64 (built on Ubuntu 22.04) | `XPTerrainBuilder-1.0.610-beta.9-linux.AppImage` (or `…-linux.tar.gz`) |
+| macOS 14+, **Apple Silicon only** | `XPTerrainBuilder-1.0.611-beta.9-mac.zip` |
+| Windows 10/11 x64 | `XPTerrainBuilder-1.0.611-beta.9-win.zip` |
+| Linux x86_64 (built on Ubuntu 22.04) | `XPTerrainBuilder-1.0.611-beta.9-linux.AppImage` (or `…-linux.tar.gz`) |
 
 **macOS.** The app is signed with a Developer ID and notarized by Apple, so
 there is nothing to bypass.
@@ -178,15 +182,15 @@ portable, not installed.
 **Linux.** Download the **AppImage**, make it executable, and run it:
 
 ```sh
-chmod +x XPTerrainBuilder-1.0.610-beta.9-linux.AppImage
-./XPTerrainBuilder-1.0.610-beta.9-linux.AppImage
+chmod +x XPTerrainBuilder-1.0.611-beta.9-linux.AppImage
+./XPTerrainBuilder-1.0.611-beta.9-linux.AppImage
 ```
 
 If your system has no working FUSE, add `--appimage-extract-and-run`. The
 **tar.gz** is the same build as a plain folder:
 
 ```sh
-tar xzf XPTerrainBuilder-1.0.610-beta.9-linux.tar.gz
+tar xzf XPTerrainBuilder-1.0.611-beta.9-linux.tar.gz
 cd XPTerrainBuilder && chmod +x XPTerrainBuilder && ./XPTerrainBuilder
 ```
 
