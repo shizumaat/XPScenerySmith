@@ -36,10 +36,10 @@ import numpy as np
 
 from .underside_map import MAX_SAMPLES, SKIRT_M, Layers, cell_samples, plan_grid
 
-__all__ = ["BLOCK_CELLS", "WaterLayers", "edge_samples", "rasterise_water"]
+__all__ = ["WaterLayers", "rasterise_water"]
 
 #: the block side (cells) of the ``wtread`` pass's per-triangle pre-test
-BLOCK_CELLS = 8
+_BLOCK_CELLS = 8
 
 
 @_dc.dataclass(frozen=True, eq=False)
@@ -73,7 +73,7 @@ class WaterLayers:
         return self.e0 + (jj + 0.5) * self.step, self.n0 + (ii + 0.5) * self.step
 
 
-def edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float
+def _edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float
                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(east, north, y)`` samples every ``step / 2`` or finer along the
     BOTTOM EDGE (the edge whose midpoint stands lowest) of every upright
@@ -102,10 +102,10 @@ def _block_limit(wl: np.ndarray, p: np.ndarray, e0: float, n0: float, step: floa
                  ) -> np.ndarray:
     """Per triangle the highest touch height any cell it can sample reads
     (``+inf`` when its box is wider than a block: no pre-test), over
-    :data:`BLOCK_CELLS` blocks and their eight neighbours."""
+    :data:`_BLOCK_CELLS` blocks and their eight neighbours."""
     from scipy import ndimage
     nrow, ncol = wl.shape
-    b = BLOCK_CELLS
+    b = _BLOCK_CELLS
     pr, pc = -nrow % b, -ncol % b
     g = np.pad(np.where(np.isfinite(wl), wl, -np.inf), ((0, pr), (0, pc)),
                constant_values=-np.inf)
@@ -142,7 +142,7 @@ def rasterise_water(p: np.ndarray, floor_ok: np.ndarray, band_m: float, unit: st
             np.minimum.at(under, cell, zz)
         under[~np.isfinite(under)] = np.nan
     edge = np.full(nrow * ncol, np.inf)
-    ex, ey, ez = edge_samples(p, floor_ok, step)
+    ex, ey, ez = _edge_samples(p, floor_ok, step)
     if len(ex):
         jj = np.floor((ex - e0) / step).astype(np.int64)
         ii = np.floor((ey - n0) / step).astype(np.int64)

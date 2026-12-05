@@ -366,10 +366,9 @@ def _pad_of(pm, got: dict) -> dict:
     """``gid -> the building pad ref (its root) most of its cells stand on``
     in the captured planar map ``pm`` (``None`` off every pad)."""
     import shapely
+    from auto_patch_v2.model.planar import level_pad_ref
     from shapely.geometry import Polygon
     from shapely.strtree import STRtree
-
-    from auto_patch_v2.model.planar import level_pad_ref
     polys, refs = [], []
     for f in pm.faces.values():
         k = level_pad_ref(str(f.ref)) if getattr(f, "role", "") == "building" else None

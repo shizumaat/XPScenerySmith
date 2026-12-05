@@ -48,9 +48,8 @@ from collections import Counter
 
 import numpy as np
 
-__all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2", "NARROW_M",
-           "WaterLevel", "WaterPiece", "WaterRead", "flat_levels", "ground_line",
-           "group_contacts", "group_water", "map_groups", "water_cells", "water_law",
+__all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2",
+           "flat_levels", "ground_line", "group_contacts", "group_water", "map_groups",
            "water_levels"]
 
 #: the ``source`` of a low level the slicer registers (``planar/low_slices``)
@@ -294,7 +293,7 @@ def flat_levels(c: _Contacts, *, slope_max: float, split_m: float,
 
 #: a jutting part narrower than this is no level (m; the master's default
 #: answer to the owner question of 2026-12-05, spec one-seat-s2c W3 (c))
-NARROW_M = 3.0
+_NARROW_M = 3.0
 
 
 @_dc.dataclass(frozen=True, eq=False)
@@ -318,7 +317,7 @@ class _Water:
 
 
 @_dc.dataclass(frozen=True, eq=False)
-class WaterLevel:
+class _WaterLevel:
     """One level of a group: ``y`` its height (the median ``wtread`` of its
     touch cells where read, else their touch; the root's on the ground
     line), ``touch`` the median touch height, ``area_m2`` and ``cells`` (into
@@ -334,13 +333,13 @@ class WaterLevel:
 
 
 @_dc.dataclass(frozen=True)
-class WaterPiece:
+class _WaterPiece:
     """One piece the sweep read (the census row, spec S0): its touch ``y``,
     ``m2``, ``kind`` (``surface`` | ``edge``), ``cls`` (``lowest`` |
     ``level`` | ``unsupported`` | ``carried`` | ``interior`` | ``joined``
     | ``ignored``, ``/``-joined when a piece splits), ``k`` the WET cells
     under it, ``g`` the carry buffer (m), ``level`` its level's index in
-    :attr:`WaterRead.levels` (-1 none) and its centre ``e``/``n``."""
+    :attr:`_WaterRead.levels` (-1 none) and its centre ``e``/``n``."""
 
     y: float
     m2: float
@@ -354,7 +353,7 @@ class WaterPiece:
 
 
 @_dc.dataclass(frozen=True, eq=False)
-class WaterRead:
+class _WaterRead:
     """A group's water-line read: its ``levels`` (lowest first), the level
     index ``of_cell`` per cell (-1 none) and the ``pieces``."""
 
@@ -374,7 +373,7 @@ def _plurality(lv: np.ndarray) -> int:
     return int(np.bincount(lv).argmax()) if len(lv) else -1
 
 
-def water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Water]:
+def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Water]:
     """``gid -> its water cells`` (W2) over the water maps ``by_map`` assigns
     (:func:`map_groups` with ``maps=airport.water``): every touched cell
     of its clusters, the LOWEST touch where two stack (:func:`_lowest`)."""
@@ -713,8 +712,8 @@ def _pieces_of(c: _Water, slope_max: float, step: float) -> list:
 
 
 def water_levels(c: _Water, *, slope_max: float, split_m: float, frontage_m: float,
-                 storey: float, min_m2: float = LEVEL_MIN_M2, narrow_m: float = NARROW_M,
-                 log: "list | None" = None) -> WaterRead:
+                 storey: float, min_m2: float = LEVEL_MIN_M2, narrow_m: float = _NARROW_M,
+                 log: "list | None" = None) -> _WaterRead:
     """THE WATER-LINE LEVELS of one group's cells ``c`` (spec one-seat-s2c
     W3; RULINGS 2026-12-05b/d).  The pieces (:func:`_pieces_of`) are swept
     in ascending touch height; for a piece at ``y`` every cell of a piece
@@ -734,7 +733,7 @@ def water_levels(c: _Water, *, slope_max: float, split_m: float, frontage_m: flo
     levels closer than ``split_m`` merge (:func:`_merge`); more than
     :data:`MANY_LEVELS` read again from :data:`MANY_MIN_M2`."""
     if not len(c.h):
-        return WaterRead((), np.zeros(0, dtype=np.int64), ())
+        return _WaterRead((), np.zeros(0, dtype=np.int64), ())
     step = float(np.max(c.step))
     pieces = _pieces_of(c, slope_max, step)
     for floor in (min_m2, max(min_m2, MANY_MIN_M2)):
@@ -757,18 +756,18 @@ def water_levels(c: _Water, *, slope_max: float, split_m: float, frontage_m: flo
     for k, (y, _a, ks) in enumerate(lv):
         cells = np.nonzero(of == k)[0]
         y = ground_line(y, storey) if k == root_k else y
-        levels.append(WaterLevel(round(float(y), 3),
+        levels.append(_WaterLevel(round(float(y), 3),
                                  round(float(min(sw.touch[int(i)] for i in ks)), 3),
                                  round(float((c.step[cells] ** 2).sum()), 1), cells,
                                  k == root_k))
-    pieces_out = tuple(WaterPiece(round(r[0], 3), round(r[1], 1), r[2], r[3], r[4],
+    pieces_out = tuple(_WaterPiece(round(r[0], 3), round(r[1], 1), r[2], r[3], r[4],
                                   round(r[5], 1) if np.isfinite(r[5]) else float("nan"),
                                   _plurality(of[ix]), r[7], r[8])
                        for r, (_y, ix, _s, _f) in zip(rows, ordered, strict=True))
-    return WaterRead(tuple(levels), of, pieces_out)
+    return _WaterRead(tuple(levels), of, pieces_out)
 
 
-def water_law(law: _t.Any) -> dict:
+def _water_law(law: _t.Any) -> dict:
     """The sweep's law keys (:func:`water_levels`' keywords)."""
     from ..law.tables import design as design_law
     from .airside_group_seat import storey_m
@@ -778,7 +777,7 @@ def water_law(law: _t.Any) -> dict:
 
 
 def group_water(airport: _t.Any, law: _t.Any, seat: _t.Any, log: "list | None" = None
-                ) -> dict[int, tuple[_Water, WaterRead]]:
+                ) -> dict[int, tuple[_Water, _WaterRead]]:
     """``gid -> (its water cells, their read)`` of every group the seat
     seats (``seat``: ``airport/group_routing.seat_plan``'s groups, skip and
     adapted parts), over ``Airport.water``."""
@@ -786,6 +785,6 @@ def group_water(airport: _t.Any, law: _t.Any, seat: _t.Any, log: "list | None" =
         return {}
     by_map = map_groups(airport, seat.groups, seat.skip, seat.adapted,
                         maps=airport.water)
-    kw = water_law(law)
+    kw = _water_law(law)
     return {g: (c, water_levels(c, log=log, **kw))
-            for g, c in water_cells(airport, by_map).items()}
+            for g, c in _water_cells(airport, by_map).items()}
